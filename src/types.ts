@@ -1,0 +1,222 @@
+import type { FilmOptics } from "@/lib/filmOptics";
+
+export type FilmStockId =
+  | "aster-400"
+  | "noir-800"
+  | "dune-200"
+  | "ember-100"
+  | "ash-50"
+  | "moss-250"
+  | "silver-100"
+  | "quartz-64"
+  | "velvet-500"
+  | "linen-160"
+  | "koda-200"
+  | "chrome-400"
+  | "halide-1600";
+
+export type FilmToneId =
+  | "blue-hour"
+  | "late-sun"
+  | "white-light"
+  | "soft-rain"
+  | "rose-dusk"
+  | "smoke"
+  | "neon-mist"
+  | "amber-veil"
+  | "velvet-plum"
+  | "warm-ochre";
+
+export type DateStampStyle = "classic" | "editorial" | "iso";
+export type ExportQuality = "standard" | "high";
+export type CropAspect = "free" | "4:5" | "1:1" | "3:4" | "16:9";
+
+export interface RecipeCrop {
+  aspect?: CropAspect;
+  angle?: number; // -15..15 degrees straighten
+}
+
+export interface FilmStockSpec {
+  id: FilmStockId;
+  name: string;
+  iso: string;
+  subtitle: string;
+  defaultLight: number;
+  defaultColor: number;
+  defaultGrain: number;
+  defaultFade: number;
+  monochrome: boolean;
+  warmth: number;
+  contrast: number;
+  saturation: number;
+  halation: number;
+  grainSize: number;
+  shadowTint: [number, number, number];
+  highlightTint: [number, number, number];
+}
+
+export interface RecipeValues {
+  stock: FilmStockId;
+  base?: "original";
+  tone?: FilmToneId;
+  optics?: FilmOptics;
+  opticsIntensity?: number; // 0..100 (default 75 when omitted)
+  halation?: number; // 0..100 optional halation override
+  light: number; // 0..100 (50 neutral)
+  color: number; // 0..100 (50 neutral)
+  grain: number; // 0..100
+  fade: number; // 0..100
+  dateStamp: boolean;
+  dateStyle?: DateStampStyle;
+  crop?: RecipeCrop;
+  engineVersion: 1;
+}
+
+export interface SavedLookPreset {
+  id: string;
+  name: string;
+  recipe: RecipeValues;
+  createdAt: string;
+}
+
+export interface LineageRef {
+  recipeId: string;
+  slug: string;
+  title: string;
+  authorHandle: string;
+  stock: FilmStockId;
+}
+
+export interface SharedRecipeRecord {
+  id: string;
+  slug: string;
+  title: string;
+  authorId: string;
+  authorName: string;
+  authorHandle: string;
+  parentRecipe?: LineageRef;
+  values: RecipeValues;
+  allowRemix: boolean;
+  remixCount: number;
+  createdAt: string;
+}
+
+export interface RollPhotoItem {
+  id: string;
+  originalDataUrl: string;
+  caption?: string;
+  createdAt: string;
+  source: "capture" | "import";
+  rollId?: string;
+  frameNumber?: number;
+  recipe: RecipeValues;
+  parentRecipe?: LineageRef;
+}
+
+export interface FilmRollSession {
+  id: string;
+  stock: FilmStockId;
+  frameLimit: 24;
+  frameIds: string[];
+  status: "active" | "parked" | "completed";
+  createdAt: string;
+  completedAt?: string;
+}
+
+export type CameraFramePreset =
+  | "cinema"
+  | "interlude"
+  | "sequence"
+  | "monograph"
+  | "journal"
+  | "gate"
+  | "folio"
+  | "proof"
+  | "triptych-press"
+  | "exhibition"
+  | "poetry-strip"
+  | "stanza"
+  | "triptych-grid"
+  | "polaroid-float"
+  | "contact-strip"
+  | "monolith";
+
+export type TemplateCategory = "all" | "cinema" | "editorial" | "strip" | "archive";
+
+export type ComposeLayout = "poster" | "strip" | "diptych" | "contact" | CameraFramePreset;
+export type PosterAspect = "4:5" | "9:16" | "2.39:1";
+export type PosterTitleFont = "new-york" | "instrument-italic" | "mono";
+export type TemplatePaperTone = "white" | "ivory" | "obsidian" | "sage";
+
+export interface PhotoCropOffset {
+  x: number; // -1..1 horizontal pan
+  y: number; // -1..1 vertical pan
+  zoom: number; // 1..2.2 zoom factor
+}
+
+export interface ComposeDraft {
+  id: string;
+  title: string;
+  subtitle?: string;
+  layout: ComposeLayout;
+  aspect: PosterAspect;
+  titleFont: PosterTitleFont;
+  paperTone?: TemplatePaperTone;
+  showCredits?: boolean;
+  stockOverride?: FilmStockId;
+  photoOffsets?: Record<string, PhotoCropOffset>;
+  photoIds: string[];
+}
+
+export interface ComposedPosterItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  layout: ComposeLayout;
+  aspect: PosterAspect;
+  titleFont: PosterTitleFont;
+  paperTone?: TemplatePaperTone;
+  showCredits?: boolean;
+  photoIds: string[];
+  stock: FilmStockId;
+  recipe: RecipeValues;
+  parentRecipe?: LineageRef;
+  publishedRecipeId?: string;
+  renderedDataUrl: string;
+  createdAt: string;
+}
+
+export type ScreenId =
+  | "capture"
+  | "roll"
+  | "templates"
+  | "develop"
+  | "compose"
+  | "share"
+  | "recipe"
+  | "profile";
+
+export type ThemePreference = "system" | "dark" | "light";
+
+export interface CreatorProfile {
+  id: string;
+  name: string;
+  handle: string;
+  isSignedIn: boolean;
+  authProvider: "apple" | "local";
+}
+
+export interface AppStorageState {
+  rolls: FilmRollSession[];
+  activeRollId: string;
+  photos: RollPhotoItem[];
+  posters: ComposedPosterItem[];
+  sharedRecipes: SharedRecipeRecord[];
+  savedLooks?: SavedLookPreset[];
+  profile: CreatorProfile | null;
+  theme: ThemePreference;
+  dualPreset?: boolean;
+  pinnedStocks?: FilmStockId[];
+  exportQuality?: ExportQuality;
+  soundEnabled?: boolean;
+}

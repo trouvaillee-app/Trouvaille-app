@@ -1,0 +1,346 @@
+import { useMemo, useRef, useState } from "react";
+import { ArrowDownUp, Check, ChevronDown, ChevronLeft, ClipboardPaste, Copy, Film, ImagePlus, Layers2, Sparkles, Trash2, X } from "lucide-react";
+import type { ComposeLayout, ComposedPosterItem, FilmRollSession, RecipeValues, RollPhotoItem } from "@/types";
+import { getRecipeLookName } from "@/lib/cameraLooks";
+import { getFilmStock } from "@/lib/filmStocks";
+import { triggerSelectionHaptic } from "@/lib/haptics";
+import { useTranslation } from "@/lib/i18n";
+import { RECIPE_SAMPLE_IMAGE } from "@/lib/samplePhotos";
+import { FilmCanvas } from "./FilmCanvas";
+import { GlassSheet } from "./GlassSheet";
+
+interface RollScreenProps {
+  photos: RollPhotoItem[];
+  posters: ComposedPosterItem[];
+  activeRoll: FilmRollSession;
+  parkedRolls: FilmRollSession[];
+  dark: boolean;
+  onSelectPhoto: (photoId: string) => void;
+  onComposeSelected: (layout: ComposeLayout, photos: RollPhotoItem[]) => void;
+  onImportPhoto: (originalDataUrl: string) => void;
+  onLoadSamplePhotos: () => void;
+  onOpenContactSheet: () => void;
+  onResumeParkedRoll: (stock: FilmRollSession["stock"]) => void;
+  onGoToCapture: () => void;
+  onOpenPiece: (piece: ComposedPosterItem) => void;
+  copiedRecipe?: RecipeValues;
+  onCopyRecipe: (recipe: RecipeValues) => void;
+  onPasteRecipe: (photoIds: string[]) => void;
+  onDeletePhotos: (photoIds: string[]) => void;
+  onDeletePieces: (pieceIds: string[]) => void;
+}
+
+const rollDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" });
+const coverDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
+const rollCount = new Intl.NumberFormat("en");
+
+export function RollScreen({
+  photos, posters, activeRoll, parkedRolls, dark, onSelectPhoto, onComposeSelected, onImportPhoto, onLoadSamplePhotos,
+  onOpenContactSheet, onResumeParkedRoll, onGoToCapture, onOpenPiece, copiedRecipe, onCopyRecipe, onPasteRecipe, onDeletePhotos, onDeletePieces,
+}: RollScreenProps) {
+  const { t } = useTranslation();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const library = useRef<HTMLElement>(null);
+  const [tab, setTab] = useState<"photos" | "pieces">("photos");
+  const [options, setOptions] = useState(false);
+  const [newestFirst, setNewestFirst] = useState(true);
+  const [selecting, setSelecting] = useState(false);
+  const [clean, setClean] = useState(true);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [importError, setImportError] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const stock = getFilmStock(activeRoll.stock);
+  const glass = dark ? "liquid-glass" : "liquid-glass-light";
+  const showPhotos = tab === "photos";
+  const hasSamplePhotos = photos.some((photo) => photo.originalDataUrl.startsWith("/studio-roll/"));
+
+  const photoDays = useMemo(() => {
+    const groups = new Map<string, RollPhotoItem[]>();
+    const ordered = photos.map((photo) => ({ photo, stamp: Date.parse(photo.createdAt) }));
+    ordered.sort((a, b) => {
+      if (!Number.isFinite(a.stamp)) return Number.isFinite(b.stamp) ? 1 : 0;
+      if (!Number.isFinite(b.stamp)) return -1;
+      return newestFirst ? b.stamp - a.stamp : a.stamp - b.stamp;
+    });
+    for (const { photo, stamp } of ordered) {
+      const day = Number.isFinite(stamp) ? rollDate.format(stamp) : "Undated";
+      const group = groups.get(day);
+      if (group) group.push(photo);
+      else groups.set(day, [photo]);
+    }
+    return [...groups];
+  }, [photos, newestFirst]);
+
+  const [coverDay, coverFrames] = photoDays[0] ?? [];
+  const coverPhoto = coverFrames?.[0];
+  const coverSource = (showPhotos ? coverPhoto?.originalDataUrl : posters[0]?.renderedDataUrl) ?? RECIPE_SAMPLE_IMAGE;
+  const datedCover = showPhotos && coverDay && coverDay !== "Undated" && coverPhoto ? new Date(coverPhoto.createdAt) : null;
+  const count = showPhotos ? photos.length : posters.length;
+
+  const compose = () => {
+    const byId = new Map(photos.map((photo) => [photo.id, photo]));
+    const selected = selectedIds.map((id) => byId.get(id)).filter((photo): photo is RollPhotoItem => !!photo);
+    if (!selected.length) return;
+    const layout: ComposeLayout = selected.length >= 4 ? "contact" : selected.length === 3 ? "strip" : selected.length === 2 ? "diptych" : "poster";
+    onComposeSelected(layout, selected);
+  };
+
+  function cancelSelection() {
+    setSelecting(false);
+    setSelectedIds([]);
+  }
+
+  return (
+    <main ref={library} className="library-screen" aria-label="Roll" data-appearance={dark ? "dark" : "light"}>
+      <input
+        ref={fileInput}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (!file) return;
+          setImportError(false);
+          const reader = new FileReader();
+          reader.onload = () => { if (typeof reader.result === "string") onImportPhoto(reader.result); };
+          reader.onerror = () => setImportError(true);
+          reader.readAsDataURL(file);
+        }}
+      />
+
+      <div className="library-actions">
+        <button type="button" className={`${glass} liquid-circle`} onClick={onGoToCapture} aria-label="Back to Capture"><ChevronLeft size={22} strokeWidth={1.75} /></button>
+        <div>
+          {selecting ? (
+            <>
+              <button type="button" className={`${glass} liquid-circle`} onClick={cancelSelection} aria-label="Cancel selection"><X size={19} /></button>
+              <button
+                type="button"
+                className={`${glass} liquid-circle library-delete`}
+                disabled={!selectedIds.length}
+                aria-label={`Delete selected ${showPhotos ? "photos" : "pieces"}`}
+                onClick={() => setConfirmDelete(true)}
+              >
+                <Trash2 size={17} strokeWidth={1.75} />
+              </button>
+              {showPhotos && selectedIds.length === 1 && (
+                <button
+                  type="button"
+                  className={`${glass} liquid-circle`}
+                  aria-label="Copy recipe from selected photo"
+                  title="Copy look"
+                  onClick={() => {
+                    const target = photos.find((p) => p.id === selectedIds[0]);
+                    if (target) {
+                      onCopyRecipe(target.recipe);
+                      void triggerSelectionHaptic();
+                    }
+                  }}
+                >
+                  <Copy size={16} strokeWidth={1.75} />
+                </button>
+              )}
+              {showPhotos && copiedRecipe && selectedIds.length > 0 && (
+                <button
+                  type="button"
+                  className={`${glass} liquid-pill`}
+                  onClick={() => {
+                    onPasteRecipe(selectedIds);
+                    cancelSelection();
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <ClipboardPaste size={14} strokeWidth={1.8} /> Paste
+                </button>
+              )}
+              {showPhotos && (
+                <button type="button" className={`${glass} liquid-pill library-compose`} disabled={!selectedIds.length} onClick={compose}>
+                  Compose{selectedIds.length ? ` (${selectedIds.length})` : ""}
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <button type="button" className={`${glass} liquid-circle`} onClick={() => setOptions(true)} aria-haspopup="dialog" aria-label="Roll options"><ArrowDownUp size={18} strokeWidth={1.7} /></button>
+              {((showPhotos && photos.length > 0) || (!showPhotos && posters.length > 0)) && (
+                <button type="button" className={`${glass} liquid-pill`} onClick={() => setSelecting(true)}>Select</button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      <header className="library-header">
+        <img src={coverSource} alt="" fetchPriority="high" />
+        <div className="library-cover-caption">
+          <h1 className="library-title">
+            {datedCover ? <>{coverDate.format(datedCover)} <span>{datedCover.getFullYear()}</span></> : showPhotos ? "Roll" : "Pieces"}
+          </h1>
+          {showPhotos && photos.length > 0 && (
+            <button type="button" className={`${glass} liquid-pill library-clean`} aria-label="Clean view" aria-pressed={clean} onClick={() => setClean(!clean)}>
+              Clean <Sparkles size={15} strokeWidth={1.65} />
+            </button>
+          )}
+        </div>
+      </header>
+
+      <div className="library-body">
+        <div className="library-collection">
+          <div className="library-view">
+            <select aria-label="Collection" value={tab} onChange={(event) => {
+              setTab(event.target.value === "pieces" ? "pieces" : "photos");
+              cancelSelection();
+              library.current?.scrollTo(0, 0);
+            }}>
+              <option value="photos">All Images</option>
+              <option value="pieces">Pieces</option>
+            </select>
+            <ChevronDown size={13} aria-hidden="true" />
+          </div>
+          <p aria-live="polite"><span className="sr-only">{showPhotos ? "Photographs: " : "Pieces: "}</span>{rollCount.format(count)}</p>
+        </div>
+
+        {importError && <p className="mt-2 text-sm" role="alert">Couldn’t open this photo.</p>}
+
+        {showPhotos && (photos.length ? (
+          photoDays.map(([day, frames], dayIndex) => (
+            <section className="library-day" key={day} aria-label={day}>
+              {dayIndex !== 0 && <h2>{day}</h2>}
+              <div className="library-grid">
+                {frames.map((photo, index) => {
+                  const selectedIndex = selectedIds.indexOf(photo.id);
+                  const isSelected = selectedIndex !== -1;
+                  return (
+                    <button
+                      key={photo.id}
+                      type="button"
+                      aria-label={`${photo.caption || `Photo ${index + 1}`}, ${day}`}
+                      aria-pressed={selecting ? isSelected : undefined}
+                      onClick={() => {
+                        if (!selecting) {
+                          onSelectPhoto(photo.id);
+                          return;
+                        }
+                        void triggerSelectionHaptic();
+                        setSelectedIds((ids) => isSelected ? ids.filter((id) => id !== photo.id) : [...ids, photo.id]);
+                      }}
+                    >
+                      <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={photo.recipe} className="library-tile" targetWidth={250} targetHeight={344} />
+                      {!clean && <span className="liquid-glass library-stock">{getRecipeLookName(photo.recipe, false)}</span>}
+                      {isSelected && <span className="liquid-glass-light library-selected" aria-hidden="true"><Check size={13} strokeWidth={2.4} />{selectedIndex + 1}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          ))
+        ) : (
+          <div className="library-empty">
+            <Film size={24} strokeWidth={1.3} />
+            <h2>First frame</h2>
+            <p>Import a photograph or shoot a frame to begin.</p>
+            <button type="button" className="control-primary" onClick={() => fileInput.current?.click()}>Import photo</button>
+            <button type="button" className={`${glass} liquid-pill`} onClick={onLoadSamplePhotos}>Load sample photos</button>
+          </div>
+        ))}
+
+        {!showPhotos && (posters.length ? (
+          <div className="library-pieces">
+            {posters.map((piece) => {
+              const selectedIndex = selectedIds.indexOf(piece.id);
+              const isSelected = selectedIndex !== -1;
+              return (
+                <button
+                  type="button"
+                  key={piece.id}
+                  aria-pressed={selecting ? isSelected : undefined}
+                  onClick={() => {
+                    if (!selecting) {
+                      onOpenPiece(piece);
+                      return;
+                    }
+                    void triggerSelectionHaptic();
+                    setSelectedIds((ids) => isSelected ? ids.filter((id) => id !== piece.id) : [...ids, piece.id]);
+                  }}
+                >
+                  <img src={piece.renderedDataUrl} alt="" loading="lazy" />
+                  <span>{piece.title}</span>
+                  {isSelected && <em className="liquid-glass-light library-selected" aria-hidden="true"><Check size={13} strokeWidth={2.4} />{selectedIndex + 1}</em>}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="library-empty">
+            <Layers2 size={24} strokeWidth={1.3} />
+            <h2>No pieces yet</h2>
+            <p>Saved posters, strips, and contact sheets appear here.</p>
+          </div>
+        ))}
+      </div>
+
+      {confirmDelete && selectedIds.length > 0 && (
+        <GlassSheet
+          title={`Delete ${selectedIds.length} ${showPhotos ? (selectedIds.length === 1 ? "photo" : "photos") : (selectedIds.length === 1 ? "piece" : "pieces")}?`}
+          appearance={dark ? "dark" : "light"}
+          onClose={() => setConfirmDelete(false)}
+        >
+          <p className="editor-note mt-3">
+            {showPhotos
+              ? "Removed photographs will be permanently cleared from this device’s Roll."
+              : "Removed composed pieces will be permanently cleared from this device."}
+          </p>
+          <div className="editor-actions mt-4">
+            <button type="button" className="control-quiet" onClick={() => setConfirmDelete(false)}>Cancel</button>
+            <button
+              type="button"
+              className="control-primary library-delete-confirm"
+              onClick={() => {
+                if (showPhotos) onDeletePhotos(selectedIds);
+                else onDeletePieces(selectedIds);
+                setConfirmDelete(false);
+                cancelSelection();
+                void triggerSelectionHaptic();
+              }}
+            >
+              Delete
+            </button>
+          </div>
+        </GlassSheet>
+      )}
+
+      {options && (
+        <GlassSheet title="Roll options" appearance={dark ? "dark" : "light"} onClose={() => setOptions(false)}>
+          <div className="capture-option-list">
+            {showPhotos && (
+              <button type="button" onClick={() => {
+                setNewestFirst(!newestFirst);
+                setOptions(false);
+                library.current?.scrollTo(0, 0);
+              }} aria-label={newestFirst ? "Sort oldest first" : "Sort newest first"}>
+                <span>Sort photos</span><span>{newestFirst ? "Newest first" : "Oldest first"}</span>
+              </button>
+            )}
+            <button type="button" onClick={() => { setOptions(false); fileInput.current?.click(); }}>
+              <span>Import photo</span><ImagePlus size={18} />
+            </button>
+            {!hasSamplePhotos && (
+              <button type="button" onClick={() => { setOptions(false); cancelSelection(); setTab("photos"); onLoadSamplePhotos(); library.current?.scrollTo(0, 0); }}>
+                <span>Load sample photos</span><Sparkles size={16} />
+              </button>
+            )}
+            <button type="button" onClick={() => { setOptions(false); onOpenContactSheet(); }}>
+              <span>Contact sheet</span><span>{stock.name} · {t.capture.frameCounter(activeRoll.frameIds.length, activeRoll.frameLimit)}</span>
+            </button>
+            {parkedRolls.map((roll) => (
+              <button type="button" key={roll.id} onClick={() => { setOptions(false); onResumeParkedRoll(roll.stock); }}>
+                <span>Resume {getFilmStock(roll.stock).name}</span><span>{roll.frameIds.length}/{roll.frameLimit}</span>
+              </button>
+            ))}
+          </div>
+        </GlassSheet>
+      )}
+    </main>
+  );
+}

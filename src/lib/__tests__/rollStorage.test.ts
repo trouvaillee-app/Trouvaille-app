@@ -1,0 +1,158 @@
+import { describe, expect, it } from "vitest";
+import {
+  canRemixRecipe,
+  captureFrameToActiveRoll,
+  closeRollEarly,
+  confirmSwitchRollStock,
+  createInitialAppState,
+  createRemixedPhotoSession,
+  getActiveRoll,
+  importPhotoToRoll,
+  loadAppState,
+  switchRollStock,
+  updatePhotoRecipe,
+} from "@/lib/rollStorage";
+import { createDefaultRecipe } from "@/lib/filmStocks";
+const sampleFrame = "/studio-low-tide.jpg";
+
+describe("rollStorage & 24-frame roll lifecycle", () => {
+  it("replaces only the old demo originals and fills the sample collection on load", async () => {
+    const original = createInitialAppState();
+    const legacy = captureFrameToActiveRoll(original, "data:image/jpeg;base64,OLD");
+    legacy.photo.id = "ph_seed_1";
+    legacy.nextState.rolls[0].frameIds = [legacy.photo.id];
+    const real = importPhotoToRoll(legacy.nextState, "/my-photograph.jpg", "dune-200");
+    const key = "trouvaille_app_state_v2";
+    window.localStorage.setItem(key, JSON.stringify(real.nextState));
+    try {
+      const updated = await loadAppState();
+      expect(updated.photos).toHaveLength(13);
+      expect(updated.photos.find((photo) => photo.id === "ph_seed_1")).toMatchObject({
+        originalDataUrl: "/studio-roll/volcanic-shore.jpg",
+        rollId: original.activeRollId,
+        frameNumber: 1,
+      });
+      expect(updated.photos.find((photo) => photo.id === real.photo.id)).toEqual(real.photo);
+      expect(getActiveRoll(updated).frameIds).toEqual(["ph_seed_1"]);
+      expect(new Set(updated.photos.filter((photo) => photo.id !== real.photo.id).map((photo) => photo.originalDataUrl)).size).toBe(12);
+      expect((await loadAppState()).photos).toEqual(updated.photos);
+    } finally {
+      window.localStorage.removeItem(key);
+    }
+  });
+
+  it("starts a fresh install with an empty camera roll and photo library", () => {
+    const state = createInitialAppState();
+    expect(getActiveRoll(state).frameIds).toEqual([]);
+    expect(state.photos).toEqual([]);
+  });
+
+  it("requires confirmation when switching stocks mid-roll and parks/resumes properly", () => {
+    let state0 = createInitialAppState();
+    for (let i = 0; i < 3; i++) state0 = captureFrameToActiveRoll(state0, sampleFrame).nextState;
+    const active0 = getActiveRoll(state0);
+    expect(active0.stock).toBe("aster-400");
+    expect(active0.frameIds.length).toBe(3);
+
+    const check = switchRollStock(state0, "noir-800");
+    expect(check.requiresConfirm).toBe(true);
+    expect(check.activeFrameCount).toBe(3);
+
+    const state1 = confirmSwitchRollStock(state0, "noir-800");
+    const active1 = getActiveRoll(state1);
+    expect(active1.stock).toBe("noir-800");
+    expect(active1.frameIds.length).toBe(0);
+
+    const parkedAster = state1.rolls.find((r) => r.id === active0.id);
+    expect(parkedAster?.status).toBe("parked");
+
+    // Capture one Noir frame, then switch back to Aster: resumes the 3-frame parked Aster roll
+    const { nextState: state2 } = captureFrameToActiveRoll(
+      state1,
+      sampleFrame,
+    );
+    const checkBack = switchRollStock(state2, "aster-400");
+    expect(checkBack.requiresConfirm).toBe(true);
+    expect(checkBack.parkedMatchFrameCount).toBe(3);
+
+    const state3 = confirmSwitchRollStock(state2, "aster-400");
+    const resumed = getActiveRoll(state3);
+    expect(resumed.id).toBe(active0.id);
+    expect(resumed.status).toBe("active");
+    expect(resumed.frameIds.length).toBe(3);
+  });
+
+  it("marks roll completed at frame 24 and exposes rollCompleted flag", () => {
+    let state = createInitialAppState();
+    state = closeRollEarly(state); // starts fresh 0/24 Aster roll
+    let completed = false;
+
+    for (let i = 1; i <= 24; i++) {
+      const res = captureFrameToActiveRoll(state, sampleFrame);
+      state = res.nextState;
+      completed = res.rollCompleted;
+      expect(res.photo.frameNumber).toBe(i);
+    }
+
+    expect(completed).toBe(true);
+    const active = getActiveRoll(state);
+    expect(active.status).toBe("completed");
+    expect(active.frameIds.length).toBe(24);
+  });
+
+  it("imports photo as standalone item without consuming a 24-frame roll slot", () => {
+    const state0 = createInitialAppState();
+    const beforeRollCount = getActiveRoll(state0).frameIds.length;
+    const { nextState, photo } = importPhotoToRoll(
+      state0,
+      sampleFrame,
+      "dune-200",
+    );
+
+    expect(photo.source).toBe("import");
+    expect(photo.rollId).toBeUndefined();
+    expect(photo.frameNumber).toBeUndefined();
+    expect(getActiveRoll(nextState).frameIds.length).toBe(beforeRollCount);
+  });
+
+  it("preserves originalDataUrl non-destructively on recipe edits", () => {
+    const { nextState: state0 } = captureFrameToActiveRoll(createInitialAppState(), sampleFrame);
+    const target = state0.photos[0];
+    const originalUrl = target.originalDataUrl;
+    const editedRecipe = {
+      ...createDefaultRecipe("ember-100", false),
+      light: 72,
+      grain: 60,
+    };
+
+    const state1 = updatePhotoRecipe(state0, target.id, editedRecipe);
+    const updated = state1.photos.find((p) => p.id === target.id)!;
+
+    expect(updated.originalDataUrl).toBe(originalUrl);
+    expect(updated.recipe.stock).toBe("ember-100");
+    expect(updated.recipe.light).toBe(72);
+    expect(updated.recipe.dateStamp).toBe(false);
+  });
+
+  it("blocks remixing when allowRemix is false and attaches lineage when true", () => {
+    const { nextState: state0 } = captureFrameToActiveRoll(createInitialAppState(), sampleFrame);
+    const photoId = state0.photos[0].id;
+    const allowedRecipe = state0.sharedRecipes.find((r) => r.allowRemix === true)!;
+    const blockedRecipe = state0.sharedRecipes.find((r) => r.allowRemix === false)!;
+
+    expect(canRemixRecipe(allowedRecipe)).toBe(true);
+    expect(canRemixRecipe(blockedRecipe)).toBe(false);
+
+    expect(() =>
+      createRemixedPhotoSession(state0, blockedRecipe, photoId),
+    ).toThrow();
+
+    const remixedState = createRemixedPhotoSession(state0, allowedRecipe, photoId);
+    const remixedPhoto = remixedState.photos.find((p) => p.id === photoId)!;
+    expect(remixedPhoto.recipe.stock).toBe(allowedRecipe.values.stock);
+    expect(remixedPhoto.parentRecipe?.recipeId).toBe(allowedRecipe.id);
+    expect(remixedPhoto.parentRecipe?.authorHandle).toBe(
+      allowedRecipe.authorHandle,
+    );
+  });
+});
