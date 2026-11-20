@@ -40,13 +40,14 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_REVENUECAT_IOS_API_KEY: ${{ secrets.VITE_REVENUECAT_IOS_API_KEY }}
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_PROVISION_PROFILE_BASE64: ${{ secrets.APPLE_PROVISION_PROFILE_BASE64 }}
           APPSTORE_API_KEY_BASE64: ${{ secrets.APPSTORE_API_KEY_BASE64 }}
         run: |
           missing=0
-          for var in VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY APPLE_CERTIFICATE_P12_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_PROVISION_PROFILE_BASE64 APPSTORE_API_KEY_BASE64; do
+          for var in VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY VITE_REVENUECAT_IOS_API_KEY APPLE_CERTIFICATE_P12_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_PROVISION_PROFILE_BASE64 APPSTORE_API_KEY_BASE64; do
             if [ -z "${!var}" ]; then
               echo "::error::Missing required GitHub secret: $var"
               missing=1
@@ -66,7 +67,7 @@ jobs:
         run: |
           ls -ld /Applications/Xcode*.app || true
           XCODE_APP=""
-          for app in /Applications/Xcode_26*.app /Applications/Xcode_16.4*.app /Applications/Xcode_16.3*.app /Applications/Xcode_16.2*.app; do
+          for app in /Applications/Xcode_26*.app; do
             if [ -d "$app" ]; then
               XCODE_APP="$app"
               break
@@ -78,6 +79,11 @@ jobs:
             echo "DEVELOPER_DIR=$XCODE_APP/Contents/Developer" >> $GITHUB_ENV
           fi
           xcodebuild -version
+          SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
+          if [ "${SDK_VERSION%%.*}" -lt 26 ]; then
+            echo "::error::App Store Connect requires the iOS 26 SDK or later. Selected: $SDK_VERSION"
+            exit 1
+          fi
           xcrun simctl list runtimes || true
 
       - name: Install Project Dependencies
@@ -91,6 +97,8 @@ jobs:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_RECIPE_BASE_URL: ${{ secrets.VITE_RECIPE_BASE_URL || '' }}
+          VITE_REVENUECAT_IOS_API_KEY: ${{ secrets.VITE_REVENUECAT_IOS_API_KEY }}
+          VITE_PRIVACY_POLICY_URL: ${{ vars.VITE_PRIVACY_POLICY_URL }}
         run: npm run build
 
       - name: Generate & Verify iOS App Icons (HIG 1024x1024 RGB 24bpp, No Alpha)
@@ -148,7 +156,7 @@ jobs:
         env:
           APPLE_PROVISION_PROFILE_BASE64: ${{ secrets.APPLE_PROVISION_PROFILE_BASE64 }}
         run: |
-          PROFILES_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          PROFILES_DIR="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
           mkdir -p "$PROFILES_DIR"
           RAW_PROFILE="$RUNNER_TEMP/trouvaille.mobileprovision"
           PROFILE_PLIST="$RUNNER_TEMP/trouvaille-profile.plist"
@@ -208,7 +216,6 @@ jobs:
             -destination 'generic/platform=iOS' \
             -archivePath build/App.xcarchive \
             -skipPackagePluginValidation \
-            -allowProvisioningUpdates=NO \
             2>&1 | tee xcodebuild-archive.log || {
               echo "=== ARCHIVE FAILURE EXCERPT ==="
               grep -E -C 3 "(error:|fatal error:|BUILD FAILED|\*\* ARCHIVE FAILED \*\*)" xcodebuild-archive.log || tail -n 100 xcodebuild-archive.log
@@ -226,7 +233,7 @@ jobs:
           <plist version="1.0">
           <dict>
               <key>method</key>
-              <string>app-store</string>
+              <string>app-store-connect</string>
               <key>teamID</key>
               <string>${APPLE_TEAM_ID}</string>
               <key>signingStyle</key>

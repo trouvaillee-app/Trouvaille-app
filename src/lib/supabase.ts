@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { Capacitor } from "@capacitor/core";
 import { SignInWithApple } from "@capacitor-community/apple-sign-in";
+import { SocialLogin } from "@capgo/capacitor-social-login";
 import type {
   CreatorProfile,
   LineageRef,
@@ -81,68 +82,34 @@ export async function signInWithAppleLazy(): Promise<CreatorProfile | null> {
   const sb = getSupabaseClient();
 
   if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios") {
+    if (!sb) throw new Error("Trouvaille sign-in is not configured.");
+
     try {
+      const { nonce, digest: appleNonce } = await createLoginNonce();
+
       const apple = await SignInWithApple.authorize({
         clientId: "com.syntheticae.trouvaille",
-        redirectURI: SUPABASE_URL ? `${SUPABASE_URL}/auth/v1/callback` : "",
+        redirectURI: SUPABASE_URL + "/auth/v1/callback",
         scopes: "email name",
+        nonce: appleNonce,
       });
-
       const identityToken = apple.response?.identityToken;
-      if (!identityToken) {
-        throw new Error("No identity token returned from Apple.");
-      }
+      if (!identityToken) throw new Error("No identity token returned from Apple.");
 
-      const given = apple.response?.givenName ?? "";
-      const family = apple.response?.familyName ?? "";
-      const displayName = [given, family].filter(Boolean).join(" ").trim() || "Creator";
+      const { data, error } = await sb.auth.signInWithIdToken({
+        provider: "apple",
+        token: identityToken,
+        nonce,
+      });
+      if (error) throw error;
+      if (!data.user) throw new Error("Apple sign-in returned no user.");
 
-      if (sb) {
-        const { data, error } = await sb.auth.signInWithIdToken({
-          provider: "apple",
-          token: identityToken,
-        });
-        if (error) throw error;
-        const userId = data.user?.id ?? `apple_${Date.now()}`;
-        const existing = await sb
-          .from("profiles")
-          .select("handle, display_name")
-          .eq("id", userId)
-          .maybeSingle();
-
-        const handle =
-          existing.data?.handle ??
-          generateDefaultHandle(displayName || data.user?.email);
-
-        if (!existing.data) {
-          await sb.from("profiles").insert({
-            id: userId,
-            handle,
-            display_name: displayName,
-          });
-        }
-
-        return {
-          id: userId,
-          name: existing.data?.display_name || displayName,
-          handle,
-          isSignedIn: true,
-          authProvider: "apple",
-        };
-      }
-
-      return {
-        id: `apple_${Date.now()}`,
-        name: displayName,
-        handle: generateDefaultHandle(displayName),
-        isSignedIn: true,
-        authProvider: "apple",
-      };
+      const userId = data.user.id;
+      const name = [apple.response.givenName, apple.response.familyName].filter(Boolean).join(" ").trim();
+      return await loadCreatorProfile(sb, userId, "apple", name, data.user.email);
     } catch (err: any) {
       const msg = String(err?.message ?? "").toLowerCase();
-      if (msg.includes("cancel") || err?.code === "1001") {
-        return null;
-      }
+      if (msg.includes("cancel") || err?.code === "1001") return null;
       throw err;
     }
   }
@@ -185,13 +152,72 @@ export async function signInWithAppleLazy(): Promise<CreatorProfile | null> {
   };
 }
 
+async function createLoginNonce() {
+  const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(nonce));
+  return { nonce, digest: hex(new Uint8Array(digest)) };
+}
+
+async function loadCreatorProfile(
+  sb: SupabaseClient, userId: string, provider: "apple" | "google", name?: string, email?: string,
+): Promise<CreatorProfile> {
+  const displayName = name?.trim() || "Creator";
+  const existing = await sb.from("profiles").select("handle, display_name").eq("id", userId).maybeSingle();
+  if (existing.error) throw existing.error;
+  const handle = existing.data?.handle ?? generateDefaultHandle(email || displayName);
+  if (!existing.data) {
+    const { error } = await sb.from("profiles").insert({ id: userId, handle, display_name: displayName });
+    if (error) throw error;
+  }
+  return { id: userId, name: existing.data?.display_name || displayName, handle, isSignedIn: true, authProvider: provider };
+}
+
+export const isGoogleSignInAvailable = Capacitor.getPlatform() === "ios" && isSupabaseConfigured;
+let googleInitialization: Promise<void> | undefined;
+
+export async function signInWithGoogle(): Promise<CreatorProfile | null> {
+  const sb = getSupabaseClient();
+  if (!sb || !isGoogleSignInAvailable) throw new Error("Google sign-in is available in the iOS app.");
+  googleInitialization ??= SocialLogin.initialize({ google: {
+    iOSClientId: "76742759077-g994o9s7e7s9bdj41vqfbqklvaem80mi.apps.googleusercontent.com",
+    iOSServerClientId: "76742759077-4trao58vb6q6f3rcphs79bmpedgb5ce5.apps.googleusercontent.com",
+    mode: "online",
+  }}).then(() => undefined).catch((error) => {
+    googleInitialization = undefined;
+    throw error;
+  });
+  await googleInitialization;
+  const { nonce, digest } = await createLoginNonce();
+  try {
+    const { result } = await SocialLogin.login({ provider: "google", options: { nonce: digest } });
+    if (result.responseType !== "online" || !result.idToken) throw new Error("Google returned no identity token.");
+    const { data, error } = await sb.auth.signInWithIdToken({ provider: "google", token: result.idToken, nonce });
+    if (error) throw error;
+    if (!data.user) throw new Error("Google sign-in returned no user.");
+    return await loadCreatorProfile(sb, data.user.id, "google", result.profile.name ?? undefined, data.user.email);
+  } catch (error) {
+    if (/cancel/i.test(String((error as { message?: string })?.message ?? error))) return null;
+    throw error;
+  }
+}
+
+export async function signOutCreator(profile: CreatorProfile | null) {
+  const sb = getSupabaseClient();
+  if (sb && profile && profile.authProvider !== "local") {
+    const { error } = await sb.auth.signOut({ scope: "local" });
+    if (error) throw error;
+  }
+  if (profile?.authProvider === "google") await SocialLogin.logout({ provider: "google" }).catch(() => undefined);
+}
+
 export async function updateCreatorHandle(
   profile: CreatorProfile,
   newHandleRaw: string,
 ): Promise<CreatorProfile> {
   const handle = sanitizeHandle(newHandleRaw);
   const sb = getSupabaseClient();
-  if (sb && profile.authProvider === "apple") {
+  if (sb && profile.authProvider !== "local") {
     const { error } = await sb
       .from("profiles")
       .update({ handle })
@@ -209,7 +235,7 @@ export async function publishSharedRecipe(input: {
   parentRecipe?: LineageRef;
 }): Promise<SharedRecipeRecord> {
   const sb = getSupabaseClient();
-  if (!isRecipePublishingConfigured || !sb || !input.author.isSignedIn || input.author.authProvider !== "apple") {
+  if (!isRecipePublishingConfigured || !sb || !input.author.isSignedIn || input.author.authProvider === "local") {
     throw new Error("Recipe publishing is unavailable for this session.");
   }
   const slug = buildRecipeSlug(input.title);
@@ -326,9 +352,11 @@ export async function fetchSharedRecipeBySlug(
 
 export async function deleteUserAccount(profile: CreatorProfile | null): Promise<void> {
   const sb = getSupabaseClient();
-  if (sb && profile?.authProvider === "apple") {
+  if (sb && profile && profile.authProvider !== "local") {
+    const { data } = await sb.auth.getSession();
+    if (data.session?.user.id !== profile.id) throw new Error("Please sign in again.");
     const { error } = await sb.rpc("delete_user_account");
     if (error) throw error;
-    await sb.auth.signOut();
+    await signOutCreator(profile).catch(() => undefined);
   }
 }

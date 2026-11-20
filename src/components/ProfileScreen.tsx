@@ -30,6 +30,8 @@ interface ProfileScreenProps {
     looksCount: number;
   };
   dualPreset: boolean;
+  hasPro: boolean;
+  onOpenPro: () => void;
   onToggleDualPreset: (enabled: boolean) => void;
   exportQuality: ExportQuality;
   onChangeExportQuality: (quality: ExportQuality) => void;
@@ -48,7 +50,7 @@ interface ProfileScreenProps {
 const themes = ["system", "light", "dark"] as const;
 
 export function ProfileScreen({
-  profile, ownRecipes, curatedRecipes, savedLooks, activeRoll, stats, dualPreset, onToggleDualPreset, exportQuality, onChangeExportQuality, soundEnabled, onToggleSound,
+  profile, ownRecipes, curatedRecipes, savedLooks, activeRoll, stats, dualPreset, hasPro, onOpenPro, onToggleDualPreset, exportQuality, onChangeExportQuality, soundEnabled, onToggleSound,
   onOpenContactSheet, theme, dark, onChangeTheme, onOpenAuth, onUpdateProfile, onOpenRecipe, onAccountDeleted,
 }: ProfileScreenProps) {
   const { t } = useTranslation();
@@ -126,13 +128,17 @@ export function ProfileScreen({
             <>
               <h2 className="profile-account-title">Your studio</h2>
               <p>Sign in to publish and credit your recipes.</p>
-              <button type="button" className="control-primary" onClick={onOpenAuth}>{t.profile.signInWithApple}</button>
+              <button type="button" className="control-primary" onClick={onOpenAuth}>Sign in</button>
             </>
           )}
         </section>
       </header>
 
       <div className="profile-body">
+        <button type="button" className={glass + " profile-pref-row w-full"} onClick={onOpenPro}>
+          <span>Trouvaille Pro</span>
+          <span>{hasPro ? "Active" : "View plans"}</span>
+        </button>
         <section aria-label="Studio metrics" className="profile-stats-grid">
           <div className={`${glass} profile-stat-card`}>
             <strong>{stats.photosCount}</strong>

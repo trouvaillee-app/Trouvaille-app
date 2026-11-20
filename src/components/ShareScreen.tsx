@@ -29,7 +29,7 @@ export function ShareScreen({ piece, published, profile, onBack, onRequestAuth, 
   const link = published ? buildRecipeShareUrl(published.slug) : "";
   const fileName = `${piece.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "trouvaille"}.jpg`;
   const native = Capacitor.isNativePlatform();
-  const canPublish = isRecipePublishingConfigured && (native || profile?.authProvider === "apple");
+  const canPublish = isRecipePublishingConfigured && (native || Boolean(profile && profile.authProvider !== "local"));
   const artStyle = { "--art-ratio": getPosterRatio(piece.aspect) } as CSSProperties;
 
   const sharePoster = async () => {

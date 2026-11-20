@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { Capacitor } from "@capacitor/core";
+import { Directory, Filesystem } from "@capacitor/filesystem";
+import { Share } from "@capacitor/share";
 import { Aperture, CalendarDays, ChevronLeft, Contrast, Copy, Crop, Droplet, Layers2, Sparkles, Sun } from "lucide-react";
 import type { CropAspect, FilmStockId, RecipeValues, RollPhotoItem } from "@/types";
 import { createDefaultRecipe, FILM_STOCKS } from "@/lib/filmStocks";
@@ -10,7 +13,7 @@ import {
   updateLookLayers,
   type CameraLook,
 } from "@/lib/cameraLooks";
-import { formatFilmDateStamp } from "@/lib/filmEngine";
+import { formatFilmDateStamp, renderFullResolutionPhoto } from "@/lib/filmEngine";
 import { DEFAULT_OPTICS_INTENSITY, FILM_OPTIC_GROUPS, type FilmOpticCategory } from "@/lib/filmOptics";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import { playDialTick } from "@/lib/soundEffects";
@@ -34,14 +37,42 @@ const cropAspects: { id: CropAspect; label: string }[] = [
   { id: "16:9", label: "16:9" },
 ];
 
-export function DevelopScreen({ photo, dualPreset = false, onCopyRecipe, onUpdateRecipe, onBack, onCompose }: {
+export function DevelopScreen({ photo, dualPreset = false, canExportFullResolution, onOpenPro, onCopyRecipe, onUpdateRecipe, onBack, onCompose }: {
   photo: RollPhotoItem;
   dualPreset?: boolean;
+  canExportFullResolution: boolean;
+  onOpenPro: () => void;
   onCopyRecipe?: (recipe: RecipeValues) => void;
   onUpdateRecipe: (recipe: RecipeValues) => void;
   onBack: () => void;
   onCompose: () => void;
 }) {
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const exportFullResolution = async () => {
+    if (!canExportFullResolution) { onOpenPro(); return; }
+    if (exporting) return;
+    setExporting(true);
+    setExportError("");
+    try {
+      const jpeg = await renderFullResolutionPhoto(photo);
+      if (Capacitor.isNativePlatform()) {
+        const path = "trouvaille-develop/" + crypto.randomUUID() + ".jpg";
+        const { uri } = await Filesystem.writeFile({ path, data: jpeg.split(",")[1], directory: Directory.Cache, recursive: true });
+        try { await Share.share({ files: [uri] }); }
+        finally { await Filesystem.deleteFile({ path, directory: Directory.Cache }).catch(() => undefined); }
+      } else {
+        const link = document.createElement("a");
+        link.href = jpeg;
+        link.download = "trouvaille-photo.jpg";
+        link.click();
+      }
+    } catch (error) {
+      if (!/cancel|abort/i.test(String(error))) setExportError("Couldn’t export the photo. Try again.");
+    } finally {
+      setExporting(false);
+    }
+  };
   const [tool, setTool] = useState<(typeof tools)[number]["id"]>("light");
   const [original, setOriginal] = useState(false);
   const [stockPicker, setStockPicker] = useState(false);
@@ -111,6 +142,10 @@ export function DevelopScreen({ photo, dualPreset = false, onCopyRecipe, onUpdat
 
         <div className="develop-dock">
           {photo.parentRecipe && <p className="editor-note">Remix of {photo.parentRecipe.title} by @{photo.parentRecipe.authorHandle}</p>}
+          {exportError && <p className="editor-note" role="alert">{exportError}</p>}
+          <button type="button" className="control-quiet" disabled={exporting} onClick={() => void exportFullResolution()}>
+            {exporting ? "Exporting…" : canExportFullResolution ? "Export full resolution" : "Full-resolution export · Pro"}
+          </button>
           <div className="develop-dock-top">
             {recipe.dateStamp && !original && <time className="capture-date" dateTime={photo.createdAt}>{formatFilmDateStamp(photo.createdAt)}</time>}
             <button

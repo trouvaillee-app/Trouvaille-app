@@ -425,8 +425,8 @@ export function CaptureScreen({
       height: frame.height,
     }, zoom);
     const photo = document.createElement("canvas");
-    photo.width = highResExport ? 1440 : 900;
-    photo.height = Math.round(photo.width / captureRatio);
+    photo.width = highResExport ? Math.max(1, Math.floor(crop.width)) : 900;
+    photo.height = highResExport ? Math.max(1, Math.floor(crop.height)) : Math.round(photo.width / captureRatio);
     const ctx = photo.getContext("2d");
     if (!ctx) return;
     ctx.drawImage(video, crop.x, crop.y, crop.width, crop.height, 0, 0, photo.width, photo.height);

@@ -361,6 +361,7 @@ export interface RenderFilmOptions {
   targetHeight?: number;
   seed?: number;
   opticsFrame?: OpticsFrame;
+  originalResolution?: boolean;
 }
 
 /**
@@ -434,7 +435,7 @@ export function renderFilmFrameToCanvas(
     const aspectMap: Record<string, number> = { "4:5": 4 / 5, "1:1": 1, "3:4": 3 / 4, "16:9": 16 / 9 };
     const desiredRatio = (cropAspect && aspectMap[cropAspect]) || (srcW / srcH);
     const prep = canvas.ownerDocument.createElement("canvas");
-    const baseW = Math.min(1440, srcW);
+    const baseW = options.originalResolution ? Math.max(1, Math.floor(Math.min(srcW, srcH * desiredRatio))) : Math.min(1440, srcW);
     const baseH = Math.max(1, Math.round(baseW / desiredRatio));
     prep.width = baseW;
     prep.height = baseH;
@@ -580,4 +581,18 @@ export async function renderRecipePreviewToDataUrl(
     img.onerror = () => resolve(sourceDataUrl);
     img.src = sourceDataUrl;
   });
+}
+
+export async function renderFullResolutionPhoto(photo: { originalDataUrl: string; recipe: RecipeValues; createdAt: string }) {
+  const image = new Image();
+  image.src = photo.originalDataUrl;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  renderFilmFrameToCanvas(canvas, image, photo.recipe, {
+    originalResolution: true,
+    dateText: formatFilmDateStamp(photo.createdAt),
+  });
+  const jpeg = canvas.toDataURL("image/jpeg", 0.95);
+  if (!jpeg.startsWith("data:image/jpeg;base64,")) throw new Error("This image is too large to export on this device.");
+  return jpeg;
 }

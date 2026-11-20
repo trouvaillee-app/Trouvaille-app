@@ -45,7 +45,9 @@ import {
   togglePinnedStock,
   updatePhotoRecipe,
 } from "@/lib/rollStorage";
-import { fetchSharedRecipeBySlug } from "@/lib/supabase";
+import { fetchSharedRecipeBySlug, getSupabaseClient, signOutCreator } from "@/lib/supabase";
+import { getProStatus } from "@/lib/proBilling";
+import { ProSheet } from "./components/ProSheet";
 import { RECIPE_SAMPLE_IMAGE, STUDIO_FRAME_TITLE } from "@/lib/samplePhotos";
 import { createFramePreviewPhotos, getCameraFramePreset } from "@/lib/framePresets";
 import { createDefaultRecipe } from "@/lib/filmStocks";
@@ -107,6 +109,14 @@ export default function App() {
     null,
   );
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [proOpen, setProOpen] = useState(false);
+  const [sessionOwnerId, setSessionOwnerId] = useState<string | null>(null);
+  const [proStatus, setProStatus] = useState<{ ownerId: string; active: boolean }>();
+  useEffect(() => {
+    const client = getSupabaseClient();
+    const listener = client?.auth.onAuthStateChange((_event, session) => setSessionOwnerId(session?.user.id ?? null));
+    return () => listener?.data.subscription.unsubscribe();
+  }, []);
   const pendingAuthCallbackRef = useRef<
     ((profile: CreatorProfile) => void) | null
   >(null);
@@ -158,8 +168,28 @@ export default function App() {
 
   const effectiveIsDark =
     state.theme === "dark" || (state.theme === "system" && systemIsDark);
-  const dualPreset = Boolean(state.dualPreset);
-  const exportQuality = state.exportQuality ?? "standard";
+  const ownerId = state.profile?.isSignedIn && state.profile.authProvider !== "local" && state.profile.id === sessionOwnerId
+    ? sessionOwnerId : null;
+  const hasPro = Boolean(ownerId && proStatus?.ownerId === ownerId && proStatus.active);
+  const dualPreset = hasPro && Boolean(state.dualPreset);
+  const exportQuality = hasPro && state.exportQuality === "high" ? "high" : "standard";
+  const privacyUrl = import.meta.env.VITE_PRIVACY_POLICY_URL?.startsWith("https://")
+    ? import.meta.env.VITE_PRIVACY_POLICY_URL : undefined;
+  useEffect(() => {
+    setProStatus(undefined);
+    if (!ownerId) return;
+    let live = true;
+    const refresh = () => void getProStatus(ownerId).then((active) => {
+      if (live) setProStatus({ ownerId, active });
+    }).catch(() => undefined);
+    refresh();
+    const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { live = false; document.removeEventListener("visibilitychange", onVisible); };
+  }, [ownerId]);
+  useEffect(() => {
+    if (!dualPreset) setCaptureLooks((current) => current.length > 1 ? trimLookLayersToSingle(current) : current);
+  }, [dualPreset]);
   const soundEnabled = state.soundEnabled !== false;
 
   useEffect(() => {
@@ -167,6 +197,7 @@ export default function App() {
   }, [soundEnabled]);
 
   const handleToggleDualPreset = (enabled: boolean) => {
+    if (enabled && !hasPro) { setProOpen(true); return; }
     void updateState((prev) => setDualPresetPreference(prev, enabled));
     if (!enabled) setCaptureLooks((current) => trimLookLayersToSingle(current));
   };
@@ -526,7 +557,7 @@ export default function App() {
             photoIds: current.photoIds.filter((_, i) => i !== index),
           }))}
           looks={captureLooks}
-          onChangeLooks={setCaptureLooks}
+          onChangeLooks={(looks) => setCaptureLooks(hasPro ? looks : trimLookLayersToSingle(looks))}
           dualPreset={dualPreset}
           onToggleDualPreset={handleToggleDualPreset}
           soundEnabled={soundEnabled}
@@ -616,6 +647,8 @@ export default function App() {
         <DevelopScreen
           photo={activePhoto}
           dualPreset={dualPreset}
+          canExportFullResolution={hasPro}
+          onOpenPro={() => setProOpen(true)}
           onCopyRecipe={(rec) => {
             setCopiedRecipe(rec);
             setNotice("Look copied — paste onto multiple photos in Roll.");
@@ -708,16 +741,26 @@ export default function App() {
           dualPreset={dualPreset}
           onToggleDualPreset={handleToggleDualPreset}
           exportQuality={exportQuality}
-          onChangeExportQuality={(q) => void updateState((prev) => setExportQualityPreference(prev, q))}
+          onChangeExportQuality={(q) => {
+            if (q === "high" && !hasPro) { setProOpen(true); return; }
+            void updateState((prev) => setExportQualityPreference(prev, q));
+          }}
+          hasPro={hasPro}
+          onOpenPro={() => setProOpen(true)}
           soundEnabled={soundEnabled}
           onToggleSound={(val) => void updateState((prev) => setSoundPreference(prev, val))}
           onOpenContactSheet={() => setContactSheetRollId(activeRoll.id)}
           theme={state.theme}
           onChangeTheme={(t) => void updateState((prev) => setThemePreference(prev, t))}
           onOpenAuth={() => setAuthModalOpen(true)}
-          onUpdateProfile={(p) =>
-            void updateState((prev) => setCreatorProfile(prev, p))
-          }
+          onUpdateProfile={(p) => {
+            if (p) { void updateState((prev) => setCreatorProfile(prev, p)); return; }
+            const current = latestState.current.profile;
+            void signOutCreator(current).then(() => {
+              setProStatus(undefined);
+              return updateState((prev) => clearLocalCreatorSession(prev));
+            }).catch(() => setNotice("Couldn’t sign out. Try again."));
+          }}
           onOpenRecipe={(rec) => {
             setActiveRecipe(rec);
             setRecipeFrom("profile");
@@ -752,6 +795,23 @@ export default function App() {
         onOpenSampleInDevelop={handleOpenStudioPhoto}
       />
 
+      {proOpen && (
+        <ProSheet
+          key={ownerId ?? "guest"}
+          ownerId={ownerId}
+          active={hasPro}
+          privacyUrl={privacyUrl}
+          onClose={() => setProOpen(false)}
+          onSignIn={() => {
+            setProOpen(false);
+            pendingAuthCallbackRef.current = () => setProOpen(true);
+            setAuthModalOpen(true);
+          }}
+          onStatus={(id, active) => {
+            if (latestState.current.profile?.id === id) setProStatus({ ownerId: id, active });
+          }}
+        />
+      )}
       <AuthSheetModal
         open={authModalOpen}
         onClose={() => {

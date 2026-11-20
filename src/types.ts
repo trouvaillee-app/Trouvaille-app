@@ -203,7 +203,7 @@ export interface CreatorProfile {
   name: string;
   handle: string;
   isSignedIn: boolean;
-  authProvider: "apple" | "local";
+  authProvider: "apple" | "google" | "local";
 }
 
 export interface AppStorageState {
