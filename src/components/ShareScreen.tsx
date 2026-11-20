@@ -10,11 +10,12 @@ import { INITIAL_SHARED_RECIPES } from "@/lib/rollStorage";
 import { buildRecipeShareUrl, isRecipePublishingConfigured, publishSharedRecipe } from "@/lib/supabase";
 import { triggerSuccessHaptic } from "@/lib/haptics";
 
-export function ShareScreen({ piece, published, profile, onBack, onRequestAuth, onRecipePublished, onPreviewRecipePage }: {
+export function ShareScreen({ piece, published, profile, onBack, onEditInCompose, onRequestAuth, onRecipePublished, onPreviewRecipePage }: {
   piece: ComposedPosterItem;
   published?: SharedRecipeRecord;
   profile: CreatorProfile | null;
   onBack: () => void;
+  onEditInCompose?: () => void;
   onRequestAuth: (onAuthenticated: (profile: CreatorProfile) => void) => void;
   onRecipePublished: (record: SharedRecipeRecord) => void;
   onPreviewRecipePage: (record: SharedRecipeRecord) => void;
@@ -29,7 +30,8 @@ export function ShareScreen({ piece, published, profile, onBack, onRequestAuth, 
   const link = published ? buildRecipeShareUrl(published.slug) : "";
   const fileName = `${piece.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "trouvaille"}.jpg`;
   const native = Capacitor.isNativePlatform();
-  const canPublish = isRecipePublishingConfigured && (native || Boolean(profile && profile.authProvider !== "local"));
+  const isCloudSignedIn = Boolean(profile?.isSignedIn && profile.authProvider !== "local");
+  const canPublish = isRecipePublishingConfigured && (native || isCloudSignedIn);
   const artStyle = { "--art-ratio": getPosterRatio(piece.aspect) } as CSSProperties;
 
   const sharePoster = async () => {
@@ -96,7 +98,11 @@ export function ShareScreen({ piece, published, profile, onBack, onRequestAuth, 
         <header className="editor-header">
           <button type="button" className="liquid-glass liquid-circle" onClick={onBack} aria-label="Back"><ChevronLeft size={19} /></button>
           <h1>Share</h1>
-          <span aria-hidden="true" />
+          {onEditInCompose ? (
+            <button type="button" className="liquid-glass liquid-pill" onClick={onEditInCompose}>
+              Edit
+            </button>
+          ) : <span aria-hidden="true" />}
         </header>
 
         <div className="editor-stage">
@@ -144,11 +150,11 @@ export function ShareScreen({ piece, published, profile, onBack, onRequestAuth, 
                   className="control-quiet w-full"
                   disabled={publishing}
                   onClick={() => {
-                    if (profile?.isSignedIn && profile.authProvider === "apple") void publish(profile);
+                    if (isCloudSignedIn && profile) void publish(profile);
                     else onRequestAuth((author) => void publish(author));
                   }}
                 >
-                  {publishing ? "Publishing…" : profile?.authProvider === "apple" ? "Publish recipe" : "Sign in to publish"}
+                  {publishing ? "Publishing…" : isCloudSignedIn ? "Publish recipe" : "Sign in to publish"}
                 </button>
               ) : (
                 <p className="editor-note">Recipe publishing is unavailable in this build.</p>

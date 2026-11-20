@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Aperture, ArrowUpRight, BookmarkPlus, CalendarDays, ChevronLeft, Crosshair, Eye, Grid2x2, ImagePlus, Images, Layers2, LayoutTemplate, Minus, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Timer, Trash2, Volume2, VolumeX, X, Zap, ZapOff } from "lucide-react";
+import { Aperture, ArrowUpRight, BookmarkPlus, CalendarDays, ChevronLeft, Crosshair, Eye, FlipHorizontal2, Grid2x2, ImagePlus, Images, Layers2, LayoutTemplate, Minus, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Timer, Trash2, Volume2, VolumeX, X, Zap, ZapOff } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
 import type { CameraFramePreset, DateStampStyle, FilmRollSession, FilmStockId, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory } from "@/types";
-import { getCaptureCrop } from "@/lib/captureFraming";
+import { CAMERA_ZOOM_STOPS, MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, clampCameraZoom, formatZoomFactor, getActiveZoomStop, getCaptureCrop, getFrameCaptureCrop } from "@/lib/captureFraming";
 import { canUseCameraTorch, setCameraTorch, waitForTorchExposure } from "@/lib/cameraFlash";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
 import { DEFAULT_OPTICS_INTENSITY, FILM_OPTIC_GROUPS } from "@/lib/filmOptics";
@@ -36,9 +36,12 @@ interface CaptureScreenProps {
   looks: CameraLookLayer[];
   onChangeLooks: (looks: CameraLookLayer[]) => void;
   dualPreset: boolean;
+  hasPro?: boolean;
   onToggleDualPreset: (enabled: boolean) => void;
   soundEnabled: boolean;
   onToggleSound: (enabled: boolean) => void;
+  mirrorCamera?: boolean;
+  onToggleMirror?: (enabled: boolean) => void;
   highResExport: boolean;
   savedLooks: SavedLookPreset[];
   pinnedStocks: FilmStockId[];
@@ -99,7 +102,7 @@ function getFocusModes(track: MediaStreamTrack) {
 export function CaptureScreen({
   activeRoll, lastPhoto, resumeCamera, onCameraConnected, onCaptureFrame, onTryStudio, onImportPhoto, onRequestSwitchStock,
   onConfirmSwitchStock, onOpenContactSheet, onOpenRoll, onOpenTemplates, onOpenPhotoInDevelop,
-  framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, dualPreset, onToggleDualPreset, soundEnabled, onToggleSound, highResExport, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
+  framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, dualPreset, hasPro = false, onToggleDualPreset, soundEnabled, onToggleSound, mirrorCamera = false, onToggleMirror, highResExport, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
 }: CaptureScreenProps) {
   const { t } = useTranslation();
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -113,6 +116,9 @@ export function CaptureScreen({
   const flashTimer = useRef<number>(undefined);
   const torchExposure = useRef<AbortController>(undefined);
   const shutterTimer = useRef<number>(undefined);
+  const zoomDialTimer = useRef<number>(undefined);
+  const zoomScrubRef = useRef<{ id: number; startX: number; startZoom: number; moved: boolean }>(undefined);
+  const justScrubbedZoom = useRef(false);
   const changingLock = useRef(false);
   const [wantsCamera, setWantsCamera] = useState(() => resumeCamera || Capacitor.isNativePlatform());
   const [camera, setCamera] = useState<CameraStatus>(() => wantsCamera ? "starting" : "studio");
@@ -120,6 +126,8 @@ export function CaptureScreen({
   const [facing, setFacing] = useState<"environment" | "user">("environment");
   const [ratio, setRatio] = useState<FrameRatio>("3:4");
   const [zoom, setZoom] = useState(1);
+  const [zoomDialOpen, setZoomDialOpen] = useState(false);
+  const [hwZoomRange, setHwZoomRange] = useState<{ min: number; max: number }>();
   const [dateStamp, setDateStamp] = useState(true);
   const [dateStyle, setDateStyle] = useState<DateStampStyle>("classic");
   const [guide, setGuide] = useState<FrameGuide>("off");
@@ -150,7 +158,7 @@ export function CaptureScreen({
   const [frameTools, setFrameTools] = useState(false);
   const [frameCategory, setFrameCategory] = useState<TemplateCategory>("all");
   const [timerPicker, setTimerPicker] = useState(false);
-  const [pending, setPending] = useState<{ stock: FilmStockId; count: number; parked: number }>();
+  const [pending, setPending] = useState<{ stock: FilmStockId; count: number; parked: number; savedLook?: SavedLookPreset }>();
   const [flash, setFlash] = useState(false);
   const [flashEnabled, setFlashEnabled] = useState(false);
   const [hasTorch, setHasTorch] = useState(false);
@@ -191,6 +199,34 @@ export function CaptureScreen({
   const controlsDisabled = camera === "starting" || remaining > 0 || flash || lighting;
   const flashAvailable = !live || hasTorch;
   const flashArmed = flashAvailable && flashEnabled;
+  const hasHardwareUltraWide = live && Boolean(hwZoomRange && hwZoomRange.min <= 0.5);
+
+  const scheduleZoomDialClose = useCallback((delayMs = 1800) => {
+    window.clearTimeout(zoomDialTimer.current);
+    zoomDialTimer.current = window.setTimeout(() => {
+      setZoomDialOpen(false);
+    }, delayMs);
+  }, []);
+
+  const applyZoom = useCallback((nextRaw: number, openDial = false) => {
+    const next = clampCameraZoom(nextRaw);
+    setZoom((prev) => {
+      if (next !== prev) {
+        const crossedStop = CAMERA_ZOOM_STOPS.some(
+          (stop) => (prev < stop && next >= stop) || (prev > stop && next <= stop),
+        );
+        if (crossedStop || Math.floor(prev * 2) !== Math.floor(next * 2)) {
+          void triggerSelectionHaptic();
+          playDialTick();
+        }
+      }
+      return next;
+    });
+    if (openDial) {
+      setZoomDialOpen(true);
+      scheduleZoomDialClose(1800);
+    }
+  }, [scheduleZoomDialClose]);
 
   useEffect(() => {
     if (panel === "film" && presetCategory === "film") selectedStock.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -228,18 +264,34 @@ export function CaptureScreen({
         setHasTorch(Boolean(track && canUseCameraTorch(track)));
         if (track) {
           setFocusModes(getFocusModes(track));
+          try {
+            const zoomCap = (track.getCapabilities() as MediaTrackCapabilities & { zoom?: { min?: number; max?: number } }).zoom;
+            if (zoomCap && typeof zoomCap.max === "number" && zoomCap.max > (zoomCap.min ?? 1)) {
+              setHwZoomRange({ min: zoomCap.min ?? 1, max: zoomCap.max });
+            } else {
+              setHwZoomRange(undefined);
+            }
+          } catch {
+            setHwZoomRange(undefined);
+          }
           track.onended = () => {
             if (cancelled) return;
             torchExposure.current?.abort();
             setLockedPoint(undefined);
+            setHwZoomRange(undefined);
             setCamera("unavailable");
           };
+        } else {
+          setHwZoomRange(undefined);
         }
         setCamera("live");
         onCameraConnected(true);
       } catch {
         stream?.getTracks().forEach((track) => track.stop());
-        if (!cancelled) setCamera("unavailable");
+        if (!cancelled) {
+          setHwZoomRange(undefined);
+          setCamera("unavailable");
+        }
       }
     }
 
@@ -250,6 +302,14 @@ export function CaptureScreen({
       if (video) video.srcObject = null;
     };
   }, [wantsCamera, attempt, facing, onCameraConnected]);
+
+  useEffect(() => {
+    if (!hasHardwareUltraWide) return;
+    const track = (videoRef.current?.srcObject as MediaStream | null | undefined)?.getVideoTracks()[0];
+    if (!track || track.readyState !== "live") return;
+    const targetHwZoom = zoom < 1 ? Math.max(hwZoomRange!.min, zoom) : 1;
+    void track.applyConstraints({ advanced: [{ zoom: targetHwZoom } as MediaTrackConstraintSet] }).catch(() => undefined);
+  }, [hasHardwareUltraWide, hwZoomRange, zoom]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -265,7 +325,7 @@ export function CaptureScreen({
     const sample = studio ? new Image() : undefined;
     let width = 0;
     let height = 0;
-    let opticsFrame: OpticsFrame | undefined;
+    let frameRect: OpticsFrame | undefined;
     let frame = 0;
     let last = -Infinity;
 
@@ -277,23 +337,55 @@ export function CaptureScreen({
       const srcH = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight;
       if (!srcW || !srcH || (source instanceof HTMLVideoElement && source.readyState < 2)) return;
 
-      const crop = getCaptureCrop({ width: srcW, height: srcH }, { width, height }, { x: 0, y: 0, width, height }, zoom);
       const targetWidth = Math.min(420, width);
       const targetHeight = Math.round(targetWidth * height / width);
       if (raw.width !== targetWidth) raw.width = targetWidth;
       if (raw.height !== targetHeight) raw.height = targetHeight;
-      ctx.drawImage(source, crop.x, crop.y, crop.width, crop.height, 0, 0, targetWidth, targetHeight);
+
+      const activeFrame = frameRect && frameRect.width > 0 && frameRect.height > 0
+        ? frameRect
+        : { x: 0, y: 0, width: targetWidth, height: targetHeight };
+      const ambientCrop = getCaptureCrop({ width: srcW, height: srcH }, { width, height }, { x: 0, y: 0, width, height }, 1);
+      const frameCrop = getFrameCaptureCrop({ width: srcW, height: srcH }, { width: activeFrame.width, height: activeFrame.height }, zoom, hasHardwareUltraWide);
+      const pxPerPt = frameCrop.width / Math.max(1, activeFrame.width);
+      const sx0 = frameCrop.x - activeFrame.x * pxPerPt;
+      const sy0 = frameCrop.y - activeFrame.y * pxPerPt;
+      const sw0 = targetWidth * pxPerPt;
+      const sh0 = targetHeight * pxPerPt;
+      const csx = Math.max(0, sx0);
+      const csy = Math.max(0, sy0);
+      const csx2 = Math.min(srcW, sx0 + sw0);
+      const csy2 = Math.min(srcH, sy0 + sh0);
+      const csw = Math.max(0, csx2 - csx);
+      const csh = Math.max(0, csy2 - csy);
+
+      ctx.save();
+      if (mirrorCamera) {
+        ctx.translate(targetWidth, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(source, ambientCrop.x, ambientCrop.y, ambientCrop.width, ambientCrop.height, 0, 0, targetWidth, targetHeight);
+      if (csw > 0 && csh > 0) {
+        const dx = ((csx - sx0) / sw0) * targetWidth;
+        const dy = ((csy - sy0) / sh0) * targetHeight;
+        const dw = (csw / sw0) * targetWidth;
+        const dh = (csh / sh0) * targetHeight;
+        ctx.drawImage(source, csx, csy, csw, csh, dx, dy, dw, dh);
+      }
+      ctx.restore();
+
+      const opticsFrame = recipe.optics ? activeFrame : undefined;
       renderFilmFrameToCanvas(canvas, raw, recipe, { targetWidth, targetHeight, opticsFrame, showOriginal: comparingOriginal });
     }
 
     const measure = () => {
       width = stage.clientWidth;
       height = stage.clientHeight;
-      if (!recipe.optics || !width || !height) return;
+      if (!width || !height) return;
       const stageBounds = stage.getBoundingClientRect();
       const frameBounds = captureFrame.getBoundingClientRect();
       const scale = Math.min(420, width) / width;
-      opticsFrame = {
+      frameRect = {
         x: (frameBounds.left - stageBounds.left) * scale,
         y: (frameBounds.top - stageBounds.top) * scale,
         width: frameBounds.width * scale,
@@ -305,7 +397,7 @@ export function CaptureScreen({
       if (studio && sample?.complete) draw();
     });
     observer.observe(stage);
-    if (recipe.optics) observer.observe(captureFrame);
+    observer.observe(captureFrame);
     measure();
 
     if (sample) {
@@ -326,7 +418,7 @@ export function CaptureScreen({
       cancelAnimationFrame(frame);
       if (sample) sample.onload = null;
     };
-  }, [live, studio, recipe, zoom, comparingOriginal]);
+  }, [live, studio, recipe, zoom, mirrorCamera, hasHardwareUltraWide, comparingOriginal]);
 
   const cancelCountdown = useCallback(() => {
     window.clearInterval(shutterTimer.current);
@@ -345,6 +437,7 @@ export function CaptureScreen({
       document.removeEventListener("visibilitychange", cancelWhenHidden);
       window.clearInterval(shutterTimer.current);
       window.clearTimeout(flashTimer.current);
+      window.clearTimeout(zoomDialTimer.current);
       torchExposure.current?.abort();
     };
   }, [cancelCountdown]);
@@ -382,8 +475,7 @@ export function CaptureScreen({
     void triggerSelectionHaptic();
   };
 
-  const applySavedLook = (saved: SavedLookPreset) => {
-    if (!live) setStudioStock(saved.recipe.stock);
+  const commitSavedLook = (saved: SavedLookPreset) => {
     const extracted = extractLookLayersFromRecipe(saved.recipe);
     if (extracted.length > 1 && !dualPreset) onToggleDualPreset(true);
     onChangeLooks(extracted);
@@ -397,6 +489,19 @@ export function CaptureScreen({
     void triggerSelectionHaptic();
   };
 
+  const applySavedLook = (saved: SavedLookPreset) => {
+    if (!live) {
+      setStudioStock(saved.recipe.stock);
+    } else if (saved.recipe.base !== "original" && saved.recipe.stock !== activeRoll.stock) {
+      const result = onRequestSwitchStock(saved.recipe.stock);
+      if (result.requiresConfirm) {
+        setPending({ stock: saved.recipe.stock, count: result.activeFrameCount, parked: result.parkedMatchFrameCount, savedLook: saved });
+        return;
+      }
+    }
+    commitSavedLook(saved);
+  };
+
   const changeStock = (id: FilmStockId) => {
     const switchingStock = id !== stockId;
     if (!live) {
@@ -408,6 +513,11 @@ export function CaptureScreen({
         return;
       }
     }
+    if (switchingStock) {
+      setGrainOverride(undefined);
+      setFadeOverride(undefined);
+      setHalationOverride(undefined);
+    }
     selectLook({ kind: "stock" }, { keepIfSameStock: switchingStock });
   };
 
@@ -418,18 +528,24 @@ export function CaptureScreen({
     if (!live || full || !video || video.readyState < 2 || !video.videoWidth || !video.videoHeight
       || !stage?.width || !stage.height || !frame?.width || !frame.height) return;
 
-    const crop = getCaptureCrop({ width: video.videoWidth, height: video.videoHeight }, stage, {
-      x: frame.left - stage.left,
-      y: frame.top - stage.top,
-      width: frame.width,
-      height: frame.height,
-    }, zoom);
+    const crop = getFrameCaptureCrop(
+      { width: video.videoWidth, height: video.videoHeight },
+      { width: frame.width, height: frame.height },
+      zoom,
+      hasHardwareUltraWide,
+    );
     const photo = document.createElement("canvas");
     photo.width = highResExport ? Math.max(1, Math.floor(crop.width)) : 900;
     photo.height = highResExport ? Math.max(1, Math.floor(crop.height)) : Math.round(photo.width / captureRatio);
     const ctx = photo.getContext("2d");
     if (!ctx) return;
+    ctx.save();
+    if (mirrorCamera) {
+      ctx.translate(photo.width, 0);
+      ctx.scale(-1, 1);
+    }
     ctx.drawImage(video, crop.x, crop.y, crop.width, crop.height, 0, 0, photo.width, photo.height);
+    ctx.restore();
     playShutterSound();
     if (doubleExposure) {
       const currentData = photo.toDataURL("image/jpeg", highResExport ? 0.92 : 0.85);
@@ -530,13 +646,12 @@ export function CaptureScreen({
 
     try {
       const source = { width: video.videoWidth, height: video.videoHeight };
-      const target = getCaptureCrop(source, stage, {
-        x: frame.left - stage.left + frame.width * point.x,
-        y: frame.top - stage.top + frame.height * point.y,
-        width: 0,
-        height: 0,
-      }, zoom);
-      const sensorPoint = { x: target.x / source.width, y: target.y / source.height };
+      const crop = getFrameCaptureCrop(source, { width: frame.width, height: frame.height }, zoom, hasHardwareUltraWide);
+      const sensorPointX = mirrorCamera ? 1 - point.x : point.x;
+      const sensorPoint = {
+        x: (crop.x + crop.width * sensorPointX) / source.width,
+        y: (crop.y + crop.height * point.y) / source.height,
+      };
       const previousConstraints = track.getConstraints();
       const constraints = {
         ...previousConstraints,
@@ -710,8 +825,128 @@ export function CaptureScreen({
             )}
             {recipe.dateStamp && <span className="capture-date" aria-hidden="true">{formatFilmDateStamp(new Date().toISOString(), dateStyle)}</span>}
             {!panel && !remaining && !flash && !lighting && !reviewPhoto && camera !== "starting" && (
-              <ViewfinderLight light={lightOffset} onLightChange={setLightOffset} onSelectPoint={focusCameraAt}
-                lockedPoint={lockedPoint} onToggleLock={canLockFocus ? toggleFocusLock : undefined} />
+              <>
+                <ViewfinderLight
+                  light={lightOffset}
+                  onLightChange={setLightOffset}
+                  onSelectPoint={focusCameraAt}
+                  lockedPoint={lockedPoint}
+                  onToggleLock={canLockFocus ? toggleFocusLock : undefined}
+                  zoom={zoom}
+                  onZoomChange={(nextZoom) => applyZoom(nextZoom, true)}
+                  onZoomGestureActive={(active) => {
+                    if (active) {
+                      setZoomDialOpen(true);
+                      window.clearTimeout(zoomDialTimer.current);
+                    } else {
+                      scheduleZoomDialClose(1800);
+                    }
+                  }}
+                />
+                <div className="capture-zoom-hud">
+                  {zoomDialOpen && (
+                    <div
+                      className="liquid-glass capture-zoom-dial"
+                      role="group"
+                      aria-label="Fine zoom"
+                      onPointerDown={() => window.clearTimeout(zoomDialTimer.current)}
+                    >
+                      <div className="capture-zoom-dial-head">
+                        <span>Zoom</span>
+                        <span>{formatZoomFactor(zoom, true)}</span>
+                      </div>
+                      <div className="develop-ticks">
+                        <input
+                          type="range"
+                          className="develop-range"
+                          aria-label="Camera zoom"
+                          aria-valuetext={formatZoomFactor(zoom, true)}
+                          min={MIN_CAMERA_ZOOM}
+                          max={MAX_CAMERA_ZOOM}
+                          step={0.1}
+                          value={zoom}
+                          onChange={(event) => applyZoom(Number(event.target.value), true)}
+                          onPointerUp={() => scheduleZoomDialClose(1800)}
+                          onPointerCancel={() => scheduleZoomDialClose(1800)}
+                          onBlur={() => scheduleZoomDialClose(400)}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  <div
+                    className="liquid-glass capture-zoom-ring"
+                    role="group"
+                    aria-label="Camera lens zoom"
+                    onPointerDown={(event) => {
+                      if (!event.isPrimary || event.button !== 0) return;
+                      zoomScrubRef.current = {
+                        id: event.pointerId,
+                        startX: event.clientX,
+                        startZoom: zoom,
+                        moved: false,
+                      };
+                    }}
+                    onPointerMove={(event) => {
+                      const scrub = zoomScrubRef.current;
+                      if (!scrub || scrub.id !== event.pointerId) return;
+                      const dx = event.clientX - scrub.startX;
+                      if (!scrub.moved && Math.abs(dx) < 8) return;
+                      if (!scrub.moved) {
+                        scrub.moved = true;
+                        justScrubbedZoom.current = true;
+                        event.currentTarget.setPointerCapture(event.pointerId);
+                      }
+                      window.clearTimeout(zoomDialTimer.current);
+                      setZoomDialOpen(true);
+                      applyZoom(scrub.startZoom + dx / 44, true);
+                    }}
+                    onPointerUp={(event) => {
+                      const scrub = zoomScrubRef.current;
+                      if (!scrub || scrub.id !== event.pointerId) return;
+                      const didMove = scrub.moved;
+                      zoomScrubRef.current = undefined;
+                      if (didMove) {
+                        scheduleZoomDialClose(1800);
+                        window.setTimeout(() => { justScrubbedZoom.current = false; }, 0);
+                      }
+                    }}
+                    onPointerCancel={() => {
+                      zoomScrubRef.current = undefined;
+                      justScrubbedZoom.current = false;
+                      scheduleZoomDialClose(1800);
+                    }}
+                  >
+                    {CAMERA_ZOOM_STOPS.map((stop) => {
+                      const isActive = getActiveZoomStop(zoom) === stop;
+                      return (
+                        <button
+                          key={stop}
+                          type="button"
+                          className="capture-zoom-stop"
+                          aria-pressed={isActive}
+                          aria-label={`Zoom ${formatZoomFactor(stop, true)}`}
+                          onClick={() => {
+                            if (justScrubbedZoom.current) return;
+                            if (isActive && Math.abs(zoom - stop) < 0.05) {
+                              setZoomDialOpen((open) => {
+                                const next = !open;
+                                if (next) scheduleZoomDialClose(2600);
+                                else window.clearTimeout(zoomDialTimer.current);
+                                return next;
+                              });
+                            } else {
+                              applyZoom(stop, false);
+                              if (zoomDialOpen) scheduleZoomDialClose(1400);
+                            }
+                          }}
+                        >
+                          {isActive ? formatZoomFactor(zoom, true) : formatZoomFactor(stop, false)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -810,6 +1045,9 @@ export function CaptureScreen({
                       Preview with samples <ArrowUpRight size={14} aria-hidden="true" />
                     </button>
                   )}
+                  <button type="button" className="camera-frame-preview" onClick={() => { closePanel(); onOpenTemplates(); }}>
+                    <LayoutTemplate size={14} aria-hidden="true" /> Open Gallery
+                  </button>
                 </>
               )}
             </section>
@@ -824,6 +1062,18 @@ export function CaptureScreen({
                 {preset && preset.count > 1 && <span aria-live="polite">{capturedForPreset}/{preset.count}</span>}
               </button>
               <div className="capture-header-actions">
+                <button
+                  type="button" className="liquid-glass liquid-circle capture-mirror-trigger"
+                  aria-label="Mirror camera" aria-pressed={mirrorCamera}
+                  title={mirrorCamera ? "Mirror camera on" : "Mirror camera off"}
+                  disabled={controlsDisabled}
+                  onClick={() => {
+                    onToggleMirror?.(!mirrorCamera);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <FlipHorizontal2 size={18} strokeWidth={1.7} aria-hidden="true" />
+                </button>
                 <button
                   type="button" className="liquid-glass liquid-circle capture-flash-trigger"
                   aria-label="Flash" aria-pressed={flashArmed}
@@ -1030,7 +1280,12 @@ export function CaptureScreen({
                     {settingsDial === "light" && (
                       <>
                         <div className="develop-value">
-                          <label htmlFor="capture-dial">Light</label>
+                          <span className="capture-dial-label-group">
+                            <label htmlFor="capture-dial">Light</label>
+                            {lightOffset !== 0 && (
+                              <button type="button" className="capture-dial-reset" onClick={() => { setLightOffset(0); void triggerSelectionHaptic(); }}>Reset</button>
+                            )}
+                          </span>
                           <output htmlFor="capture-dial">{lightOffset > 0 ? "+" : ""}{lightOffset}</output>
                         </div>
                         <div className="develop-ticks">
@@ -1041,7 +1296,12 @@ export function CaptureScreen({
                     {settingsDial === "grain" && (
                       <>
                         <div className="develop-value">
-                          <label htmlFor="capture-dial">Grain</label>
+                          <span className="capture-dial-label-group">
+                            <label htmlFor="capture-dial">Grain</label>
+                            {grainOverride !== undefined && (
+                              <button type="button" className="capture-dial-reset" onClick={() => { setGrainOverride(undefined); void triggerSelectionHaptic(); }}>Reset</button>
+                            )}
+                          </span>
                           <output htmlFor="capture-dial">{recipe.grain}</output>
                         </div>
                         <div className="develop-ticks">
@@ -1052,7 +1312,12 @@ export function CaptureScreen({
                     {settingsDial === "fade" && (
                       <>
                         <div className="develop-value">
-                          <label htmlFor="capture-dial">Fade</label>
+                          <span className="capture-dial-label-group">
+                            <label htmlFor="capture-dial">Fade</label>
+                            {fadeOverride !== undefined && (
+                              <button type="button" className="capture-dial-reset" onClick={() => { setFadeOverride(undefined); void triggerSelectionHaptic(); }}>Reset</button>
+                            )}
+                          </span>
                           <output htmlFor="capture-dial">{recipe.fade}</output>
                         </div>
                         <div className="develop-ticks">
@@ -1063,7 +1328,12 @@ export function CaptureScreen({
                     {settingsDial === "halation" && (
                       <>
                         <div className="develop-value">
-                          <label htmlFor="capture-dial">Halation</label>
+                          <span className="capture-dial-label-group">
+                            <label htmlFor="capture-dial">Halation</label>
+                            {halationOverride !== undefined && (
+                              <button type="button" className="capture-dial-reset" onClick={() => { setHalationOverride(undefined); void triggerSelectionHaptic(); }}>Reset</button>
+                            )}
+                          </span>
                           <output htmlFor="capture-dial">{halationOverride ?? Math.round(stock.halation * 100)}</output>
                         </div>
                         <div className="develop-ticks">
@@ -1074,7 +1344,12 @@ export function CaptureScreen({
                     {settingsDial === "optics" && recipe.optics && (
                       <>
                         <div className="develop-value">
-                          <label htmlFor="capture-dial">Optics</label>
+                          <span className="capture-dial-label-group">
+                            <label htmlFor="capture-dial">Optics</label>
+                            {opticsIntensity !== DEFAULT_OPTICS_INTENSITY && (
+                              <button type="button" className="capture-dial-reset" onClick={() => { setOpticsIntensity(DEFAULT_OPTICS_INTENSITY); void triggerSelectionHaptic(); }}>Reset</button>
+                            )}
+                          </span>
                           <output htmlFor="capture-dial">{opticsIntensity}</output>
                         </div>
                         <div className="develop-ticks">
@@ -1092,15 +1367,38 @@ export function CaptureScreen({
                     }} type="button" className="capture-setting" onClick={() => setTimerPicker(true)}>
                       <span><Timer size={15} aria-hidden="true" /> Timer</span><span className="capture-setting-value">{delay ? `${delay} s` : "Off"}</span>
                     </button>
-                    <div className="capture-setting">
+                    <div className="capture-setting capture-setting-full">
                       <span>Zoom</span>
                       <div className="capture-zoom" role="group" aria-label="Zoom">
-                        <button type="button" aria-pressed={zoom === 1} onClick={() => setZoom(1)}>1×</button>
-                        <button type="button" aria-pressed={zoom === 2} onClick={() => setZoom(2)}>2×</button>
+                        {CAMERA_ZOOM_STOPS.map((stop) => (
+                          <button
+                            key={stop}
+                            type="button"
+                            aria-pressed={getActiveZoomStop(zoom) === stop}
+                            onClick={() => applyZoom(stop, false)}
+                          >
+                            {formatZoomFactor(stop, true)}
+                          </button>
+                        ))}
                       </div>
                     </div>
                     <div className="capture-setting">
-                      <span><Layers2 size={15} aria-hidden="true" /> Dual</span>
+                      <span><FlipHorizontal2 size={15} aria-hidden="true" /> Mirror</span>
+                      <div className="capture-zoom" role="group" aria-label="Mirror camera">
+                        <button type="button" aria-pressed={!mirrorCamera} onClick={() => {
+                          if (!mirrorCamera) return;
+                          onToggleMirror?.(false);
+                          void triggerSelectionHaptic();
+                        }}>Off</button>
+                        <button type="button" aria-pressed={mirrorCamera} onClick={() => {
+                          if (mirrorCamera) return;
+                          onToggleMirror?.(true);
+                          void triggerSelectionHaptic();
+                        }}>On</button>
+                      </div>
+                    </div>
+                    <div className="capture-setting">
+                      <span><Layers2 size={15} aria-hidden="true" /> Dual {!hasPro && <em className="capture-moat-badge">PRO</em>}</span>
                       <div className="capture-zoom" role="group" aria-label="Dual preset">
                         <button type="button" aria-pressed={!dualPreset} onClick={() => {
                           if (!dualPreset) return;
@@ -1128,24 +1426,31 @@ export function CaptureScreen({
                         }}>On</button>
                       </div>
                     </div>
+                    <button
+                      type="button"
+                      className="capture-setting capture-setting-full"
+                      aria-label="Date stamp"
+                      aria-pressed={dateStamp}
+                      onClick={() => {
+                        if (!dateStamp) {
+                          setDateStamp(true);
+                        } else {
+                          const nextIdx = dateStyleOrder.indexOf(dateStyle) + 1;
+                          if (nextIdx >= dateStyleOrder.length) {
+                            setDateStamp(false);
+                            setDateStyle("classic");
+                          } else {
+                            setDateStyle(dateStyleOrder[nextIdx]);
+                          }
+                        }
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      <span><CalendarDays size={15} aria-hidden="true" /> Date stamp</span>
+                      <span className="capture-setting-value">{dateStamp ? dateStyleLabels[dateStyle] : "Off"}</span>
+                    </button>
                   </div>
                   <div className="capture-setting-actions" role="group" aria-label="Quick actions">
-                    <button type="button" aria-pressed={dateStamp} aria-label="Date stamp" title={`Date stamp (${dateStyleLabels[dateStyle]})`} onClick={() => {
-                      if (!dateStamp) {
-                        setDateStamp(true);
-                      } else {
-                        const nextIdx = dateStyleOrder.indexOf(dateStyle) + 1;
-                        if (nextIdx >= dateStyleOrder.length) {
-                          setDateStamp(false);
-                          setDateStyle("classic");
-                        } else {
-                          setDateStyle(dateStyleOrder[nextIdx]);
-                        }
-                      }
-                      void triggerSelectionHaptic();
-                    }}>
-                      <CalendarDays size={18} strokeWidth={1.65} aria-hidden="true" />
-                    </button>
                     <button
                       type="button"
                       aria-label="Save custom look"
@@ -1164,8 +1469,11 @@ export function CaptureScreen({
                       {soundEnabled ? <Volume2 size={18} strokeWidth={1.65} aria-hidden="true" /> : <VolumeX size={18} strokeWidth={1.65} aria-hidden="true" />}
                     </button>
                     <button type="button" aria-label="Import photo" title="Import photo" onClick={() => { closePanel(); importInput.current?.click(); }}><ImagePlus size={18} strokeWidth={1.65} aria-hidden="true" /></button>
-                    {studio && <button type="button" aria-label="Develop sample" title="Develop sample" onClick={() => onTryStudio(recipe)}><SlidersHorizontal size={18} strokeWidth={1.65} aria-hidden="true" /></button>}
-                    {lastPhoto && !studio && <button type="button" aria-label="Develop latest frame" title="Develop latest frame" onClick={() => onOpenPhotoInDevelop(lastPhoto.id)}><SlidersHorizontal size={18} strokeWidth={1.65} aria-hidden="true" /></button>}
+                    {live ? (
+                      <button type="button" aria-label="Open Gallery" title="Open Gallery" onClick={() => { closePanel(); onOpenTemplates(); }}><LayoutTemplate size={18} strokeWidth={1.65} aria-hidden="true" /></button>
+                    ) : (
+                      <button type="button" aria-label="Develop sample" title="Develop sample" onClick={() => onTryStudio(recipe)}><SlidersHorizontal size={18} strokeWidth={1.65} aria-hidden="true" /></button>
+                    )}
                   </div>
                   {lookSavedNotice && <p className="capture-saved-toast" role="status">Saved to your looks</p>}
                 </div>
@@ -1261,7 +1569,16 @@ export function CaptureScreen({
           <button
             type="button"
             className="control-primary mt-5 w-full"
-            onClick={() => { playFilmAdvance(); onConfirmSwitchStock(pending.stock); selectLook({ kind: "stock" }, { keepIfSameStock: true }); setPending(undefined); }}
+            onClick={() => {
+              playFilmAdvance();
+              onConfirmSwitchStock(pending.stock);
+              setGrainOverride(undefined);
+              setFadeOverride(undefined);
+              setHalationOverride(undefined);
+              if (pending.savedLook) commitSavedLook(pending.savedLook);
+              else selectLook({ kind: "stock" }, { keepIfSameStock: true });
+              setPending(undefined);
+            }}
           >
             {pending.parked > 0 ? t.capture.switchRollResume(getFilmStock(pending.stock).name, pending.parked) : t.capture.switchRollConfirm}
           </button>

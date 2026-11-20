@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type TouchEvent } from "react";
 import { LockKeyhole, Sun } from "lucide-react";
+import { clampCameraZoom } from "@/lib/captureFraming";
 
 interface Point {
   x: number;
@@ -8,12 +9,24 @@ interface Point {
 
 const lightLimit = 24;
 
-export function ViewfinderLight({ light, onLightChange, onSelectPoint, lockedPoint, onToggleLock }: {
+export function ViewfinderLight({
+  light,
+  onLightChange,
+  onSelectPoint,
+  lockedPoint,
+  onToggleLock,
+  zoom = 1,
+  onZoomChange,
+  onZoomGestureActive,
+}: {
   light: number;
   onLightChange: (light: number) => void;
   onSelectPoint: (point: Point) => Promise<boolean>;
   lockedPoint?: Point;
   onToggleLock?: (point: Point) => Promise<boolean>;
+  zoom?: number;
+  onZoomChange?: (zoom: number) => void;
+  onZoomGestureActive?: (active: boolean) => void;
 }) {
   const surface = useRef<HTMLButtonElement>(null);
   const range = useRef<HTMLInputElement>(null);
@@ -21,6 +34,8 @@ export function ViewfinderLight({ light, onLightChange, onSelectPoint, lockedPoi
   const hideTimer = useRef<number>(undefined);
   const holdTimer = useRef<number>(undefined);
   const pressedLock = useRef(false);
+  const lastTap = useRef(0);
+  const pinch = useRef<{ startDist: number; startZoom: number }>(undefined);
   const drag = useRef<{ id: number; startX: number; startY: number; light: number; moved: boolean }>(undefined);
   const [meter, setMeter] = useState<{ point: Point; focused: boolean }>();
   const [visible, setVisible] = useState(false);
@@ -56,7 +71,7 @@ export function ViewfinderLight({ light, onLightChange, onSelectPoint, lockedPoi
   };
 
   const startDrag = (event: PointerEvent<HTMLButtonElement>) => {
-    if (!event.isPrimary || event.button !== 0 || drag.current) return;
+    if (pinch.current || !event.isPrimary || event.button !== 0 || drag.current) return;
     pressedLock.current = false;
     const bounds = event.currentTarget.getBoundingClientRect();
     const point = { x: (event.clientX - bounds.left) / bounds.width, y: (event.clientY - bounds.top) / bounds.height };
@@ -69,6 +84,7 @@ export function ViewfinderLight({ light, onLightChange, onSelectPoint, lockedPoi
   };
 
   const moveDrag = (event: PointerEvent<HTMLButtonElement>) => {
+    if (pinch.current) return;
     const gesture = drag.current;
     if (!gesture || gesture.id !== event.pointerId) return;
     const distance = gesture.startY - event.clientY;
@@ -80,9 +96,46 @@ export function ViewfinderLight({ light, onLightChange, onSelectPoint, lockedPoi
 
   const endDrag = (event: PointerEvent<HTMLButtonElement>) => {
     if (drag.current?.id !== event.pointerId) return;
+    const moved = drag.current.moved;
     window.clearTimeout(holdTimer.current);
     drag.current = undefined;
+    if (!moved && !pinch.current && light !== 0) {
+      const now = performance.now();
+      if (now - lastTap.current < 280) {
+        onLightChange(0);
+        lastTap.current = 0;
+      } else {
+        lastTap.current = now;
+      }
+    }
     hideSoon();
+  };
+
+  const handleTouchStart = (event: TouchEvent<HTMLButtonElement>) => {
+    if (!onZoomChange || event.touches.length !== 2) return;
+    const [t0, t1] = [event.touches[0], event.touches[1]];
+    drag.current = undefined;
+    window.clearTimeout(holdTimer.current);
+    setVisible(false);
+    pinch.current = {
+      startDist: Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY),
+      startZoom: zoom,
+    };
+    onZoomGestureActive?.(true);
+  };
+
+  const handleTouchMove = (event: TouchEvent<HTMLButtonElement>) => {
+    if (!onZoomChange || !pinch.current || event.touches.length !== 2) return;
+    const [t0, t1] = [event.touches[0], event.touches[1]];
+    const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+    const nextZoom = clampCameraZoom(pinch.current.startZoom * (dist / Math.max(12, pinch.current.startDist)));
+    onZoomChange(nextZoom);
+  };
+
+  const handleTouchEnd = (event: TouchEvent<HTMLButtonElement>) => {
+    if (!pinch.current || event.touches.length >= 2) return;
+    pinch.current = undefined;
+    onZoomGestureActive?.(false);
   };
 
   const value = light > 0 ? `+${light}` : String(light);
@@ -103,6 +156,10 @@ export function ViewfinderLight({ light, onLightChange, onSelectPoint, lockedPoi
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
         onLostPointerCapture={endDrag}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
         onContextMenu={(event) => event.preventDefault()}
         onClick={(event) => {
           if (event.detail !== 0) return;
@@ -137,7 +194,15 @@ export function ViewfinderLight({ light, onLightChange, onSelectPoint, lockedPoi
               onBlur={hideSoon}
               onChange={(event) => { onLightChange(Number(event.target.value)); hideSoon(); }}
             />
-            <span aria-hidden="true">{value}</span>
+            <button
+              type="button"
+              className="capture-meter-readout"
+              aria-label="Reset exposure light to 0"
+              onPointerDown={() => window.clearTimeout(hideTimer.current)}
+              onClick={() => { onLightChange(0); hideSoon(); }}
+            >
+              {value}
+            </button>
             {onToggleLock && !lockedPoint && (
               <button type="button" className="capture-meter-lock-action" aria-label="Lock focus"
                 onPointerDown={() => window.clearTimeout(hideTimer.current)}

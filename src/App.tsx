@@ -39,6 +39,7 @@ import {
   setCreatorProfile,
   setDualPresetPreference,
   setExportQualityPreference,
+  setMirrorPreference,
   setSoundPreference,
   setThemePreference,
   switchRollStock,
@@ -82,6 +83,7 @@ export default function App() {
   const [libraryReady, setLibraryReady] = useState(false);
   const latestState = useRef(state);
   const writeTail = useRef(Promise.resolve());
+  const saveTimer = useRef<number>(undefined);
   const [screen, setScreen] = useState<ScreenId>("capture");
   const [previousTab, setPreviousTab] = useState<PrimaryTab>("capture");
   const [activePhotoId, setActivePhotoId] = useState(() => state.photos[0]?.id ?? "");
@@ -132,22 +134,55 @@ export default function App() {
       if (cancelled) return;
       latestState.current = loaded;
       setState(loaded);
+      setActivePhotoId((prev) => prev || loaded.photos[0]?.id || "");
       setLibraryReady(true);
     });
     return () => { cancelled = true; };
+  }, []);
+
+  const enqueueSave = useCallback((snapshot: AppStorageState, force = false) => {
+    const write = writeTail.current.catch(() => undefined).then(() => {
+      if (force || snapshot === latestState.current) return saveAppState(snapshot);
+    });
+    writeTail.current = write;
+    void write.catch(() => setNotice("Couldn’t save changes to this device."));
+    return write;
   }, []);
 
   const updateState = (apply: (snapshot: AppStorageState) => AppStorageState, flush = false) => {
     const next = apply(latestState.current);
     latestState.current = next;
     setState(next);
-    const write = writeTail.current.catch(() => undefined).then(() => {
-      if (flush || next === latestState.current) return saveAppState(next);
-    });
-    writeTail.current = write;
-    void write.catch(() => setNotice("Couldn’t save changes to this device."));
-    return write;
+    window.clearTimeout(saveTimer.current);
+    if (flush) {
+      saveTimer.current = undefined;
+      return enqueueSave(next, true);
+    }
+    saveTimer.current = window.setTimeout(() => {
+      saveTimer.current = undefined;
+      void enqueueSave(latestState.current);
+    }, 220);
+    return Promise.resolve();
   };
+
+  useEffect(() => {
+    const flushPending = () => {
+      if (document.visibilityState === "hidden" && saveTimer.current !== undefined) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = undefined;
+        void enqueueSave(latestState.current, true);
+      }
+    };
+    document.addEventListener("visibilitychange", flushPending);
+    return () => {
+      document.removeEventListener("visibilitychange", flushPending);
+      if (saveTimer.current !== undefined) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = undefined;
+        void enqueueSave(latestState.current, true);
+      }
+    };
+  }, [enqueueSave]);
 
   // Apply system & user theme preference
   useEffect(() => {
@@ -559,9 +594,12 @@ export default function App() {
           looks={captureLooks}
           onChangeLooks={(looks) => setCaptureLooks(hasPro ? looks : trimLookLayersToSingle(looks))}
           dualPreset={dualPreset}
+          hasPro={hasPro}
           onToggleDualPreset={handleToggleDualPreset}
           soundEnabled={soundEnabled}
           onToggleSound={(val) => void updateState((prev) => setSoundPreference(prev, val))}
+          mirrorCamera={Boolean(state.mirrorCamera)}
+          onToggleMirror={(val) => void updateState((prev) => setMirrorPreference(prev, val))}
           highResExport={exportQuality === "high"}
           savedLooks={state.savedLooks ?? []}
           pinnedStocks={state.pinnedStocks ?? []}
@@ -648,6 +686,8 @@ export default function App() {
           photo={activePhoto}
           dualPreset={dualPreset}
           canExportFullResolution={hasPro}
+          savedLooks={state.savedLooks ?? []}
+          onSaveLook={(name, recipe) => void updateState((prev) => addSavedLook(prev, name, recipe), true)}
           onOpenPro={() => setProOpen(true)}
           onCopyRecipe={(rec) => {
             setCopiedRecipe(rec);
@@ -686,6 +726,55 @@ export default function App() {
             published={state.sharedRecipes.find((recipe) => recipe.id === sharePiece.publishedRecipeId)}
             profile={state.profile}
             onBack={() => setScreen(draft ? "compose" : "roll")}
+            onEditInCompose={() => {
+              if (!sharePiece) return;
+              const byId = new Map(state.photos.map((p) => [p.id, p]));
+              if (studioPhoto) byId.set(studioPhoto.id, studioPhoto);
+              for (const p of draftSamplePhotos) byId.set(p.id, p);
+              const existingPhotos = sharePiece.photoIds.map((id) => byId.get(id)).filter((p): p is RollPhotoItem => Boolean(p));
+              draftSession.current = sharePiece.id;
+              if (existingPhotos.length === 0) {
+                const preset = getCameraFramePreset(sharePiece.layout);
+                const fallbackPhotos = preset
+                  ? createFramePreviewPhotos(preset.id, sharePiece.recipe)
+                  : [{
+                      id: `studio-edit-${sharePiece.id}`,
+                      originalDataUrl: RECIPE_SAMPLE_IMAGE,
+                      caption: sharePiece.title,
+                      source: "import" as const,
+                      createdAt: sharePiece.createdAt,
+                      recipe: sharePiece.recipe,
+                    }];
+                draftAnchor.current = fallbackPhotos[0].id;
+                setDraftSamplePhotos(fallbackPhotos);
+                setDraft({
+                  id: sharePiece.id,
+                  title: sharePiece.title,
+                  subtitle: sharePiece.subtitle,
+                  layout: sharePiece.layout,
+                  aspect: sharePiece.aspect,
+                  titleFont: sharePiece.titleFont,
+                  paperTone: sharePiece.paperTone,
+                  showCredits: sharePiece.showCredits,
+                  photoIds: fallbackPhotos.map((p) => p.id),
+                });
+              } else {
+                draftAnchor.current = existingPhotos[0].id;
+                setDraft({
+                  id: sharePiece.id,
+                  title: sharePiece.title,
+                  subtitle: sharePiece.subtitle,
+                  layout: sharePiece.layout,
+                  aspect: sharePiece.aspect,
+                  titleFont: sharePiece.titleFont,
+                  paperTone: sharePiece.paperTone,
+                  showCredits: sharePiece.showCredits,
+                  photoIds: existingPhotos.map((p) => p.id),
+                });
+              }
+              setComposeFrom("roll");
+              setScreen("compose");
+            }}
             onRequestAuth={(cb) => {
               pendingAuthCallbackRef.current = cb;
               setAuthModalOpen(true);
@@ -766,6 +855,8 @@ export default function App() {
             setRecipeFrom("profile");
             setScreen("recipe");
           }}
+          onSelectSavedLook={(look) => handleTryStudio(look.recipe)}
+          onDeleteSavedLook={(id) => void updateState((prev) => deleteSavedLook(prev, id), true)}
           onAccountDeleted={() =>
             void updateState((prev) => clearLocalCreatorSession(prev))
           }

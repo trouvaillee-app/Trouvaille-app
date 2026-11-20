@@ -105,6 +105,13 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
   },
 ] as const;
 
+export const PAPER_SWATCHES: readonly { id: TemplatePaperTone; label: string; hex: string }[] = [
+  { id: "white", label: "White", hex: "#ffffff" },
+  { id: "ivory", label: "Ivory", hex: "#efeae0" },
+  { id: "sage", label: "Sage", hex: "#e5e9e2" },
+  { id: "obsidian", label: "Obsidian", hex: "#141415" },
+];
+
 export function getCameraFramePreset(layout: ComposeLayout) {
   return CAMERA_FRAME_PRESETS.find((preset) => preset.id === layout);
 }

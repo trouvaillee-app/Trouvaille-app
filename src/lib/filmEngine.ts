@@ -469,7 +469,11 @@ export function renderFilmFrameToCanvas(
   if (canvas.width !== w) canvas.width = w;
   if (canvas.height !== h) canvas.height = h;
 
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const scratch = needsFilmProcessing ? (filmScratch ??= canvas.ownerDocument.createElement("canvas")) : undefined;
+  const glState = scratch ? initWebGL(scratch) : null;
+  const useWebGL = Boolean(scratch && glState && !glState.gl.isContextLost() && Math.max(effSrcW, effSrcH) <= glState.maxTextureSize);
+
+  const ctx = canvas.getContext("2d", needsFilmProcessing && !useWebGL ? { willReadFrequently: true } : undefined);
   if (!ctx) return;
   const srcRatio = effSrcW / effSrcH;
   const dstRatio = w / h;
@@ -484,9 +488,7 @@ export function renderFilmFrameToCanvas(
   };
   ctx.clearRect(0, 0, w, h);
 
-  const scratch = needsFilmProcessing ? (filmScratch ??= canvas.ownerDocument.createElement("canvas")) : undefined;
-  const glState = scratch ? initWebGL(scratch) : null;
-  if (scratch && glState && !glState.gl.isContextLost() && Math.max(effSrcW, effSrcH) <= glState.maxTextureSize) {
+  if (useWebGL && scratch && glState) {
     if (scratch.width !== w) scratch.width = w;
     if (scratch.height !== h) scratch.height = h;
     const { gl, program, texture } = glState;
@@ -590,7 +592,7 @@ export async function renderFullResolutionPhoto(photo: { originalDataUrl: string
   const canvas = document.createElement("canvas");
   renderFilmFrameToCanvas(canvas, image, photo.recipe, {
     originalResolution: true,
-    dateText: formatFilmDateStamp(photo.createdAt),
+    dateText: formatFilmDateStamp(photo.createdAt, photo.recipe.dateStyle),
   });
   const jpeg = canvas.toDataURL("image/jpeg", 0.95);
   if (!jpeg.startsWith("data:image/jpeg;base64,")) throw new Error("This image is too large to export on this device.");

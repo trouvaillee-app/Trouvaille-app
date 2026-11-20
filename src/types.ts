@@ -219,4 +219,5 @@ export interface AppStorageState {
   pinnedStocks?: FilmStockId[];
   exportQuality?: ExportQuality;
   soundEnabled?: boolean;
+  mirrorCamera?: boolean;
 }

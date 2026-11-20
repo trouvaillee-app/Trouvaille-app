@@ -259,11 +259,12 @@ export async function publishSharedRecipe(input: {
         ...(input.values.tone ? { tone: input.values.tone } : {}),
         ...(input.values.optics ? { optics: input.values.optics } : {}),
         ...(typeof input.values.opticsIntensity === "number" ? { optics_intensity: Math.round(input.values.opticsIntensity) } : {}),
+        ...(typeof input.values.halation === "number" ? { halation: Math.round(input.values.halation) } : {}),
         ...(input.values.base ? { base: input.values.base } : {}),
       })
       .select("id, created_at")
       .single();
-  if ((input.values.tone || input.values.optics || input.values.base || typeof input.values.opticsIntensity === "number") && error?.code === "PGRST204") {
+  if ((input.values.tone || input.values.optics || input.values.base || typeof input.values.opticsIntensity === "number" || typeof input.values.halation === "number") && error?.code === "PGRST204") {
     throw new Error("Publishing this look needs an app service update.", { cause: error });
   }
   if (error || !data) throw new Error("Couldn’t publish the recipe. Try again.", { cause: error });
@@ -337,6 +338,7 @@ export async function fetchSharedRecipeBySlug(
       tone: getFilmTone(data.tone)?.id,
       optics: parseFilmOptics(data.optics),
       ...(typeof data.optics_intensity === "number" ? { opticsIntensity: Math.max(0, Math.min(100, data.optics_intensity)) } : {}),
+      ...(typeof data.halation === "number" ? { halation: Math.max(0, Math.min(100, data.halation)) } : {}),
       light: data.light,
       color: data.color,
       grain: data.grain,

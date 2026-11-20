@@ -20,7 +20,7 @@ import type {
   RollPhotoItem,
   TemplatePaperTone,
 } from "@/types";
-import { CAMERA_FRAME_PRESETS, getCameraFramePreset, getPosterRatio } from "@/lib/framePresets";
+import { CAMERA_FRAME_PRESETS, getCameraFramePreset, getPosterRatio, PAPER_SWATCHES } from "@/lib/framePresets";
 import { createDefaultRecipe, FILM_STOCKS } from "@/lib/filmStocks";
 import { renderComposedPieceToDataUrl } from "@/lib/posterComposer";
 import { triggerSelectionHaptic, triggerSuccessHaptic } from "@/lib/haptics";
@@ -35,11 +35,10 @@ const layouts: { id: ComposeLayout; name: string; minPhotos: number; maxPhotos: 
   ...CAMERA_FRAME_PRESETS.map(({ id, name, count }) => ({ id, name, minPhotos: count, maxPhotos: count })),
 ];
 
-const PAPER_SWATCHES: { id: TemplatePaperTone; label: string; hex: string }[] = [
-  { id: "white", label: "White", hex: "#ffffff" },
-  { id: "ivory", label: "Ivory", hex: "#efeae0" },
-  { id: "sage", label: "Sage", hex: "#e5e9e2" },
-  { id: "obsidian", label: "Obsidian", hex: "#141415" },
+const FONT_OPTIONS: { id: ComposeDraft["titleFont"]; label: string }[] = [
+  { id: "instrument-italic", label: "Instrument" },
+  { id: "new-york", label: "Editorial" },
+  { id: "mono", label: "Mono" },
 ];
 
 type ComposeSheet = "text" | "style" | "look" | "photos";
@@ -214,16 +213,9 @@ export function ComposeScreen({
               style={artStyle}
               src={preview.url}
               alt={`Preview of ${title}`}
-              title="Tap text region to edit typography, or photo to reframe"
-              onClick={(event) => {
-                const rect = event.currentTarget.getBoundingClientRect();
-                const relY = (event.clientY - rect.top) / Math.max(1, rect.height);
-                if (relY < 0.17 || relY > 0.78) {
-                  setSheet("text");
-                } else {
-                  setReframePhotoId(usedPhotos[0]?.id);
-                  setSheet("photos");
-                }
+              onClick={() => {
+                setReframePhotoId(usedPhotos[0]?.id);
+                setSheet("photos");
                 void triggerSelectionHaptic();
               }}
             />
@@ -236,15 +228,17 @@ export function ComposeScreen({
 
         <div className="liquid-glass editor-panel compose-controls">
           {draft.layout === "contact" && <p className="editor-note text-center">Contact sheet</p>}
-          <div className="editor-tabs" role="group" aria-label="Layout" data-frame-presets={framePreset ? "" : undefined}>
-            {layouts.filter((layout) => layout.id !== "contact" && Boolean(getCameraFramePreset(layout.id)) === Boolean(framePreset)).map((layout) => (
+          <div className="editor-tabs" role="group" aria-label="Layout" data-frame-presets="">
+            {layouts.filter((layout) => layout.id !== "contact" || draft.layout === "contact").map((layout) => (
               <button type="button" key={layout.id} aria-pressed={draft.layout === layout.id} onClick={() => {
                 if (draft.layout === layout.id) return;
-                const preset = getCameraFramePreset(layout.id);
+                const nextPreset = getCameraFramePreset(layout.id);
+                const fallbackAspect = layout.id === "strip" ? "9:16" : "4:5";
+                const nextAspect = nextPreset?.aspect ?? (draft.aspect === "2.39:1" ? fallbackAspect : draft.aspect);
                 update({
                   layout: layout.id,
-                  aspect: preset?.aspect ?? draft.aspect,
-                  paperTone: preset?.defaultTone ?? draft.paperTone,
+                  aspect: nextAspect,
+                  paperTone: nextPreset?.defaultTone ?? draft.paperTone,
                 });
                 void triggerSelectionHaptic();
               }}>{layout.name}</button>
@@ -280,7 +274,7 @@ export function ComposeScreen({
 
       {sheet === "text" && (
         <GlassSheet title="Typography" onClose={() => setSheet(undefined)}>
-          <div className="grid gap-2 pt-3">
+          <div className="grid gap-3 pt-3">
             {draft.layout !== "strip" && (
               <>
                 <div className="editor-field">
@@ -295,24 +289,29 @@ export function ComposeScreen({
                 )}
               </>
             )}
-            <div className="editor-selects">
-              <label>
-                Font
-                <select value={draft.titleFont} onChange={(event) => update({ titleFont: event.target.value as ComposeDraft["titleFont"] })}>
-                  <option value="instrument-italic">Instrument Italic</option>
-                  <option value="new-york">Editorial Serif</option>
-                  <option value="mono">Archival Mono</option>
-                </select>
-              </label>
-              <button
-                type="button"
-                className="control-quiet"
-                aria-pressed={showCredits}
-                onClick={() => { update({ showCredits: !showCredits }); void triggerSelectionHaptic(); }}
-              >
-                Credits {showCredits ? "On" : "Off"}
-              </button>
+            <div>
+              <p className="editor-note mb-1.5">Typeface</p>
+              <div className="editor-tabs" role="group" aria-label="Title typeface">
+                {FONT_OPTIONS.map((font) => (
+                  <button
+                    key={font.id}
+                    type="button"
+                    aria-pressed={draft.titleFont === font.id}
+                    onClick={() => { update({ titleFont: font.id }); void triggerSelectionHaptic(); }}
+                  >
+                    {font.label}
+                  </button>
+                ))}
+              </div>
             </div>
+            <button
+              type="button"
+              className="control-quiet w-full"
+              aria-pressed={showCredits}
+              onClick={() => { update({ showCredits: !showCredits }); void triggerSelectionHaptic(); }}
+            >
+              Credits {showCredits ? "On" : "Off"}
+            </button>
           </div>
         </GlassSheet>
       )}
@@ -338,27 +337,37 @@ export function ComposeScreen({
                 </div>
               </div>
             )}
-            <div className="editor-selects">
-              {framePreset?.id !== "cinema" && (
-                <label>
-                  Format
-                  <select value={draft.aspect} onChange={(event) => update({ aspect: event.target.value as ComposeDraft["aspect"] })}>
-                    <option value="4:5">4:5 Print</option>
-                    <option value="9:16">9:16 Story</option>
-                  </select>
-                </label>
-              )}
-              <button
-                type="button"
-                className="control-quiet"
-                aria-pressed={showCredits}
-                onClick={() => { update({ showCredits: !showCredits }); void triggerSelectionHaptic(); }}
-              >
-                Credits {showCredits ? "On" : "Off"}
-              </button>
-            </div>
-            {draft.layout !== "contact" && !framePreset && (
-              <button type="button" className="control-quiet" onClick={() => { update({ layout: "contact" }); setSheet(undefined); }}>
+            {framePreset?.id !== "cinema" && (
+              <div>
+                <p className="editor-note mb-1.5">Format</p>
+                <div className="editor-tabs" role="group" aria-label="Canvas aspect ratio">
+                  <button
+                    type="button"
+                    aria-pressed={draft.aspect === "4:5"}
+                    onClick={() => { update({ aspect: "4:5" }); void triggerSelectionHaptic(); }}
+                  >
+                    4:5 Print
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={draft.aspect === "9:16"}
+                    onClick={() => { update({ aspect: "9:16" }); void triggerSelectionHaptic(); }}
+                  >
+                    9:16 Story
+                  </button>
+                </div>
+              </div>
+            )}
+            <button
+              type="button"
+              className="control-quiet w-full"
+              aria-pressed={showCredits}
+              onClick={() => { update({ showCredits: !showCredits }); void triggerSelectionHaptic(); }}
+            >
+              Credits {showCredits ? "On" : "Off"}
+            </button>
+            {draft.layout !== "contact" && (
+              <button type="button" className="control-quiet w-full" onClick={() => { update({ layout: "contact", aspect: draft.aspect === "2.39:1" ? "4:5" : draft.aspect }); setSheet(undefined); }}>
                 Switch to Contact sheet
               </button>
             )}

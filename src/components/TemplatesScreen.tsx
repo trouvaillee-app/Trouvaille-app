@@ -7,7 +7,8 @@ import type {
   TemplateCategory,
   TemplatePaperTone,
 } from "@/types";
-import { CAMERA_FRAME_PRESETS, getFramePreviewImages, type CameraFrameSpec } from "@/lib/framePresets";
+import { CAMERA_FRAME_PRESETS, getFramePreviewImages, PAPER_SWATCHES, type CameraFrameSpec } from "@/lib/framePresets";
+import { FILM_STOCKS } from "@/lib/filmStocks";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import { GlassSheet } from "./GlassSheet";
 
@@ -17,15 +18,6 @@ const CATEGORIES: { id: TemplateCategory; label: string; thumb: string }[] = [
   { id: "editorial", label: "Editorial Prints", thumb: "/studio-roll/blood-orange.jpg" },
   { id: "strip", label: "Film Strips", thumb: "/studio-roll/rain-bus.jpg" },
   { id: "archive", label: "Darkroom Archive", thumb: "/studio-roll/concrete-passage.jpg" },
-];
-
-const QUICK_LOOKS: { id?: FilmStockId; label: string }[] = [
-  { id: undefined, label: "Keep photo look" },
-  { id: "koda-200", label: "Solstice 200" },
-  { id: "velvet-500", label: "Velvet 500" },
-  { id: "chrome-400", label: "Solitude 400" },
-  { id: "linen-160", label: "Linen 160" },
-  { id: "halide-1600", label: "Nocturne 1600" },
 ];
 
 export interface TemplateLaunchOptions {
@@ -182,30 +174,45 @@ export function TemplatesScreen({
                 onChange={(event) => setCustomSubtitle(event.target.value)}
               />
             </div>
-            <div className="editor-selects">
-              <label>
-                Paper
-                <select
-                  value={paperTone}
-                  onChange={(event) => setPaperTone(event.target.value as TemplatePaperTone)}
+            <div className="pt-1">
+              <p className="editor-note">Canvas paper</p>
+              <div className="compose-paper-swatches" role="group" aria-label="Paper tone">
+                {PAPER_SWATCHES.map((swatch) => (
+                  <button
+                    key={swatch.id}
+                    type="button"
+                    aria-pressed={paperTone === swatch.id}
+                    onClick={() => { setPaperTone(swatch.id); void triggerSelectionHaptic(); }}
+                  >
+                    <span className="compose-paper-dot" style={{ background: swatch.hex }} aria-hidden="true" />
+                    {swatch.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="pt-1 min-w-0">
+              <p className="editor-note">Film look</p>
+              <div className="compose-look-strip" role="group" aria-label="Film stock override">
+                <button
+                  type="button"
+                  className="compose-look-pill"
+                  aria-pressed={!stockOverride}
+                  onClick={() => { setStockOverride(undefined); void triggerSelectionHaptic(); }}
                 >
-                  <option value="white">Gallery White</option>
-                  <option value="ivory">Warm Ivory</option>
-                  <option value="sage">Archival Sage</option>
-                  <option value="obsidian">Obsidian Dark</option>
-                </select>
-              </label>
-              <label>
-                Film Look
-                <select
-                  value={stockOverride ?? ""}
-                  onChange={(event) => setStockOverride((event.target.value || undefined) as FilmStockId | undefined)}
-                >
-                  {QUICK_LOOKS.map((look) => (
-                    <option key={look.label} value={look.id ?? ""}>{look.label}</option>
-                  ))}
-                </select>
-              </label>
+                  Keep photo look
+                </button>
+                {FILM_STOCKS.map((film) => (
+                  <button
+                    key={film.id}
+                    type="button"
+                    className="compose-look-pill"
+                    aria-pressed={stockOverride === film.id}
+                    onClick={() => { setStockOverride(film.id); void triggerSelectionHaptic(); }}
+                  >
+                    {film.name} {film.iso}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 

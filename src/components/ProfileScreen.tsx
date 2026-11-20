@@ -44,6 +44,8 @@ interface ProfileScreenProps {
   onOpenAuth: () => void;
   onUpdateProfile: (profile: CreatorProfile | null) => void;
   onOpenRecipe: (recipe: SharedRecipeRecord) => void;
+  onSelectSavedLook?: (look: SavedLookPreset) => void;
+  onDeleteSavedLook?: (id: string) => void;
   onAccountDeleted: () => void;
 }
 
@@ -51,7 +53,7 @@ const themes = ["system", "light", "dark"] as const;
 
 export function ProfileScreen({
   profile, ownRecipes, curatedRecipes, savedLooks, activeRoll, stats, dualPreset, hasPro, onOpenPro, onToggleDualPreset, exportQuality, onChangeExportQuality, soundEnabled, onToggleSound,
-  onOpenContactSheet, theme, dark, onChangeTheme, onOpenAuth, onUpdateProfile, onOpenRecipe, onAccountDeleted,
+  onOpenContactSheet, theme, dark, onChangeTheme, onOpenAuth, onUpdateProfile, onOpenRecipe, onSelectSavedLook, onDeleteSavedLook, onAccountDeleted,
 }: ProfileScreenProps) {
   const { t } = useTranslation();
   const [handle, setHandle] = useState(profile?.handle ?? "");
@@ -184,11 +186,34 @@ export function ProfileScreen({
             <div className="profile-studio">
               {savedLooks.map((look) => (
                 <div key={look.id} className="profile-recipe-card">
-                  <FilmCanvas sourceUrl={RECIPE_SAMPLE_IMAGE} recipe={look.recipe} className="profile-recipe-photo" targetWidth={260} targetHeight={340} />
-                  <span className="liquid-glass profile-recipe-caption">
-                    <strong>{look.name}</strong>
-                    <small>{getRecipeLookName(look.recipe)}</small>
-                  </span>
+                  <button
+                    type="button"
+                    className="profile-recipe-trigger"
+                    aria-label={`Try saved look ${look.name}`}
+                    onClick={() => {
+                      void triggerHaptic("light");
+                      onSelectSavedLook?.(look);
+                    }}
+                  >
+                    <FilmCanvas sourceUrl={RECIPE_SAMPLE_IMAGE} recipe={look.recipe} className="profile-recipe-photo" targetWidth={260} targetHeight={340} />
+                    <span className="liquid-glass profile-recipe-caption">
+                      <strong>{look.name}</strong>
+                      <small>{getRecipeLookName(look.recipe)}</small>
+                    </span>
+                  </button>
+                  {onDeleteSavedLook && (
+                    <button
+                      type="button"
+                      className="capture-saved-delete"
+                      aria-label={`Delete ${look.name}`}
+                      onClick={() => {
+                        void triggerSelectionHaptic();
+                        onDeleteSavedLook(look.id);
+                      }}
+                    >
+                      <Trash2 size={11} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -240,7 +265,9 @@ export function ProfileScreen({
             </span>
             <div className="profile-pref-toggle" role="group" aria-label="Dual preset">
               <button type="button" aria-pressed={!dualPreset} onClick={() => { void triggerSelectionHaptic(); onToggleDualPreset(false); }}>Off</button>
-              <button type="button" aria-pressed={dualPreset} onClick={() => { void triggerSelectionHaptic(); onToggleDualPreset(true); }}>2×</button>
+              <button type="button" aria-pressed={dualPreset} onClick={() => { void triggerSelectionHaptic(); onToggleDualPreset(true); }}>
+                2× {!hasPro && <em className="capture-moat-badge">PRO</em>}
+              </button>
             </div>
           </div>
           <div className={`${glass} profile-pref-row mt-2`}>
@@ -253,7 +280,9 @@ export function ProfileScreen({
             </span>
             <div className="profile-pref-toggle" role="group" aria-label="Export quality">
               <button type="button" aria-pressed={exportQuality === "standard"} onClick={() => { void triggerSelectionHaptic(); onChangeExportQuality("standard"); }}>1080p</button>
-              <button type="button" aria-pressed={exportQuality === "high"} onClick={() => { void triggerSelectionHaptic(); onChangeExportQuality("high"); }}>2K</button>
+              <button type="button" aria-pressed={exportQuality === "high"} onClick={() => { void triggerSelectionHaptic(); onChangeExportQuality("high"); }}>
+                2K {!hasPro && <em className="capture-moat-badge">PRO</em>}
+              </button>
             </div>
           </div>
           <div className={`${glass} profile-pref-row mt-2`}>

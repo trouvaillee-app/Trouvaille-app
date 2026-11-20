@@ -118,6 +118,7 @@ export function createInitialAppState(): AppStorageState {
     pinnedStocks: [],
     exportQuality: "standard",
     soundEnabled: true,
+    mirrorCamera: false,
   };
 }
 
@@ -144,6 +145,7 @@ function loadLegacyAppState(): AppStorageState {
       pinnedStocks: Array.isArray(parsed.pinnedStocks) ? parsed.pinnedStocks : [],
       exportQuality: parsed.exportQuality === "high" ? "high" : "standard",
       soundEnabled: parsed.soundEnabled !== false,
+      mirrorCamera: Boolean(parsed.mirrorCamera),
     };
   } catch {
     return createInitialAppState();
@@ -679,6 +681,13 @@ export function setSoundPreference(
   soundEnabled: boolean,
 ): AppStorageState {
   return { ...state, soundEnabled };
+}
+
+export function setMirrorPreference(
+  state: AppStorageState,
+  mirrorCamera: boolean,
+): AppStorageState {
+  return { ...state, mirrorCamera };
 }
 
 export function setCreatorProfile(

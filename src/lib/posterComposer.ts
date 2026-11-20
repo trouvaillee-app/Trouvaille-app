@@ -20,11 +20,13 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
-let activeOffsets: Record<string, PhotoCropOffset> | undefined;
-let activeExportScale = 1;
+interface RenderEnv {
+  scale: number;
+  photoOffsets?: Record<string, PhotoCropOffset>;
+}
 
-function canvasSize(ctx: CanvasRenderingContext2D) {
-  const s = activeExportScale || 1;
+function canvasSize(ctx: CanvasRenderingContext2D, scale: number) {
+  const s = scale || 1;
   return { width: Math.round(ctx.canvas.width / s), height: Math.round(ctx.canvas.height / s) };
 }
 
@@ -32,13 +34,14 @@ async function renderDevelopedTile(
   photo: RollPhotoItem,
   width: number,
   height: number,
+  env: RenderEnv,
 ): Promise<HTMLCanvasElement> {
-  const s = activeExportScale || 1;
+  const s = env.scale || 1;
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(width * s);
   canvas.height = Math.round(height * s);
   const img = await loadImage(photo.originalDataUrl);
-  const offset = activeOffsets?.[photo.id];
+  const offset = env.photoOffsets?.[photo.id];
   let source: HTMLImageElement | HTMLCanvasElement = img;
   if (offset && (offset.x !== 0 || offset.y !== 0 || offset.zoom > 1.01)) {
     const srcW = img.naturalWidth || width;
@@ -126,20 +129,20 @@ function getPaperColor(tone: "white" | "ivory" | "obsidian" | "sage"): string {
 
 function drawFrameTitle(
   ctx: CanvasRenderingContext2D, { title, titleFont }: ComposeRenderOptions,
-  baseline: number, width: number, color: string,
+  baseline: number, width: number, color: string, scale: number,
 ) {
   if (!title.trim()) return;
   ctx.fillStyle = color;
   ctx.font = getTitleFontCss(titleFont, 64);
   ctx.textAlign = "center";
   const text = titleFont === "mono" ? title.trim().toUpperCase() : title.trim();
-  ctx.fillText(text, canvasSize(ctx).width / 2, baseline, width * .91);
+  ctx.fillText(text, canvasSize(ctx, scale).width / 2, baseline, width * .91);
 }
 
 async function drawFolio(
-  ctx: CanvasRenderingContext2D, options: ComposeRenderOptions, creditsText: string,
+  ctx: CanvasRenderingContext2D, options: ComposeRenderOptions, creditsText: string, env: RenderEnv,
 ) {
-  const { width: W, height: H } = canvasSize(ctx);
+  const { width: W, height: H } = canvasSize(ctx, env.scale);
   const margin = 84;
   const gap = 15;
   const width = Math.floor((W - margin * 2 - gap * 2) / 3);
@@ -149,28 +152,28 @@ async function drawFolio(
   for (const [index, photo] of options.photos.slice(0, 3).entries()) {
     const x = margin + index * (width + gap);
     const y = top + offsets[index];
-    const tile = await renderDevelopedTile(photo, width, height);
+    const tile = await renderDevelopedTile(photo, width, height, env);
     ctx.drawImage(tile, x, y, width, height);
     ctx.textAlign = "left";
     ctx.fillStyle = "#736756";
     ctx.font = "500 15px ui-monospace, Menlo, monospace";
     ctx.fillText(String(index + 1).padStart(2, "0"), x, y + height + 30);
   }
-  drawFrameTitle(ctx, options, top - 66, W - margin * 2, "#27231e");
+  drawFrameTitle(ctx, options, top - 66, W - margin * 2, "#27231e", env.scale);
   drawCreditMark(ctx, W / 2, H - 120, creditsText, "#4c463e");
 }
 
 async function drawInterlude(
-  ctx: CanvasRenderingContext2D, options: ComposeRenderOptions, creditsText: string,
+  ctx: CanvasRenderingContext2D, options: ComposeRenderOptions, creditsText: string, env: RenderEnv,
 ) {
   // 9:16 editorial story canvas with 1 wide 3:2 photo, generous negative space, and a fine register line
-  const { width: W, height: H } = canvasSize(ctx);
+  const { width: W, height: H } = canvasSize(ctx, env.scale);
   const photo = options.photos[0];
   const margin = 96;
   const imgW = W - margin * 2;
   const imgH = Math.round(imgW / 1.5);
   const top = Math.round(H * 0.31);
-  const tile = await renderDevelopedTile(photo, imgW, imgH);
+  const tile = await renderDevelopedTile(photo, imgW, imgH, env);
   ctx.drawImage(tile, margin, top, imgW, imgH);
 
   // Subtle archival corner register marks & hairline rule
@@ -198,10 +201,10 @@ async function drawInterlude(
 }
 
 async function drawMonograph(
-  ctx: CanvasRenderingContext2D, options: ComposeRenderOptions, creditsText: string,
+  ctx: CanvasRenderingContext2D, options: ComposeRenderOptions, creditsText: string, env: RenderEnv,
 ) {
   // Asymmetric editorial 9:16 layout: vertical rotated serif margin on the left, 3 stacked frames on the right
-  const { width: W, height: H } = canvasSize(ctx);
+  const { width: W, height: H } = canvasSize(ctx, env.scale);
   const leftMargin = 204;
   const rightMargin = 64;
   const topMargin = 136;
@@ -215,7 +218,7 @@ async function drawMonograph(
 
   for (const [index, photo] of options.photos.slice(0, 3).entries()) {
     const y = startY + index * (imgH + gap);
-    const tile = await renderDevelopedTile(photo, imgW, imgH);
+    const tile = await renderDevelopedTile(photo, imgW, imgH, env);
     ctx.drawImage(tile, leftMargin, y, imgW, imgH);
     ctx.fillStyle = "#7a6f5e";
     ctx.font = "500 15px ui-monospace, Menlo, monospace";
@@ -247,10 +250,10 @@ async function drawMonograph(
 }
 
 async function drawProof(
-  ctx: CanvasRenderingContext2D, options: ComposeRenderOptions, creditsText: string,
+  ctx: CanvasRenderingContext2D, options: ComposeRenderOptions, creditsText: string, env: RenderEnv,
 ) {
   // Archival 2x2 gallery proof sheet on warm museum paper
-  const { width: W, height: H } = canvasSize(ctx);
+  const { width: W, height: H } = canvasSize(ctx, env.scale);
   const marginX = 96;
   const headerY = 128;
   const gapX = 34;
@@ -290,7 +293,7 @@ async function drawProof(
     ctx.font = "500 15px ui-monospace, Menlo, monospace";
     ctx.fillText(String(index + 1).padStart(2, "0"), x, y - 10);
 
-    const tile = await renderDevelopedTile(photo, cellW, cellH);
+    const tile = await renderDevelopedTile(photo, cellW, cellH, env);
     ctx.drawImage(tile, x, y, cellW, cellH);
   }
 
@@ -298,14 +301,14 @@ async function drawProof(
 }
 
 async function drawTriptychPress(
-  ctx: CanvasRenderingContext2D, options: ComposeRenderOptions, creditsText: string, dark: boolean,
+  ctx: CanvasRenderingContext2D, options: ComposeRenderOptions, creditsText: string, dark: boolean, env: RenderEnv,
 ) {
   // A24 theatrical split poster: 2 wide stills separated by an airy editorial credit band
-  const { width: W, height: H } = canvasSize(ctx);
+  const { width: W, height: H } = canvasSize(ctx, env.scale);
   const bandH = 210;
   const imgH = Math.floor((H - bandH) / 2);
-  const topTile = await renderDevelopedTile(options.photos[0], W, imgH);
-  const botTile = await renderDevelopedTile(options.photos[1], W, imgH);
+  const topTile = await renderDevelopedTile(options.photos[0], W, imgH, env);
+  const botTile = await renderDevelopedTile(options.photos[1], W, imgH, env);
   ctx.drawImage(topTile, 0, 0, W, imgH);
   ctx.drawImage(botTile, 0, imgH + bandH, W, H - (imgH + bandH));
 
@@ -332,10 +335,10 @@ async function drawTriptychPress(
 }
 
 async function drawExhibition(
-  ctx: CanvasRenderingContext2D, options: ComposeRenderOptions, creditsText: string, dark: boolean,
+  ctx: CanvasRenderingContext2D, options: ComposeRenderOptions, creditsText: string, dark: boolean, env: RenderEnv,
 ) {
   // Museum catalog 3-portrait spread on archival paper with corner issue indices
-  const { width: W, height: H } = canvasSize(ctx);
+  const { width: W, height: H } = canvasSize(ctx, env.scale);
   const margin = 64;
   const gap = 20;
   const cellW = Math.floor((W - margin * 2 - gap * 2) / 3);
@@ -357,7 +360,7 @@ async function drawExhibition(
 
   for (const [index, photo] of options.photos.slice(0, 3).entries()) {
     const x = margin + index * (cellW + gap);
-    const tile = await renderDevelopedTile(photo, cellW, cellH);
+    const tile = await renderDevelopedTile(photo, cellW, cellH, env);
     ctx.drawImage(tile, x, top, cellW, cellH);
   }
 
@@ -374,10 +377,10 @@ async function drawExhibition(
 }
 
 async function drawPoetryStrip(
-  ctx: CanvasRenderingContext2D, options: ComposeRenderOptions, creditsText: string, dark: boolean,
+  ctx: CanvasRenderingContext2D, options: ComposeRenderOptions, creditsText: string, dark: boolean, env: RenderEnv,
 ) {
   // 9:16 4-frame vertical cinema strip with rounded frames & poetic caption
-  const { width: W, height: H } = canvasSize(ctx);
+  const { width: W, height: H } = canvasSize(ctx, env.scale);
   const marginX = 96;
   const gap = 22;
   const headerSpace = 178;
@@ -404,7 +407,7 @@ async function drawPoetryStrip(
 
   for (const [index, photo] of options.photos.slice(0, 4).entries()) {
     const y = headerSpace + index * (imgH + gap);
-    const tile = await renderDevelopedTile(photo, imgW, imgH);
+    const tile = await renderDevelopedTile(photo, imgW, imgH, env);
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(marginX, y, imgW, imgH, 22);
@@ -421,8 +424,9 @@ async function drawFramePreset(
   preset: NonNullable<ReturnType<typeof getCameraFramePreset>>,
   options: ComposeRenderOptions,
   creditsText: string,
+  env: RenderEnv,
 ) {
-  const { width: W, height: H } = canvasSize(ctx);
+  const { width: W, height: H } = canvasSize(ctx, env.scale);
   const { photos } = options;
   const resolvedTone = options.paperTone ?? preset.defaultTone;
   const paper = resolvedTone !== "obsidian";
@@ -439,31 +443,31 @@ async function drawFramePreset(
     ctx.fillRect(0, 0, W, H);
   }
   if (preset.id === "folio") {
-    await drawFolio(ctx, options, creditsText);
+    await drawFolio(ctx, options, creditsText, env);
     return;
   }
   if (preset.id === "interlude") {
-    await drawInterlude(ctx, options, creditsText);
+    await drawInterlude(ctx, options, creditsText, env);
     return;
   }
   if (preset.id === "monograph") {
-    await drawMonograph(ctx, options, creditsText);
+    await drawMonograph(ctx, options, creditsText, env);
     return;
   }
   if (preset.id === "proof") {
-    await drawProof(ctx, options, creditsText);
+    await drawProof(ctx, options, creditsText, env);
     return;
   }
   if (preset.id === "triptych-press") {
-    await drawTriptychPress(ctx, options, creditsText, !paper);
+    await drawTriptychPress(ctx, options, creditsText, !paper, env);
     return;
   }
   if (preset.id === "exhibition") {
-    await drawExhibition(ctx, options, creditsText, !paper);
+    await drawExhibition(ctx, options, creditsText, !paper, env);
     return;
   }
   if (preset.id === "poetry-strip") {
-    await drawPoetryStrip(ctx, options, creditsText, !paper);
+    await drawPoetryStrip(ctx, options, creditsText, !paper, env);
     return;
   }
   if (preset.id === "stanza") {
@@ -488,7 +492,7 @@ async function drawFramePreset(
       ctx.font = "500 18px ui-monospace, Menlo, monospace";
       ctx.textAlign = "right";
       ctx.fillText(`(${i + 1})`, leftX - 28, y + imgH / 2 + 6);
-      const tile = await renderDevelopedTile(photos[i], imgW, imgH);
+      const tile = await renderDevelopedTile(photos[i], imgW, imgH, env);
       ctx.drawImage(tile, leftX, y, imgW, imgH);
     }
     if (options.subtitle?.trim()) {
@@ -519,8 +523,8 @@ async function drawFramePreset(
     ctx.textAlign = "center";
     ctx.font = '500 24px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
     ctx.fillText(options.title.trim() || "Whispers of light", W / 2, topY - 34, W * 0.48);
-    ctx.drawImage(await renderDevelopedTile(photos[0], topW, topH), padX, topY);
-    ctx.drawImage(await renderDevelopedTile(photos[1], topW, topH), padX + topW + gap, topY);
+    ctx.drawImage(await renderDevelopedTile(photos[0], topW, topH, env), padX, topY);
+    ctx.drawImage(await renderDevelopedTile(photos[1], topW, topH, env), padX + topW + gap, topY);
     const midY = topY + topH + 88;
     ctx.fillStyle = muted;
     ctx.font = '500 19px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
@@ -529,12 +533,12 @@ async function drawFramePreset(
     ctx.textAlign = "right"; ctx.fillText("TROUVAILLE", W - padX - 18, midY);
     const heroY = midY + 46;
     const heroH = H - heroY;
-    ctx.drawImage(await renderDevelopedTile(photos[2], W, heroH), 0, heroY);
+    ctx.drawImage(await renderDevelopedTile(photos[2], W, heroH, env), 0, heroY);
     return;
   }
   if (preset.id === "polaroid-float") {
     // Floating crisp white instant print over dreamy blurred backdrop of the photo itself
-    const bgTile = await renderDevelopedTile(photos[0], W, H);
+    const bgTile = await renderDevelopedTile(photos[0], W, H, env);
     ctx.save();
     ctx.filter = "blur(36px) brightness(0.45)";
     ctx.drawImage(bgTile, -40, -40, W + 80, H + 80);
@@ -558,7 +562,7 @@ async function drawFramePreset(
     ctx.font = "500 15px ui-monospace, Menlo, monospace";
     ctx.textAlign = "center";
     ctx.fillText((options.subtitle?.trim() || "20 NOV 2026 · 35MM").toUpperCase(), W / 2, cy + 44, photoW);
-    ctx.drawImage(await renderDevelopedTile(photos[0], photoW, photoH), cx + innerPad, photoY);
+    ctx.drawImage(await renderDevelopedTile(photos[0], photoW, photoH, env), cx + innerPad, photoY);
     if (options.title.trim()) {
       ctx.fillStyle = "#1d1c1a";
       ctx.font = options.titleFont === "instrument-italic"
@@ -589,7 +593,7 @@ async function drawFramePreset(
     const slotH = Math.floor((H - 170 - gap * 3) / 4);
     for (let i = 0; i < 4; i++) {
       const y = 78 + i * (slotH + gap);
-      ctx.drawImage(await renderDevelopedTile(photos[i], slotW, slotH), sx + 58, y);
+      ctx.drawImage(await renderDevelopedTile(photos[i], slotW, slotH, env), sx + 58, y);
       ctx.fillStyle = "#d99d55";
       ctx.font = "600 13px ui-monospace, Menlo, monospace";
       ctx.textAlign = "left";
@@ -617,7 +621,7 @@ async function drawFramePreset(
     const imgH = 948;
     const ix = Math.round((W - imgW) / 2);
     const iy = 128;
-    ctx.drawImage(await renderDevelopedTile(photos[0], imgW, imgH), ix, iy);
+    ctx.drawImage(await renderDevelopedTile(photos[0], imgW, imgH, env), ix, iy);
     // Top micro perimeter labels
     ctx.fillStyle = muted;
     ctx.font = "500 14px ui-monospace, Menlo, monospace";
@@ -663,7 +667,7 @@ async function drawFramePreset(
 
   for (const [index, photo] of photos.slice(0, preset.count).entries()) {
     const y = top + index * (height + gap);
-    const tile = await renderDevelopedTile(photo, width, height);
+    const tile = await renderDevelopedTile(photo, width, height, env);
     ctx.save();
     ctx.beginPath();
     ctx.roundRect(left, y, width, height, paper ? 0 : gate ? 12 : cinema ? 24 : 43);
@@ -700,15 +704,15 @@ async function drawFramePreset(
     ctx.fillText(String(photos[0].frameNumber ?? 1).padStart(2, "0"), left + width, top - 23);
   }
 
-  drawFrameTitle(ctx, options, cinema ? H - 82 : top * .62, width, paper ? "#26211b" : "#fff8e9");
+  drawFrameTitle(ctx, options, cinema ? H - 82 : top * .62, width, paper ? "#26211b" : "#fff8e9", env.scale);
   drawCreditMark(ctx, W / 2, cinema ? H - 46 : H - top * .44, creditsText, paper ? "#4c463e" : "#f3ebdb");
 }
 
 export async function renderComposedPieceToDataUrl(
   options: ComposeRenderOptions,
 ): Promise<string> {
-  activeOffsets = options.photoOffsets;
-  activeExportScale = options.highRes ? 2 : 1;
+  const scale = options.highRes ? 2 : 1;
+  const env: RenderEnv = { scale, photoOffsets: options.photoOffsets };
   const { layout, aspect, title, titleFont, photos, logoDark, logoLight } = options;
   const framePreset = getCameraFramePreset(layout);
   const primary = photos[0];
@@ -716,7 +720,6 @@ export async function renderComposedPieceToDataUrl(
   if ((layout === "diptych" && photos.length < 2) || (layout === "strip" && photos.length < 3)) return "";
   if (framePreset && photos.length < framePreset.count) return "";
 
-  const scale = options.highRes ? 2 : 1;
   const W = 1080;
   const H = Math.round(W / getPosterRatio(framePreset?.id === "cinema" ? "2.39:1" : aspect));
 
@@ -740,14 +743,14 @@ export async function renderComposedPieceToDataUrl(
   const titleFontCss = getTitleFontCss(titleFont, layout === "diptych" ? 64 : 84);
 
   if (framePreset) {
-    await drawFramePreset(ctx, framePreset, options, creditsText);
+    await drawFramePreset(ctx, framePreset, options, creditsText, env);
   } else if (layout === "poster") {
     ctx.fillStyle = "#f1eee6";
     ctx.fillRect(0, 0, W, H);
     const margin = 38;
     const frameWidth = W - margin * 2;
     const frameHeight = H - 265;
-    const tile = await renderDevelopedTile(primary, frameWidth, frameHeight);
+    const tile = await renderDevelopedTile(primary, frameWidth, frameHeight, env);
     ctx.drawImage(tile, margin, margin, frameWidth, frameHeight);
 
     ctx.fillStyle = "#22201b";
@@ -783,7 +786,7 @@ export async function renderComposedPieceToDataUrl(
 
     for (let i = 0; i < 3; i++) {
       const y = 48 + i * (slotH + 16);
-      const tile = await renderDevelopedTile(frames[i], slotW, slotH);
+      const tile = await renderDevelopedTile(frames[i], slotW, slotH, env);
       ctx.drawImage(tile, 90, y, slotW, slotH);
 
       ctx.fillStyle = "rgba(246, 245, 242, 0.45)";
@@ -811,8 +814,8 @@ export async function renderComposedPieceToDataUrl(
     const imgW = Math.floor((W - padX * 2 - gap) / 2);
     const imgH = H - 320;
 
-    const tileA = await renderDevelopedTile(frameA, imgW, imgH);
-    const tileB = await renderDevelopedTile(frameB, imgW, imgH);
+    const tileA = await renderDevelopedTile(frameA, imgW, imgH, env);
+    const tileB = await renderDevelopedTile(frameB, imgW, imgH, env);
     ctx.drawImage(tileA, padX, 74, imgW, imgH);
     ctx.drawImage(tileB, padX + imgW + gap, 74, imgW, imgH);
 
@@ -869,7 +872,7 @@ export async function renderComposedPieceToDataUrl(
       ctx.textAlign = "left";
       ctx.fillText(String(idx + 1).padStart(2, "0"), x, y - 6);
 
-      const tile = await renderDevelopedTile(items[idx], cellW, cellH);
+      const tile = await renderDevelopedTile(items[idx], cellW, cellH, env);
       ctx.drawImage(tile, x, y, cellW, cellH);
     }
 

@@ -1,6 +1,65 @@
 # Trouvaille · Handoff untuk AI berikutnya
 
-20 November 2026 · Workspace Windows: `D:\Project\Trouvaille\Trouvaille-app`
+Pembaruan 20 November 2026 WIB · Workspace Windows `D:\Project\Trouvaille\Trouvaille-app`
+
+## Mulai dari sini
+
+**Trouvaille 1.0 (2) sudah tersedia di TestFlight internal.** App Store Connect melaporkan `VALID`, `IN_BETA_TESTING`, dan upload `COMPLETE` tanpa peringatan. Versi publik iOS 1.0 masih `PREPARE_FOR_SUBMISSION`. Pengujian perangkat oleh pemilik belum tercatat pada pembaruan ini. [TestFlight Trouvaille](https://appstoreconnect.apple.com/apps/6837070541/testflight/ios)
+
+| Area | Status terverifikasi atau keputusan yang berlaku |
+| --- | --- |
+| Repo | [trouvaillee-app/Trouvaille-app](https://github.com/trouvaillee-app/Trouvaille-app), branch `main`. Commit yang dipakai build 2 adalah `bf30b20`. Sebelum perubahan dokumen ini, checkout lokal bersih dan SHA remote sama. |
+| Identitas Apple | Nama **Trouvaille: Camera & Editor**, bundle `com.syntheticae.trouvaille`, App Apple ID `6837070541`. Grup **Trouvaille Internal** memakai distribusi otomatis dan sudah memuat build 2. Akun App Store Connect pemilik sudah menjadi anggota grup. |
+| Build 1 | IPA berhasil ditandatangani dan diekspor. Apple menolak key upload lama dengan HTTP 401 meski run CI berstatus hijau. IPA dikirim ulang melalui API resmi Apple dan masuk TestFlight. Email ITMS-90725 merujuk build ini, yang memakai SDK iOS 26.0. |
+| Build 2 | GitHub Actions berhasil archive, export, dan upload otomatis dengan Xcode 27.1 dan SDK iOS 27.1. Apple melaporkan nol error dan nol warning. [Run 44684698215](https://github.com/trouvaillee-app/Trouvaille-app/actions/runs/44684698215) |
+| Produk | Kamera, editor dasar, dan resep tetap gratis. Pemilik menetapkan **Dual Preset** dan **ekspor resolusi penuh** sebagai Pro, dengan paket bulanan, tahunan, dan sekali bayar. |
+| Prioritas | Uji build 2 di iPhone, siapkan URL kebijakan privasi dan dukungan, lalu uji aktivasi Pro di sandbox Apple. Audit listing dan IAP sebelum menyiapkan pengajuan App Review. |
+
+### Riwayat commit release
+
+- `1ea9c00` menambahkan proyek iOS Capacitor, generator ikon, dan workflow TestFlight.
+- `b84ec5d` menambahkan Google Sign-In native, RevenueCat, paywall, dan gating fitur Pro.
+- `1d6d7a7` membuat workflow gagal ketika log `altool` menunjukkan Apple menolak upload.
+- `bf30b20` memindahkan workflow ke runner `xcode-27` dan memeriksa SDK iOS minimal 27. [Persyaratan SDK Apple](https://developer.apple.com/app-store/submitting/)
+
+## Auth, resep, dan backend
+
+- [Project Supabase Trouvaille](https://supabase.com/dashboard/project/ovghmpskrqeglioqiwzi/auth/providers) memakai ref `ovghmpskrqeglioqiwzi`. Pemeriksaan read-only `/auth/v1/settings` mengonfirmasi Apple dan Google aktif.
+- Tombol Google berada di [AuthSheetModal.tsx](../src/components/AuthSheetModal.tsx) untuk iOS native. [supabase.ts](../src/lib/supabase.ts) memakai Capgo Social Login dengan client iOS dan server client ID dari project Google Cloud `trouvaille-515302`. URL scheme callback ada di [Info.plist](../ios/App/App/Info.plist). Apple dan Google mengirim SHA-256 dari nonce ke provider dan nonce mentah ke Supabase `signInWithIdToken`.
+- **Google di iPhone masih perlu diuji.** Saat terakhir diperiksa di dashboard pada sesi sebelumnya, daftar Client IDs baru memuat iOS Client ID. Cocokkan dengan nilai `iOSServerClientId` dan `iOSClientId` di kode jika muncul error audience. Pertahankan validasi nonce dan cocokkan gejala dengan log sebelum mengubah konfigurasi. Nilai secret OAuth tidak diperlukan dalam bundle iOS.
+- Apple dan Google memakai loader profil yang sama. Sign-out native menutup sesi lokal Supabase. Penghapusan akun melalui RPC `delete_user_account` memeriksa kecocokan pemilik sesi. Validasi login pertama, profil, perubahan handle, log out, dan penghapusan akun dengan akun uji.
+- Probe anonim terbaru ke `profiles` dan `recipes` menghasilkan `42501`. Ini belum menguji izin `authenticated`. Bila login berhasil tetapi loading profil gagal, periksa grant tabel, RLS, dan migrasi yang sudah diterapkan pada proyek ini sebelum mengubah akses.
+- Share Recipe memerlukan URL HTTPS `VITE_RECIPE_BASE_URL` dan halaman publik `/r/:slug`. Secret opsional ini belum terpasang di Actions dan folder `D:\Project\Trouvaille\Trouvaille-web` masih kosong saat diperiksa. Alur kamera, edit, dan ekspor gambar lokal bisa berjalan tanpa situs resep. Cek migrasi `tone`, `optics`, `base`, dan dual presets terhadap server sebelum menandai publish/remix sebagai berfungsi.
+
+## Trouvaille Pro
+
+[Offering RevenueCat](https://app.revenuecat.com/projects/ff1b9686/product-catalog/offerings/ofrngfb0b0f3e74) `default` memetakan ketiga produk App Store ke entitlement `trouvaille_pro` di [RevenueCat project Trouvaille](https://app.revenuecat.com/projects/ff1b9686/apps/appbf50d40f8f). Apple In-App Purchase key pernah terverifikasi sebagai **Valid credentials**. Test Store awal terpisah dari paket Apple.
+
+| Paket | Product ID | Harga dasar Indonesia | Apple ID |
+| --- | --- | ---: | --- |
+| Monthly | `trouvaille_pro_monthly` | Rp29.000/bulan | `6837077705` |
+| Yearly | `trouvaille_pro_yearly` | Rp179.000/tahun | `6837077622` |
+| Lifetime | `trouvaille_pro_lifetime` | Rp349.000 sekali bayar | `6837077832` |
+
+Monthly dan Yearly ada di subscription group **Trouvaille Pro** (`22598194`). Lifetime adalah non-consumable. Katalog Apple disiapkan untuk storefront Indonesia. Ketiga item masih `MISSING_METADATA` dan API Apple belum mengembalikan screenshot review untuk masing-masing produk. Harga di UI berasal dari `priceString` Apple melalui RevenueCat.
+
+- [proBilling.ts](../src/lib/proBilling.ts) membaca offering aktif dan hanya mengakui entitlement aktif dari tiga SKU Apple di atas. Pembelian dan restore diikat ke user ID Supabase dan pemeriksaan akun dijalankan berurutan.
+- [ProSheet.tsx](../src/components/ProSheet.tsx) menampilkan pembelian, Restore Purchases, serta tautan Terms of Use. Tombol beli memerlukan paket StoreKit yang tersedia dan URL HTTPS `VITE_PRIVACY_POLICY_URL`. Variabel ini belum ada di Actions, jadi tombol beli build 2 belum aktif.
+- Mode satu preset tetap menjadi default. Dual Preset adalah pilihan Pro yang disengaja, termasuk pembatasan saat menerapkan saved look berlapis. Ekspor penuh di Develop menghasilkan JPEG berdasarkan dimensi asli atau crop. Capture dan Compose juga memiliki opsi kualitas lebih tinggi yang dibatasi ke Pro.
+- Pengujian Pro di iPhone masih terbuka. Setelah URL privasi masuk ke build, cek ketiga harga pada storefront yang sesuai, satu pembelian sandbox, Restore Purchases, persistensi setelah relaunch, dan akses ketika logout atau ganti akun.
+
+## Release berikutnya
+
+1. Uji 1.0 (2) di iPhone dari TestFlight. Catat model, versi iOS, dan hasil alur kamera depan/belakang, flash, fokus, impor, Capture → Roll → Develop → Compose → Share, Apple/Google login, serta logout. Gunakan akun uji untuk penghapusan akun.
+2. Siapkan URL kebijakan privasi dan dukungan yang benar-benar bisa dibuka. Isi `VITE_PRIVACY_POLICY_URL` sebagai **Actions variable**, pasang URL di App Store Connect, lalu buat build untuk uji pembelian. Metadata Inggris sudah punya subtitle **Film presets and photo tools**, deskripsi, dan keywords. API Apple masih mengembalikan URL privasi dan dukungan kosong.
+3. Lengkapi screenshot review untuk ketiga IAP. Audit App Privacy, age rating, screenshots listing, informasi App Review, dan ketersediaan negara. Cocokkan klaim privasi dengan pemrosesan foto lokal, Supabase Auth/resep, Google Sign-In, dan RevenueCat. Pada pengajuan versi pertama, periksa agar tiga IAP ikut dalam pengajuan app jika ingin dirilis bersamaan. Status TestFlight dan kesiapan App Review dilacak masing-masing.
+
+### Pipeline iOS
+
+- [Workflow deploy-appstore.yml](../.github/workflows/deploy-appstore.yml) berjalan lewat `workflow_dispatch` atau push tag `v*`. Untuk TestFlight gunakan branch yang sudah dicek. Set `marketing_version=1.0` selama menargetkan versi App Store 1.0. Default `build_number` mengikuti nomor workflow run. Periksa nomor terakhir di App Store Connect sebelum manual override atau rerun supaya nomor build unik.
+- Runner melakukan unit test, build Vite, verifikasi ikon, `cap sync ios`, signing manual, archive, export IPA, dan upload `altool`. IPA serta log archive disimpan sebagai artefak GitHub selama tujuh hari.
+- Actions secrets tersedia untuk signing (`APPLE_CERTIFICATE_P12_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_PROVISION_PROFILE_BASE64`), upload (`APPSTORE_API_KEY_BASE64`, `APPSTORE_API_KEY_ID`, `APPSTORE_API_ISSUER_ID`), dan konfigurasi klien (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_REVENUECAT_IOS_API_KEY`). Sertifikat distribusi tambahan dan provisioning profile **Trouvaille AppStore CI** sudah terbukti bekerja di build 2. Repo bersifat publik. Simpan nilai signing di Actions Secrets dan konfigurasi lokal yang diabaikan Git.
+- Setelah workflow selesai, periksa status upload `COMPLETE`, status build `VALID`, dan membership build di **Trouvaille Internal**. Run CI hijau saja pernah menghasilkan status yang menyesatkan pada build 1.
 
 ## Brief kerja
 
@@ -30,7 +89,7 @@ Trouvaille harus terasa **modern, minimalis, dan elegan**. Ambil ritme dan rasa 
 | **Roll** | Arsip lokal foto dan karya, judul tanggal, grid tiga kolom, pemilihan foto, Clean view, impor, dan akses ke Develop/Compose. **Roll → Options → Contact Sheet** menampilkan frame dari roll aktif. Pada roll kosong, tampil contoh yang dapat dibuka di Develop. |
 | **Develop** | Empat alat Light, Color, Grain, dan Fade dengan satu penggaris. Tahan untuk membandingkan dengan sumber. Film settings membuka pilihan preset, dan Optics membuka Leaks, Flare, serta Patina. |
 | **Compose** | Poster, Strip, Diptych, Contact Sheet, dan lima frame dari Capture. Karya bisa mengganti judul dan foto sesuai layout, disimpan ke Roll, dan diteruskan ke Share. |
-| **Share / Recipe / Profile** | Ekspor gambar, preview resep sebelum/sesudah, coba resep pada foto, lineage remix, akun profil, dan publikasi resep melalui integrasi Supabase/Sign in with Apple. Alur lokal Capture, Develop, dan Compose tersedia tanpa login. |
+| **Share / Recipe / Profile** | Ekspor gambar, preview resep sebelum/sesudah, coba resep pada foto, lineage remix, akun profil, dan publikasi resep melalui Supabase dengan akun Apple atau Google di iOS. Alur lokal Capture, Develop, dan Compose tersedia tanpa login. |
 
 Spesifikasi v1 di `docs/superpowers/specs/` adalah konteks historis. Gunakan kode, perilaku aplikasi, dan brief ini untuk memahami keputusan terkini, terutama posisi Frame, tab preset, penggunaan amber, dan tipografi.
 
@@ -43,9 +102,9 @@ Spesifikasi v1 di `docs/superpowers/specs/` adalah konteks historis. Gunakan kod
 | Leaks | Apricot, Red Edge, Sea Glass |
 | Flare | Halo, Prism, Starfall |
 | Patina | Fine Dust, Silver Trace, Worn Print |
-| Original | Pilihan netral yang tersedia dari semua kategori. Saat dipilih, foto tampil tanpa grade, grain tambahan, efek optik, dan cap tanggal. Pengaturan kamera seperti framing dan flash tetap bekerja. |
+| Original | Pilihan netral yang tersedia dari semua kategori. Saat dipilih dalam mode satu preset, foto tampil tanpa grade, grain tambahan, efek optik, dan cap tanggal. Pengaturan kamera seperti framing dan flash tetap bekerja. |
 
-**Satu preset aktif pada satu waktu.** Ini keputusan pemilik setelah muncul bug preset bertumpuk. Memilih Rose Haze setelah Nightfall harus menghasilkan warna Rose Haze dari sumber netral. Begitu juga saat berpindah Leaks ke Flare atau kembali ke Emulsion. Membuka kategori lain hanya untuk melihat pilihan. Preset berubah saat thumbnail dipilih. Foto lama bisa membawa resep dengan skema sebelumnya dan tetap perlu dibaca.
+**Secara default, satu preset aktif pada satu waktu.** Ini keputusan pemilik setelah muncul bug preset bertumpuk. Jika pengguna Pro mengaktifkan Dual Preset, dua preset dapat dipakai dengan sengaja. Memilih Rose Haze setelah Nightfall harus menghasilkan warna Rose Haze dari sumber netral. Begitu juga saat berpindah Leaks ke Flare atau kembali ke Emulsion. Membuka kategori lain hanya untuk melihat pilihan. Preset berubah saat thumbnail dipilih. Foto lama bisa membawa resep dengan skema sebelumnya dan tetap perlu dibaca.
 
 ### Frame untuk hasil karya
 
@@ -85,7 +144,7 @@ React, TypeScript, Vite, Tailwind, dan Capacitor 8. Kamera memakai `getUserMedia
 
 Ini kandidat yang bisa dipilih berdasarkan bukti dari app dan referensi.
 
-1. **Fitur · Ulang slot frame sebelum hasil final.** Untuk Sequence, Journal, dan Folio, beri cara meninjau lalu mengganti satu slot saat rangkaian belum selesai. Pakai penghitung yang sudah ada. Uji bahwa kembali ke viewfinder meneruskan slot yang tepat serta foto yang sudah masuk Roll tetap bisa diakses.
+1. **QA · Ulang slot frame sebelum hasil final.** Capture sudah punya **Tap to retake** untuk frame multi-slot. Di iPhone, uji penggantian slot Sequence, Journal, dan Folio, lalu pastikan Compose memakai foto pengganti pada urutan yang tepat dan foto yang sudah masuk Roll tetap bisa diakses.
 2. **Frame · Interlude.** Susun satu foto lebar dalam kanvas Story 9:16 dengan ruang kosong editorial, caption opsional, dan satu garis register halus. Karakternya ada pada keseimbangan foto dan ruang kosong. Tunjukkan contoh terang dan gelap, lalu cek kesesuaian crop antara Capture, Compose, dan ekspor.
 3. **Preset · Satu look baru yang terasa berbeda pada beberapa jenis cahaya.** Contoh arah: **Window Light**, bias cahaya miring dari tepi frame dengan pusat tetap bersih, diuji pada malam, daylight, dan potret. Masukkan ke kategori yang sesuai. Pertimbangkan tingkat intensitas untuk efek optik bila pengguna benar-benar perlu mengendalikan kekuatannya. Intensitas mengatur preset yang sedang dipilih.
 4. **Polish lintas layar.** Audit Roll dan Profile pada tema terang dan gelap dengan foto nyata. Cek label look yang tampil pada kartu resep Profile. Pertahankan Develop dengan empat alat dan komposisi yang lapang. Nilai satu alur lengkap sebelum menambah menu lagi.
@@ -107,7 +166,7 @@ npm.cmd run build
 npm.cmd test
 ```
 
-Vite dikonfigurasi di port **5175**. Pada 20 November 2026, build berhasil dan **18 tes di 4 file** lolos. Tes mengeluarkan peringatan sourcemap dari dependensi Apple Sign-in. Folder app ini tidak terdeteksi sebagai checkout Git saat diperiksa. Konfigurasi Capacitor tersedia dan folder proyek native `ios/` serta `android/` belum ditemukan di root app.
+Vite dikonfigurasi di port **5175**. Pada 20 November 2026, GitHub Actions build 2 melaporkan **26 tes di 6 file** lolos dan berhasil mengarsipkan proyek native `ios/`. Untuk memperbarui aset web di proyek iOS secara lokal setelah build, jalankan `npm.cmd run cap:sync:ios`. Pengujian perangkat fisik tetap perlu dilakukan.
 
 Verifikasi untuk perubahan berikutnya:
 
