@@ -292,12 +292,20 @@ jobs:
             echo "::error::No IPA generated in build/"
             exit 1
           fi
+          set -o pipefail
+          UPLOAD_LOG="$RUNNER_TEMP/trouvaille-app-store-upload.log"
           xcrun altool --upload-app \
             -f "$IPA_PATH" \
             -t ios \
             --apiKey "$APPSTORE_API_KEY_ID" \
             --apiIssuer "$APPSTORE_API_ISSUER_ID" \
-            --show-progress
+            --show-progress 2>&1 | tee "$UPLOAD_LOG"
+
+          # altool can return zero after an App Store Connect authentication error.
+          if grep -Eq 'ERROR: \[(altool|CDASCAPI)\.|NOT_AUTHORIZED' "$UPLOAD_LOG"; then
+            echo "::error::Apple rejected the IPA upload. See the altool output above."
+            exit 1
+          fi
 
       - name: Cleanup Keychain and Temporary Keys
         if: always()
