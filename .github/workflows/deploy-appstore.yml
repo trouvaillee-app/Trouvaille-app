@@ -27,7 +27,7 @@ permissions:
 jobs:
   deploy-ios:
     name: Build & Upload iOS to TestFlight
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 45
 
     steps:
@@ -63,28 +63,15 @@ jobs:
           node-version: 22
           cache: 'npm'
 
-      - name: Select Xcode & Ensure iOS Platform
+      - name: Verify Xcode and iOS SDK
         run: |
-          ls -ld /Applications/Xcode*.app || true
-          XCODE_APP=""
-          for app in /Applications/Xcode_26*.app; do
-            if [ -d "$app" ]; then
-              XCODE_APP="$app"
-              break
-            fi
-          done
-          if [ -n "$XCODE_APP" ]; then
-            echo "Selecting Xcode toolchain: $XCODE_APP"
-            sudo xcode-select -switch "$XCODE_APP/Contents/Developer"
-            echo "DEVELOPER_DIR=$XCODE_APP/Contents/Developer" >> $GITHUB_ENV
-          fi
           xcodebuild -version
           SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
-          if [ "${SDK_VERSION%%.*}" -lt 26 ]; then
-            echo "::error::App Store Connect requires the iOS 26 SDK or later. Selected: $SDK_VERSION"
+          echo "iOS SDK: $SDK_VERSION"
+          if [ "${SDK_VERSION%%.*}" -lt 27 ]; then
+            echo "::error::Trouvaille builds require the iOS 27 SDK or later."
             exit 1
           fi
-          xcrun simctl list runtimes || true
 
       - name: Install Project Dependencies
         run: npm ci || npm install --legacy-peer-deps
