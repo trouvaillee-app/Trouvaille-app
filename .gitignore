@@ -36,7 +36,13 @@ supabase/.temp
 # Capacitor / Mobile builds
 ios/App/Pods/
 ios/App/Podfile.lock
+ios/App/App/public/
 build/
 *.ipa
 *.xcarchive
+*.mobileprovision
+*.p12
+*.p8
+ExportOptions.plist
+xcodebuild-archive.log
 android/
