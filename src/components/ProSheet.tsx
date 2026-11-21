@@ -6,7 +6,7 @@ import { GlassSheet } from "./GlassSheet";
 export function ProSheet({ ownerId, active, privacyUrl, onClose, onSignIn, onStatus }: {
   ownerId: string | null;
   active: boolean;
-  privacyUrl: string | undefined;
+  privacyUrl: string;
   onClose: () => void;
   onSignIn: () => void;
   onStatus: (ownerId: string, active: boolean) => void;
@@ -56,27 +56,33 @@ export function ProSheet({ ownerId, active, privacyUrl, onClose, onSignIn, onSta
       <p className="editor-note my-3">Layer two presets and export photos at source resolution.</p>
       {active && <p role="status" className="editor-note my-3">Pro is active on this account.</p>}
       {message && <p role="status" className="editor-note my-3">{message}</p>}
+      <ul className={ownerId && isStoreConfigured ? "grid gap-2" : "pro-plan-summary"} aria-label="Trouvaille Pro plans">
+        {PRO_PLANS.map((plan) => {
+          const item = packages.find((candidate) => candidate.product.identifier === plan.id);
+          const label = <span><strong>{plan.label}</strong><br /><small>{plan.term}</small></span>;
+          return (
+            <li key={plan.id}>
+              {ownerId && isStoreConfigured ? (
+                <button className="control-quiet flex w-full justify-between gap-3 text-left" type="button"
+                  disabled={busy || !item || active}
+                  onClick={() => { if (item) void run(item); }}>
+                  {label}
+                  <span>{item?.product.priceString ?? (loading ? "Loading…" : "Unavailable")}</span>
+                </button>
+              ) : label}
+            </li>
+          );
+        })}
+      </ul>
       {!ownerId ? (
-        <button className="control-primary w-full" type="button" onClick={onSignIn}>Sign in to continue</button>
+        <>
+          <p className="editor-note my-3">Sign in to see App Store prices and purchase a plan.</p>
+          <button className="control-primary w-full" type="button" onClick={onSignIn}>Sign in to continue</button>
+        </>
       ) : !isStoreConfigured ? (
-        <p className="editor-note">App Store purchases are unavailable in this build.</p>
+        <p className="editor-note mt-3">App Store purchases are unavailable in this build.</p>
       ) : (
         <>
-          <ul className="grid gap-2" aria-label="Trouvaille Pro plans">
-            {PRO_PLANS.map((plan) => {
-              const item = packages.find((candidate) => candidate.product.identifier === plan.id);
-              return (
-                <li key={plan.id}>
-                  <button className="control-quiet flex w-full justify-between gap-3 text-left" type="button"
-                    disabled={busy || !item || active || !privacyUrl}
-                    onClick={() => { if (item) void run(item); }}>
-                    <span><strong>{plan.label}</strong><br /><small>{plan.term}</small></span>
-                    <span>{item?.product.priceString ?? (loading ? "Loading…" : "Unavailable")}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
           {packages.length < PRO_PLANS.length && !loading && (
             <button className="control-quiet mt-3" type="button" disabled={busy} onClick={() => {
               setLoading(true);
@@ -87,14 +93,13 @@ export function ProSheet({ ownerId, active, privacyUrl, onClose, onSignIn, onSta
           <button className="control-quiet mt-3" type="button" disabled={busy} onClick={() => void run()}>
             {busy ? "Contacting App Store…" : "Restore Purchases"}
           </button>
-          {!privacyUrl && <p className="editor-note">Purchases require the published privacy policy.</p>}
         </>
       )}
       <p className="editor-note mt-4">Subscriptions renew automatically unless canceled in your Apple account. Lifetime is a single purchase.</p>
       <div className="editor-note mt-2 flex flex-wrap gap-3">
         <a href="https://apps.apple.com/account/subscriptions" target="_blank" rel="noreferrer">Manage subscription</a>
         <a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" target="_blank" rel="noreferrer">Terms of Use</a>
-        {privacyUrl && <a href={privacyUrl} target="_blank" rel="noreferrer">Privacy Policy</a>}
+        <a href={privacyUrl} target="_blank" rel="noreferrer">Privacy Policy</a>
       </div>
     </GlassSheet>
   );

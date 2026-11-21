@@ -208,8 +208,9 @@ export default function App() {
   const hasPro = Boolean(ownerId && proStatus?.ownerId === ownerId && proStatus.active);
   const dualPreset = hasPro && Boolean(state.dualPreset);
   const exportQuality = hasPro && state.exportQuality === "high" ? "high" : "standard";
+  const website = "https://trouvaille-web.trouvaillee-app.workers.dev";
   const privacyUrl = import.meta.env.VITE_PRIVACY_POLICY_URL?.startsWith("https://")
-    ? import.meta.env.VITE_PRIVACY_POLICY_URL : undefined;
+    ? import.meta.env.VITE_PRIVACY_POLICY_URL : `${website}/privacy`;
   useEffect(() => {
     setProStatus(undefined);
     if (!ownerId) return;
@@ -304,14 +305,17 @@ export default function App() {
     [state.photos, activePhotoId, studioPhoto],
   );
 
-  const composePhotos = useMemo(() => {
+  const composeSources = useMemo(() => {
     const byId = new Map(state.photos.map((p) => [p.id, p]));
     if (studioPhoto) byId.set(studioPhoto.id, studioPhoto);
     for (const photo of draftSamplePhotos) byId.set(photo.id, photo);
+    return byId;
+  }, [state.photos, studioPhoto, draftSamplePhotos]);
+  const composePhotos = useMemo(() => {
     return (draft?.photoIds ?? [])
-      .map((id) => byId.get(id))
+      .map((id) => composeSources.get(id))
       .filter((p): p is RollPhotoItem => Boolean(p));
-  }, [state.photos, draft?.photoIds, studioPhoto, draftSamplePhotos]);
+  }, [composeSources, draft?.photoIds]);
 
   const contactSheetRoll = useMemo(
     () =>
@@ -424,7 +428,7 @@ export default function App() {
     layout: ComposeLayout,
     photos: RollPhotoItem[],
     sample = false,
-    overrides?: { title?: string; subtitle?: string; paperTone?: ComposeDraft["paperTone"] },
+    overrides?: Pick<Partial<ComposeDraft>, "title" | "subtitle" | "paperTone" | "stockOverride">,
   ) => {
     if (photos.length === 0) return;
     setContactSheetRollId(null);
@@ -446,6 +450,7 @@ export default function App() {
       aspect: preset?.aspect ?? "4:5",
       titleFont: "instrument-italic",
       paperTone: overrides?.paperTone ?? preset?.defaultTone,
+      stockOverride: overrides?.stockOverride,
       photoIds: photos.map((photo) => photo.id),
     });
     setSharePiece(null);
@@ -455,32 +460,31 @@ export default function App() {
   const handleUseTemplate = (options: TemplateLaunchOptions) => {
     const preset = getCameraFramePreset(options.preset);
     if (!preset) return;
-    const baseRecipe = options.stockOverride
-      ? createDefaultRecipe(options.stockOverride, false)
-      : state.photos[0]?.recipe ?? createDefaultRecipe(activeRoll.stock, false);
-    if (options.useSamples || state.photos.length === 0) {
-      const samplePhotos = createFramePreviewPhotos(options.preset, baseRecipe);
-      handleCreatePieceFromPhotos(options.preset, samplePhotos, true, {
-        title: options.title,
-        subtitle: options.subtitle,
-        paperTone: options.paperTone,
-      });
-      return;
-    }
-    const chosen = state.photos.slice(0, preset.count).map((photo) =>
-      options.stockOverride ? { ...photo, recipe: createDefaultRecipe(options.stockOverride, false) } : photo,
-    );
-    handleCreatePieceFromPhotos(options.preset, chosen, Boolean(options.stockOverride), {
+    const baseRecipe = state.photos[0]?.recipe ?? createDefaultRecipe(activeRoll.stock, false);
+    const chosen = options.useSamples
+      ? createFramePreviewPhotos(options.preset, baseRecipe)
+      : options.photoIds
+        ? options.photoIds.map((id) => composeSources.get(id)).filter((photo): photo is RollPhotoItem => Boolean(photo))
+        : state.photos.slice(0, preset.count);
+    handleCreatePieceFromPhotos(options.preset, chosen, options.useSamples, {
       title: options.title,
       subtitle: options.subtitle,
       paperTone: options.paperTone,
+      stockOverride: options.stockOverride,
     });
   };
 
   const addDraftPhoto = (photoId: string) => {
-    setDraft((current) => current && !current.photoIds.includes(photoId)
-      ? { ...current, photoIds: [...current.photoIds, photoId] }
-      : current);
+    setDraft((current) => {
+      if (!current || current.photoIds.includes(photoId)) return current;
+      const photoIds = [...current.photoIds];
+      const missingIndex = photoIds.findIndex((id) =>
+        !composeSources.has(id) && !latestState.current.photos.some((photo) => photo.id === id),
+      );
+      if (missingIndex === -1) photoIds.push(photoId);
+      else photoIds[missingIndex] = photoId;
+      return { ...current, photoIds };
+    });
   };
 
   const swapDraftPhotos = (fromIndex: number, toIndex: number) => {
@@ -512,13 +516,20 @@ export default function App() {
     return { ...piece, publishedRecipeId: corresponding?.publishedRecipeId };
   };
 
-  const handleSavePiece = (piece: ComposedPosterItem) => {
-    const linked = linkPublishedRecipe(piece);
-    return updateState((prev) => addComposedPoster(prev, linked), true);
+  const finalizePiece = (piece: ComposedPosterItem) => {
+    const samples = [...draftSamplePhotos, ...(studioPhoto ? [studioPhoto] : [])];
+    const sampleSources = samples.filter((photo) => piece.photoIds.includes(photo.id));
+    return linkPublishedRecipe({ ...piece, sampleSources: sampleSources.length ? sampleSources : undefined });
+  };
+
+  const handleSavePiece = async (piece: ComposedPosterItem) => {
+    const linked = finalizePiece(piece);
+    await updateState((prev) => addComposedPoster(prev, linked), true);
+    setSharePiece((current) => current?.id === linked.id ? linked : current);
   };
 
   const handleContinueToShare = (piece: ComposedPosterItem) => {
-    const linked = linkPublishedRecipe(piece);
+    const linked = finalizePiece(piece);
     setSharePiece((current) => current?.id === piece.id &&
       current.renderedDataUrl === piece.renderedDataUrl &&
       current.layout === piece.layout &&
@@ -599,6 +610,11 @@ export default function App() {
           soundEnabled={soundEnabled}
           onToggleSound={(val) => void updateState((prev) => setSoundPreference(prev, val))}
           mirrorCamera={Boolean(state.mirrorCamera)}
+          cameraDateStamp={state.cameraDateStamp}
+          onChangeDateStamp={(changes) => void updateState((prev) => ({
+            ...prev,
+            cameraDateStamp: { dateStamp: true, ...prev.cameraDateStamp, ...changes },
+          }))}
           onToggleMirror={(val) => void updateState((prev) => setMirrorPreference(prev, val))}
           highResExport={exportQuality === "high"}
           savedLooks={state.savedLooks ?? []}
@@ -639,6 +655,7 @@ export default function App() {
             setSharePiece(piece);
             draftSession.current = undefined;
             setDraft(undefined);
+            setDraftSamplePhotos([]);
             setScreen("share");
           }}
           copiedRecipe={copiedRecipe}
@@ -701,10 +718,11 @@ export default function App() {
         />
       )}
 
-      {screen === "compose" && draft && composePhotos.length > 0 && (
+      {screen === "compose" && draft && (
         <ComposeScreen
           draft={draft}
           photos={composePhotos}
+          savedPreview={composeFrom === "share" ? sharePiece?.renderedDataUrl : undefined}
           rollPhotos={state.photos}
           highResExport={exportQuality === "high"}
           onDraftChange={(changes) => setDraft((current) => current && { ...current, ...changes })}
@@ -712,7 +730,13 @@ export default function App() {
           onRemovePhoto={(photoId) => setDraft((current) => current && { ...current, photoIds: current.photoIds.filter((id) => id !== photoId) })}
           onSwapPhotos={swapDraftPhotos}
           onImportPhoto={(url) => importDraftPhoto(draft.id, url)}
-          onBack={() => setScreen(composeFrom)}
+          onBack={() => {
+            if (composeFrom === "share") {
+              draftSession.current = undefined;
+              setDraft(undefined);
+            }
+            setScreen(composeFrom);
+          }}
           onSavePiece={handleSavePiece}
           onContinueToShare={handleContinueToShare}
         />
@@ -725,54 +749,29 @@ export default function App() {
             piece={sharePiece}
             published={state.sharedRecipes.find((recipe) => recipe.id === sharePiece.publishedRecipeId)}
             profile={state.profile}
-            onBack={() => setScreen(draft ? "compose" : "roll")}
+            onBack={() => setScreen(draft && composeFrom !== "share" ? "compose" : "roll")}
             onEditInCompose={() => {
-              if (!sharePiece) return;
-              const byId = new Map(state.photos.map((p) => [p.id, p]));
-              if (studioPhoto) byId.set(studioPhoto.id, studioPhoto);
-              for (const p of draftSamplePhotos) byId.set(p.id, p);
-              const existingPhotos = sharePiece.photoIds.map((id) => byId.get(id)).filter((p): p is RollPhotoItem => Boolean(p));
-              draftSession.current = sharePiece.id;
-              if (existingPhotos.length === 0) {
-                const preset = getCameraFramePreset(sharePiece.layout);
-                const fallbackPhotos = preset
-                  ? createFramePreviewPhotos(preset.id, sharePiece.recipe)
-                  : [{
-                      id: `studio-edit-${sharePiece.id}`,
-                      originalDataUrl: RECIPE_SAMPLE_IMAGE,
-                      caption: sharePiece.title,
-                      source: "import" as const,
-                      createdAt: sharePiece.createdAt,
-                      recipe: sharePiece.recipe,
-                    }];
-                draftAnchor.current = fallbackPhotos[0].id;
-                setDraftSamplePhotos(fallbackPhotos);
-                setDraft({
-                  id: sharePiece.id,
-                  title: sharePiece.title,
-                  subtitle: sharePiece.subtitle,
-                  layout: sharePiece.layout,
-                  aspect: sharePiece.aspect,
-                  titleFont: sharePiece.titleFont,
-                  paperTone: sharePiece.paperTone,
-                  showCredits: sharePiece.showCredits,
-                  photoIds: fallbackPhotos.map((p) => p.id),
-                });
-              } else {
-                draftAnchor.current = existingPhotos[0].id;
-                setDraft({
-                  id: sharePiece.id,
-                  title: sharePiece.title,
-                  subtitle: sharePiece.subtitle,
-                  layout: sharePiece.layout,
-                  aspect: sharePiece.aspect,
-                  titleFont: sharePiece.titleFont,
-                  paperTone: sharePiece.paperTone,
-                  showCredits: sharePiece.showCredits,
-                  photoIds: existingPhotos.map((p) => p.id),
-                });
+              if (draft?.id === sharePiece.id) {
+                setScreen("compose");
+                return;
               }
-              setComposeFrom("roll");
+              draftSession.current = sharePiece.id;
+              draftAnchor.current = sharePiece.photoIds[0];
+              setDraftSamplePhotos(sharePiece.sampleSources ?? []);
+              setDraft({
+                id: sharePiece.id,
+                title: sharePiece.title,
+                subtitle: sharePiece.subtitle,
+                layout: sharePiece.layout,
+                aspect: sharePiece.aspect,
+                titleFont: sharePiece.titleFont,
+                paperTone: sharePiece.paperTone,
+                showCredits: sharePiece.showCredits,
+                stockOverride: sharePiece.stockOverride,
+                photoOffsets: sharePiece.photoOffsets,
+                photoIds: sharePiece.photoIds,
+              });
+              setComposeFrom("share");
               setScreen("compose");
             }}
             onRequestAuth={(cb) => {
@@ -816,6 +815,9 @@ export default function App() {
       {screen === "profile" && (
         <ProfileScreen
           dark={effectiveIsDark}
+          supportUrl={`${website}/support`}
+          privacyUrl={privacyUrl}
+          termsUrl={`${website}/terms`}
           profile={state.profile}
           ownRecipes={ownRecipes}
           curatedRecipes={INITIAL_SHARED_RECIPES}

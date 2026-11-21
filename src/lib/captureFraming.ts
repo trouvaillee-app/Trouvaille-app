@@ -46,13 +46,15 @@ export function getCaptureCrop(source: Size, viewfinder: Size, frame: Rect, zoom
 // rather than inheriting full-screen tall-stage cropping, while 0.5x reaches full sensor bounds.
 export function getFrameCaptureCrop(
   source: Size,
-  frame: Size,
+  frame: Size | "full",
   zoom: number,
   hasHardwareUltraWide = false,
 ): Rect {
   const z = clampCameraZoom(zoom);
+  if (frame === "full" && z <= 1) return { x: 0, y: 0, ...source };
+
   let softwareZoom: number;
-  if (hasHardwareUltraWide) {
+  if (frame === "full" || hasHardwareUltraWide) {
     softwareZoom = Math.max(1, z);
   } else if (z <= 1) {
     const t = (z - MIN_CAMERA_ZOOM) / (1 - MIN_CAMERA_ZOOM);
@@ -61,8 +63,9 @@ export function getFrameCaptureCrop(
     softwareZoom = 1.15 * z;
   }
 
-  const fw = Math.max(1, frame.width);
-  const fh = Math.max(1, frame.height);
+  const target = frame === "full" ? source : frame;
+  const fw = Math.max(1, target.width);
+  const fh = Math.max(1, target.height);
   const baseCoverScale = Math.min(source.width / fw, source.height / fh);
   const pixelsPerPoint = baseCoverScale / softwareZoom;
   const width = Math.min(source.width, Math.max(1, fw * pixelsPerPoint));

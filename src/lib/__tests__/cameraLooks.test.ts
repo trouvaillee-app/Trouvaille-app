@@ -3,6 +3,7 @@ import {
   createLayeredLookRecipe,
   extractLookLayersFromRecipe,
   getRecipeLookName,
+  selectOpticLayer,
   trimLookLayersToSingle,
   updateLookLayers,
   type CameraLookLayer,
@@ -14,6 +15,12 @@ import { CAMERA_FRAME_PRESETS, getCameraFramePreset } from "@/lib/framePresets";
 import { formatFilmDateStamp } from "@/lib/filmEngine";
 
 describe("cameraLooks & dual presets", () => {
+  it("turns off the chosen optics category without removing other active looks", () => {
+    const filmAndFlare: CameraLookLayer[] = [{ kind: "stock" }, { kind: "optic", category: "flare", id: "diffusion" }];
+    expect(selectOpticLayer(filmAndFlare, "leak", undefined, true)).toEqual(filmAndFlare);
+    expect(selectOpticLayer(filmAndFlare, "flare", "diffusion", true)).toEqual(filmAndFlare);
+    expect(selectOpticLayer(filmAndFlare, "flare", undefined, true)).toEqual([{ kind: "stock" }]);
+  });
   it("enforces single-preset exclusivity when dualPreset is off", () => {
     const start: CameraLookLayer[] = [{ kind: "stock" }];
     const afterTone = updateLookLayers(start, { kind: "tone", id: "rose-dusk" }, false);

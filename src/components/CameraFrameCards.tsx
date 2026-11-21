@@ -1,6 +1,5 @@
 import type { CameraFramePreset, TemplateCategory } from "@/types";
 import { CAMERA_FRAME_PRESETS, getFramePreviewImages } from "@/lib/framePresets";
-import { RECIPE_SAMPLE_IMAGE } from "@/lib/samplePhotos";
 
 export function CameraFrameCards({
   selected,
@@ -9,7 +8,7 @@ export function CameraFrameCards({
 }: {
   selected?: CameraFramePreset;
   category?: TemplateCategory;
-  onSelect: (preset?: CameraFramePreset) => void;
+  onSelect: (preset: CameraFramePreset) => void;
 }) {
   const visible = category === "all"
     ? CAMERA_FRAME_PRESETS
@@ -17,14 +16,6 @@ export function CameraFrameCards({
 
   return (
     <div className="camera-frame-cards" role="group" aria-label="Frame presets">
-      {category === "all" && (
-        <button type="button" aria-pressed={!selected} onClick={() => onSelect()}>
-          <span className="camera-frame-card-art" data-preset="original" aria-hidden="true">
-            <img src={RECIPE_SAMPLE_IMAGE} alt="" />
-          </span>
-          <span>Original</span>
-        </button>
-      )}
       {visible.map(({ id, name, title, count }) => (
         <button key={id} type="button" aria-pressed={selected === id} onClick={() => onSelect(id)}>
           <span className="camera-frame-card-art" data-preset={id} aria-hidden="true">

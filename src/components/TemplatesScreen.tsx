@@ -27,6 +27,7 @@ export interface TemplateLaunchOptions {
   paperTone: TemplatePaperTone;
   stockOverride?: FilmStockId;
   useSamples: boolean;
+  photoIds?: string[];
 }
 
 export function TemplatesScreen({
@@ -43,6 +44,7 @@ export function TemplatesScreen({
   const [category, setCategory] = useState<TemplateCategory>("all");
   const [previewMine, setPreviewMine] = useState(false);
   const [selected, setSelected] = useState<CameraFrameSpec>();
+  const [selectedPhotoIds, setSelectedPhotoIds] = useState<string[]>();
   const [customTitle, setCustomTitle] = useState("");
   const [customSubtitle, setCustomSubtitle] = useState("");
   const [paperTone, setPaperTone] = useState<TemplatePaperTone>("ivory");
@@ -57,18 +59,9 @@ export function TemplatesScreen({
     [category],
   );
 
-  const getCardImages = (item: CameraFrameSpec, cardIndex: number) => {
-    if (previewMine && hasRoll) {
-      return Array.from({ length: item.count }, (_, slotIdx) => {
-        const photo = rollPhotos[(cardIndex + slotIdx) % rollPhotos.length];
-        return photo.originalDataUrl;
-      });
-    }
-    return getFramePreviewImages(item.id, item.count);
-  };
-
-  const openTemplate = (item: CameraFrameSpec) => {
+  const openTemplate = (item: CameraFrameSpec, photos?: RollPhotoItem[]) => {
     setSelected(item);
+    setSelectedPhotoIds(photos?.map((photo) => photo.id));
     setCustomTitle(item.title);
     setCustomSubtitle(item.subtitle);
     setPaperTone(item.defaultTone);
@@ -117,37 +110,43 @@ export function TemplatesScreen({
       </div>
 
       <section className="cosmos-masonry" aria-label="Museum template collection">
-        {visibleTemplates.map((item, cardIndex) => (
-          <button
-            key={item.id}
-            type="button"
-            className="cosmos-tile"
-            onClick={() => openTemplate(item)}
-          >
-            <span
-              className="camera-frame-card-art cosmos-tile-art"
-              data-preset={item.id}
-              data-aspect={item.aspect}
-              aria-hidden="true"
+        {visibleTemplates.map((item, cardIndex) => {
+          const photos = previewMine && hasRoll
+            ? Array.from({ length: Math.min(item.count, rollPhotos.length) }, (_, index) => rollPhotos[(cardIndex + index) % rollPhotos.length])
+            : undefined;
+          const images = photos?.map((photo) => photo.originalDataUrl) ?? getFramePreviewImages(item.id, item.count);
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className="cosmos-tile"
+              onClick={() => openTemplate(item, photos)}
             >
-              {(item.id === "journal" || item.id === "folio" || item.id === "proof" || item.id === "monograph"
-                || item.id === "exhibition" || item.id === "poetry-strip" || item.id === "stanza"
-                || item.id === "triptych-grid" || item.id === "monolith") && (
-                <span>{item.title || item.name}</span>
-              )}
-              {getCardImages(item, cardIndex).map((src, idx) => (
-                <img key={`${item.id}-${idx}-${src.slice(-24)}`} src={src} alt="" loading="lazy" />
-              ))}
-              {(item.id === "cinema" || item.id === "interlude" || item.id === "triptych-press" || item.id === "polaroid-float" || item.id === "contact-strip") && (
-                <span>{item.title || item.name}</span>
-              )}
-            </span>
-            <span className="cosmos-tile-caption">
-              <strong>{item.name}</strong>
-              <small>{item.count} {item.count === 1 ? "frame" : "frames"} · {item.aspect}</small>
-            </span>
-          </button>
-        ))}
+              <span
+                className="camera-frame-card-art cosmos-tile-art"
+                data-preset={item.id}
+                data-aspect={item.aspect}
+                aria-hidden="true"
+              >
+                {(item.id === "journal" || item.id === "folio" || item.id === "proof" || item.id === "monograph"
+                  || item.id === "exhibition" || item.id === "poetry-strip" || item.id === "stanza"
+                  || item.id === "triptych-grid" || item.id === "monolith") && (
+                  <span>{item.title || item.name}</span>
+                )}
+                {images.map((src, idx) => (
+                  <img key={`${item.id}-${idx}-${src.slice(-24)}`} src={src} alt="" loading="lazy" />
+                ))}
+                {(item.id === "cinema" || item.id === "interlude" || item.id === "triptych-press" || item.id === "polaroid-float" || item.id === "contact-strip") && (
+                  <span>{item.title || item.name}</span>
+                )}
+              </span>
+              <span className="cosmos-tile-caption">
+                <strong>{item.name}</strong>
+                <small>{item.count} {item.count === 1 ? "frame" : "frames"} · {item.aspect}</small>
+              </span>
+            </button>
+          );
+        })}
       </section>
 
       {selected && (
@@ -231,6 +230,7 @@ export function TemplatesScreen({
                     paperTone,
                     stockOverride,
                     useSamples: false,
+                    photoIds: selectedPhotoIds,
                   });
                 }}
               >

@@ -146,6 +146,7 @@ function loadLegacyAppState(): AppStorageState {
       exportQuality: parsed.exportQuality === "high" ? "high" : "standard",
       soundEnabled: parsed.soundEnabled !== false,
       mirrorCamera: Boolean(parsed.mirrorCamera),
+      cameraDateStamp: parsed.cameraDateStamp,
     };
   } catch {
     return createInitialAppState();

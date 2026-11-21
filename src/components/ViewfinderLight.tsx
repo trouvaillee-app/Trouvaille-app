@@ -17,7 +17,6 @@ export function ViewfinderLight({
   onToggleLock,
   zoom = 1,
   onZoomChange,
-  onZoomGestureActive,
 }: {
   light: number;
   onLightChange: (light: number) => void;
@@ -26,7 +25,6 @@ export function ViewfinderLight({
   onToggleLock?: (point: Point) => Promise<boolean>;
   zoom?: number;
   onZoomChange?: (zoom: number) => void;
-  onZoomGestureActive?: (active: boolean) => void;
 }) {
   const surface = useRef<HTMLButtonElement>(null);
   const range = useRef<HTMLInputElement>(null);
@@ -39,6 +37,7 @@ export function ViewfinderLight({
   const drag = useRef<{ id: number; startX: number; startY: number; light: number; moved: boolean }>(undefined);
   const [meter, setMeter] = useState<{ point: Point; focused: boolean }>();
   const [visible, setVisible] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
 
   useEffect(() => () => {
     window.clearTimeout(hideTimer.current);
@@ -77,6 +76,7 @@ export function ViewfinderLight({
     const point = { x: (event.clientX - bounds.left) / bounds.width, y: (event.clientY - bounds.top) / bounds.height };
     drag.current = { id: event.pointerId, startX: event.clientX, startY: event.clientY, light, moved: false };
     event.currentTarget.setPointerCapture(event.pointerId);
+    setAdjusting(false);
     showMeter(point);
     if (onToggleLock && !lockedPoint) {
       holdTimer.current = window.setTimeout(() => { void onToggleLock(point); }, 550);
@@ -91,6 +91,7 @@ export function ViewfinderLight({
     if (Math.hypot(event.clientX - gesture.startX, distance) >= 7) window.clearTimeout(holdTimer.current);
     if (!gesture.moved && Math.abs(distance) < 6) return;
     gesture.moved = true;
+    setAdjusting(true);
     onLightChange(Math.max(-lightLimit, Math.min(lightLimit, gesture.light + Math.round(distance / 4))));
   };
 
@@ -121,7 +122,6 @@ export function ViewfinderLight({
       startDist: Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY),
       startZoom: zoom,
     };
-    onZoomGestureActive?.(true);
   };
 
   const handleTouchMove = (event: TouchEvent<HTMLButtonElement>) => {
@@ -135,7 +135,6 @@ export function ViewfinderLight({
   const handleTouchEnd = (event: TouchEvent<HTMLButtonElement>) => {
     if (!pinch.current || event.touches.length >= 2) return;
     pinch.current = undefined;
-    onZoomGestureActive?.(false);
   };
 
   const value = light > 0 ? `+${light}` : String(light);
@@ -150,7 +149,7 @@ export function ViewfinderLight({
         ref={surface}
         type="button"
         className="capture-meter-surface"
-        aria-label="Adjust viewfinder Light"
+        aria-label="Focus and adjust exposure"
         onPointerDown={startDrag}
         onPointerMove={moveDrag}
         onPointerUp={endDrag}
@@ -164,6 +163,7 @@ export function ViewfinderLight({
         onClick={(event) => {
           if (event.detail !== 0) return;
           focusRange.current = true;
+          setAdjusting(true);
           showMeter({ x: .5, y: .5 });
         }}
       />
@@ -177,7 +177,7 @@ export function ViewfinderLight({
           inert={!visible}
         >
           <span className="capture-meter-reticle" aria-hidden="true" />
-          <div className="liquid-glass capture-meter-control">
+          {adjusting && <div className="capture-meter-control">
             <Sun size={14} strokeWidth={1.6} aria-hidden="true" />
             <input
               ref={range}
@@ -186,7 +186,7 @@ export function ViewfinderLight({
               min={-lightLimit}
               max={lightLimit}
               value={light}
-              aria-label="Viewfinder Light"
+              aria-label="Exposure"
               aria-valuetext={value}
               onPointerDown={() => window.clearTimeout(hideTimer.current)}
               onPointerUp={hideSoon}
@@ -194,15 +194,7 @@ export function ViewfinderLight({
               onBlur={hideSoon}
               onChange={(event) => { onLightChange(Number(event.target.value)); hideSoon(); }}
             />
-            <button
-              type="button"
-              className="capture-meter-readout"
-              aria-label="Reset exposure light to 0"
-              onPointerDown={() => window.clearTimeout(hideTimer.current)}
-              onClick={() => { onLightChange(0); hideSoon(); }}
-            >
-              {value}
-            </button>
+            {light !== 0 && <span aria-hidden="true">{value}</span>}
             {onToggleLock && !lockedPoint && (
               <button type="button" className="capture-meter-lock-action" aria-label="Lock focus"
                 onPointerDown={() => window.clearTimeout(hideTimer.current)}
@@ -215,7 +207,7 @@ export function ViewfinderLight({
                 <LockKeyhole size={13} strokeWidth={1.7} aria-hidden="true" />
               </button>
             )}
-          </div>
+          </div>}
         </div>
       )}
       {lockedPoint && onToggleLock && (

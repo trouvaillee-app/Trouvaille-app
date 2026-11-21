@@ -30,7 +30,7 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
   },
   {
     id: "triptych-press", name: "Press", title: "After the rain", subtitle: "DIRECTED BY YOU · AUTUMN ISSUE",
-    description: "A24 theatrical split poster with an ivory credit band between two wide stills.",
+    description: "A split poster with an ivory credit band between two wide stills.",
     category: "cinema", count: 2, aspect: "4:5", photoRatio: 1.85, defaultTone: "ivory",
   },
   {

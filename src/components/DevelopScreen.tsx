@@ -2,25 +2,27 @@ import { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import { Aperture, BookmarkPlus, CalendarDays, ChevronLeft, Contrast, Copy, Crop, Droplet, Layers2, Sparkles, Sun } from "lucide-react";
-import type { CropAspect, DateStampStyle, FilmStockId, RecipeValues, RollPhotoItem, SavedLookPreset } from "@/types";
+import { Aperture, BookmarkPlus, CalendarDays, ChevronLeft, Contrast, Copy, Crop, Droplet, Layers2, Share2, Sparkles, Sun } from "lucide-react";
+import type { CropAspect, FilmStockId, RecipeValues, RollPhotoItem, SavedLookPreset } from "@/types";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
 import {
   createLayeredLookRecipe,
   createLookRecipe,
   extractLookLayersFromRecipe,
   getRecipeLookName,
+  selectOpticLayer,
   updateLookLayers,
   type CameraLook,
 } from "@/lib/cameraLooks";
-import { formatFilmDateStamp, renderFullResolutionPhoto } from "@/lib/filmEngine";
-import { DEFAULT_OPTICS_INTENSITY, FILM_OPTIC_GROUPS, type FilmOpticCategory } from "@/lib/filmOptics";
+import { renderPhotoForExport, STANDARD_PHOTO_EXPORT_EDGE } from "@/lib/filmEngine";
+import { DEFAULT_OPTICS_INTENSITY, FILM_OPTIC_GROUPS, getOpticsSeed, NEW_OPTICS_INTENSITY, type FilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import { playDialTick } from "@/lib/soundEffects";
 import { FilmCanvas } from "./FilmCanvas";
 import { FilmTonePicker } from "./FilmTonePicker";
 import { OpticPresetPicker } from "./OpticPresetPicker";
 import { GlassSheet } from "./GlassSheet";
+import { DateStampControls } from "./DateStampControls";
 
 const tools = [
   { id: "light", label: "Light", Icon: Sun },
@@ -29,12 +31,6 @@ const tools = [
   { id: "fade", label: "Fade", Icon: Contrast },
   { id: "halation", label: "Halation", Icon: Aperture },
 ] as const;
-
-const dateStyles: { id: DateStampStyle; label: string }[] = [
-  { id: "classic", label: "'26" },
-  { id: "editorial", label: "NOV" },
-  { id: "iso", label: "ISO" },
-];
 
 const stockPreviews = FILM_STOCKS.map((film) => createDefaultRecipe(film.id, false));
 const originalPreview = createLookRecipe("aster-400", { kind: "original" }, false);
@@ -60,17 +56,19 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
   onCompose: () => void;
 }) {
   const [exporting, setExporting] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [exportError, setExportError] = useState("");
   const [lookSavedNotice, setLookSavedNotice] = useState(false);
   const savedNoticeTimer = useRef<number>(undefined);
   useEffect(() => () => window.clearTimeout(savedNoticeTimer.current), []);
-  const exportFullResolution = async () => {
-    if (!canExportFullResolution) { onOpenPro(); return; }
+  const exportPhoto = async (quality: "standard" | "high") => {
     if (exporting) return;
+    setExportOpen(false);
+    if (quality === "high" && !canExportFullResolution) { onOpenPro(); return; }
     setExporting(true);
     setExportError("");
     try {
-      const jpeg = await renderFullResolutionPhoto(photo);
+      const jpeg = await renderPhotoForExport(photo, quality);
       if (Capacitor.isNativePlatform()) {
         const path = "trouvaille-develop/" + crypto.randomUUID() + ".jpg";
         const { uri } = await Filesystem.writeFile({ path, data: jpeg.split(",")[1], directory: Directory.Cache, recursive: true });
@@ -93,6 +91,7 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
   const [stockPicker, setStockPicker] = useState(false);
   const [opticCategory, setOpticCategory] = useState<FilmOpticCategory>();
   const [cropOpen, setCropOpen] = useState(false);
+  const [stampOpen, setStampOpen] = useState(false);
   const { recipe } = photo;
   const activeLayers = extractLookLayersFromRecipe(recipe);
   const stockLook = recipe.base !== "original";
@@ -106,8 +105,12 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
 
   const withPreservedMetadata = (nextRecipe: RecipeValues): RecipeValues => ({
     ...nextRecipe,
-    ...(recipe.dateStyle ? { dateStyle: recipe.dateStyle } : {}),
-    ...(recipe.crop ? { crop: recipe.crop } : {}),
+    dateStamp: recipe.dateStamp,
+    dateStyle: recipe.dateStyle,
+    dateColor: recipe.dateColor,
+    datePosition: recipe.datePosition,
+    crop: recipe.crop,
+    opticsSeed: nextRecipe.optics ? recipe.opticsSeed ?? getOpticsSeed(photo.id) : undefined,
   });
 
   const switchStock = (id: FilmStockId) => {
@@ -135,14 +138,24 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
     void triggerSelectionHaptic();
   };
 
+  const previewOptic = (id?: FilmOpticId): RecipeValues => {
+    if (!opticCategory) return recipe;
+    const next = selectOpticLayer(activeLayers, opticCategory, id, dualPreset);
+    const strength = recipe.optics ? opticsIntensity : NEW_OPTICS_INTENSITY;
+    const { base, tone, optics } = createLayeredLookRecipe(photo.recipe.stock, next, recipe.dateStamp, strength);
+    return {
+      ...recipe,
+      base,
+      tone,
+      optics,
+      opticsIntensity: optics ? strength : undefined,
+      opticsSeed: optics ? recipe.opticsSeed ?? getOpticsSeed(photo.id) : undefined,
+    };
+  };
+
   const applySaved = (saved: SavedLookPreset) => {
     setOriginal(false);
-    onUpdateRecipe({
-      ...saved.recipe,
-      dateStamp: recipe.dateStamp,
-      dateStyle: saved.recipe.dateStyle ?? recipe.dateStyle,
-      crop: recipe.crop,
-    });
+    onUpdateRecipe(withPreservedMetadata(saved.recipe));
     void triggerSelectionHaptic();
   };
 
@@ -158,6 +171,7 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
         <img className="develop-backdrop" src={photo.originalDataUrl} alt="" />
         <FilmCanvas
           sourceUrl={photo.originalDataUrl}
+          createdAt={photo.createdAt}
           recipe={recipe}
           showOriginal={original}
           fitSource
@@ -172,17 +186,17 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
               {displayedLook}
             </button>
           </div>
-          <button type="button" className="control-primary" onClick={onCompose}><Layers2 size={15} /> Compose</button>
+          <button type="button" className="liquid-glass liquid-circle" aria-label="Share Photo" disabled={exporting}
+            onClick={() => setExportOpen(true)}>
+            <Share2 size={17} aria-hidden="true" />
+          </button>
         </header>
 
         <div className="develop-dock">
           {photo.parentRecipe && <p className="editor-note">Remix of {photo.parentRecipe.title} by @{photo.parentRecipe.authorHandle}</p>}
           {exportError && <p className="editor-note" role="alert">{exportError}</p>}
-          <button type="button" className="control-quiet" disabled={exporting} onClick={() => void exportFullResolution()}>
-            {exporting ? "Exporting…" : canExportFullResolution ? "Export full resolution" : "Full-resolution export · Pro"}
-          </button>
+          {exporting && <p className="editor-note" role="status">Preparing photo…</p>}
           <div className="develop-dock-top">
-            {recipe.dateStamp && !original && <time className="capture-date" dateTime={photo.createdAt}>{formatFilmDateStamp(photo.createdAt, recipe.dateStyle)}</time>}
             <button
               type="button"
               className="liquid-glass liquid-pill develop-compare"
@@ -199,7 +213,10 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
               onBlur={() => setOriginal(false)}
               onClick={(event) => { if (event.detail === 0) setOriginal(!original); }}
             >
-              {original ? "Original" : "Hold for original"}
+              Original
+            </button>
+            <button type="button" className="liquid-glass liquid-pill develop-compose" onClick={onCompose}>
+              <Layers2 size={15} aria-hidden="true" /> Compose
             </button>
           </div>
           <div className="liquid-glass editor-panel develop-panel">
@@ -239,29 +256,6 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
           {dualPreset && (
             <p className="editor-note mt-2">Dual preset active · {displayedLook}</p>
           )}
-          <div className="my-3">
-            <p className="editor-note mb-1.5 flex items-center gap-1.5"><CalendarDays size={14} aria-hidden="true" /> Date stamp</p>
-            <div className="editor-tabs" role="group" aria-label="Date stamp style">
-              <button
-                type="button"
-                aria-pressed={!recipe.dateStamp}
-                onClick={() => { onUpdateRecipe({ ...recipe, dateStamp: false }); void triggerSelectionHaptic(); }}
-              >
-                Off
-              </button>
-              {dateStyles.map(({ id, label: styleLabel }) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={recipe.dateStamp && (recipe.dateStyle ?? "classic") === id}
-                  onClick={() => { onUpdateRecipe({ ...recipe, dateStamp: true, dateStyle: id }); void triggerSelectionHaptic(); }}
-                >
-                  {styleLabel}
-                </button>
-              ))}
-            </div>
-          </div>
-
           <p className="editor-note mb-1">Emulsion</p>
           <div className="capture-film-picker capture-stock-strip" role="group" aria-label="Film stocks">
             <button type="button" aria-pressed={originalLook} onClick={() => changeLook({ kind: "original" })}>
@@ -318,6 +312,12 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
           <div className="grid grid-cols-2 gap-2 mt-3">
             <button type="button" className="control-quiet" onClick={() => {
               setStockPicker(false);
+              setStampOpen(true);
+            }}>
+              <CalendarDays size={15} aria-hidden="true" /> Date stamp
+            </button>
+            <button type="button" className="control-quiet" onClick={() => {
+              setStockPicker(false);
               setOpticCategory("leak");
             }}>
               <Aperture size={15} /> Optics
@@ -363,35 +363,17 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
               ))}
             </div>
           </div>
-          <OpticPresetPicker category={opticCategory} stock={recipe.stock} source={photo.originalDataUrl}
+          <OpticPresetPicker category={opticCategory} source={photo.originalDataUrl}
             selected={recipe.optics?.[opticCategory]}
-            original={originalLook}
+            strength={recipe.optics?.[opticCategory] ? opticsIntensity : undefined}
+            onStrengthChange={(value) => { setOriginal(false); onUpdateRecipe({ ...recipe, opticsIntensity: value }); }}
             layerBadge={getLayerBadge((layer) => layer.kind === "optic" && layer.category === opticCategory)}
-            onSelect={(id) => changeLook(id ? { kind: "optic", category: opticCategory, id } : { kind: "original" })} />
-          {recipe.optics && (
-            <div className="capture-light mt-3">
-              <div className="develop-value">
-                <label htmlFor="develop-optics-strength">Strength</label>
-                <output htmlFor="develop-optics-strength">{opticsIntensity}</output>
-              </div>
-              <div className="develop-ticks">
-                <input
-                  id="develop-optics-strength"
-                  className="develop-range"
-                  type="range"
-                  min="10"
-                  max="100"
-                  value={opticsIntensity}
-                  onChange={(event) => {
-                    const value = Number(event.target.value);
-                    if (Math.floor(value / 5) !== Math.floor(opticsIntensity / 5)) void triggerSelectionHaptic();
-                    setOriginal(false);
-                    onUpdateRecipe({ ...recipe, opticsIntensity: value });
-                  }}
-                />
-              </div>
-            </div>
-          )}
+            getPreviewRecipe={previewOptic}
+            onSelect={(id) => {
+              setOriginal(false);
+              onUpdateRecipe(previewOptic(id));
+              void triggerSelectionHaptic();
+            }} />
         </GlassSheet>
       )}
       {cropOpen && (
@@ -452,6 +434,25 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
               Reset crop &amp; angle
             </button>
           ) : null}
+        </GlassSheet>
+      )}
+      {stampOpen && (
+        <GlassSheet title="Date stamp" onClose={() => { setStampOpen(false); setStockPicker(true); }}>
+          <DateStampControls settings={recipe} date={photo.createdAt}
+            onChange={(changes) => { setOriginal(false); onUpdateRecipe({ ...recipe, ...changes }); }} />
+        </GlassSheet>
+      )}
+      {exportOpen && (
+        <GlassSheet title="Share Photo" onClose={() => setExportOpen(false)}>
+          <p className="editor-note my-3">Export this photo as a JPEG with your current edits and crop.</p>
+          <div className="grid gap-2">
+            <button type="button" className="control-primary w-full" onClick={() => void exportPhoto("standard")}>
+              Share Standard · up to {STANDARD_PHOTO_EXPORT_EDGE} px
+            </button>
+            <button type="button" className="control-quiet w-full" onClick={() => void exportPhoto("high")}>
+              Share Full Resolution{canExportFullResolution ? "" : " · Pro"}
+            </button>
+          </div>
         </GlassSheet>
       )}
     </main>

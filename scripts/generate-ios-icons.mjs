@@ -69,15 +69,16 @@ async function generateIcons() {
     throw new Error(`Master logo not found at ${SOURCE_LOGO}`);
   }
 
-  console.log(`Extracting clean vector-like bone artwork from ${SOURCE_LOGO}...`);
-  const artworkBuffer = await extractCleanArtwork(SOURCE_LOGO);
-  const artMeta = await sharp(artworkBuffer).metadata();
-  console.log(`Trimmed artwork bounds: ${artMeta.width}x${artMeta.height}`);
-
   // 1. iOS AppIcon (1024x1024 RGB 24bpp, zero alpha per Apple HIG)
   const appIconDir = path.join(ROOT, "ios", "App", "App", "Assets.xcassets", "AppIcon.appiconset");
   const appIconPath = path.join(appIconDir, "AppIcon-512@2x.png");
-  await writeOpaqueObsidianComposite(artworkBuffer, 1024, 0.72, appIconPath);
+  fs.mkdirSync(appIconDir, { recursive: true });
+  await sharp(SOURCE_LOGO)
+    .resize(1024, 1024)
+    .flatten({ background: BG_OBSIDIAN })
+    .toColourspace("srgb")
+    .png({ compressionLevel: 9 })
+    .toFile(appIconPath);
 
   fs.writeFileSync(
     path.join(appIconDir, "Contents.json"),
@@ -112,6 +113,7 @@ async function generateIcons() {
   }
 
   // 2. Minimalist iOS Splash screens (2732x2732 opaque #0B0B0C with centered mark)
+  const artworkBuffer = await extractCleanArtwork(SOURCE_LOGO);
   const splashDir = path.join(ROOT, "ios", "App", "App", "Assets.xcassets", "Splash.imageset");
   const splashFiles = ["splash-2732x2732.png", "splash-2732x2732-1.png", "splash-2732x2732-2.png"];
   const primarySplash = path.join(splashDir, splashFiles[0]);

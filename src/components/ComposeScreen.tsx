@@ -54,11 +54,12 @@ function loadLogo(url: string) {
 let logos: Promise<[HTMLImageElement | null, HTMLImageElement | null]> | undefined;
 
 export function ComposeScreen({
-  draft, photos, rollPhotos, highResExport = false, onDraftChange, onAddPhoto, onRemovePhoto, onSwapPhotos, onImportPhoto, onBack, onSavePiece, onContinueToShare,
+  draft, photos, savedPreview, rollPhotos, highResExport = false, onDraftChange, onAddPhoto, onRemovePhoto, onSwapPhotos, onImportPhoto, onBack, onSavePiece, onContinueToShare,
 }: {
   draft: ComposeDraft;
   highResExport?: boolean;
   photos: RollPhotoItem[];
+  savedPreview?: string;
   rollPhotos: RollPhotoItem[];
   onDraftChange: (changes: Partial<ComposeDraft>) => void;
   onAddPhoto: (photoId: string) => void;
@@ -69,7 +70,8 @@ export function ComposeScreen({
   onSavePiece: (piece: ComposedPosterItem) => Promise<void>;
   onContinueToShare: (piece: ComposedPosterItem) => void;
 }) {
-  const [sheet, setSheet] = useState<ComposeSheet>();
+  const missingCount = draft.photoIds.length - photos.length;
+  const [sheet, setSheet] = useState<ComposeSheet | undefined>(missingCount ? "photos" : undefined);
   const [reframePhotoId, setReframePhotoId] = useState<string>();
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -106,11 +108,16 @@ export function ComposeScreen({
     usedPhotos.map((photo) => [photo.id, photo.recipe]),
   ]);
   const artStyle = { "--art-ratio": getPosterRatio(draft.aspect) } as CSSProperties;
-  const ready = !needed && preview?.key === renderKey;
+  const waitingForPhotos = missingCount > 0 || needed > 0;
+  const canAddPhoto = missingCount > 0 || usedPhotos.length < selectedLayout.maxPhotos;
+  const ready = !waitingForPhotos && preview?.key === renderKey;
   const candidates = rollPhotos.filter((photo) => !photos.some((selected) => selected.id === photo.id));
+  const missingMessage = missingCount === 1
+    ? "One source photo is missing. Choose a replacement to keep editing."
+    : `${missingCount} source photos are missing. Choose replacements to keep editing.`;
 
   useEffect(() => {
-    if (needed) return;
+    if (waitingForPhotos) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
@@ -139,7 +146,7 @@ export function ComposeScreen({
       }
     }, 100);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [draft.layout, draft.aspect, draft.titleFont, draft.subtitle, activePaperTone, showCredits, highResExport, needed, renderKey, renderTitle, usedPhotos]);
+  }, [draft.layout, draft.aspect, draft.titleFont, draft.subtitle, draft.photoOffsets, activePaperTone, showCredits, highResExport, waitingForPhotos, renderKey, renderTitle, usedPhotos]);
 
   const save = async (share: boolean) => {
     const first = usedPhotos[0];
@@ -153,6 +160,10 @@ export function ComposeScreen({
       titleFont: draft.titleFont,
       paperTone: activePaperTone,
       showCredits,
+      stockOverride: draft.stockOverride,
+      photoOffsets: draft.photoOffsets && Object.fromEntries(
+        Object.entries(draft.photoOffsets).filter(([id]) => usedPhotos.some((photo) => photo.id === id)),
+      ),
       photoIds: usedPhotos.map((photo) => photo.id),
       stock: first.recipe.stock,
       recipe: first.recipe,
@@ -193,8 +204,10 @@ export function ComposeScreen({
           <button type="button" className="liquid-glass liquid-circle" aria-label="Style settings" onClick={() => setSheet("style")}><Ellipsis size={20} /></button>
         </header>
 
-        <div className="editor-stage" aria-busy={!ready && !needed && failedKey !== renderKey}>
-          {needed ? (
+        <div className="editor-stage" aria-busy={!ready && !waitingForPhotos && failedKey !== renderKey}>
+          {missingCount > 0 && savedPreview ? (
+            <img className="editor-art" style={artStyle} src={savedPreview} alt={`Saved version of ${title}`} />
+          ) : waitingForPhotos ? (
             <div className="editor-art compose-slots" style={artStyle} data-layout={draft.layout}>
               {Array.from({ length: selectedLayout.minPhotos }, (_, i) => {
                 const photo = usedPhotos[i];
@@ -260,8 +273,10 @@ export function ComposeScreen({
             </button>
           </div>
 
-          {needed > 0 && <p className="editor-note text-center">Add {needed} more {needed === 1 ? "photo" : "photos"} for this layout.</p>}
-          {failedKey === renderKey && !needed && <p className="editor-note" role="alert">Couldn’t render this selection. Try a different layout or photograph.</p>}
+          {missingCount > 0 ? (
+            <p className="editor-note text-center" role="status">{missingMessage} Go back to export the saved image.</p>
+          ) : needed > 0 && <p className="editor-note text-center">Add {needed} more {needed === 1 ? "photo" : "photos"} for this layout.</p>}
+          {failedKey === renderKey && !waitingForPhotos && <p className="editor-note" role="alert">Couldn’t render this selection. Try a different layout or photograph.</p>}
           {saveError && <p className="editor-note" role="alert">Couldn’t save. You can still export the image.</p>}
           <div className="editor-actions">
             <button type="button" className="control-quiet" disabled={!ready || saving} onClick={() => void save(false)}>
@@ -403,7 +418,8 @@ export function ComposeScreen({
       )}
 
       {sheet === "photos" && (
-        <GlassSheet title={needed ? "Add a photograph" : "Arrange & swap photos"} onClose={() => setSheet(undefined)}>
+        <GlassSheet title={missingCount > 0 ? "Replace missing sources" : needed ? "Add a photograph" : "Arrange & swap photos"} onClose={() => setSheet(undefined)}>
+          {missingCount > 0 && <p className="editor-note mt-2">{missingMessage}</p>}
           {photos.length > 0 && (
             <div className="editor-pick-grid" aria-label="Selected photographs">
               {photos.map((photo, i) => (
@@ -418,7 +434,7 @@ export function ComposeScreen({
                     <button
                       type="button"
                       aria-label={`Move photo ${i + 1} earlier`}
-                      disabled={i === 0}
+                      disabled={missingCount > 0 || i === 0}
                       onClick={() => { setSaved(false); onSwapPhotos(i, i - 1); void triggerSelectionHaptic(); }}
                     >
                       <ArrowLeft size={12} />
@@ -426,12 +442,12 @@ export function ComposeScreen({
                     <button
                       type="button"
                       aria-label={`Move photo ${i + 1} later`}
-                      disabled={i === photos.length - 1}
+                      disabled={missingCount > 0 || i === photos.length - 1}
                       onClick={() => { setSaved(false); onSwapPhotos(i, i + 1); void triggerSelectionHaptic(); }}
                     >
                       <ArrowRight size={12} />
                     </button>
-                    {photos.length > 1 && (
+                    {photos.length > 1 && missingCount === 0 && (
                       <button
                         type="button"
                         aria-label={`Remove ${photo.caption || `photo ${i + 1}`}`}
@@ -493,23 +509,27 @@ export function ComposeScreen({
               reader.onload = () => {
                 if (typeof reader.result === "string") {
                   onImportPhoto(reader.result);
-                  setSheet(undefined);
+                  if (missingCount <= 1) setSheet(undefined);
                 }
               };
               reader.onerror = () => setImportError(true);
               reader.readAsDataURL(file);
             }}
           />
-          {usedPhotos.length < selectedLayout.maxPhotos && (
+          {canAddPhoto && (
             <button type="button" className="control-primary mt-4 w-full" onClick={() => fileInput.current?.click()}>
               <ImagePlus size={17} /> Import photo
             </button>
           )}
           {importError && <p className="mt-2 text-sm" role="alert">Couldn’t open this photo.</p>}
-          {!!candidates.length && usedPhotos.length < selectedLayout.maxPhotos && (
+          {!!candidates.length && canAddPhoto && (
             <div className="editor-pick-grid" aria-label="From your roll">
               {candidates.map((photo, i) => (
-                <button type="button" key={photo.id} aria-label={`Add ${photo.caption || `photo ${i + 1}`}`} onClick={() => { onAddPhoto(photo.id); setSheet(undefined); }}>
+                <button type="button" key={photo.id} aria-label={`Add ${photo.caption || `photo ${i + 1}`}`} onClick={() => {
+                  setSaved(false);
+                  onAddPhoto(photo.id);
+                  if (missingCount <= 1) setSheet(undefined);
+                }}>
                   <img src={photo.originalDataUrl} alt="" loading="lazy" />
                 </button>
               ))}

@@ -1,4 +1,5 @@
-import { DEFAULT_OPTICS_INTENSITY, FILM_OPTIC_GROUPS, type FilmOpticCategory, type FilmOpticId, type FilmOptics } from "./filmOptics";
+import { DEFAULT_OPTICS_INTENSITY, LEGACY_FILM_OPTIC_GROUPS, type FilmOpticCategory, type FilmOpticId, type FilmOptics } from "./filmOptics";
+import { drawAdaptiveOptics, type OpticsSource } from "./adaptiveOpticsRenderer";
 
 export interface OpticsFrame {
   x: number;
@@ -522,6 +523,8 @@ export function drawFilmOptics(
   frame: OpticsFrame,
   optics: FilmOptics,
   intensity = DEFAULT_OPTICS_INTENSITY,
+  source?: OpticsSource,
+  seed = 1,
 ) {
   if (frame.width <= 0 || frame.height <= 0) return;
   const alpha = Math.max(0, Math.min(1, intensity / 100));
@@ -529,7 +532,7 @@ export function drawFilmOptics(
 
   ctx.save();
   ctx.globalAlpha = alpha;
-  for (const { id, options } of FILM_OPTIC_GROUPS) {
+  for (const { id, options } of LEGACY_FILM_OPTIC_GROUPS) {
     const preset = options.find((option) => option.id === optics[id]);
     if (!preset) continue;
     const layer = getOpticLayer(ctx.canvas.ownerDocument, id, preset.id, frame);
@@ -538,4 +541,5 @@ export function drawFilmOptics(
     ctx.drawImage(layer, frame.x, frame.y, frame.width, frame.height);
   }
   ctx.restore();
+  drawAdaptiveOptics(ctx, frame, optics, source, alpha, seed);
 }

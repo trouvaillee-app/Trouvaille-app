@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ChevronRight, Film, Layers2, LogOut, ShieldCheck, Sparkles, Trash2, Volume2 } from "lucide-react";
+import { ArrowUpRight, ChevronRight, Film, Layers2, LogOut, ShieldCheck, Sparkles, Trash2, Volume2 } from "lucide-react";
 import type {
   CreatorProfile,
   ExportQuality,
@@ -40,6 +40,9 @@ interface ProfileScreenProps {
   onOpenContactSheet: () => void;
   theme: ThemePreference;
   dark: boolean;
+  supportUrl: string;
+  privacyUrl: string;
+  termsUrl: string;
   onChangeTheme: (theme: ThemePreference) => void;
   onOpenAuth: () => void;
   onUpdateProfile: (profile: CreatorProfile | null) => void;
@@ -53,7 +56,7 @@ const themes = ["system", "light", "dark"] as const;
 
 export function ProfileScreen({
   profile, ownRecipes, curatedRecipes, savedLooks, activeRoll, stats, dualPreset, hasPro, onOpenPro, onToggleDualPreset, exportQuality, onChangeExportQuality, soundEnabled, onToggleSound,
-  onOpenContactSheet, theme, dark, onChangeTheme, onOpenAuth, onUpdateProfile, onOpenRecipe, onSelectSavedLook, onDeleteSavedLook, onAccountDeleted,
+  onOpenContactSheet, theme, dark, supportUrl, privacyUrl, termsUrl, onChangeTheme, onOpenAuth, onUpdateProfile, onOpenRecipe, onSelectSavedLook, onDeleteSavedLook, onAccountDeleted,
 }: ProfileScreenProps) {
   const { t } = useTranslation();
   const [handle, setHandle] = useState(profile?.handle ?? "");
@@ -308,6 +311,17 @@ export function ProfileScreen({
         </section>
 
         <p className="profile-note profile-privacy"><ShieldCheck size={16} /> {t.profile.localPrivacyNote}</p>
+        <nav className={`${glass} profile-resource-links`} aria-label="Support and policies">
+          {[
+            ["Support", supportUrl],
+            ["Privacy Policy", privacyUrl],
+            ["Terms of Use", termsUrl],
+          ].map(([label, href]) => (
+            <a key={label} href={href} target="_blank" rel="noreferrer">
+              {label} <ArrowUpRight size={15} aria-hidden="true" />
+            </a>
+          ))}
+        </nav>
         {profile?.isSignedIn && (
           <div className="profile-account-actions">
             <button type="button" onClick={() => onUpdateProfile(null)}><LogOut size={15} /> {t.profile.signOut}</button>

@@ -27,7 +27,15 @@ export type FilmToneId =
   | "velvet-plum"
   | "warm-ochre";
 
-export type DateStampStyle = "classic" | "editorial" | "iso";
+export type DateStampStyle = "classic" | "editorial" | "iso" | "numeric" | "short" | "time";
+export type DateStampColor = "amber" | "red" | "ivory" | "white" | "ink";
+export type DateStampPosition = "bottom-right" | "bottom-left" | "top-right" | "top-left";
+export interface DateStampSettings {
+  dateStamp: boolean;
+  dateStyle?: DateStampStyle;
+  dateColor?: DateStampColor;
+  datePosition?: DateStampPosition;
+}
 export type ExportQuality = "standard" | "high";
 export type CropAspect = "free" | "4:5" | "1:1" | "3:4" | "16:9";
 
@@ -55,19 +63,18 @@ export interface FilmStockSpec {
   highlightTint: [number, number, number];
 }
 
-export interface RecipeValues {
+export interface RecipeValues extends DateStampSettings {
   stock: FilmStockId;
   base?: "original";
   tone?: FilmToneId;
   optics?: FilmOptics;
   opticsIntensity?: number; // 0..100 (default 75 when omitted)
+  opticsSeed?: number;
   halation?: number; // 0..100 optional halation override
   light: number; // 0..100 (50 neutral)
   color: number; // 0..100 (50 neutral)
   grain: number; // 0..100
   fade: number; // 0..100
-  dateStamp: boolean;
-  dateStyle?: DateStampStyle;
   crop?: RecipeCrop;
   engineVersion: 1;
 }
@@ -177,6 +184,9 @@ export interface ComposedPosterItem {
   titleFont: PosterTitleFont;
   paperTone?: TemplatePaperTone;
   showCredits?: boolean;
+  stockOverride?: FilmStockId;
+  photoOffsets?: Record<string, PhotoCropOffset>;
+  sampleSources?: RollPhotoItem[];
   photoIds: string[];
   stock: FilmStockId;
   recipe: RecipeValues;
@@ -220,4 +230,5 @@ export interface AppStorageState {
   exportQuality?: ExportQuality;
   soundEnabled?: boolean;
   mirrorCamera?: boolean;
+  cameraDateStamp?: DateStampSettings;
 }

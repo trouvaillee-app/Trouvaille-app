@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { RecipeValues } from "@/types";
-import { formatFilmDateStamp, renderFilmFrameToCanvas } from "@/lib/filmEngine";
+import { formatFilmDateStamp, getFilmCropRatio, renderFilmFrameToCanvas } from "@/lib/filmEngine";
 
 interface FilmCanvasProps {
   sourceUrl: string;
@@ -48,8 +48,11 @@ export function FilmCanvas({
     return () => { loaded.onload = null; };
   }, [sourceUrl]);
 
-  const width = fitSource && image ? Math.min(900, image.naturalWidth) : targetWidth;
-  const height = fitSource && image ? Math.max(1, Math.round(width * image.naturalHeight / image.naturalWidth)) : targetHeight;
+  const ratio = fitSource && image
+    ? (!showOriginal ? getFilmCropRatio(recipe.crop?.aspect) : undefined) ?? image.naturalWidth / image.naturalHeight
+    : undefined;
+  const width = ratio && image ? Math.max(1, Math.floor(Math.min(900, image.naturalWidth, image.naturalHeight * ratio))) : targetWidth;
+  const height = ratio ? Math.max(1, Math.round(width / ratio)) : targetHeight;
 
   useEffect(() => {
     const canvas = canvasRef.current;

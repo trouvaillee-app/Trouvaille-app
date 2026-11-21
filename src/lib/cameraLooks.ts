@@ -60,6 +60,15 @@ export function trimLookLayersToSingle(layers: readonly CameraLookLayer[]): Came
   return [layers[layers.length - 1]];
 }
 
+export function selectOpticLayer(
+  current: readonly CameraLookLayer[], category: FilmOpticCategory, preset: FilmOpticId | undefined, dualPreset: boolean,
+): CameraLookLayer[] {
+  if (!preset) return current.filter((layer) => layer.kind !== "optic" || layer.category !== category);
+  const next = { kind: "optic", category, id: preset } as const;
+  if (current.some((layer) => isSameLookLayer(layer, next))) return [...current];
+  return updateLookLayers(current, next, dualPreset);
+}
+
 export function createLookRecipe(stock: FilmStockId, look: CameraLook, dateStamp = true): RecipeValues {
   if (look.kind === "stock") return createDefaultRecipe(stock, dateStamp);
   return {

@@ -1,4 +1,4 @@
-import type { FilmStockSpec, RecipeValues } from "@/types";
+import type { CropAspect, DateStampColor, DateStampSettings, DateStampStyle, FilmStockSpec, RecipeValues } from "@/types";
 import { getFilmStock } from "./filmStocks";
 import { applyFilmTone } from "./filmTones";
 import { drawFilmOptics, type OpticsFrame } from "./filmOpticsRenderer";
@@ -164,7 +164,20 @@ export function computeFilmPixelTransform(
 
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
-export function formatFilmDateStamp(isoDate: string, style: "classic" | "editorial" | "iso" = "classic"): string {
+export const DATE_STAMP_COLORS: Record<DateStampColor, { label: string; ink: string; shadow: string }> = {
+  amber: { label: "Amber", ink: "#ffb35c", shadow: "#592909" },
+  red: { label: "Red", ink: "#ff665d", shadow: "#4e1413" },
+  ivory: { label: "Ivory", ink: "#f1dfbe", shadow: "#473724" },
+  white: { label: "White", ink: "#ffffff", shadow: "#202020" },
+  ink: { label: "Ink", ink: "#211f1c", shadow: "#e5dac8" },
+};
+const filmCropRatios: Record<Exclude<CropAspect, "free">, number> = { "4:5": 4 / 5, "1:1": 1, "3:4": 3 / 4, "16:9": 16 / 9 };
+
+export function getFilmCropRatio(aspect: CropAspect | undefined) {
+  return aspect && aspect !== "free" ? filmCropRatios[aspect] : undefined;
+}
+
+export function formatFilmDateStamp(isoDate: string, style: DateStampStyle = "classic"): string {
   const parsed = new Date(isoDate);
   const d = Number.isNaN(parsed.getTime()) ? new Date() : parsed;
   const yyyy = String(d.getFullYear());
@@ -173,6 +186,9 @@ export function formatFilmDateStamp(isoDate: string, style: "classic" | "editori
   const dd = String(d.getDate()).padStart(2, "0");
   if (style === "editorial") return `${dd} ${MONTHS[d.getMonth()]} '${yy}`;
   if (style === "iso") return `${yyyy}·${mm}·${dd}`;
+  if (style === "numeric") return `${dd}/${mm}/${yyyy}`;
+  if (style === "short") return `${dd} ${MONTHS[d.getMonth()]}`;
+  if (style === "time") return `${dd} ${MONTHS[d.getMonth()]} · ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   return `'${yy} ${mm} ${dd}`;
 }
 
@@ -362,6 +378,7 @@ export interface RenderFilmOptions {
   seed?: number;
   opticsFrame?: OpticsFrame;
   originalResolution?: boolean;
+  maxEdge?: number;
 }
 
 /**
@@ -373,20 +390,24 @@ function drawDiegeticDateStamp(
   width: number,
   height: number,
   dateText: string,
+  settings: DateStampSettings,
 ): void {
   const fontSize = Math.max(11, Math.round(Math.min(width, height) * 0.028));
+  const palette = DATE_STAMP_COLORS[settings.dateColor ?? "white"] ?? DATE_STAMP_COLORS.white;
+  const position = settings.datePosition ?? "bottom-right";
+  const left = position.endsWith("left");
+  const top = position.startsWith("top");
   ctx.save();
   ctx.font = `600 ${fontSize}px ui-monospace, "SF Mono", Menlo, monospace`;
-  ctx.textAlign = "right";
-  ctx.textBaseline = "bottom";
-  // Diegetic quartz LED film stamp with subtle warm phosphor halation
-  ctx.shadowColor = "rgba(255, 118, 28, 0.72)";
-  ctx.shadowBlur = Math.max(4, Math.round(fontSize * 0.45));
-  ctx.fillStyle = "rgba(255, 179, 92, 0.92)";
+  ctx.textAlign = left ? "left" : "right";
+  ctx.textBaseline = top ? "top" : "bottom";
+  ctx.shadowColor = palette.shadow;
+  ctx.shadowBlur = Math.max(2, Math.round(fontSize * 0.22));
+  ctx.fillStyle = palette.ink;
   ctx.fillText(
     dateText,
-    width - Math.round(width * 0.055),
-    height - Math.round(height * 0.045),
+    Math.round(width * (left ? 0.055 : 0.945)),
+    Math.round(height * (top ? 0.045 : 0.955)),
   );
   ctx.restore();
 }
@@ -432,10 +453,12 @@ export function renderFilmFrameToCanvas(
   let effSrcH = srcH;
 
   if ((cropAspect && cropAspect !== "free") || Math.abs(cropAngle) > 0.05) {
-    const aspectMap: Record<string, number> = { "4:5": 4 / 5, "1:1": 1, "3:4": 3 / 4, "16:9": 16 / 9 };
-    const desiredRatio = (cropAspect && aspectMap[cropAspect]) || (srcW / srcH);
+    const desiredRatio = getFilmCropRatio(cropAspect) ?? (srcW / srcH);
     const prep = canvas.ownerDocument.createElement("canvas");
-    const baseW = options.originalResolution ? Math.max(1, Math.floor(Math.min(srcW, srcH * desiredRatio))) : Math.min(1440, srcW);
+    const maxEdge = options.maxEdge ?? Infinity;
+    const baseW = options.originalResolution
+      ? Math.max(1, Math.floor(Math.min(srcW, srcH * desiredRatio, maxEdge, maxEdge * desiredRatio)))
+      : Math.min(1440, srcW);
     const baseH = Math.max(1, Math.round(baseW / desiredRatio));
     prep.width = baseW;
     prep.height = baseH;
@@ -464,8 +487,9 @@ export function renderFilmFrameToCanvas(
     }
   }
 
-  const w = options.targetWidth ?? effSrcW;
-  const h = options.targetHeight ?? effSrcH;
+  const outputScale = Math.min(1, (options.maxEdge ?? Infinity) / Math.max(effSrcW, effSrcH));
+  const w = options.targetWidth ?? Math.max(1, Math.round(effSrcW * outputScale));
+  const h = options.targetHeight ?? Math.max(1, Math.round(effSrcH * outputScale));
   if (canvas.width !== w) canvas.width = w;
   if (canvas.height !== h) canvas.height = h;
 
@@ -483,8 +507,17 @@ export function renderFilmFrameToCanvas(
   const cropHeight = effSrcH * cropY;
   const dateText = !showOriginal && recipe.dateStamp ? options.dateText : undefined;
   const finishFrame = () => {
-    if (recipe.optics) drawFilmOptics(ctx, options.opticsFrame ?? { x: 0, y: 0, width: w, height: h }, recipe.optics, recipe.opticsIntensity);
-    if (dateText) drawDiegeticDateStamp(ctx, w, h, dateText);
+    if (recipe.optics) {
+      const frame = options.opticsFrame ?? { x: 0, y: 0, width: w, height: h };
+      drawFilmOptics(ctx, frame, recipe.optics, recipe.opticsIntensity, {
+        image: effectiveSource,
+        x: (effSrcW - cropWidth) / 2 + cropWidth * (frame.x / w),
+        y: (effSrcH - cropHeight) / 2 + cropHeight * (frame.y / h),
+        width: cropWidth * (frame.width / w),
+        height: cropHeight * (frame.height / h),
+      }, recipe.opticsSeed);
+    }
+    if (dateText) drawDiegeticDateStamp(ctx, w, h, dateText, recipe);
   };
   ctx.clearRect(0, 0, w, h);
 
@@ -585,13 +618,19 @@ export async function renderRecipePreviewToDataUrl(
   });
 }
 
-export async function renderFullResolutionPhoto(photo: { originalDataUrl: string; recipe: RecipeValues; createdAt: string }) {
+export const STANDARD_PHOTO_EXPORT_EDGE = 1920;
+
+export async function renderPhotoForExport(
+  photo: { originalDataUrl: string; recipe: RecipeValues; createdAt: string },
+  quality: "standard" | "high",
+) {
   const image = new Image();
   image.src = photo.originalDataUrl;
   await image.decode();
   const canvas = document.createElement("canvas");
   renderFilmFrameToCanvas(canvas, image, photo.recipe, {
     originalResolution: true,
+    maxEdge: quality === "standard" ? STANDARD_PHOTO_EXPORT_EDGE : undefined,
     dateText: formatFilmDateStamp(photo.createdAt, photo.recipe.dateStyle),
   });
   const jpeg = canvas.toDataURL("image/jpeg", 0.95);

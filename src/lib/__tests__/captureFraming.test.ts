@@ -65,4 +65,16 @@ describe("camera framing", () => {
     expect(formatZoomFactor(1.4, true)).toBe("1.4×");
     expect(formatZoomFactor(2, false)).toBe("2");
   });
+
+  it("preserves the full source at 1× in either orientation until the user zooms in", () => {
+    for (const sensor of [source, { width: 1080, height: 1440 }]) {
+      for (const zoom of [0.5, 1]) {
+        expect(getFrameCaptureCrop(sensor, "full", zoom)).toEqual({ x: 0, y: 0, ...sensor });
+      }
+      expect(getFrameCaptureCrop(sensor, "full", 2)).toEqual({
+        x: sensor.width / 4, y: sensor.height / 4,
+        width: sensor.width / 2, height: sensor.height / 2,
+      });
+    }
+  });
 });
