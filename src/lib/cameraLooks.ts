@@ -74,7 +74,7 @@ export function createLookRecipe(stock: FilmStockId, look: CameraLook, dateStamp
   return {
     stock, base: "original", light: 50, color: 50, grain: 0, fade: 0,
     dateStamp: look.kind !== "original" && dateStamp,
-    engineVersion: 1,
+    engineVersion: 2,
     ...(look.kind === "tone" && { tone: look.id }),
     ...(look.kind === "optic" && { optics: { [look.category]: look.id }, opticsIntensity: DEFAULT_OPTICS_INTENSITY }),
   };
@@ -103,7 +103,7 @@ export function createLayeredLookRecipe(
 
   const baseRecipe: RecipeValues = hasStock
     ? createDefaultRecipe(stock, dateStamp)
-    : { stock, base: "original", light: 50, color: 50, grain: 0, fade: 0, dateStamp, engineVersion: 1 };
+    : { stock, base: "original", light: 50, color: 50, grain: 0, fade: 0, dateStamp, engineVersion: 2 };
 
   return {
     ...baseRecipe,

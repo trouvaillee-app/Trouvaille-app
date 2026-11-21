@@ -110,13 +110,13 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
     dateColor: recipe.dateColor,
     datePosition: recipe.datePosition,
     crop: recipe.crop,
-    opticsSeed: nextRecipe.optics ? recipe.opticsSeed ?? getOpticsSeed(photo.id) : undefined,
+    opticsSeed: recipe.opticsSeed ?? getOpticsSeed(photo.id),
   });
 
   const switchStock = (id: FilmStockId) => {
     setOriginal(false);
     if (!dualPreset) {
-      if (id !== recipe.stock || !stockLook || recipe.tone || recipe.optics) {
+      if (recipe.engineVersion !== 2 || id !== recipe.stock || !stockLook || recipe.tone || recipe.optics) {
         onUpdateRecipe(withPreservedMetadata(createDefaultRecipe(id, recipe.dateStamp)));
       }
       setStockPicker(false);

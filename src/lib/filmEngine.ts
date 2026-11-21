@@ -3,6 +3,9 @@ import { getFilmStock } from "./filmStocks";
 import { applyFilmTone } from "./filmTones";
 import { drawFilmOptics, type OpticsFrame } from "./filmOpticsRenderer";
 
+import { CUBE_SIZE, getPrintLut, samplePrintLut } from "./printLut";
+import { makePrintLightField, finishPrintPixel, PRINT_SHADER } from "./printFinish";
+
 const neutralStock: FilmStockSpec = {
   ...getFilmStock("aster-400"),
   monochrome: false, warmth: 0, contrast: 1, saturation: 1, halation: 0,
@@ -223,6 +226,8 @@ uniform float u_showOriginal;
 uniform float u_seed;
 varying vec2 v_uv;
 
+${PRINT_SHADER}
+
 float filmic(float x, float contrast) {
   float s = clamp((x - 0.5) * contrast + 0.5, 0.0, 1.0);
   return s * s * (3.0 - 2.0 * s) * 0.45 + s * 0.55;
@@ -240,6 +245,10 @@ void main() {
     return;
   }
 
+  if (u_print > .5) {
+    gl_FragColor = vec4(clamp(printPixel(src.rgb, v_uv), 0.0, 1.0), 1.0);
+    return;
+  }
   vec3 c = src.rgb;
   float exposureGain = pow(2.0, (u_light - 50.0) * 0.011);
   c *= exposureGain;
@@ -303,10 +312,14 @@ interface WebGLRendererState {
   gl: WebGLRenderingContext;
   program: WebGLProgram;
   texture: WebGLTexture;
+  cubeTexture: WebGLTexture;
+  lightTexture: WebGLTexture;
+  uploadedLut?: Uint8Array;
   maxTextureSize: number;
 }
 
 let filmScratch: HTMLCanvasElement | undefined;
+let printInput: HTMLCanvasElement | undefined;
 const glCache = new WeakMap<HTMLCanvasElement, WebGLRendererState>();
 
 function initWebGL(canvas: HTMLCanvasElement): WebGLRendererState | null {
@@ -362,7 +375,21 @@ function initWebGL(canvas: HTMLCanvasElement): WebGLRendererState | null {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
-    const state = { gl, program, texture, maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE) as number };
+    const extraTexture = (unit: number) => {
+      const extra = gl.createTexture()!;
+      gl.activeTexture(unit);
+      gl.bindTexture(gl.TEXTURE_2D, extra);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+      return extra;
+    };
+    const cubeTexture = extraTexture(gl.TEXTURE1);
+    const lightTexture = extraTexture(gl.TEXTURE2);
+    gl.activeTexture(gl.TEXTURE0);
+    const state = { gl, program, texture, cubeTexture, lightTexture, maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE) as number };
     glCache.set(canvas, state);
     return state;
   } catch {
@@ -505,6 +532,14 @@ export function renderFilmFrameToCanvas(
   const cropY = Math.min(1, srcRatio / dstRatio);
   const cropWidth = effSrcW * cropX;
   const cropHeight = effSrcH * cropY;
+  const print = recipe.engineVersion === 2 && needsFilmProcessing;
+  const lut = print ? getPrintLut(recipe, stockSpec) : undefined;
+  const halation = typeof recipe.halation === "number" ? clamp01(recipe.halation / 100) : stockSpec.halation;
+  const lightField = print && halation > 0
+    ? makePrintLightField(effectiveSource, (effSrcW - cropWidth) / 2, (effSrcH - cropHeight) / 2, cropWidth, cropHeight)
+    : undefined;
+  const printSeed = Math.floor(Math.abs(options.seed ?? recipe.opticsSeed ?? 73)) % 251;
+  const grainScale = Math.min(.88, 900 / Math.max(w, h)) / Math.max(.65, stockSpec.grainSize);
   const dateText = !showOriginal && recipe.dateStamp ? options.dateText : undefined;
   const finishFrame = () => {
     if (recipe.optics) {
@@ -527,12 +562,45 @@ export function renderFilmFrameToCanvas(
     const { gl, program, texture } = glState;
     gl.viewport(0, 0, w, h);
     gl.useProgram(program);
+    gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, effectiveSource);
+    // Match Canvas2D's area sampling on reduced-size viewfinders and thumbs.
+    // A single linear GPU tap otherwise aliases fine edges in large originals.
+    let textureSource = effectiveSource;
+    const downsample = print && cropWidth > w * 1.01;
+    if (downsample) {
+      printInput ??= canvas.ownerDocument.createElement("canvas");
+      if (printInput.width !== w) printInput.width = w;
+      if (printInput.height !== h) printInput.height = h;
+      const inputCtx = printInput.getContext("2d", { willReadFrequently: true })!;
+      inputCtx.clearRect(0, 0, w, h);
+      inputCtx.drawImage(effectiveSource, (effSrcW - cropWidth) / 2, (effSrcH - cropHeight) / 2,
+        cropWidth, cropHeight, 0, 0, w, h);
+      textureSource = printInput;
+    }
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, textureSource);
 
     const setU = (name: string, val: number) =>
       gl.uniform1f(gl.getUniformLocation(program, name), val);
 
+    setU("u_print", print ? 1 : 0);
+    gl.uniform1i(gl.getUniformLocation(program, "u_cube"), 1);
+    gl.uniform1i(gl.getUniformLocation(program, "u_glow"), 2);
+    if (lut) {
+      if (glState.uploadedLut !== lut) {
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, glState.cubeTexture);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, CUBE_SIZE ** 2, CUBE_SIZE, 0, gl.RGBA, gl.UNSIGNED_BYTE, lut);
+        glState.uploadedLut = lut;
+      }
+      if (lightField) {
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, glState.lightTexture);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, lightField.width, lightField.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, lightField.data);
+      }
+      setU("u_printGlow", lightField ? halation : 0);
+      gl.uniform2f(gl.getUniformLocation(program, "u_printGrid"), w * grainScale, h * grainScale);
+    }
     setU("u_light", recipe.light);
     setU("u_color", recipe.color);
     setU("u_grain", recipe.grain);
@@ -545,8 +613,8 @@ export function renderFilmFrameToCanvas(
     setU("u_halation", typeof recipe.halation === "number" ? clamp01(recipe.halation / 100) * 0.65 : stockSpec.halation);
     setU("u_grainSize", stockSpec.grainSize);
     setU("u_showOriginal", showOriginal ? 1 : 0);
-    setU("u_seed", options.seed ?? 1.37);
-    gl.uniform2f(gl.getUniformLocation(program, "u_crop"), cropX, cropY);
+    setU("u_seed", print ? printSeed : options.seed ?? 1.37);
+    gl.uniform2f(gl.getUniformLocation(program, "u_crop"), downsample ? 1 : cropX, downsample ? 1 : cropY);
     gl.uniform3fv(
       gl.getUniformLocation(program, "u_shadowTint"),
       stockSpec.shadowTint,
@@ -567,10 +635,20 @@ export function renderFilmFrameToCanvas(
     const imgData = ctx.getImageData(0, 0, w, h);
     const data = imgData.data;
     const seed = options.seed ?? 1.37;
+    const rgb = [0, 0, 0];
     for (let y = 0; y < h; y++) {
       const v = y / h;
       for (let x = 0; x < w; x++) {
         const idx = (y * w + x) * 4;
+        if (lut) {
+          samplePrintLut(lut, data[idx], data[idx + 1], data[idx + 2], rgb);
+          finishPrintPixel(rgb, (x + .5) / w, (y + .5) / h, w * grainScale, h * grainScale,
+            printSeed, recipe.grain / 100, halation, stockSpec.monochrome, !linear, lightField);
+          data[idx] = rgb[0];
+          data[idx + 1] = rgb[1];
+          data[idx + 2] = rgb[2];
+          continue;
+        }
         const [nr, ng, nb] = computeFilmPixelTransform(
           data[idx],
           data[idx + 1],

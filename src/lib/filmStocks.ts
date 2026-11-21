@@ -261,6 +261,6 @@ export function createDefaultRecipe(
     grain: spec.defaultGrain,
     fade: spec.defaultFade,
     dateStamp,
-    engineVersion: 1,
+    engineVersion: 2,
   };
 }

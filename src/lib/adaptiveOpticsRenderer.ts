@@ -1,3 +1,4 @@
+import { scanFields, type ScanPatina } from "./scanPatinaFields";
 import type { FilmOptics } from "./filmOptics";
 import type { OpticsFrame } from "./filmOpticsRenderer";
 import { analyzeOpticLight, blurLightMask, smoothstep, type OpticLight } from "./opticsScene";
@@ -71,9 +72,13 @@ interface Patina {
   fibers?: number;
   wear?: number;
   bands?: number;
+  scan?: ScanPatina;
 }
 
 const patinas: Record<string, Patina> = {
+  "silver-scan": { scan: "silver-scan", dust: 8 },
+  "edge-mark": { scan: "edge-mark", dust: 12 },
+  "fiber-paper": { scan: "fiber-paper" },
   "scan-dust": { dust: 43 },
   "negative-dust": { dust: 52, dark: .91 },
   hairline: { dust: 24, fibers: 5 },
@@ -183,10 +188,37 @@ function paintLeaks(ctx: CanvasRenderingContext2D, profiles: Leak[], seed: numbe
   ctx.putImageData(image, 0, 0);
 }
 
+function paintScan(ctx: CanvasRenderingContext2D, scan: ScanPatina, seed: number) {
+  const map = ctx.canvas.ownerDocument.createElement("canvas");
+  map.width = map.height = 64;
+  const surface = map.getContext("2d")!;
+  const rgba = surface.createImageData(64, 64);
+  const field = atob(scanFields[scan]);
+  for (let i = 0; i < field.length; i++) {
+    const value = field.charCodeAt(i) - 128;
+    const pixel = i * 4;
+    const base = value < 0 ? 17 : 231;
+    rgba.data[pixel] = base;
+    rgba.data[pixel + 1] = base;
+    rgba.data[pixel + 2] = base;
+    rgba.data[pixel + 3] = Math.min(98, Math.abs(value) * (scan === "silver-scan" ? .52 : .82));
+  }
+  surface.putImageData(rgba, 0, 0);
+  const { width, height } = ctx.canvas;
+  ctx.save();
+  if (seed % 2 === 0) {
+    ctx.translate(width, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(map, 0, 0, width, height);
+  ctx.restore();
+}
+
 function paintPatina(ctx: CanvasRenderingContext2D, profile: Patina, seed: number) {
   const { width, height } = ctx.canvas;
   const unit = Math.min(width, height);
   const random = randomGenerator(seed + 91);
+  if (profile.scan) paintScan(ctx, profile.scan, seed);
   if (profile.grain || profile.edge || profile.fade) {
     const pixels = ctx.createImageData(width, height);
     const phase = random() * 6;

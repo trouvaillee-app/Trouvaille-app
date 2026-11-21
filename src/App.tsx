@@ -444,8 +444,9 @@ export default function App() {
     setDraftSamplePhotos(sample ? photos : []);
     setDraft({
       id,
-      title: overrides?.title ?? preset?.title ?? (photos[0].id === studioPhoto?.id ? studioPhoto.caption ?? "" : ""),
-      subtitle: overrides?.subtitle ?? preset?.subtitle,
+      title: overrides?.title ?? (sample ? preset?.title : undefined) ?? (photos[0].id === studioPhoto?.id ? studioPhoto.caption ?? "" : ""),
+      subtitle: overrides?.subtitle ?? (sample ? preset?.subtitle : undefined),
+      showCredits: !preset,
       layout,
       aspect: preset?.aspect ?? "4:5",
       titleFont: "instrument-italic",
@@ -644,7 +645,14 @@ export default function App() {
           parkedRolls={parkedRolls}
           onSelectPhoto={handleOpenPhotoInDevelop}
           onComposeSelected={handleCreatePieceFromPhotos}
-          onImportPhoto={(url) => handleImportPhoto(url, activeRoll.stock)}
+          onImportPhotos={(urls, openSingle) => {
+            if (openSingle && urls.length === 1) handleImportPhoto(urls[0], activeRoll.stock);
+            else if (urls.length) {
+              return updateState((current) => urls.reduceRight(
+                (next, url) => importPhotoToRoll(next, url, activeRoll.stock).nextState, current,
+              ), true);
+            }
+          }}
           onLoadSamplePhotos={() => void updateState(addStudioRollPhotos)}
           onOpenContactSheet={() => setContactSheetRollId(activeRoll.id)}
           onResumeParkedRoll={(stock) =>

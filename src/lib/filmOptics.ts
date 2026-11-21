@@ -51,6 +51,9 @@ export const FILM_OPTIC_GROUPS = [
     { id: "tungsten-trail", name: "Tungsten Trail", detail: "A short amber trail from a bright light in dark scenes." },
   ] },
   { id: "patina", label: "Patina", options: [
+    { id: "silver-scan", name: "Silver Scan", detail: "Fine, even scan texture with a neutral finish." },
+    { id: "edge-mark", name: "Edge Mark", detail: "A soft film rebate along one edge." },
+    { id: "fiber-paper", name: "Fiber Paper", detail: "Broad variations in print density, like fiber paper." },
     { id: "scan-dust", name: "Fine Dust", detail: "Sparse, fine flecks like dust on a scan." },
     { id: "negative-dust", name: "Negative Dust", detail: "Small dark marks from a handled negative." },
     { id: "hairline", name: "Hairline", detail: "Delicate broken traces from film transport." },

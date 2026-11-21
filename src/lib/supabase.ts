@@ -344,7 +344,7 @@ export async function fetchSharedRecipeBySlug(
       grain: data.grain,
       fade: data.fade,
       dateStamp: Boolean(data.date_stamp),
-      engineVersion: 1,
+      engineVersion: data.engine_version === 2 ? 2 : 1,
     },
     allowRemix: Boolean(data.allow_remix),
     remixCount: Number(data.remix_count ?? 0),

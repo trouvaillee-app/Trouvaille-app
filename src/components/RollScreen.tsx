@@ -17,7 +17,7 @@ interface RollScreenProps {
   dark: boolean;
   onSelectPhoto: (photoId: string) => void;
   onComposeSelected: (layout: ComposeLayout, photos: RollPhotoItem[]) => void;
-  onImportPhoto: (originalDataUrl: string) => void;
+  onImportPhotos: (originalDataUrls: string[], openSingle: boolean) => void | Promise<void>;
   onLoadSamplePhotos: () => void;
   onOpenContactSheet: () => void;
   onResumeParkedRoll: (stock: FilmRollSession["stock"]) => void;
@@ -35,7 +35,7 @@ const coverDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "sho
 const rollCount = new Intl.NumberFormat("en");
 
 export function RollScreen({
-  photos, posters, activeRoll, parkedRolls, dark, onSelectPhoto, onComposeSelected, onImportPhoto, onLoadSamplePhotos,
+  photos, posters, activeRoll, parkedRolls, dark, onSelectPhoto, onComposeSelected, onImportPhotos, onLoadSamplePhotos,
   onOpenContactSheet, onResumeParkedRoll, onGoToCapture, onOpenPiece, copiedRecipe, onCopyRecipe, onPasteRecipe, onDeletePhotos, onDeletePieces,
 }: RollScreenProps) {
   const { t } = useTranslation();
@@ -47,7 +47,8 @@ export function RollScreen({
   const [selecting, setSelecting] = useState(false);
   const [clean, setClean] = useState(true);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [importError, setImportError] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importMessage, setImportMessage] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const stock = getFilmStock(activeRoll.stock);
   const glass = dark ? "liquid-glass" : "liquid-glass-light";
@@ -96,16 +97,42 @@ export function RollScreen({
         ref={fileInput}
         type="file"
         accept="image/*"
+        multiple
+        disabled={importing}
         hidden
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          event.target.value = "";
-          if (!file) return;
-          setImportError(false);
-          const reader = new FileReader();
-          reader.onload = () => { if (typeof reader.result === "string") onImportPhoto(reader.result); };
-          reader.onerror = () => setImportError(true);
-          reader.readAsDataURL(file);
+        onChange={async (event) => {
+          const selected = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          if (!selected.length || importing) return;
+          setImporting(true);
+          setImportMessage("");
+          const urls: string[] = [];
+          for (const file of selected) {
+            try {
+              const url = await new Promise<string>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject();
+                reader.onerror = () => reject(reader.error);
+                reader.readAsDataURL(file);
+              });
+              const image = new Image();
+              image.src = url;
+              await image.decode();
+              urls.push(url);
+            } catch {
+              // Keep readable files when the picker also returned an unsupported item.
+            }
+          }
+          try {
+            await onImportPhotos(urls, selected.length === 1);
+            const skipped = selected.length - urls.length;
+            if (skipped) setImportMessage(urls.length ? `Imported ${urls.length}. Couldn’t open ${skipped}.` : "Couldn’t open the selected photos.");
+            else if (urls.length > 1) setImportMessage(`Imported ${urls.length} photos.`);
+          } catch {
+            setImportMessage("Couldn’t save the imported photos to this device.");
+          } finally {
+            setImporting(false);
+          }
         }}
       />
 
@@ -201,7 +228,7 @@ export function RollScreen({
           <p aria-live="polite"><span className="sr-only">{showPhotos ? "Photographs: " : "Pieces: "}</span>{rollCount.format(count)}</p>
         </div>
 
-        {importError && <p className="mt-2 text-sm" role="alert">Couldn’t open this photo.</p>}
+        {(importing || importMessage) && <p className="mt-2 text-sm" role="status">{importing ? "Importing photos…" : importMessage}</p>}
 
         {showPhotos && (photos.length ? (
           photoDays.map(([day, frames], dayIndex) => (
@@ -240,7 +267,7 @@ export function RollScreen({
             <Film size={24} strokeWidth={1.3} />
             <h2>First frame</h2>
             <p>Import a photograph or shoot a frame to begin.</p>
-            <button type="button" className="control-primary" onClick={() => fileInput.current?.click()}>Import photo</button>
+            <button type="button" className="control-primary" disabled={importing} onClick={() => fileInput.current?.click()}>Import photos</button>
             <button type="button" className={`${glass} liquid-pill`} onClick={onLoadSamplePhotos}>Load sample photos</button>
           </div>
         ))}
@@ -265,7 +292,7 @@ export function RollScreen({
                   }}
                 >
                   <img src={piece.renderedDataUrl} alt="" loading="lazy" />
-                  <span>{piece.title}</span>
+                  <span>{piece.title || "Untitled"}</span>
                   {isSelected && <em className="liquid-glass-light library-selected" aria-hidden="true"><Check size={13} strokeWidth={2.4} />{selectedIndex + 1}</em>}
                 </button>
               );
@@ -322,8 +349,8 @@ export function RollScreen({
                 <span>Sort photos</span><span>{newestFirst ? "Newest first" : "Oldest first"}</span>
               </button>
             )}
-            <button type="button" onClick={() => { setOptions(false); fileInput.current?.click(); }}>
-              <span>Import photo</span><ImagePlus size={18} />
+            <button type="button" disabled={importing} onClick={() => { setOptions(false); fileInput.current?.click(); }}>
+              <span>Import photos</span><ImagePlus size={18} />
             </button>
             {!hasSamplePhotos && (
               <button type="button" onClick={() => { setOptions(false); cancelSelection(); setTab("photos"); onLoadSamplePhotos(); library.current?.scrollTo(0, 0); }}>

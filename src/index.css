@@ -1906,6 +1906,42 @@ button:disabled { cursor: default; }
 .cosmos-gallery[data-appearance="dark"] .cosmos-tile-art {
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
+.camera-frame-card-art[data-preset="half-frame"] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: 1fr;
+  align-items: stretch;
+  gap: 1%;
+  padding: 3%;
+  background: #151515;
+}
+.camera-frame-card-art:is([data-preset="square-print"], [data-preset="instant-paper"]) {
+  display: grid;
+  grid-template-rows: 1fr;
+  padding: 5%;
+  background: #fafaf8;
+}
+.camera-frame-card-art[data-preset="instant-paper"] {
+  grid-template-rows: max-content;
+  align-content: start;
+  background: #efeae0;
+}
+.camera-frame-card-art:is([data-preset="half-frame"], [data-preset="square-print"], [data-preset="instant-paper"]) img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: cover;
+  border-radius: 0;
+}
+.camera-frame-card-art[data-preset="instant-paper"] img { height: auto; aspect-ratio: 1; }
+.camera-frame-cards .camera-frame-card-art[data-preset="instant-paper"] {
+  width: 52%;
+  margin-inline: auto;
+  aspect-ratio: 4 / 5;
+}
+.cosmos-gallery[data-appearance="dark"] .cosmos-tile-art[data-preset="instant-paper"] { background: #efeae0; }
+.cosmos-tile-art[data-aspect="3:2"] { aspect-ratio: 3 / 2; }
+.cosmos-tile-art[data-aspect="1:1"] { aspect-ratio: 1; }
 .cosmos-tile-art[data-aspect="4:5"] { aspect-ratio: 4 / 5; }
 .cosmos-tile-art[data-aspect="9:16"] { aspect-ratio: 9 / 15; }
 .cosmos-tile-art[data-aspect="2.39:1"] { aspect-ratio: 4 / 3; }

@@ -15,6 +15,16 @@ interface FilmTone {
 
 export const FILM_TONES: readonly FilmTone[] = [
   {
+    id: "soft-daylight", name: "Soft Daylight",
+    warmth: .019, contrast: .90, saturation: .94, halation: 1,
+    shadow: [.001, .007, .014], highlight: [.024, .017, -.009],
+  },
+  {
+    id: "cool-print", name: "Cool Print",
+    warmth: -.024, contrast: .97, saturation: .86, halation: 1,
+    shadow: [-.022, .008, .020], highlight: [.016, .014, .005],
+  },
+  {
     id: "blue-hour", name: "Deep Blue",
     warmth: -.16, contrast: 1.05, saturation: .82, halation: .6,
     shadow: [-.08, .044, .075], highlight: [-.028, .012, .047],

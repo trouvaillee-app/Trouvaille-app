@@ -62,8 +62,8 @@ export function TemplatesScreen({
   const openTemplate = (item: CameraFrameSpec, photos?: RollPhotoItem[]) => {
     setSelected(item);
     setSelectedPhotoIds(photos?.map((photo) => photo.id));
-    setCustomTitle(item.title);
-    setCustomSubtitle(item.subtitle);
+    setCustomTitle("");
+    setCustomSubtitle("");
     setPaperTone(item.defaultTone);
     setStockOverride(undefined);
     void triggerSelectionHaptic();

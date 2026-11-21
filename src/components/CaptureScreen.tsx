@@ -146,6 +146,7 @@ export function CaptureScreen({
   const [halationOverride, setHalationOverride] = useState<number>();
   const [opticsIntensity, setOpticsIntensity] = useState(NEW_OPTICS_INTENSITY);
   const [opticsSeed, setOpticsSeed] = useState(() => Math.floor(Math.random() * 0xffffffff));
+  const [lookVersion, setLookVersion] = useState<RecipeValues["engineVersion"]>(2);
   const [opticPreviewUrl, setOpticPreviewUrl] = useState<string>();
   const [settingsDial, setSettingsDial] = useState<SettingsDial>("grain");
   const [doubleExposure, setDoubleExposure] = useState(false);
@@ -200,13 +201,14 @@ export function CaptureScreen({
       grain: grainOverride ?? base.grain,
       fade: fadeOverride ?? base.fade,
       ...(typeof halationOverride === "number" ? { halation: halationOverride } : {}),
-      ...(base.optics ? { opticsSeed } : {}),
+      opticsSeed,
+      engineVersion: lookVersion,
       dateStamp,
       dateStyle,
       dateColor,
       datePosition,
     };
-  }, [stockId, dateStamp, dateStyle, dateColor, datePosition, opticsSeed, lightOffset, grainOverride, fadeOverride, halationOverride]);
+  }, [stockId, dateStamp, dateStyle, dateColor, datePosition, opticsSeed, lookVersion, lightOffset, grainOverride, fadeOverride, halationOverride]);
   const recipe = useMemo(() => buildRecipe(looks, opticsIntensity), [buildRecipe, looks, opticsIntensity]);
   const previewOptic = (id?: FilmOpticId) => buildRecipe(
     selectOpticLayer(looks, opticCategory, id, dualPreset),
@@ -357,6 +359,9 @@ export function CaptureScreen({
     let frameRect: OpticsFrame | undefined;
     let frame = 0;
     let last = -Infinity;
+    let lastVideoTime = -1;
+    let useVideoFrames = Boolean(video && typeof video.requestVideoFrameCallback === "function");
+    let frameTimeout: number | undefined;
 
     function draw() {
       if (!canvas || !ctx || !width || !height) return;
@@ -405,7 +410,7 @@ export function CaptureScreen({
 
       rawViewfinder.current = { canvas: raw, frame: activeFrame };
       const opticsFrame = recipe.optics ? activeFrame : undefined;
-      renderFilmFrameToCanvas(canvas, raw, recipe, { targetWidth, targetHeight, opticsFrame });
+      renderFilmFrameToCanvas(canvas, raw, recipe, { targetWidth, targetHeight, opticsFrame, seed: live && recipe.engineVersion === 2 ? Math.floor(performance.now() / 100) : undefined });
     }
 
     const measure = () => {
@@ -434,23 +439,44 @@ export function CaptureScreen({
       sample.onload = draw;
       sample.src = RECIPE_SAMPLE_IMAGE;
     } else {
+      const schedule = () => {
+        if (!useVideoFrames || !video) {
+          frame = requestAnimationFrame(tick);
+          return;
+        }
+        frame = video.requestVideoFrameCallback(tick);
+        frameTimeout = window.setTimeout(() => {
+          video.cancelVideoFrameCallback(frame);
+          useVideoFrames = false;
+          frame = requestAnimationFrame(tick);
+        }, 250);
+      };
+
       function tick(now: number) {
-        frame = requestAnimationFrame(tick);
-        if (now - last < 1000 / 30) return;
+        window.clearTimeout(frameTimeout);
+        schedule();
+        // Keep the renderer at up to ~30 fps. The tolerance avoids skipping
+        // half of a 30 fps feed due to variations in frame delivery.
+        if (document.hidden || now - last < (1000 / 30) - 2) return;
+        if (!useVideoFrames && video?.currentTime === lastVideoTime) return;
         last = now;
+        lastVideoTime = video?.currentTime ?? -1;
         draw();
       }
-      frame = requestAnimationFrame(tick);
+      draw();
+      schedule();
     }
 
     return () => {
       observer.disconnect();
-      cancelAnimationFrame(frame);
+      window.clearTimeout(frameTimeout);
+      if (useVideoFrames) video?.cancelVideoFrameCallback(frame);
+      else cancelAnimationFrame(frame);
       if (sample) sample.onload = null;
     };
   }, [live, studio, recipe, effectiveZoom, mirrorPreview, hasHardwareUltraWide, fullFrame]);
 
-  const snapshotOpticScene = () => {
+  const snapshotLookScene = () => {
     const scene = rawViewfinder.current;
     if (!live || !scene) return;
     const { canvas, frame } = scene;
@@ -511,6 +537,7 @@ export function CaptureScreen({
   };
 
   const selectLook = (next: CameraLook, opts?: { keepIfSameStock?: boolean }) => {
+    setLookVersion(2);
     if (next.kind === "original") {
       setLightOffset(0);
       setGrainOverride(undefined);
@@ -522,6 +549,7 @@ export function CaptureScreen({
   };
 
   const commitSavedLook = (saved: SavedLookPreset) => {
+    setLookVersion(saved.recipe.engineVersion ?? 1);
     const extracted = extractLookLayersFromRecipe(saved.recipe);
     if (extracted.length > 1 && !dualPreset) onToggleDualPreset(true);
     onChangeLooks(extracted);
@@ -817,7 +845,6 @@ export function CaptureScreen({
         closeZoomDial();
       }
     }}>
-      <video ref={videoRef} playsInline muted className="hidden" onResize={(event) => updateVideoRatio(event.currentTarget)} />
       <input
         ref={importInput}
         type="file"
@@ -840,6 +867,9 @@ export function CaptureScreen({
       <div ref={stageRef} className="capture-stage" onPointerDownCapture={(event) => {
         if (zoomDialOpen && event.target instanceof Element && !event.target.closest(".capture-zoom-hud")) closeZoomDial();
       }}>
+        <video ref={videoRef} playsInline muted aria-hidden="true"
+          className={live ? "capture-photo pointer-events-none" : "hidden"}
+          onResize={(event) => updateVideoRatio(event.currentTarget)} />
         {studio && <img className="capture-photo" src={RECIPE_SAMPLE_IMAGE} alt="" fetchPriority="high"
           onLoad={({ currentTarget }) => setSampleRatio(currentTarget.naturalWidth / currentTarget.naturalHeight)} />}
         <canvas ref={viewfinder} className="capture-preview" aria-label={live ? "Live viewfinder" : "Studio preview"} />
@@ -1083,7 +1113,7 @@ export function CaptureScreen({
                           type="button"
                           aria-pressed={presetCategory === id}
                           data-active-layer={hasActiveLayer ? "" : undefined}
-                          onClick={() => { if (id === "optics") snapshotOpticScene(); setPresetCategory(id); }}
+                          onClick={() => { setPresetCategory(id); }}
                         >
                           {label}
                         </button>
@@ -1129,7 +1159,7 @@ export function CaptureScreen({
                     <button ref={isOriginalLook ? selectedStock : undefined}
                       type="button" aria-pressed={isOriginalLook} onClick={() => selectLook({ kind: "original" })}>
                       <span className="capture-film-thumbnail">
-                        <FilmCanvas sourceUrl={RECIPE_SAMPLE_IMAGE} recipe={originalPreview} targetWidth={126} targetHeight={160} />
+                        <FilmCanvas sourceUrl={(live && opticPreviewUrl) || RECIPE_SAMPLE_IMAGE} recipe={originalPreview} targetWidth={126} targetHeight={160} />
                       </span>
                       <span>Original</span>
                     </button>
@@ -1146,7 +1176,7 @@ export function CaptureScreen({
                           <button ref={active ? selectedStock : undefined}
                             type="button" aria-pressed={active} aria-label={`${film.name} ${film.iso}`} onClick={() => changeStock(film.id)}>
                             <span className="capture-film-thumbnail">
-                              <FilmCanvas sourceUrl={RECIPE_SAMPLE_IMAGE} recipe={filmPreviews[idx]} targetWidth={126} targetHeight={160} />
+                              <FilmCanvas sourceUrl={(live && opticPreviewUrl) || RECIPE_SAMPLE_IMAGE} recipe={filmPreviews[idx]} targetWidth={126} targetHeight={160} />
                               {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
                             </span>
                             <span>{film.name}</span>
@@ -1172,7 +1202,7 @@ export function CaptureScreen({
                     })}
                   </div>
                 ) : presetCategory === "tone" ? (
-                  <FilmTonePicker stock={stockId} selected={activeToneId}
+                  <FilmTonePicker source={(live && opticPreviewUrl) || RECIPE_SAMPLE_IMAGE} stock={stockId} selected={activeToneId}
                     original={isOriginalLook}
                     layerBadge={getLayerBadge((item) => item.kind === "tone")}
                     onSelect={(id) => selectLook(id ? { kind: "tone", id } : { kind: "original" })} />
@@ -1182,7 +1212,7 @@ export function CaptureScreen({
                       <div key={item.id} className="capture-saved-card">
                         <button type="button" onClick={() => applySavedLook(item)}>
                           <span className="capture-film-thumbnail">
-                            <FilmCanvas sourceUrl={RECIPE_SAMPLE_IMAGE} recipe={item.recipe} targetWidth={126} targetHeight={160} />
+                            <FilmCanvas sourceUrl={(live && opticPreviewUrl) || RECIPE_SAMPLE_IMAGE} recipe={item.recipe} targetWidth={126} targetHeight={160} />
                           </span>
                           <span>{item.name}</span>
                         </button>
@@ -1393,7 +1423,7 @@ export function CaptureScreen({
                   aria-label="Camera presets"
                   aria-expanded={false}
                   disabled={controlsDisabled}
-                  onClick={() => { closeZoomDial(); if (presetCategory === "optics") snapshotOpticScene(); setPanel("film"); }}
+                  onClick={() => { closeZoomDial(); snapshotLookScene(); setPanel("film"); }}
                 >
                   <Aperture size={16} />
                   <span>{getRecipeLookName(recipe)}</span>

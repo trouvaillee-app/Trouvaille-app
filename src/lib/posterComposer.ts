@@ -58,11 +58,11 @@ async function renderDevelopedTile(
     const sx = (srcW - cropW) / 2 + Math.max(-1, Math.min(1, offset.x)) * maxShiftX;
     const sy = (srcH - cropH) / 2 + Math.max(-1, Math.min(1, offset.y)) * maxShiftY;
     const cropped = document.createElement("canvas");
-    cropped.width = width;
-    cropped.height = height;
+    cropped.width = canvas.width;
+    cropped.height = canvas.height;
     const cctx = cropped.getContext("2d");
     if (cctx) {
-      cctx.drawImage(img, sx, sy, cropW, cropH, 0, 0, width, height);
+      cctx.drawImage(img, sx, sy, cropW, cropH, 0, 0, cropped.width, cropped.height);
       source = cropped;
     }
   }
@@ -272,7 +272,7 @@ async function drawProof(
   ctx.font = options.titleFont === "instrument-italic"
     ? 'italic 400 50px "Instrument Serif", Georgia, serif'
     : "400 44px Georgia, serif";
-  ctx.fillText(options.title.trim() || "Contact study", startX, headerY, actualGridW * 0.72);
+  ctx.fillText(options.title.trim(), startX, headerY, actualGridW * 0.72);
 
   ctx.fillStyle = "#7a6f5e";
   ctx.textAlign = "right";
@@ -317,7 +317,7 @@ async function drawTriptychPress(
   ctx.fillRect(0, bandY, W, bandH);
 
   // Subtle A24 crimson-amber editorial subtitle row
-  const sub = (options.subtitle?.trim() || "A TROUVAILLE EDITION · 35MM").toUpperCase();
+  const sub = (options.subtitle?.trim() ?? "").toUpperCase();
   ctx.fillStyle = dark ? "#e9b677" : "#b84b36";
   ctx.font = '600 17px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
   ctx.textAlign = "center";
@@ -348,15 +348,11 @@ async function drawExhibition(
   const fg = dark ? "#f5efe2" : "#241f1a";
   const muted = dark ? "rgba(245,239,226,0.58)" : "#6e6559";
 
-  // Top issue metadata row
+  // Optional archive caption
   ctx.fillStyle = muted;
   ctx.font = "500 16px ui-monospace, Menlo, monospace";
-  ctx.textAlign = "left";
-  ctx.fillText("(09)", margin, 92);
   ctx.textAlign = "center";
-  ctx.fillText((options.subtitle?.trim() || "ARCHIVE · 2026").toUpperCase(), W / 2, 92, W * 0.6);
-  ctx.textAlign = "right";
-  ctx.fillText("(2026)", W - margin, 92);
+  ctx.fillText((options.subtitle?.trim() ?? "").toUpperCase(), W / 2, 92, W * 0.6);
 
   for (const [index, photo] of options.photos.slice(0, 3).entries()) {
     const x = margin + index * (cellW + gap);
@@ -442,6 +438,31 @@ async function drawFramePreset(
     ctx.fillStyle = shade;
     ctx.fillRect(0, 0, W, H);
   }
+  if (preset.id === "half-frame" || preset.id === "square-print" || preset.id === "instant-paper") {
+    const pair = preset.id === "half-frame";
+    const margin = Math.round(W * (pair ? .023 : .05));
+    const gap = pair ? Math.round(W * .009) : 0;
+    const caption = [options.title.trim(), options.subtitle?.trim()].filter(Boolean).join("  /  ");
+    const footer = (caption ? 46 : 0) + (creditsText ? 36 : 0);
+    const ratio = preset.photoRatio;
+    const width = Math.floor(Math.min((W - margin * 2 - gap) / preset.count, (H - margin * 2 - footer) * ratio));
+    const height = Math.round(width / ratio);
+    const left = Math.round((W - width * preset.count - gap) / 2);
+    const top = preset.id === "instant-paper" ? margin : Math.round((H - height - footer) / 2);
+    for (let i = 0; i < preset.count; i++) {
+      const tile = await renderDevelopedTile(photos[i], width, height, env);
+      ctx.drawImage(tile, left + i * (width + gap), top, width, height);
+    }
+    const ink = paper ? "#353532" : "#e9e9e5";
+    if (caption) {
+      ctx.font = getTitleFontCss(options.titleFont, 30);
+      ctx.textAlign = "left";
+      ctx.fillStyle = ink;
+      ctx.fillText(caption, left, top + height + 36, W - left * 2);
+    }
+    if (creditsText) drawCreditMark(ctx, W / 2, H - margin, creditsText, ink);
+    return;
+  }
   if (preset.id === "folio") {
     await drawFolio(ctx, options, creditsText, env);
     return;
@@ -485,7 +506,7 @@ async function drawFramePreset(
     ctx.fillStyle = fg;
     ctx.textAlign = "left";
     ctx.font = '500 22px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-    ctx.fillText(options.title.trim() || "Every moment matters", leftX, topY - 30, imgW);
+    ctx.fillText(options.title.trim(), leftX, topY - 30, imgW);
     for (let i = 0; i < 2; i++) {
       const y = topY + i * (imgH + gap);
       ctx.fillStyle = muted;
@@ -522,18 +543,18 @@ async function drawFramePreset(
     ctx.fillStyle = fg;
     ctx.textAlign = "center";
     ctx.font = '500 24px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-    ctx.fillText(options.title.trim() || "Whispers of light", W / 2, topY - 34, W * 0.48);
-    ctx.drawImage(await renderDevelopedTile(photos[0], topW, topH, env), padX, topY);
-    ctx.drawImage(await renderDevelopedTile(photos[1], topW, topH, env), padX + topW + gap, topY);
+    ctx.fillText(options.title.trim(), W / 2, topY - 34, W * 0.48);
+    ctx.drawImage(await renderDevelopedTile(photos[0], topW, topH, env), padX, topY, topW, topH);
+    ctx.drawImage(await renderDevelopedTile(photos[1], topW, topH, env), padX + topW + gap, topY, topW, topH);
     const midY = topY + topH + 88;
     ctx.fillStyle = muted;
     ctx.font = '500 19px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-    ctx.textAlign = "left"; ctx.fillText(options.subtitle?.trim() || "Frames of mind", padX + 18, midY, W * 0.34);
+    ctx.textAlign = "left"; ctx.fillText(options.subtitle?.trim() ?? "", padX + 18, midY, W * 0.34);
     ctx.textAlign = "center"; ctx.fillText("(3)", W / 2, midY);
-    ctx.textAlign = "right"; ctx.fillText("TROUVAILLE", W - padX - 18, midY);
+    ctx.textAlign = "right"; if (creditsText) ctx.fillText("TROUVAILLE", W - padX - 18, midY);
     const heroY = midY + 46;
     const heroH = H - heroY;
-    ctx.drawImage(await renderDevelopedTile(photos[2], W, heroH, env), 0, heroY);
+    ctx.drawImage(await renderDevelopedTile(photos[2], W, heroH, env), 0, heroY, W, heroH);
     return;
   }
   if (preset.id === "polaroid-float") {
@@ -561,8 +582,8 @@ async function drawFramePreset(
     ctx.fillStyle = "#7a7975";
     ctx.font = "500 15px ui-monospace, Menlo, monospace";
     ctx.textAlign = "center";
-    ctx.fillText((options.subtitle?.trim() || "20 NOV 2026 · 35MM").toUpperCase(), W / 2, cy + 44, photoW);
-    ctx.drawImage(await renderDevelopedTile(photos[0], photoW, photoH, env), cx + innerPad, photoY);
+    ctx.fillText((options.subtitle?.trim() ?? "").toUpperCase(), W / 2, cy + 44, photoW);
+    ctx.drawImage(await renderDevelopedTile(photos[0], photoW, photoH, env), cx + innerPad, photoY, photoW, photoH);
     if (options.title.trim()) {
       ctx.fillStyle = "#1d1c1a";
       ctx.font = options.titleFont === "instrument-italic"
@@ -593,11 +614,11 @@ async function drawFramePreset(
     const slotH = Math.floor((H - 170 - gap * 3) / 4);
     for (let i = 0; i < 4; i++) {
       const y = 78 + i * (slotH + gap);
-      ctx.drawImage(await renderDevelopedTile(photos[i], slotW, slotH, env), sx + 58, y);
+      ctx.drawImage(await renderDevelopedTile(photos[i], slotW, slotH, env), sx + 58, y, slotW, slotH);
       ctx.fillStyle = "#d99d55";
       ctx.font = "600 13px ui-monospace, Menlo, monospace";
       ctx.textAlign = "left";
-      ctx.fillText(`${42 + i}A`, sx + 58, y - 6);
+      ctx.fillText(`${photos[i].frameNumber ?? i + 1}A`, sx + 58, y - 6);
     }
     if (options.title.trim()) {
       ctx.save();
@@ -621,13 +642,12 @@ async function drawFramePreset(
     const imgH = 948;
     const ix = Math.round((W - imgW) / 2);
     const iy = 128;
-    ctx.drawImage(await renderDevelopedTile(photos[0], imgW, imgH, env), ix, iy);
+    ctx.drawImage(await renderDevelopedTile(photos[0], imgW, imgH, env), ix, iy, imgW, imgH);
     // Top micro perimeter labels
     ctx.fillStyle = muted;
     ctx.font = "500 14px ui-monospace, Menlo, monospace";
-    ctx.textAlign = "left"; ctx.fillText("TROUVAILLE", ix, 78);
-    ctx.textAlign = "center"; ctx.fillText("EDITION 01", W / 2, 78);
-    ctx.textAlign = "right"; ctx.fillText("35MM", ix + imgW, 78);
+    ctx.textAlign = "left";
+    if (creditsText) ctx.fillText("TROUVAILLE", ix, 78);
     // Left vertical title
     ctx.save();
     ctx.translate(ix - 42, iy + 24);
@@ -637,7 +657,7 @@ async function drawFramePreset(
     ctx.font = options.titleFont === "instrument-italic"
       ? 'italic 400 34px "Instrument Serif", Georgia, serif'
       : "400 30px Georgia, serif";
-    ctx.fillText(options.title.trim() || "The Confession", 0, 0, 420);
+    ctx.fillText(options.title.trim(), 0, 0, 420);
     ctx.restore();
     // Right vertical date/subtitle
     ctx.save();
@@ -646,13 +666,13 @@ async function drawFramePreset(
     ctx.fillStyle = muted;
     ctx.textAlign = "left";
     ctx.font = "500 17px ui-monospace, Menlo, monospace";
-    ctx.fillText(options.subtitle?.trim() || "2026. 11. 20 · ARCHIVE", 0, 0, 420);
+    ctx.fillText(options.subtitle?.trim() ?? "", 0, 0, 420);
     ctx.restore();
     // Bottom colophon
     ctx.fillStyle = fg;
     ctx.textAlign = "left";
     ctx.font = 'italic 400 28px "Instrument Serif", Georgia, serif';
-    ctx.fillText(options.title.trim() || "The Confession", ix, iy + imgH + 68, imgW * 0.55);
+    ctx.fillText(options.title.trim(), ix, iy + imgH + 68, imgW * 0.55);
     drawCreditMark(ctx, W / 2, H - 56, creditsText, muted);
     return;
   }

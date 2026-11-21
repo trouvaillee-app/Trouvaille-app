@@ -87,7 +87,7 @@ export function ComposeScreen({
     if (!draft.stockOverride) return sliced;
     return sliced.map((photo) => ({
       ...photo,
-      recipe: { ...createDefaultRecipe(draft.stockOverride!, false), optics: photo.recipe.optics, opticsIntensity: photo.recipe.opticsIntensity },
+      recipe: { ...createDefaultRecipe(draft.stockOverride!, false), optics: photo.recipe.optics, opticsIntensity: photo.recipe.opticsIntensity, opticsSeed: photo.recipe.opticsSeed },
     }));
   }, [photos, selectedLayout, draft.stockOverride]);
   const needed = Math.max(0, selectedLayout.minPhotos - usedPhotos.length);
@@ -153,7 +153,7 @@ export function ComposeScreen({
     if (!ready || !preview || !first || saving) return;
     const piece: ComposedPosterItem = {
       id: draft.id,
-      title,
+      title: framePreset ? renderTitle : title,
       subtitle: draft.subtitle,
       layout: draft.layout,
       aspect: draft.aspect,
@@ -247,7 +247,7 @@ export function ComposeScreen({
                 if (draft.layout === layout.id) return;
                 const nextPreset = getCameraFramePreset(layout.id);
                 const fallbackAspect = layout.id === "strip" ? "9:16" : "4:5";
-                const nextAspect = nextPreset?.aspect ?? (draft.aspect === "2.39:1" ? fallbackAspect : draft.aspect);
+                const nextAspect = nextPreset?.aspect ?? (getPosterRatio(draft.aspect) >= 1 ? fallbackAspect : draft.aspect);
                 update({
                   layout: layout.id,
                   aspect: nextAspect,
@@ -352,7 +352,7 @@ export function ComposeScreen({
                 </div>
               </div>
             )}
-            {framePreset?.id !== "cinema" && (
+            {(!framePreset || getPosterRatio(framePreset.aspect) < 1) && (
               <div>
                 <p className="editor-note mb-1.5">Format</p>
                 <div className="editor-tabs" role="group" aria-label="Canvas aspect ratio">
@@ -382,7 +382,7 @@ export function ComposeScreen({
               Credits {showCredits ? "On" : "Off"}
             </button>
             {draft.layout !== "contact" && (
-              <button type="button" className="control-quiet w-full" onClick={() => { update({ layout: "contact", aspect: draft.aspect === "2.39:1" ? "4:5" : draft.aspect }); setSheet(undefined); }}>
+              <button type="button" className="control-quiet w-full" onClick={() => { update({ layout: "contact", aspect: getPosterRatio(draft.aspect) >= 1 ? "4:5" : draft.aspect }); setSheet(undefined); }}>
                 Switch to Contact sheet
               </button>
             )}

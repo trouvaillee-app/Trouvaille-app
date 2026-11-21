@@ -106,7 +106,7 @@ export function ShareScreen({ piece, published, profile, onBack, onEditInCompose
         </header>
 
         <div className="editor-stage">
-          <img className="editor-art share-paper" src={piece.renderedDataUrl} alt={piece.title} style={artStyle} />
+          <img className="editor-art share-paper" src={piece.renderedDataUrl} alt={piece.title || "Untitled print"} style={artStyle} />
         </div>
         <button type="button" className="control-primary mb-3" disabled={sharing} onClick={() => void sharePoster()}>
           {native ? <Share2 size={17} /> : <Download size={17} />}

@@ -438,7 +438,6 @@ export function captureFrameToActiveRoll(
       ...baseRecipe,
       ...customRecipe,
       stock: currentRoll.stock,
-      engineVersion: 1,
     },
   };
 
@@ -483,7 +482,7 @@ export function importPhotoToRoll(
     createdAt: now,
     source: "import",
     recipe: presetRecipe
-      ? { ...presetRecipe, engineVersion: 1 }
+      ? { ...presetRecipe }
       : createDefaultRecipe(stock, false),
     parentRecipe,
   };
@@ -509,7 +508,7 @@ export function updatePhotoRecipe(
       if (p.id !== photoId) return p;
       return {
         ...p,
-        recipe: { ...recipe, engineVersion: 1 },
+        recipe: { ...recipe },
         parentRecipe: parentRecipe !== undefined ? parentRecipe : p.parentRecipe,
       };
     }),

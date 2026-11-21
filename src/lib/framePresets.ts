@@ -24,6 +24,21 @@ export interface CameraFrameSpec {
 
 export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
   {
+    id: "half-frame", name: "Half Frame", title: "", subtitle: "",
+    description: "Two vertical exposures share one landscape print, divided by a narrow film gate.",
+    category: "strip", count: 2, aspect: "3:2", photoRatio: .75, defaultTone: "obsidian",
+  },
+  {
+    id: "instant-paper", name: "Instant Paper", title: "", subtitle: "",
+    description: "A square exposure on an instant print, with a deeper bottom margin for a caption.",
+    category: "editorial", count: 1, aspect: "4:5", photoRatio: 1, defaultTone: "ivory",
+  },
+  {
+    id: "square-print", name: "Square Print", title: "", subtitle: "",
+    description: "A square photograph on an even paper border, with room for an optional caption.",
+    category: "editorial", count: 1, aspect: "1:1", photoRatio: 1, defaultTone: "white",
+  },
+  {
     id: "cinema", name: "Cinema", title: "Passing light", subtitle: "A TROUVAILLE STILL · 2.39:1",
     description: "Widescreen 2.39:1 film still with subtle letterbox scrim & italic title.",
     category: "cinema", count: 1, aspect: "2.39:1", photoRatio: 2.39, defaultTone: "obsidian",
@@ -118,6 +133,8 @@ export function getCameraFramePreset(layout: ComposeLayout) {
 
 export function getPosterRatio(aspect: PosterAspect) {
   switch (aspect) {
+    case "1:1": return 1;
+    case "3:2": return 1.5;
     case "2.39:1": return 2.39;
     case "9:16": return 9 / 16;
     default: return 4 / 5;
@@ -126,6 +143,9 @@ export function getPosterRatio(aspect: PosterAspect) {
 
 const defaultSamples = [STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[4], STUDIO_ROLL_PHOTOS[1], STUDIO_ROLL_PHOTOS[10]];
 const presetSamples: Partial<Record<CameraFramePreset, readonly (typeof STUDIO_ROLL_PHOTOS)[number][]>> = {
+  "half-frame": [STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[5]],
+  "instant-paper": [STUDIO_ROLL_PHOTOS[8]],
+  "square-print": [STUDIO_ROLL_PHOTOS[7]],
   gate: [STUDIO_ROLL_PHOTOS[5]],
   monolith: [STUDIO_ROLL_PHOTOS[3]],
   interlude: [STUDIO_ROLL_PHOTOS[11]],

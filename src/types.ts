@@ -25,7 +25,9 @@ export type FilmToneId =
   | "neon-mist"
   | "amber-veil"
   | "velvet-plum"
-  | "warm-ochre";
+  | "warm-ochre"
+  | "soft-daylight"
+  | "cool-print";
 
 export type DateStampStyle = "classic" | "editorial" | "iso" | "numeric" | "short" | "time";
 export type DateStampColor = "amber" | "red" | "ivory" | "white" | "ink";
@@ -76,7 +78,7 @@ export interface RecipeValues extends DateStampSettings {
   grain: number; // 0..100
   fade: number; // 0..100
   crop?: RecipeCrop;
-  engineVersion: 1;
+  engineVersion: 1 | 2;
 }
 
 export interface SavedLookPreset {
@@ -131,6 +133,9 @@ export interface FilmRollSession {
 }
 
 export type CameraFramePreset =
+  | "half-frame"
+  | "square-print"
+  | "instant-paper"
   | "cinema"
   | "interlude"
   | "sequence"
@@ -151,7 +156,7 @@ export type CameraFramePreset =
 export type TemplateCategory = "all" | "cinema" | "editorial" | "strip" | "archive";
 
 export type ComposeLayout = "poster" | "strip" | "diptych" | "contact" | CameraFramePreset;
-export type PosterAspect = "4:5" | "9:16" | "2.39:1";
+export type PosterAspect = "3:2" | "1:1" | "4:5" | "9:16" | "2.39:1";
 export type PosterTitleFont = "new-york" | "instrument-italic" | "mono";
 export type TemplatePaperTone = "white" | "ivory" | "obsidian" | "sage";
 
