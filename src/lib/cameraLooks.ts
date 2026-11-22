@@ -25,12 +25,6 @@ export function isSameLookLayer(a: CameraLookLayer, b: CameraLookLayer): boolean
 
 /**
  * Updates the active preset stack (1 preset when dualPreset is off, up to 2 presets when dualPreset is on).
- * - Selecting "original" clears all active presets.
- * - When dualPreset is off, returns a single preset.
- * - When dualPreset is on:
- *   - Tapping an already active preset toggles it off (unless it is the stock being switched to a different stock ID).
- *   - Selecting a preset in the same category replaces that category's preset.
- *   - Selecting a preset from a new category layers it as the 2nd preset (evicting the oldest if 2 are already active).
  */
 export function updateLookLayers(
   current: readonly CameraLookLayer[],
@@ -74,7 +68,7 @@ export function createLookRecipe(stock: FilmStockId, look: CameraLook, dateStamp
   return {
     stock, base: "original", light: 50, color: 50, grain: 0, fade: 0,
     dateStamp: look.kind !== "original" && dateStamp,
-    engineVersion: 2,
+    engineVersion: 3,
     ...(look.kind === "tone" && { tone: look.id }),
     ...(look.kind === "optic" && { optics: { [look.category]: look.id }, opticsIntensity: DEFAULT_OPTICS_INTENSITY }),
   };
@@ -85,6 +79,7 @@ export function createLayeredLookRecipe(
   layers: readonly CameraLookLayer[],
   dateStamp = true,
   opticsIntensity = DEFAULT_OPTICS_INTENSITY,
+  dualMix?: number,
 ): RecipeValues {
   if (layers.length === 0) return createLookRecipe(stock, { kind: "original" }, false);
   if (layers.length === 1) {
@@ -103,12 +98,13 @@ export function createLayeredLookRecipe(
 
   const baseRecipe: RecipeValues = hasStock
     ? createDefaultRecipe(stock, dateStamp)
-    : { stock, base: "original", light: 50, color: 50, grain: 0, fade: 0, dateStamp, engineVersion: 2 };
+    : { stock, base: "original", light: 50, color: 50, grain: 0, fade: 0, dateStamp, engineVersion: 3 };
 
   return {
     ...baseRecipe,
     ...(toneLayer ? { tone: toneLayer.id } : {}),
     ...(optics ? { optics, opticsIntensity } : {}),
+    ...(typeof dualMix === "number" ? { dualMix } : {}),
   };
 }
 

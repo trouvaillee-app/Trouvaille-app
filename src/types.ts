@@ -13,7 +13,32 @@ export type FilmStockId =
   | "linen-160"
   | "koda-200"
   | "chrome-400"
-  | "halide-1600";
+  | "halide-1600"
+  | "jade-800"
+  | "amber-400"
+  | "flash-35"
+  | "mist-200"
+  | "silver-50"
+  | "natsu-400"
+  | "dia-100"
+  | "ccd-200"
+  | "gr-400"
+  | "aero-400"
+  | "sirocco-200";
+
+export type WhiteBalancePreset = "auto" | "tungsten" | "fluorescent" | "daylight" | "cloudy" | "shade";
+
+export interface CameraPreservedSettings {
+  ratio?: "full" | "3:4" | "4:5" | "1:1" | "9:16";
+  guide?: "off" | "grid" | "center";
+  levelEnabled?: boolean;
+  showFocalTag?: boolean;
+  delay?: number;
+  wbPreset?: WhiteBalancePreset;
+  tempOverride?: number;
+  tintOverride?: number;
+  doubleExposure?: boolean;
+}
 
 export type FilmToneId =
   | "blue-hour"
@@ -63,6 +88,12 @@ export interface FilmStockSpec {
   grainSize: number;
   shadowTint: [number, number, number];
   highlightTint: [number, number, number];
+  /** Engine v3 optical & photochemical profile defaults */
+  bloom?: number; // 0..1 soft lens diffusion (Pro-Mist)
+  chromaticAberration?: number; // 0..1 subtle lateral RGB lens dispersion
+  colorGrain?: number; // 0..1 ratio of chromatic dye-cloud grain (0 for monochrome)
+  agxPunch?: number; // 0..1 AgX highlight roll-off & contrast shaping
+  vignette?: number; // 0..1 optical corner falloff
 }
 
 export interface RecipeValues extends DateStampSettings {
@@ -77,8 +108,19 @@ export interface RecipeValues extends DateStampSettings {
   color: number; // 0..100 (50 neutral)
   grain: number; // 0..100
   fade: number; // 0..100
+  /** Engine v3 fine-tuning sliders (all 0..100, 50 neutral unless noted) */
+  temp?: number; // 0..100 (50 neutral: <50 cool, >50 warm)
+  tint?: number; // 0..100 (50 neutral: <50 green, >50 magenta)
+  contrast?: number; // 0..100 (50 neutral)
+  highlights?: number; // 0..100 (50 neutral)
+  shadows?: number; // 0..100 (50 neutral)
+  bloom?: number; // 0..100 lens diffusion / Pro-Mist
+  grainSize?: number; // 0..100 (50 = stock default)
+  chromaticAberration?: number; // 0..100 lateral RGB lens fringe
+  vignette?: number; // 0..100 optical corner falloff
+  dualMix?: number; // 0..100 secondary layer blend when dualPreset is active
   crop?: RecipeCrop;
-  engineVersion: 1 | 2;
+  engineVersion: 1 | 2 | 3;
 }
 
 export interface SavedLookPreset {
@@ -151,7 +193,13 @@ export type CameraFramePreset =
   | "triptych-grid"
   | "polaroid-float"
   | "contact-strip"
-  | "monolith";
+  | "monolith"
+  | "viewfinder"
+  | "medium-67"
+  | "super-8"
+  | "specimen"
+  | "lookbook"
+  | "glass-mount";
 
 export type TemplateCategory = "all" | "cinema" | "editorial" | "strip" | "archive";
 
@@ -234,6 +282,10 @@ export interface AppStorageState {
   pinnedStocks?: FilmStockId[];
   exportQuality?: ExportQuality;
   soundEnabled?: boolean;
+  hapticsEnabled?: boolean;
+  showFocalTag?: boolean;
   mirrorCamera?: boolean;
+  preserveCameraSettings?: boolean;
+  savedCameraPrefs?: CameraPreservedSettings;
   cameraDateStamp?: DateStampSettings;
 }

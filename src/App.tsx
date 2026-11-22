@@ -39,7 +39,11 @@ import {
   setCreatorProfile,
   setDualPresetPreference,
   setExportQualityPreference,
+  setHapticsPreference,
   setMirrorPreference,
+  setPreserveCameraSettingsPreference,
+  setSavedCameraPrefs,
+  setShowFocalTagPreference,
   setSoundPreference,
   setThemePreference,
   switchRollStock,
@@ -54,6 +58,7 @@ import { createFramePreviewPhotos, getCameraFramePreset } from "@/lib/framePrese
 import { createDefaultRecipe } from "@/lib/filmStocks";
 import { trimLookLayersToSingle, type CameraLookLayer } from "@/lib/cameraLooks";
 import { playFilmAdvance, setCameraSoundEnabled } from "@/lib/soundEffects";
+import { setHapticsEnabled } from "@/lib/haptics";
 import { CaptureScreen } from "./components/CaptureScreen";
 import { RollScreen } from "./components/RollScreen";
 import { TemplatesScreen, type TemplateLaunchOptions } from "./components/TemplatesScreen";
@@ -227,10 +232,17 @@ export default function App() {
     if (!dualPreset) setCaptureLooks((current) => current.length > 1 ? trimLookLayersToSingle(current) : current);
   }, [dualPreset]);
   const soundEnabled = state.soundEnabled !== false;
+  const hapticsEnabled = state.hapticsEnabled !== false;
+  const showFocalTag = state.showFocalTag !== false;
+  const preserveCameraSettings = Boolean(state.preserveCameraSettings);
 
   useEffect(() => {
     setCameraSoundEnabled(soundEnabled);
   }, [soundEnabled]);
+
+  useEffect(() => {
+    setHapticsEnabled(hapticsEnabled);
+  }, [hapticsEnabled]);
 
   const handleToggleDualPreset = (enabled: boolean) => {
     if (enabled && !hasPro) { setProOpen(true); return; }
@@ -610,14 +622,26 @@ export default function App() {
           onToggleDualPreset={handleToggleDualPreset}
           soundEnabled={soundEnabled}
           onToggleSound={(val) => void updateState((prev) => setSoundPreference(prev, val))}
+          hapticsEnabled={hapticsEnabled}
+          onToggleHaptics={(val) => void updateState((prev) => setHapticsPreference(prev, val))}
+          showFocalTag={showFocalTag}
+          onToggleShowFocalTag={(val) => void updateState((prev) => setShowFocalTagPreference(prev, val))}
+          highResExport={exportQuality === "high"}
+          onToggleHighResExport={(enabled) => {
+            if (enabled && !hasPro) { setProOpen(true); return; }
+            void updateState((prev) => setExportQualityPreference(prev, enabled ? "high" : "standard"));
+          }}
           mirrorCamera={Boolean(state.mirrorCamera)}
+          preserveCameraSettings={preserveCameraSettings}
+          onTogglePreserveCameraSettings={(val) => void updateState((prev) => setPreserveCameraSettingsPreference(prev, val))}
+          savedCameraPrefs={state.savedCameraPrefs}
+          onChangeSavedCameraPrefs={(prefs) => void updateState((prev) => setSavedCameraPrefs(prev, prefs))}
           cameraDateStamp={state.cameraDateStamp}
           onChangeDateStamp={(changes) => void updateState((prev) => ({
             ...prev,
             cameraDateStamp: { dateStamp: true, ...prev.cameraDateStamp, ...changes },
           }))}
           onToggleMirror={(val) => void updateState((prev) => setMirrorPreference(prev, val))}
-          highResExport={exportQuality === "high"}
           savedLooks={state.savedLooks ?? []}
           pinnedStocks={state.pinnedStocks ?? []}
           onTogglePinStock={(id) => void updateState((prev) => togglePinnedStock(prev, id))}
@@ -632,7 +656,6 @@ export default function App() {
           onOpenContactSheet={() => setContactSheetRollId(activeRoll.id)}
           onOpenRoll={() => handleSelectPrimaryTab("roll")}
           onOpenTemplates={() => handleSelectPrimaryTab("templates")}
-          onOpenPhotoInDevelop={handleOpenPhotoInDevelop}
         />
       )}
 

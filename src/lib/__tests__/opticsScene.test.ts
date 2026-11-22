@@ -44,12 +44,16 @@ describe("adaptive optics", () => {
     expect(blurred.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1);
   });
 
-  it("includes three scan patinas and keeps existing saved recipe IDs readable", () => {
-    expect(FILM_OPTIC_GROUPS.map(({ options }) => options.length)).toEqual([10, 10, 13]);
+  it("curates active optics groups and keeps existing saved legacy recipe IDs readable", () => {
+    expect(FILM_OPTIC_GROUPS.map(({ options }) => options.length)).toEqual([8, 8]);
     expect(parseFilmOptics({ patina: "fiber-paper" })).toEqual({ patina: "fiber-paper" });
     expect(parseFilmOptics({ leak: "sunbeam", flare: "anamorphic", patina: "soft-bloom" }))
       .toEqual({ leak: "sunbeam", flare: "anamorphic", patina: "soft-bloom" });
     expect(parseFilmOptics({ leak: "edge-leak", flare: "diffusion", patina: "scan-dust" }))
       .toEqual({ leak: "edge-leak", flare: "diffusion", patina: "scan-dust" });
+    expect(parseFilmOptics({ leak: "leader-flash", flare: "soft-mist" }))
+      .toEqual({ leak: "leader-flash", flare: "soft-mist" });
+    expect(parseFilmOptics({ leak: "gate-fog", flare: "tungsten-trail" }))
+      .toEqual({ leak: "gate-fog", flare: "tungsten-trail" });
   });
 });

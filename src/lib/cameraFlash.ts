@@ -1,5 +1,4 @@
 type TorchConstraintSet = MediaTrackConstraintSet & { torch?: boolean };
-type TorchConstraints = Omit<MediaTrackConstraints, "advanced"> & TorchConstraintSet & { advanced?: TorchConstraintSet[] };
 
 export function canUseCameraTorch(track: MediaStreamTrack) {
   try {
@@ -10,24 +9,74 @@ export function canUseCameraTorch(track: MediaStreamTrack) {
   }
 }
 
-export function setCameraTorch(track: MediaStreamTrack, enabled: boolean) {
-  const { torch: _torch, advanced, ...constraints } = track.getConstraints() as TorchConstraints;
-  const retained = (advanced ?? []).flatMap(({ torch: _previous, ...setting }) => (
-    Object.keys(setting).length ? [setting] : []
-  ));
-  const torch: TorchConstraintSet = { torch: enabled };
-  return track.applyConstraints({ ...constraints, advanced: [...retained, torch] });
+/**
+ * Toggle device torch using minimal constraint payloads so mobile Safari / WKWebView
+ * and Android WebView do not reject unrelated stream constraints.
+ */
+export async function setCameraTorch(track: MediaStreamTrack, enabled: boolean): Promise<void> {
+  const torchConstraint: TorchConstraintSet = { torch: enabled };
+  try {
+    await track.applyConstraints({ advanced: [torchConstraint] });
+  } catch {
+    await track.applyConstraints(torchConstraint as MediaTrackConstraints);
+  }
 }
 
-export function waitForTorchExposure(signal: AbortSignal): Promise<void> {
+/**
+ * Wait for the camera LED torch + AE loop to settle and deliver a lit video frame.
+ */
+export function waitForTorchExposure(
+  signal: AbortSignal,
+  video?: HTMLVideoElement,
+  settleMs = 260,
+): Promise<void> {
   if (signal.aborted) return Promise.resolve();
   return new Promise((resolve) => {
-    const complete = () => {
-      window.clearTimeout(timer);
-      signal.removeEventListener("abort", complete);
+    let settled = false;
+    let rafId: number | undefined;
+    let frameCallbackId: number | undefined;
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(settleTimer);
+      window.clearTimeout(frameCapTimer);
+      if (rafId !== undefined) cancelAnimationFrame(rafId);
+      if (frameCallbackId !== undefined && video && typeof video.cancelVideoFrameCallback === "function") {
+        video.cancelVideoFrameCallback(frameCallbackId);
+      }
+      signal.removeEventListener("abort", finish);
       resolve();
     };
-    const timer = window.setTimeout(complete, 160);
-    signal.addEventListener("abort", complete, { once: true });
+
+    let frameCapTimer: number | undefined;
+    const waitForFreshFrames = () => {
+      if (settled || signal.aborted) {
+        finish();
+        return;
+      }
+      if (!video || typeof video.requestVideoFrameCallback !== "function") {
+        finish();
+        return;
+      }
+      let remainingFrames = 2;
+      frameCapTimer = window.setTimeout(finish, 180);
+      const onFrame = () => {
+        if (settled || signal.aborted) {
+          finish();
+          return;
+        }
+        remainingFrames -= 1;
+        if (remainingFrames <= 0) {
+          finish();
+        } else {
+          frameCallbackId = video.requestVideoFrameCallback(onFrame);
+        }
+      };
+      frameCallbackId = video.requestVideoFrameCallback(onFrame);
+    };
+
+    const settleTimer = window.setTimeout(waitForFreshFrames, settleMs);
+    signal.addEventListener("abort", finish, { once: true });
   });
 }

@@ -1,20 +1,19 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { RecipeValues } from "@/types";
-import { FILM_OPTIC_GROUPS, getFilmOptic, type FilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
+import { FILM_OPTIC_GROUPS, getFilmOptic, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import { RECIPE_SAMPLE_IMAGE } from "@/lib/samplePhotos";
 import { FilmCanvas } from "./FilmCanvas";
 
-const sampleSources: Record<FilmOpticCategory, string> = {
+const sampleSources: Record<ActiveFilmOpticCategory, string> = {
   leak: RECIPE_SAMPLE_IMAGE,
   flare: "/studio-roll/rain-bus.jpg",
-  patina: "/studio-roll/concrete-passage.jpg",
 };
 
 export function OpticPresetPicker({
   category, selected, layerBadge, source = sampleSources[category], strength, onStrengthChange, getPreviewRecipe, onSelect,
 }: {
-  category: FilmOpticCategory;
+  category: ActiveFilmOpticCategory;
   selected?: FilmOpticId;
   layerBadge?: number;
   source?: string;
@@ -27,7 +26,7 @@ export function OpticPresetPicker({
   const activeButton = useRef<HTMLButtonElement>(null);
   const strengthId = useId();
   const [visible, setVisible] = useState<Set<string>>(() => new Set());
-  const group = FILM_OPTIC_GROUPS.find(({ id }) => id === category)!;
+  const group = FILM_OPTIC_GROUPS.find(({ id }) => id === category) ?? FILM_OPTIC_GROUPS[0];
   const selectedLook = selected ? getFilmOptic(selected) : undefined;
   const legacyLook = selectedLook && !("detail" in selectedLook) ? selectedLook : undefined;
   const cards = [{ id: undefined, name: "Off" }, ...(legacyLook ? [legacyLook] : []), ...group.options];
@@ -47,10 +46,6 @@ export function OpticPresetPicker({
     activeButton.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [category, selected]);
 
-  const detail = selectedLook && "detail" in selectedLook ? selectedLook.detail : legacyLook
-    ? "Original rendering for this saved look."
-    : category === "flare" ? "Look for windows, streetlights, or reflections." : undefined;
-
   return (
     <div className="optic-picker">
       <div ref={strip} className="capture-film-picker capture-stock-strip optic-strip" role="group" aria-label={group.label + " presets"}>
@@ -62,7 +57,7 @@ export function OpticPresetPicker({
               onClick={() => onSelect(id)}>
               <span className="capture-film-thumbnail">
                 {visible.has(key) || active ? (
-                  <FilmCanvas sourceUrl={source} recipe={getPreviewRecipe(id)} targetWidth={144} targetHeight={180} />
+                  <FilmCanvas sourceUrl={source} recipe={getPreviewRecipe(id)} targetWidth={126} targetHeight={160} />
                 ) : <img src={source} alt="" loading="lazy" />}
                 {active && id && layerBadge ? <em className="capture-layer-badge" aria-hidden="true">{layerBadge}</em> : null}
               </span>
@@ -72,12 +67,11 @@ export function OpticPresetPicker({
         })}
       </div>
 
-      {detail && <p className="optic-detail editor-note">{detail}</p>}
       {strength !== undefined && (
         <div className="optic-strength">
-          <label htmlFor={strengthId}>Strength</label>
+          <label htmlFor={strengthId}>Intensity</label>
           <input id={strengthId} type="range" min={0} max={100} value={strength}
-            aria-label="Optics strength"
+            aria-label={`${group.label} intensity`}
             onChange={(event) => {
               const value = Number(event.target.value);
               if (Math.floor(value / 10) !== Math.floor(strength / 10)) void triggerSelectionHaptic();

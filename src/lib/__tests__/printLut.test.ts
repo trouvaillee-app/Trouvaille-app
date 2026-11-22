@@ -41,11 +41,11 @@ describe("editorial print rendering", () => {
   it("keeps the recipe engine version through capture, import and Develop", () => {
     const state = createInitialAppState();
     const modern = createDefaultRecipe("aster-400");
-    expect(modern.engineVersion).toBe(2);
+    expect(modern.engineVersion).toBe(3);
     const shot = captureFrameToActiveRoll(state, "/shot.jpg", modern);
     const oldRecipe = { ...modern, engineVersion: 1 as const };
     const imported = importPhotoToRoll(shot.nextState, "/archive.jpg", modern.stock, oldRecipe);
-    expect(shot.photo.recipe.engineVersion).toBe(2);
+    expect(shot.photo.recipe.engineVersion).toBe(3);
     expect(imported.photo.recipe.engineVersion).toBe(1);
     const updated = updatePhotoRecipe(imported.nextState, imported.photo.id, { ...oldRecipe, grain: 31 });
     expect(updated.photos.find(({ id }) => id === imported.photo.id)?.recipe.engineVersion).toBe(1);

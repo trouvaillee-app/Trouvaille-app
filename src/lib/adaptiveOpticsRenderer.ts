@@ -247,7 +247,7 @@ function paintPatina(ctx: CanvasRenderingContext2D, profile: Patina, seed: numbe
     const margin = Math.max(Math.abs(u - .5), Math.abs(v - .5)) * 2;
     const large = random() > .84 && margin > .55;
     const radius = (.0014 + (large ? .006 : .0025) * random()) * unit;
-    const alpha = (.14 + random() * (large ? .6 : .39)) * (.45 + margin * .55);
+    const alpha = (.08 + random() * (large ? .32 : .22)) * (.35 + margin * .65);
     ctx.fillStyle = (random() < (profile.dark ?? .29) ? "rgba(19,17,16," : "rgba(240,233,217,") + alpha + ")";
     ctx.beginPath();
     ctx.ellipse(u * width, v * height, radius, radius * (.45 + random() * .65), random() * Math.PI, 0, Math.PI * 2);
@@ -260,14 +260,14 @@ function paintPatina(ctx: CanvasRenderingContext2D, profile: Patina, seed: numbe
     const y = random() * height;
     const length = unit * (scuff ? .025 + random() * .085 : .04 + random() * .14);
     const offsetX = (random() - .46) * length * (scuff ? 1.3 : .11);
-    const alpha = .18 + random() * (scuff ? .27 : .19);
+    const alpha = .09 + random() * (scuff ? .15 : .11);
     const ink = ctx.createLinearGradient(x, y, x + offsetX, y + length);
     ink.addColorStop(0, "rgba(241,229,207,0)");
     ink.addColorStop(.27, "rgba(241,229,207," + alpha + ")");
     ink.addColorStop(.72, "rgba(241,229,207," + alpha * .66 + ")");
     ink.addColorStop(1, "rgba(241,229,207,0)");
     ctx.strokeStyle = ink;
-    ctx.lineWidth = unit * (scuff ? .0036 : .0019);
+    ctx.lineWidth = unit * (scuff ? .0020 : .0012);
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.quadraticCurveTo(x + offsetX * .38 + (random() - .5) * 4, y + length * .52, x + offsetX, y + length);
@@ -280,7 +280,7 @@ function paintPatina(ctx: CanvasRenderingContext2D, profile: Patina, seed: numbe
     const length = Math.min(width - x, width * (.20 + random() * .41));
     const gradient = ctx.createLinearGradient(x, 0, x + length, 0);
     gradient.addColorStop(0, "rgba(249,246,234,0)");
-    gradient.addColorStop(.45, "rgba(249,246,234,.33)");
+    gradient.addColorStop(.45, "rgba(249,246,234,.16)");
     gradient.addColorStop(1, "rgba(249,246,234,0)");
     ctx.fillStyle = gradient;
     ctx.fillRect(x, y, length, .65 + random());

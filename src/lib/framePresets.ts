@@ -24,6 +24,36 @@ export interface CameraFrameSpec {
 
 export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
   {
+    id: "viewfinder", name: "Viewfinder", title: "", subtitle: "",
+    description: "Ground-glass matte viewfinder frame with subtle amber AF brackets and reticle.",
+    category: "cinema", count: 1, aspect: "3:2", photoRatio: 1.5, defaultTone: "obsidian",
+  },
+  {
+    id: "medium-67", name: "Medium 6×7", title: "", subtitle: "",
+    description: "120 medium-format negative rebate with authentic edge markings and exposure ticks.",
+    category: "archive", count: 1, aspect: "4:5", photoRatio: 1.18, defaultTone: "obsidian",
+  },
+  {
+    id: "super-8", name: "Super 8", title: "", subtitle: "",
+    description: "Organic rounded 8mm/16mm film gate with a warm left registration sprocket.",
+    category: "cinema", count: 1, aspect: "4:5", photoRatio: 1.25, defaultTone: "obsidian",
+  },
+  {
+    id: "specimen", name: "Specimen", title: "", subtitle: "ARCHIVE · SERIES I",
+    description: "Archival 3×3 contact sheet on cotton paper with binder holes and Swiss indices.",
+    category: "archive", count: 4, aspect: "4:5", photoRatio: 0.8, defaultTone: "ivory",
+  },
+  {
+    id: "lookbook", name: "Lookbook", title: "", subtitle: "EDITORIAL ISSUE",
+    description: "Three-tier magazine spread pairing full-bleed plates with a clean inset caption band.",
+    category: "editorial", count: 3, aspect: "9:16", photoRatio: 1.35, defaultTone: "white",
+  },
+  {
+    id: "glass-mount", name: "Glass Mount", title: "", subtitle: "",
+    description: "Translucent Liquid Glass mount framing a recessed fine-art print.",
+    category: "editorial", count: 1, aspect: "4:5", photoRatio: 0.85, defaultTone: "obsidian",
+  },
+  {
     id: "half-frame", name: "Half Frame", title: "", subtitle: "",
     description: "Two vertical exposures share one landscape print, divided by a narrow film gate.",
     category: "strip", count: 2, aspect: "3:2", photoRatio: .75, defaultTone: "obsidian",
@@ -39,68 +69,68 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     category: "editorial", count: 1, aspect: "1:1", photoRatio: 1, defaultTone: "white",
   },
   {
-    id: "cinema", name: "Cinema", title: "Passing light", subtitle: "A TROUVAILLE STILL · 2.39:1",
-    description: "Widescreen 2.39:1 film still with subtle letterbox scrim & italic title.",
+    id: "cinema", name: "Cinema", title: "", subtitle: "2.39:1 STILL",
+    description: "Widescreen 2.39:1 film still with subtle letterbox scrim & optional italic title.",
     category: "cinema", count: 1, aspect: "2.39:1", photoRatio: 2.39, defaultTone: "obsidian",
   },
   {
-    id: "triptych-press", name: "Press", title: "After the rain", subtitle: "DIRECTED BY YOU · AUTUMN ISSUE",
-    description: "A split poster with an ivory credit band between two wide stills.",
+    id: "triptych-press", name: "Press", title: "", subtitle: "A TROUVAILLE PRINT",
+    description: "A split theatrical poster with an archival credit band between two wide stills.",
     category: "cinema", count: 2, aspect: "4:5", photoRatio: 1.85, defaultTone: "ivory",
   },
   {
-    id: "monolith", name: "Monolith", title: "The Confession", subtitle: "2026. 11. 20 · ARCHIVE",
+    id: "monolith", name: "Monolith", title: "", subtitle: "ARCHIVE EDITION",
     description: "Obsidian museum exhibition poster with vertical perimeter typography.",
     category: "cinema", count: 1, aspect: "4:5", photoRatio: 0.78, defaultTone: "obsidian",
   },
   {
-    id: "interlude", name: "Interlude", title: "Quiet afternoon", subtitle: "NO. 01 · FIELD STUDY",
-    description: "Generous 9:16 editorial negative space with an amber register mark.",
+    id: "interlude", name: "Interlude", title: "", subtitle: "NO. 01 · FIELD STUDY",
+    description: "Generous 9:16 editorial negative space with a fine chromatic register mark.",
     category: "editorial", count: 1, aspect: "9:16", photoRatio: 1.5, defaultTone: "ivory",
   },
   {
-    id: "stanza", name: "Stanza", title: "Every moment matters", subtitle: "Quiet hours, warm light",
-    description: "Minimalist white print with two indented letterbox frames & (1)/(2) indices.",
+    id: "stanza", name: "Stanza", title: "", subtitle: "",
+    description: "Minimalist cotton print with two indented letterbox frames & (1)/(2) indices.",
     category: "editorial", count: 2, aspect: "4:5", photoRatio: 1.72, defaultTone: "ivory",
   },
   {
-    id: "triptych-grid", name: "Triptych", title: "Whispers of light", subtitle: "Frames of mind",
+    id: "triptych-grid", name: "Triptych", title: "", subtitle: "",
     description: "Clean editorial composition pairing two upper stills with a wide lower hero.",
     category: "editorial", count: 3, aspect: "4:5", photoRatio: 1.65, defaultTone: "ivory",
   },
   {
-    id: "monograph", name: "Monograph", title: "Field notes", subtitle: "SERIES 03 · 35MM",
+    id: "monograph", name: "Monograph", title: "", subtitle: "SERIES · 35MM",
     description: "Asymmetric 9:16 story column with vertical rotated serif title in the left gutter.",
     category: "editorial", count: 3, aspect: "9:16", photoRatio: 1.45, defaultTone: "ivory",
   },
   {
-    id: "exhibition", name: "Exhibition", title: "Chronicles", subtitle: "ARCHIVE · 2026",
+    id: "exhibition", name: "Exhibition", title: "", subtitle: "ARCHIVE",
     description: "Museum catalog triptych on gallery paper with corner issue metadata.",
     category: "editorial", count: 3, aspect: "4:5", photoRatio: 0.72, defaultTone: "ivory",
   },
   {
-    id: "journal", name: "Journal", title: "Notes from here", subtitle: "JOURNAL ENTRY",
+    id: "journal", name: "Journal", title: "", subtitle: "",
     description: "Gallery 4:5 page with two stacked horizontal photographs.",
     category: "editorial", count: 2, aspect: "4:5", photoRatio: 1.67, defaultTone: "ivory",
   },
   {
-    id: "folio", name: "Folio", title: "Intervals", subtitle: "TRIPTYCH FOLIO",
+    id: "folio", name: "Folio", title: "", subtitle: "",
     description: "Staggered 3-column vertical print page with monospaced indices.",
     category: "editorial", count: 3, aspect: "4:5", photoRatio: 3 / 4, defaultTone: "ivory",
   },
   {
-    id: "polaroid-float", name: "Instant", title: "After hours", subtitle: "20 NOV 2026 · 35MM",
-    description: "Floating classic white instant print suspended over a dreamy blurred backdrop.",
+    id: "polaroid-float", name: "Instant", title: "", subtitle: "",
+    description: "Floating classic white instant print suspended over a softly blurred backdrop.",
     category: "strip", count: 1, aspect: "9:16", photoRatio: 0.88, defaultTone: "obsidian",
   },
   {
-    id: "contact-strip", name: "Sprocket", title: "Roll 04", subtitle: "35MM NEGATIVE STRIP",
+    id: "contact-strip", name: "Sprocket", title: "", subtitle: "35MM NEGATIVE STRIP",
     description: "Centered black 35mm sprocket film strip floating on a clean white gallery sheet.",
     category: "strip", count: 4, aspect: "9:16", photoRatio: 1.4, defaultTone: "ivory",
   },
   {
-    id: "poetry-strip", name: "Poetry", title: "Between stations", subtitle: "quiet hours · 35mm",
-    description: "Obsidian 4-frame vertical cinema strip with floating poetic captions.",
+    id: "poetry-strip", name: "Poetry", title: "", subtitle: "",
+    description: "Obsidian 4-frame vertical cinema strip with optional floating captions.",
     category: "strip", count: 4, aspect: "9:16", photoRatio: 1.72, defaultTone: "obsidian",
   },
   {
@@ -110,11 +140,11 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
   },
   {
     id: "gate", name: "Gate", title: "", subtitle: "35MM FILM GATE",
-    description: "Darkroom negative gate border with subtle amber registration notches.",
+    description: "Darkroom negative gate border with subtle registration notches.",
     category: "archive", count: 1, aspect: "4:5", photoRatio: 4 / 3, defaultTone: "obsidian",
   },
   {
-    id: "proof", name: "Proof", title: "Contact study", subtitle: "PROOF · 04",
+    id: "proof", name: "Proof", title: "", subtitle: "CONTACT PROOF",
     description: "Archival 2×2 contact proof sheet on clean gallery stock.",
     category: "archive", count: 4, aspect: "4:5", photoRatio: 3 / 4, defaultTone: "ivory",
   },
@@ -143,6 +173,12 @@ export function getPosterRatio(aspect: PosterAspect) {
 
 const defaultSamples = [STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[4], STUDIO_ROLL_PHOTOS[1], STUDIO_ROLL_PHOTOS[10]];
 const presetSamples: Partial<Record<CameraFramePreset, readonly (typeof STUDIO_ROLL_PHOTOS)[number][]>> = {
+  viewfinder: [STUDIO_ROLL_PHOTOS[1]],
+  "medium-67": [STUDIO_ROLL_PHOTOS[11]],
+  "super-8": [STUDIO_ROLL_PHOTOS[4]],
+  specimen: [STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[5], STUDIO_ROLL_PHOTOS[9], STUDIO_ROLL_PHOTOS[10]],
+  lookbook: [STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[7], STUDIO_ROLL_PHOTOS[10]],
+  "glass-mount": [STUDIO_ROLL_PHOTOS[8]],
   "half-frame": [STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[5]],
   "instant-paper": [STUDIO_ROLL_PHOTOS[8]],
   "square-print": [STUDIO_ROLL_PHOTOS[7]],

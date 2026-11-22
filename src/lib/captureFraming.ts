@@ -33,17 +33,21 @@ export function getActiveZoomStop(zoom: number): (typeof CAMERA_ZOOM_STOPS)[numb
 
 // Map a rectangle in the full-bleed viewfinder back to the original camera pixels.
 export function getCaptureCrop(source: Size, viewfinder: Size, frame: Rect, zoom: number): Rect {
-  const pixelsPerPoint = Math.min(source.width / viewfinder.width, source.height / viewfinder.height) / zoom;
+  const safeZoom = Math.max(1, clampCameraZoom(zoom));
+  const pixelsPerPoint = Math.min(source.width / Math.max(1, viewfinder.width), source.height / Math.max(1, viewfinder.height)) / safeZoom;
   return {
-    x: source.width / 2 + (frame.x - viewfinder.width / 2) * pixelsPerPoint,
-    y: source.height / 2 + (frame.y - viewfinder.height / 2) * pixelsPerPoint,
-    width: frame.width * pixelsPerPoint,
-    height: frame.height * pixelsPerPoint,
+    x: Math.max(0, source.width / 2 + (frame.x - viewfinder.width / 2) * pixelsPerPoint),
+    y: Math.max(0, source.height / 2 + (frame.y - viewfinder.height / 2) * pixelsPerPoint),
+    width: Math.min(source.width, Math.max(1, frame.width * pixelsPerPoint)),
+    height: Math.min(source.height, Math.max(1, frame.height * pixelsPerPoint)),
   };
 }
 
-// Map the visible composition frame directly onto the sensor so 1x stays naturally wide (~87-100%)
-// rather than inheriting full-screen tall-stage cropping, while 0.5x reaches full sensor bounds.
+/**
+ * Map the visible composition frame directly onto the camera sensor with ZERO artificial auto-zoom:
+ * - At 1×, uses exact 1.0× sensor coverage (never auto-crops 1.15×).
+ * - In "full" mode, fills the target viewport edge-to-edge cleanly without split borders.
+ */
 export function getFrameCaptureCrop(
   source: Size,
   frame: Size | "full",
@@ -53,15 +57,8 @@ export function getFrameCaptureCrop(
   const z = clampCameraZoom(zoom);
   if (frame === "full" && z <= 1) return { x: 0, y: 0, ...source };
 
-  let softwareZoom: number;
-  if (frame === "full" || hasHardwareUltraWide) {
-    softwareZoom = Math.max(1, z);
-  } else if (z <= 1) {
-    const t = (z - MIN_CAMERA_ZOOM) / (1 - MIN_CAMERA_ZOOM);
-    softwareZoom = 1 + t * 0.15;
-  } else {
-    softwareZoom = 1.15 * z;
-  }
+  // True 1:1 sensor mapping at 1x — no hidden 1.15x auto-zoom
+  const softwareZoom = hasHardwareUltraWide ? Math.max(1, z) : Math.max(1, z);
 
   const target = frame === "full" ? source : frame;
   const fw = Math.max(1, target.width);

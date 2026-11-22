@@ -32,9 +32,9 @@ describe("camera framing", () => {
     expect(crop05.height).toBeCloseTo(1440, 1);
 
     const crop10 = getFrameCaptureCrop(portraitSource, frame, 1, false);
-    expect(crop10.x).toBeGreaterThan(0);
-    expect(crop10.y).toBeGreaterThan(0);
-    expect(crop10.width / portraitSource.width).toBeCloseTo(1 / 1.15, 2);
+    expect(crop10.x).toBe(0);
+    expect(crop10.y).toBe(0);
+    expect(crop10.width / portraitSource.width).toBeCloseTo(1, 2);
 
     const crop20 = getFrameCaptureCrop(portraitSource, frame, 2, false);
     const crop30 = getFrameCaptureCrop(portraitSource, frame, 3, false);

@@ -15,24 +15,14 @@ interface FilmTone {
 
 export const FILM_TONES: readonly FilmTone[] = [
   {
-    id: "soft-daylight", name: "Soft Daylight",
-    warmth: .019, contrast: .90, saturation: .94, halation: 1,
-    shadow: [.001, .007, .014], highlight: [.024, .017, -.009],
-  },
-  {
-    id: "cool-print", name: "Cool Print",
-    warmth: -.024, contrast: .97, saturation: .86, halation: 1,
-    shadow: [-.022, .008, .020], highlight: [.016, .014, .005],
-  },
-  {
     id: "blue-hour", name: "Deep Blue",
     warmth: -.16, contrast: 1.05, saturation: .82, halation: .6,
     shadow: [-.08, .044, .075], highlight: [-.028, .012, .047],
   },
   {
-    id: "late-sun", name: "Honeyed Air",
-    warmth: .055, contrast: .93, saturation: .9, halation: 1.2,
-    shadow: [.016, .032, -.023], highlight: [.072, .048, -.07],
+    id: "amber-veil", name: "Sunlit",
+    warmth: .095, contrast: .96, saturation: .95, halation: 1.32,
+    shadow: [.024, .016, -.032], highlight: [.098, .052, -.068],
   },
   {
     id: "white-light", name: "Porcelain",
@@ -60,11 +50,6 @@ export const FILM_TONES: readonly FilmTone[] = [
     shadow: [-.078, .056, .048], highlight: [.082, .036, -.044],
   },
   {
-    id: "amber-veil", name: "Sunlit",
-    warmth: .095, contrast: .96, saturation: .95, halation: 1.32,
-    shadow: [.024, .016, -.032], highlight: [.098, .052, -.068],
-  },
-  {
     id: "velvet-plum", name: "Dusk Plum",
     warmth: -.02, contrast: 1.03, saturation: .88, halation: 1.12,
     shadow: [.038, -.036, .058], highlight: [.074, .038, -.018],
@@ -76,25 +61,50 @@ export const FILM_TONES: readonly FilmTone[] = [
   },
 ];
 
+export const LEGACY_FILM_TONES: readonly FilmTone[] = [
+  {
+    id: "soft-daylight", name: "Soft Daylight",
+    warmth: .019, contrast: .90, saturation: .94, halation: 1,
+    shadow: [.001, .007, .014], highlight: [.024, .017, -.009],
+  },
+  {
+    id: "cool-print", name: "Cool Print",
+    warmth: -.024, contrast: .97, saturation: .86, halation: 1,
+    shadow: [-.022, .008, .020], highlight: [.016, .014, .005],
+  },
+  {
+    id: "late-sun", name: "Honeyed Air",
+    warmth: .055, contrast: .93, saturation: .9, halation: 1.2,
+    shadow: [.016, .032, -.023], highlight: [.072, .048, -.07],
+  },
+];
+
+const ALL_FILM_TONES: readonly FilmTone[] = [...FILM_TONES, ...LEGACY_FILM_TONES];
+
 export function getFilmTone(id?: string) {
-  return FILM_TONES.find((tone) => tone.id === id);
+  return ALL_FILM_TONES.find((tone) => tone.id === id);
 }
 
-function addTint(base: Tint, offset: Tint): Tint {
-  return [base[0] + offset[0], base[1] + offset[1], base[2] + offset[2]];
+function addTint(base: Tint, offset: Tint, weight = 1): Tint {
+  return [
+    base[0] + offset[0] * weight,
+    base[1] + offset[1] * weight,
+    base[2] + offset[2] * weight,
+  ];
 }
 
-export function applyFilmTone(stock: FilmStockSpec, id?: FilmToneId): FilmStockSpec {
+export function applyFilmTone(stock: FilmStockSpec, id?: FilmToneId, mix = 1): FilmStockSpec {
   const tone = getFilmTone(id);
   if (!tone) return stock;
+  const w = Math.max(0, Math.min(1, mix));
 
   return {
     ...stock,
-    warmth: stock.warmth + tone.warmth,
-    contrast: stock.contrast * tone.contrast,
-    saturation: stock.saturation * tone.saturation,
-    halation: stock.halation * tone.halation,
-    shadowTint: addTint(stock.shadowTint, tone.shadow),
-    highlightTint: addTint(stock.highlightTint, tone.highlight),
+    warmth: stock.warmth + tone.warmth * w,
+    contrast: stock.contrast * (1 + (tone.contrast - 1) * w),
+    saturation: stock.saturation * (1 + (tone.saturation - 1) * w),
+    halation: stock.halation * (1 + (tone.halation - 1) * w),
+    shadowTint: addTint(stock.shadowTint, tone.shadow, w),
+    highlightTint: addTint(stock.highlightTint, tone.highlight, w),
   };
 }

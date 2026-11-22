@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import { Aperture, BookmarkPlus, CalendarDays, ChevronLeft, Contrast, Copy, Crop, Droplet, Layers2, Share2, Sparkles, Sun } from "lucide-react";
+import { Aperture, BookmarkPlus, CalendarDays, ChevronLeft, CircleDot, Contrast, Copy, Crop, Droplet, Layers2, Palette, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer } from "lucide-react";
 import type { CropAspect, FilmStockId, RecipeValues, RollPhotoItem, SavedLookPreset } from "@/types";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
 import {
@@ -15,7 +15,7 @@ import {
   type CameraLook,
 } from "@/lib/cameraLooks";
 import { renderPhotoForExport, STANDARD_PHOTO_EXPORT_EDGE } from "@/lib/filmEngine";
-import { DEFAULT_OPTICS_INTENSITY, FILM_OPTIC_GROUPS, getOpticsSeed, NEW_OPTICS_INTENSITY, type FilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
+import { DEFAULT_OPTICS_INTENSITY, FILM_OPTIC_GROUPS, getOpticsSeed, NEW_OPTICS_INTENSITY, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import { playDialTick } from "@/lib/soundEffects";
 import { FilmCanvas } from "./FilmCanvas";
@@ -26,10 +26,20 @@ import { DateStampControls } from "./DateStampControls";
 
 const tools = [
   { id: "light", label: "Light", Icon: Sun },
+  { id: "temp", label: "Temp", Icon: Thermometer },
+  { id: "tint", label: "Tint", Icon: Palette },
+  { id: "contrast", label: "Contrast", Icon: Contrast },
+  { id: "highlights", label: "Highlights", Icon: SunDim },
+  { id: "shadows", label: "Shadows", Icon: SlidersHorizontal },
   { id: "color", label: "Color", Icon: Droplet },
-  { id: "grain", label: "Grain", Icon: Sparkles },
   { id: "fade", label: "Fade", Icon: Contrast },
   { id: "halation", label: "Halation", Icon: Aperture },
+  { id: "bloom", label: "Bloom", Icon: Sparkles },
+  { id: "grain", label: "Grain", Icon: Sparkles },
+  { id: "grainSize", label: "Grain Size", Icon: CircleDot },
+  { id: "chromaticAberration", label: "Optics CA", Icon: Aperture },
+  { id: "vignette", label: "Vignette", Icon: CircleDot },
+  { id: "dualMix", label: "Dual Mix", Icon: Layers2 },
 ] as const;
 
 const stockPreviews = FILM_STOCKS.map((film) => createDefaultRecipe(film.id, false));
@@ -89,7 +99,7 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
   const [tool, setTool] = useState<(typeof tools)[number]["id"]>("light");
   const [original, setOriginal] = useState(false);
   const [stockPicker, setStockPicker] = useState(false);
-  const [opticCategory, setOpticCategory] = useState<FilmOpticCategory>();
+  const [opticCategory, setOpticCategory] = useState<ActiveFilmOpticCategory>();
   const [cropOpen, setCropOpen] = useState(false);
   const [stampOpen, setStampOpen] = useState(false);
   const { recipe } = photo;
@@ -99,9 +109,28 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
   const displayedLook = getRecipeLookName(recipe);
   const label = tools.find((item) => item.id === tool)?.label;
   const opticsIntensity = recipe.opticsIntensity ?? DEFAULT_OPTICS_INTENSITY;
-  const currentToolValue = tool === "halation"
-    ? (recipe.halation ?? Math.round(getFilmStock(recipe.stock).halation * 100))
-    : recipe[tool];
+  const stockSpec = getFilmStock(recipe.stock);
+  const getToolDefault = (id: (typeof tools)[number]["id"]): number => {
+    switch (id) {
+      case "light": return stockSpec.defaultLight;
+      case "color": return stockSpec.defaultColor;
+      case "grain": return stockSpec.defaultGrain;
+      case "fade": return stockSpec.defaultFade;
+      case "halation": return Math.round(stockSpec.halation * 100);
+      case "bloom": return Math.round((stockSpec.bloom ?? 0.14) * 100);
+      case "chromaticAberration": return Math.round((stockSpec.chromaticAberration ?? 0.10) * 100);
+      case "vignette": return Math.round((stockSpec.vignette ?? 0.22) * 100);
+      case "dualMix": return 100;
+      default: return 50;
+    }
+  };
+  const currentToolValue = (() => {
+    const v = recipe[tool as keyof RecipeValues];
+    return typeof v === "number" ? v : getToolDefault(tool);
+  })();
+  const isV3Tool = tool === "temp" || tool === "tint" || tool === "contrast" || tool === "highlights"
+    || tool === "shadows" || tool === "bloom" || tool === "grainSize"
+    || tool === "chromaticAberration" || tool === "vignette" || tool === "dualMix";
 
   const withPreservedMetadata = (nextRecipe: RecipeValues): RecipeValues => ({
     ...nextRecipe,
@@ -116,7 +145,7 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
   const switchStock = (id: FilmStockId) => {
     setOriginal(false);
     if (!dualPreset) {
-      if (recipe.engineVersion !== 2 || id !== recipe.stock || !stockLook || recipe.tone || recipe.optics) {
+      if (recipe.engineVersion !== 3 || id !== recipe.stock || !stockLook || recipe.tone || recipe.optics) {
         onUpdateRecipe(withPreservedMetadata(createDefaultRecipe(id, recipe.dateStamp)));
       }
       setStockPicker(false);
@@ -222,7 +251,22 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
           <div className="liquid-glass editor-panel develop-panel">
             <div className="develop-value">
               <label htmlFor="develop-adjustment">{label}</label>
-              <output htmlFor="develop-adjustment">{currentToolValue}</output>
+              <div className="flex items-center gap-2">
+                {currentToolValue !== getToolDefault(tool) && (
+                  <button
+                    type="button"
+                    aria-label={`Reset ${label}`}
+                    className="opacity-65 hover:opacity-100 transition-opacity"
+                    onClick={() => {
+                      onUpdateRecipe({ ...recipe, [tool]: getToolDefault(tool) });
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <RotateCcw size={13} />
+                  </button>
+                )}
+                <output htmlFor="develop-adjustment">{currentToolValue}</output>
+              </div>
             </div>
             <div className="develop-ticks">
               <input
@@ -236,13 +280,13 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
                   const value = Number(event.target.value);
                   if (Math.floor(value / 5) !== Math.floor(currentToolValue / 5)) { void triggerSelectionHaptic(); playDialTick(); }
                   setOriginal(false);
-                  if (tool === "halation") onUpdateRecipe({ ...recipe, halation: value });
-                  else onUpdateRecipe({ ...recipe, [tool]: value });
+                  const nextVersion = isV3Tool ? 3 : recipe.engineVersion;
+                  onUpdateRecipe({ ...recipe, engineVersion: nextVersion, [tool]: value });
                 }}
               />
             </div>
             <div className="editor-tabs develop-tools" role="group" aria-label="Film adjustments">
-              {tools.map(({ id, label, Icon }) => (
+              {tools.filter(({ id }) => id !== "dualMix" || (dualPreset && activeLayers.length > 1)).map(({ id, label, Icon }) => (
                 <button key={id} type="button" aria-pressed={tool === id} onClick={() => { setTool(id); setOriginal(false); void triggerSelectionHaptic(); }}>
                   <Icon size={15} strokeWidth={1.7} /> {label}
                 </button>

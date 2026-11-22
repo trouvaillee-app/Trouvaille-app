@@ -33,7 +33,7 @@ export function ViewfinderLight({
   const holdTimer = useRef<number>(undefined);
   const pressedLock = useRef(false);
   const lastTap = useRef(0);
-  const pinch = useRef<{ startDist: number; startZoom: number }>(undefined);
+  const pinch = useRef<{ startDist: number; startZoom: number; activated: boolean }>(undefined);
   const drag = useRef<{ id: number; startX: number; startY: number; light: number; moved: boolean }>(undefined);
   const [meter, setMeter] = useState<{ point: Point; focused: boolean }>();
   const [visible, setVisible] = useState(false);
@@ -115,12 +115,15 @@ export function ViewfinderLight({
   const handleTouchStart = (event: TouchEvent<HTMLButtonElement>) => {
     if (!onZoomChange || event.touches.length !== 2) return;
     const [t0, t1] = [event.touches[0], event.touches[1]];
+    const startDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+    if (startDist < 28) return;
     drag.current = undefined;
     window.clearTimeout(holdTimer.current);
     setVisible(false);
     pinch.current = {
-      startDist: Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY),
+      startDist,
       startZoom: zoom,
+      activated: false,
     };
   };
 
@@ -128,7 +131,14 @@ export function ViewfinderLight({
     if (!onZoomChange || !pinch.current || event.touches.length !== 2) return;
     const [t0, t1] = [event.touches[0], event.touches[1]];
     const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
-    const nextZoom = clampCameraZoom(pinch.current.startZoom * (dist / Math.max(12, pinch.current.startDist)));
+    if (!pinch.current.activated) {
+      if (Math.abs(dist - pinch.current.startDist) < 14) return;
+      pinch.current.activated = true;
+      pinch.current.startDist = Math.max(28, dist);
+      pinch.current.startZoom = zoom;
+      return;
+    }
+    const nextZoom = clampCameraZoom(pinch.current.startZoom * (dist / Math.max(28, pinch.current.startDist)));
     onZoomChange(nextZoom);
   };
 

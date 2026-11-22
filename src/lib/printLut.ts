@@ -1,108 +1,269 @@
 import type { FilmStockSpec, RecipeValues } from "@/types";
-
 import tableBase64 from "../assets/print-tables.b64?raw";
 
-// DAEDAL's display-referred color tables. See docs/camera-rendering-plan.md
-// for the sources, transfer function and offline bake command.
+// DAEDAL's display-referred 17³ CC0 color tables (resampled smoothly to 33³ for Engine v3).
+// See docs/camera-rendering-plan.md for sources and license.
 const tables = Uint8Array.from(atob(tableBase64.trim()), (char) => char.charCodeAt(0));
-const tableBytes = 17 ** 3 * 4;
+const SOURCE_CUBE = 17;
+const sourceTableBytes = SOURCE_CUBE ** 3 * 4;
+
+// Map each stock to its base photographic reference table [index, mixWeight]
 const printProfiles: Partial<Record<FilmStockSpec["id"], [number, number]>> = {
-  "aster-400": [0, .58], "linen-160": [1, .62], "velvet-500": [2, .72],
-  "ember-100": [3, .62], "moss-250": [4, .58], "chrome-400": [5, .66],
-  "dune-200": [6, .48], "ash-50": [7, .58], "koda-200": [0, .48],
+  "aster-400": [0, 0.58],
+  "linen-160": [1, 0.62],
+  "velvet-500": [2, 0.72],
+  "ember-100": [3, 0.62],
+  "moss-250": [4, 0.58],
+  "chrome-400": [5, 0.66],
+  "dune-200": [6, 0.48],
+  "ash-50": [7, 0.58],
+  "koda-200": [0, 0.48],
+  // New v3 signature stocks inspired by ins.zip references
+  "jade-800": [2, 0.76], // Wong Kar-wai emerald night tungsten
+  "amber-400": [1, 0.54], // Golden backlit halation & creamy AgX skin
+  "flash-35": [0, 0.64], // Punchy direct-flash 35mm compact
+  "mist-200": [7, 0.68], // Rainy Japanese street slate-teal
+  // Dazz Cam elevated signature stocks
+  "natsu-400": [1, 0.36],
+  "dia-100": [3, 0.56],
+  "ccd-200": [6, 0.32],
+  "gr-400": [5, 0.46],
 };
 
-// A 17³ sRGB cube packed into a 289 × 17 RGBA texture. Red changes fastest
-// within each blue slice. Both renderers interpolate the same quantized data.
+// Engine v2 stays 17³ (289x17) for exact backward compatibility;
+// Engine v3 upgrades to 33³ (1089x33) for smooth sky & skin gradients without banding.
 export const CUBE_SIZE = 17;
-const last = CUBE_SIZE - 1;
-const cache = new Map<string, Uint8Array>();
+export const V3_LUT_SIZE = 33;
+
+const cacheV2 = new Map<string, Uint8Array>();
+const cacheV3 = new Map<string, Uint8Array>();
+
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
-const decode = (s: number) => s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-const encode = (v: number) => v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055;
-const axis = Array.from({ length: CUBE_SIZE }, (_, i) => decode(i / last));
+const decode = (s: number) => (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
+const encode = (v: number) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
+const axis17 = Array.from({ length: CUBE_SIZE }, (_, i) => decode(i / (CUBE_SIZE - 1)));
+const axis33 = Array.from({ length: V3_LUT_SIZE }, (_, i) => decode(i / (V3_LUT_SIZE - 1)));
 
-export function getPrintLut(recipe: RecipeValues, stock: FilmStockSpec) {
-  const key = [recipe.base, stock.id, recipe.tone, recipe.light, recipe.color, recipe.fade].join("|");
-  const cached = cache.get(key);
-  if (cached) return cached;
+const mixVal = (a: number, b: number, t: number) => a + (b - a) * t;
 
+function applyStockSpectralCurve(
+  stockId: FilmStockSpec["id"],
+  graded: number[],
+  input: readonly number[],
+  lum: number,
+  skin: number,
+) {
+  if (stockId === "aero-400") {
+    // Aerochrome Infrared: smooth chlorophyll green remap -> crimson/burgundy while keeping cerulean skies
+    const gDom = clamp((input[1] - Math.max(input[0], input[2]) - 0.015) / 0.22);
+    const ygDom = clamp((input[1] - input[2] - 0.05) / 0.32) * clamp((input[1] - input[0] + 0.08) / 0.22);
+    const irWeight = clamp(Math.max(gDom, ygDom * 0.72) * (1 - skin * 0.72));
+    const rOut = mixVal(graded[0], clamp(lum * 1.18 + 0.28 * gDom), irWeight);
+    const gOut = mixVal(graded[1], clamp(lum * 0.34), irWeight);
+    const bOut = mixVal(graded[2], clamp(lum * 0.42 + 0.06 * gDom), irWeight);
+
+    const blueDom = clamp((input[2] - Math.max(input[0], input[1])) / 0.25);
+    const hiNeutral = clamp((lum - 0.55) / 0.45) * (1 - irWeight) * (1 - blueDom);
+
+    graded[0] = rOut - 0.025 * blueDom + 0.028 * hiNeutral;
+    graded[1] = gOut + 0.045 * blueDom;
+    graded[2] = bOut + 0.055 * blueDom + 0.018 * hiNeutral;
+  } else if (stockId === "sirocco-200") {
+    // Reverse-emulsion redscale: blue layer attenuated, molten gold highlights, burnt copper midtones
+    const l = clamp(0.26 * input[0] + 0.58 * input[1] + 0.16 * input[2]);
+    const rsR = clamp(l ** 0.82 * 1.14 + 0.03);
+    const rsG = clamp(l ** 1.38 * 0.90);
+    const rsB = clamp(l ** 2.35 * 0.36);
+    graded[0] = mixVal(graded[0], rsR, 0.82);
+    graded[1] = mixVal(graded[1], rsG, 0.82);
+    graded[2] = mixVal(graded[2], rsB, 0.82);
+  } else if (stockId === "natsu-400") {
+    // Japanese coastal daylight: aqua-cyan sea/sky airiness & creamy sunlit lift
+    const sky = clamp((input[2] - input[0]) / 0.28);
+    const hi = clamp((lum - 0.62) / 0.38);
+    graded[0] += 0.02 * hi;
+    graded[1] += 0.026 * sky + 0.02 * hi;
+    graded[2] += 0.042 * sky + 0.02 * hi;
+  } else if (stockId === "dia-100") {
+    // Slide transparency: cobalt sky depth & crisp sunlit emerald separation
+    const sky = clamp((input[2] - Math.max(input[0], input[1])) / 0.25);
+    const gDom = clamp((input[1] - Math.max(input[0], input[2])) / 0.25);
+    graded[0] += -0.035 * sky + 0.015 * gDom;
+    graded[1] += -0.012 * sky + 0.04 * gDom;
+    graded[2] += 0.052 * sky - 0.025 * gDom;
+  } else if (stockId === "ccd-200") {
+    // Early-2000s compact digicam: fresh botanical greens & clean cool silver-cyan shadows
+    const gDom = clamp((input[1] - Math.max(input[0], input[2])) / 0.25);
+    const sh = (1 - clamp(lum)) ** 2;
+    graded[0] += 0.01 * gDom - 0.014 * sh;
+    graded[1] += 0.045 * gDom + 0.008 * sh;
+    graded[2] += 0.024 * sh;
+  } else if (stockId === "gr-400") {
+    // Positive-film street documentary: vermilion-red pop, cobalt sky & deep crisp shadow toe
+    const redDom = clamp((input[0] - Math.max(input[1], input[2])) / 0.25) * (1 - skin * 0.6);
+    const sky = clamp((input[2] - input[0]) / 0.28);
+    const sh = (1 - clamp(lum)) ** 2.6;
+    graded[0] += 0.065 * redDom - 0.022 * sky - 0.032 * sh;
+    graded[1] += -0.015 * redDom - 0.032 * sh;
+    graded[2] += -0.02 * redDom + 0.038 * sky - 0.032 * sh;
+  }
+}
+
+function sampleCubeAtSize(lut: Uint8Array, size: number, r: number, g: number, b: number, out: number[]) {
+  const last = size - 1;
+  const x = (r * last) / 255;
+  const y = (g * last) / 255;
+  const z = (b * last) / 255;
+  const ix = Math.min(last - 1, Math.floor(x));
+  const iy = Math.min(last - 1, Math.floor(y));
+  const iz = Math.min(last - 1, Math.floor(z));
+  const fx = x - ix;
+  const fy = y - iy;
+  const fz = z - iz;
+  const p = ((iy * size + iz) * size + ix) * 4;
+  const row = size * size * 4;
+  const slice = size * 4;
+  for (let c = 0; c < 3; c++) {
+    const a = p + c;
+    const near =
+      (lut[a] * (1 - fx) + lut[a + 4] * fx) * (1 - fy) +
+      (lut[a + row] * (1 - fx) + lut[a + row + 4] * fx) * fy;
+    const far =
+      (lut[a + slice] * (1 - fx) + lut[a + slice + 4] * fx) * (1 - fy) +
+      (lut[a + slice + row] * (1 - fx) + lut[a + slice + row + 4] * fx) * fy;
+    out[c] = near + (far - near) * fz;
+  }
+}
+
+function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, includeExposureFade: boolean): Uint8Array {
+  const last = size - 1;
+  const axis = size === V3_LUT_SIZE ? axis33 : axis17;
   const original = recipe.base === "original" && !recipe.tone;
-  const gain = 2 ** ((recipe.light - 50) / 46);
+  const gain = includeExposureFade ? 2 ** ((recipe.light - 50) / 46) : 1;
   const warmth = original ? 0 : stock.warmth;
   const gains = [gain * 2 ** (warmth * 1.5), gain, gain * 2 ** (-warmth * 1.7)];
-  const fade = clamp(recipe.fade / 100) * 0.14;
+  const fade = includeExposureFade ? clamp(recipe.fade / 100) * 0.14 : 0;
   const color = (recipe.color - 50) / 50;
-  const lut = new Uint8Array(CUBE_SIZE ** 3 * 4);
+  const lut = new Uint8Array(size ** 3 * 4);
 
   const profile = recipe.base !== "original" && printProfiles[stock.id];
-  const reference = profile ? tables.subarray(profile[0] * tableBytes, (profile[0] + 1) * tableBytes) : undefined;
+  const reference = profile
+    ? tables.subarray(profile[0] * sourceTableBytes, (profile[0] + 1) * sourceTableBytes)
+    : undefined;
   const stockColor = [0, 0, 0];
+
   for (let b = 0; b <= last; b++) {
     for (let g = 0; g <= last; g++) {
       for (let r = 0; r <= last; r++) {
-        const red = axis[r] * gains[0], green = axis[g] * gains[1], blue = axis[b] * gains[2];
-        let lum = red * .2126 + green * .7152 + blue * .0722;
+        const red = axis[r] * gains[0];
+        const green = axis[g] * gains[1];
+        const blue = axis[b] * gains[2];
+        let lum = red * 0.2126 + green * 0.7152 + blue * 0.0722;
         if (!original && stock.monochrome) {
-          // Pushed silver favors reds, fine silver holds more blue-sky detail.
-          const redResponse = .23 + (stock.contrast - 1) * .38;
-          lum = red * redResponse + green * .65 + blue * (.35 - redResponse);
+          const redResponse = 0.23 + (stock.contrast - 1) * 0.38;
+          lum = red * redResponse + green * 0.65 + blue * (0.35 - redResponse);
         }
         const density = encode(lum);
         const contrast = original ? 1 : stock.contrast;
-        let print = density + (density - .47) * (contrast - 1) * (1 - Math.min(1, Math.abs(density - .5) * 1.65));
-        if (!original && print > .74) {
-          const excess = print - .74;
-          print = .74 + excess / (1 + excess * .78);
+        let print =
+          density +
+          (density - 0.47) * (contrast - 1) * (1 - Math.min(1, Math.abs(density - 0.5) * 1.65));
+        if (!original && print > 0.74) {
+          const excess = print - 0.74;
+          print = 0.74 + excess / (1 + excess * 0.78);
         }
         print += fade * (1 - clamp(print)) ** 2;
+
         const encoded = [encode(red), encode(green), encode(blue)];
-        if (reference) samplePrintLut(reference, clamp(encoded[0]) * 255, clamp(encoded[1]) * 255, clamp(encoded[2]) * 255, stockColor);
-        const encodedLum = encoded[0] * .2126 + encoded[1] * .7152 + encoded[2] * .0722;
+        if (reference) {
+          sampleCubeAtSize(
+            reference,
+            SOURCE_CUBE,
+            clamp(encoded[0]) * 255,
+            clamp(encoded[1]) * 255,
+            clamp(encoded[2]) * 255,
+            stockColor,
+          );
+        }
+        const encodedLum = encoded[0] * 0.2126 + encoded[1] * 0.7152 + encoded[2] * 0.0722;
         const greenDominance = Math.max(0, encoded[1] - Math.max(encoded[0], encoded[2]));
         const blueDominance = Math.max(0, encoded[2] - encoded[0]);
         const skin = clamp((encoded[0] - encoded[2]) * 4) * clamp((encoded[1] - encoded[2]) * 7);
-        const skinHold = stock.monochrome || original ? 0 : skin * (stock.id === "linen-160" ? .85 : .30);
+        const skinHold =
+          stock.monochrome || original
+            ? 0
+            : skin *
+              (stock.id === "linen-160" || stock.id === "amber-400"
+                ? 0.78
+                : stock.id === "natsu-400"
+                  ? 0.72
+                  : stock.id === "flash-35"
+                    ? 0.60
+                    : stock.id === "aero-400" || stock.id === "sirocco-200"
+                      ? 0.15
+                      : 0.30);
         const input = [r / last, g / last, b / last];
-        const inputLum = input[0] * .2126 + input[1] * .7152 + input[2] * .0722;
+        const inputLum = input[0] * 0.2126 + input[1] * 0.7152 + input[2] * 0.0722;
         const stockSat = original ? 1 : stock.saturation;
-        const saturation = (1 + (stockSat - 1) * (1 - .48 * skin)) * (1 + color * .48)
-          * (1 - (original ? 0 : .28 * greenDominance + .18 * blueDominance + .23 * clamp((print - .70) / .30)));
-        const sw = (1 - clamp(density)) ** 2 * (.16 + .84 * clamp(density * 4));
+        const saturation =
+          (1 + (stockSat - 1) * (1 - 0.48 * skin)) *
+          (1 + color * 0.48) *
+          (1 - (original ? 0 : 0.28 * greenDominance + 0.18 * blueDominance + 0.23 * clamp((print - 0.70) / 0.30)));
+        const sw = (1 - clamp(density)) ** 2 * (0.16 + 0.84 * clamp(density * 4));
         const hw = clamp(density) ** 1.6 * clamp((1 - density) * 3.5);
-        const at = ((g * CUBE_SIZE + b) * CUBE_SIZE + r) * 4;
+        const at = ((g * size + b) * size + r) * 4;
+
+        const gradedRgb = [0, 0, 0];
         for (let c = 0; c < 3; c++) {
           const tint = stock.shadowTint[c] * sw + stock.highlightTint[c] * hw;
           const chroma = (encoded[c] - encodedLum) * saturation;
           const value = stock.monochrome && !original ? print : print + chroma + (original ? 0 : tint);
-          // Apply the reference as a color difference so exposure, fade and tone
-          // adjustments keep their full range on top of the photographic stock.
           const correction = reference && profile ? (stockColor[c] / 255 - clamp(encoded[c])) * profile[1] : 0;
-          const graded = value + correction;
-          const skinChannel = print + (input[c] - inputLum) * (1 + color * .48);
+          gradedRgb[c] = value + correction;
+        }
+        if (!original && recipe.base !== "original") {
+          applyStockSpectralCurve(stock.id, gradedRgb, input, inputLum, skin);
+        }
+        for (let c = 0; c < 3; c++) {
+          const graded = gradedRgb[c];
+          const skinChannel = print + (input[c] - inputLum) * (1 + color * 0.48);
           lut[at + c] = Math.round(255 * clamp(graded + (skinChannel - graded) * skinHold));
         }
         lut[at + 3] = 255;
       }
     }
   }
-  if (cache.size >= 32) cache.delete(cache.keys().next().value!);
-  cache.set(key, lut);
+  return lut;
+}
+
+/**
+ * Engine v2 17³ LUT (kept intact for v2 compatibility & existing tests).
+ */
+export function getPrintLut(recipe: RecipeValues, stock: FilmStockSpec) {
+  const key = [recipe.base, stock.id, recipe.tone, recipe.light, recipe.color, recipe.fade].join("|");
+  const cached = cacheV2.get(key);
+  if (cached) return cached;
+  const lut = buildLut(recipe, stock, CUBE_SIZE, true);
+  if (cacheV2.size >= 32) cacheV2.delete(cacheV2.keys().next().value!);
+  cacheV2.set(key, lut);
+  return lut;
+}
+
+/**
+ * Engine v3 33³ LUT (exposure, temp/tint, highlights/shadows, AgX, and fade run live in linear GPU shaders,
+ * so the 33³ LUT stays cached across slider drags for zero-stutter 60fps interaction!).
+ */
+export function getV3PrintLut(recipe: RecipeValues, stock: FilmStockSpec) {
+  const key = [recipe.base, stock.id, recipe.tone, recipe.color, recipe.dualMix ?? 100].join("|");
+  const cached = cacheV3.get(key);
+  if (cached) return cached;
+  const lut = buildLut(recipe, stock, V3_LUT_SIZE, false);
+  if (cacheV3.size >= 24) cacheV3.delete(cacheV3.keys().next().value!);
+  cacheV3.set(key, lut);
   return lut;
 }
 
 export function samplePrintLut(lut: Uint8Array, r: number, g: number, b: number, out: number[]) {
-  const x = r * last / 255, y = g * last / 255, z = b * last / 255;
-  const ix = Math.min(last - 1, Math.floor(x)), iy = Math.min(last - 1, Math.floor(y)), iz = Math.min(last - 1, Math.floor(z));
-  const fx = x - ix, fy = y - iy, fz = z - iz;
-  const p = ((iy * CUBE_SIZE + iz) * CUBE_SIZE + ix) * 4;
-  const row = CUBE_SIZE * CUBE_SIZE * 4, slice = CUBE_SIZE * 4;
-  for (let c = 0; c < 3; c++) {
-    const a = p + c;
-    const near = (lut[a] * (1 - fx) + lut[a + 4] * fx) * (1 - fy)
-      + (lut[a + row] * (1 - fx) + lut[a + row + 4] * fx) * fy;
-    const far = (lut[a + slice] * (1 - fx) + lut[a + slice + 4] * fx) * (1 - fy)
-      + (lut[a + slice + row] * (1 - fx) + lut[a + slice + row + 4] * fx) * fy;
-    out[c] = near + (far - near) * fz;
-  }
+  const size = lut.length === V3_LUT_SIZE ** 3 * 4 ? V3_LUT_SIZE : CUBE_SIZE;
+  sampleCubeAtSize(lut, size, r, g, b, out);
 }

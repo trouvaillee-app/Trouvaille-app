@@ -9,6 +9,11 @@ import {
   getActiveRoll,
   importPhotoToRoll,
   loadAppState,
+  saveAppState,
+  setHapticsPreference,
+  setPreserveCameraSettingsPreference,
+  setSavedCameraPrefs,
+  setShowFocalTagPreference,
   switchRollStock,
   updatePhotoRecipe,
 } from "@/lib/rollStorage";
@@ -154,5 +159,40 @@ describe("rollStorage & 24-frame roll lifecycle", () => {
     expect(remixedPhoto.parentRecipe?.authorHandle).toBe(
       allowedRecipe.authorHandle,
     );
+  });
+
+  it("persists haptics, focal tag, and preserved camera preferences cleanly", async () => {
+    let state = createInitialAppState();
+    state = setHapticsPreference(state, false);
+    state = setShowFocalTagPreference(state, false);
+    state = setPreserveCameraSettingsPreference(state, true);
+    state = setSavedCameraPrefs(state, {
+      ratio: "4:5",
+      guide: "grid",
+      levelEnabled: true,
+      delay: 3,
+      wbPreset: "daylight",
+      tempOverride: 50,
+      tintOverride: 50,
+      doubleExposure: true,
+    });
+    const key = "trouvaille_app_state_v2";
+    await saveAppState(state);
+    try {
+      const loaded = await loadAppState();
+      expect(loaded.hapticsEnabled).toBe(false);
+      expect(loaded.showFocalTag).toBe(false);
+      expect(loaded.preserveCameraSettings).toBe(true);
+      expect(loaded.savedCameraPrefs).toMatchObject({
+        ratio: "4:5",
+        guide: "grid",
+        levelEnabled: true,
+        delay: 3,
+        wbPreset: "daylight",
+        doubleExposure: true,
+      });
+    } finally {
+      window.localStorage.removeItem(key);
+    }
   });
 });

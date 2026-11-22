@@ -1,5 +1,6 @@
 import type {
   AppStorageState,
+  CameraPreservedSettings,
   ComposedPosterItem,
   CreatorProfile,
   ExportQuality,
@@ -118,7 +119,10 @@ export function createInitialAppState(): AppStorageState {
     pinnedStocks: [],
     exportQuality: "standard",
     soundEnabled: true,
+    hapticsEnabled: true,
+    showFocalTag: true,
     mirrorCamera: false,
+    preserveCameraSettings: false,
   };
 }
 
@@ -145,7 +149,11 @@ function loadLegacyAppState(): AppStorageState {
       pinnedStocks: Array.isArray(parsed.pinnedStocks) ? parsed.pinnedStocks : [],
       exportQuality: parsed.exportQuality === "high" ? "high" : "standard",
       soundEnabled: parsed.soundEnabled !== false,
+      hapticsEnabled: parsed.hapticsEnabled !== false,
+      showFocalTag: parsed.showFocalTag !== false,
       mirrorCamera: Boolean(parsed.mirrorCamera),
+      preserveCameraSettings: Boolean(parsed.preserveCameraSettings),
+      savedCameraPrefs: parsed.savedCameraPrefs,
       cameraDateStamp: parsed.cameraDateStamp,
     };
   } catch {
@@ -688,6 +696,34 @@ export function setMirrorPreference(
   mirrorCamera: boolean,
 ): AppStorageState {
   return { ...state, mirrorCamera };
+}
+
+export function setHapticsPreference(
+  state: AppStorageState,
+  hapticsEnabled: boolean,
+): AppStorageState {
+  return { ...state, hapticsEnabled };
+}
+
+export function setShowFocalTagPreference(
+  state: AppStorageState,
+  showFocalTag: boolean,
+): AppStorageState {
+  return { ...state, showFocalTag };
+}
+
+export function setPreserveCameraSettingsPreference(
+  state: AppStorageState,
+  preserveCameraSettings: boolean,
+): AppStorageState {
+  return { ...state, preserveCameraSettings };
+}
+
+export function setSavedCameraPrefs(
+  state: AppStorageState,
+  savedCameraPrefs: CameraPreservedSettings,
+): AppStorageState {
+  return { ...state, savedCameraPrefs };
 }
 
 export function setCreatorProfile(
