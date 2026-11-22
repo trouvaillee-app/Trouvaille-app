@@ -45,9 +45,11 @@ jobs:
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_PROVISION_PROFILE_BASE64: ${{ secrets.APPLE_PROVISION_PROFILE_BASE64 }}
           APPSTORE_API_KEY_BASE64: ${{ secrets.APPSTORE_API_KEY_BASE64 }}
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
         run: |
           missing=0
-          for var in VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY VITE_REVENUECAT_IOS_API_KEY APPLE_CERTIFICATE_P12_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_PROVISION_PROFILE_BASE64 APPSTORE_API_KEY_BASE64; do
+          for var in VITE_SUPABASE_URL VITE_SUPABASE_ANON_KEY VITE_REVENUECAT_IOS_API_KEY APPLE_CERTIFICATE_P12_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_PROVISION_PROFILE_BASE64 APPSTORE_API_KEY_BASE64 APPSTORE_API_KEY_ID APPSTORE_API_ISSUER_ID; do
             if [ -z "${!var}" ]; then
               echo "::error::Missing required GitHub secret: $var"
               missing=1
@@ -176,7 +178,7 @@ jobs:
           BUILD_NUMBER_INPUT: ${{ github.event.inputs.build_number }}
           MARKETING_VERSION_INPUT: ${{ github.event.inputs.marketing_version }}
           PROFILE_NAME: ${{ env.PROFILE_NAME }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || env.APPLE_TEAM_ID || 'VU4PP3SY5B' }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || env.APPLE_TEAM_ID }}
         run: |
           BUILD_NUM="$BUILD_NUMBER_INPUT"
           if [ -z "$BUILD_NUM" ]; then
@@ -211,7 +213,7 @@ jobs:
 
       - name: Export App Store IPA
         env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || env.APPLE_TEAM_ID || 'VU4PP3SY5B' }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || env.APPLE_TEAM_ID }}
           PROFILE_NAME: ${{ env.PROFILE_NAME }}
         run: |
           cat <<EOF > ExportOptions.plist
@@ -249,22 +251,20 @@ jobs:
 
           ls -lh build/*.ipa
 
-      - name: Upload IPA & Logs to GitHub Artifacts
-        if: always()
+      - name: Upload Archive Log on Failure
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: Trouvaille-AppStore-IPA-${{ github.run_number }}
-          path: |
-            build/*.ipa
-            xcodebuild-archive.log
+          name: Trouvaille-Archive-Log-${{ github.run_number }}
+          path: xcodebuild-archive.log
           if-no-files-found: ignore
           retention-days: 7
 
       - name: Upload IPA to TestFlight / App Store Connect
         env:
           APPSTORE_API_KEY_BASE64: ${{ secrets.APPSTORE_API_KEY_BASE64 }}
-          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID || 'RFD9S3H8RW' }}
-          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID || 'c32ee50b-c9f8-4532-898e-4c793cac57f6' }}
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
         run: |
           mkdir -p ~/.appstoreconnect/private_keys
           node -e "

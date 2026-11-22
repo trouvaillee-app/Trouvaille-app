@@ -1,6 +1,6 @@
 # Trouvaille v1: Design
 
-Status: draft, awaiting approval. Date: 2026-11-19. Workspace: `d:\Project\Trouvaille\Trouvaille-app`.
+Status: draft, awaiting approval. Date: 2026-11-19. Workspace: `Trouvaille-app`.
 
 ## 1. Intent and why
 
@@ -37,8 +37,8 @@ Anti-goals (failure even if it technically works)
 
 | Topic | Decision |
 |---|---|
-| Name | Trouvaille. "Verre" is dropped. Logos in `d:\Project\Trouvaille\logo-dark.png` and `logo-light.png`. Logo appears only on app icon, splash, and as a small mark on posters, not in everyday UI. |
-| Platform | Hybrid. UI in React + Vite + TypeScript + Tailwind + Capacitor 8 (same as Noticed). Film engine in WebGL for v1. Native Swift/Metal camera plugin later; the UI must not change when it is swapped in. |
+| Name | Trouvaille. "Verre" is dropped. Logos are bundled into app icon & splash assets and appear only as a small mark on posters, not in everyday UI. |
+| Platform | Hybrid. UI in React + Vite + TypeScript + Tailwind + Capacitor 8. Film engine in WebGL for v1. Native Swift/Metal camera plugin later; the UI must not change when it is swapped in. |
 | Color | No accent hue in the UI. Palette is near-black `#0b0b0c`, bone `#f6f5f2`, white glass. The amber `#ffb35c` is removed from UI. The orange date stamp exists only as part of the photograph (diegetic), like a real film camera. Active states use solid bone/white, not color. |
 | Theme | Follows system (light and dark). Photo-centric screens (Capture, Develop, Compose, Recipe, Share) are always dark. Roll and Profile use bone in light mode. |
 | Type | SF for all UI. New York (`ui-serif`) for recipe names and poster titles only. Credits use small tracked uppercase SF. Instrument Serif italic is an optional poster title style, not a UI font. |
@@ -124,7 +124,7 @@ Per-stock parametric pipeline for Aster, Noir, Dune, Ember, Ash (original names 
 ## 13. Builder-check resolutions
 
 Answered by the project or already decided
-- Reference locations: prototype at `C:\Users\afa\Downloads\Verre – photo app prototype.html` (UI source to port, not to copy blindly). Noticed at `D:\Project\noticed\Noticed-Mobile` (CI `deploy-appstore.yml`, safe-area pattern, account deletion RPC, haptics, Sign in with Apple plugin). Accrual at `D:\Project\Accrual\Accrual-app` and TTS at `D:\Project\Teka Teki SIlang\TTS-App` for secrets layout and release flow.
+- Reference locations: local prototype HTML and prior CI/auth patterns referenced internally during initial v1 design.
 
 Owner's answer
 - **Remix blocked** (`allow_remix = false`): "Try on my photo" is disabled on that recipe's page (view-only). No local workaround in v1.

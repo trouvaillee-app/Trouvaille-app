@@ -46,3 +46,15 @@ build/
 ExportOptions.plist
 xcodebuild-archive.log
 android/
+
+# Local-only internal handoff, audit reports & maintainer runbooks
+docs/internal/
+
+# Additional certificate, signing & environment safeguards
+.env.production*
+*.cer
+*.key
+*.pem
+*.jks
+*.keystore
+AuthKey_*.p8
