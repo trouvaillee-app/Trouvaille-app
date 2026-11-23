@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
 import { Capacitor } from "@capacitor/core";
 import { SignInWithApple } from "@capacitor-community/apple-sign-in";
 import { SocialLogin } from "@capgo/capacitor-social-login";
@@ -74,9 +74,8 @@ export function buildRecipeShareUrl(slug: string): string {
 }
 
 /**
- * Lazy Sign in with Apple triggered only when sharing a recipe or opening Profile sign-in.
- * On native iOS uses SignInWithApple + Supabase signInWithIdToken; in web preview creates
- * a local creator handle if Supabase isn't configured yet so the Share loop works end-to-end.
+ * Native iOS exchanges the Apple identity token with Supabase.
+ * The web studio can use a local profile for previews.
  */
 export async function signInWithAppleLazy(): Promise<CreatorProfile | null> {
   const sb = getSupabaseClient();
@@ -180,10 +179,30 @@ export async function signInWithEmail(email: string, password: string): Promise<
   const sb = getSupabaseClient();
   if (!sb) throw new Error("Email sign-in is unavailable.");
   const { data, error } = await sb.auth.signInWithPassword({ email: email.trim(), password });
+  if (error?.code === "email_not_confirmed") throw new Error("Verify your email before signing in.");
   if (error || !data.user) throw new Error("Couldn’t sign in. Check your email and password.");
+  return finishEmailSignIn(sb, data.user);
+}
+
+export async function signUpWithEmail(email: string, password: string): Promise<CreatorProfile | null> {
+  const sb = getSupabaseClient();
+  if (!sb) throw new Error("Email sign-up is unavailable.");
+
+  const { data, error } = await sb.auth.signUp({ email: email.trim(), password });
+  if (error?.code === "weak_password") throw new Error("Choose a stronger password and try again.");
+  if (error?.code === "over_email_send_rate_limit") throw new Error("Too many verification emails requested. Wait a little and try again.");
+  if (error?.code === "email_address_not_authorized" || error?.code === "signup_disabled") {
+    throw new Error("Email sign-up is unavailable right now. Try Apple or Google.");
+  }
+  if (error) throw new Error("Couldn’t create an account. Try again.");
+  if (!data.session || !data.user) return null;
+  return finishEmailSignIn(sb, data.user);
+}
+
+async function finishEmailSignIn(sb: SupabaseClient, user: User): Promise<CreatorProfile> {
   try {
-    const name = typeof data.user.user_metadata.full_name === "string" ? data.user.user_metadata.full_name : undefined;
-    return await loadCreatorProfile(sb, data.user.id, "email", name, data.user.email);
+    const name = typeof user.user_metadata.full_name === "string" ? user.user_metadata.full_name : undefined;
+    return await loadCreatorProfile(sb, user.id, "email", name, user.email);
   } catch {
     await sb.auth.signOut({ scope: "local" });
     throw new Error("Couldn’t load your profile. Try again.");

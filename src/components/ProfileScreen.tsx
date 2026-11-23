@@ -123,7 +123,7 @@ export function ProfileScreen({
           ) : (
             <>
               <h2 className="profile-account-title">Your studio</h2>
-              <p>Sign in to manage your account and access Trouvaille Pro.</p>
+              <p>Sign in or create an account to access Trouvaille Pro.</p>
               <button type="button" className="control-primary" onClick={onOpenAuth}>Sign in</button>
             </>
           )}

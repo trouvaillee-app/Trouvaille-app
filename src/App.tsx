@@ -61,7 +61,7 @@ import { ShareScreen } from "./components/ShareScreen";
 import { ProfileScreen } from "./components/ProfileScreen";
 import { BottomTabBar, type PrimaryTab } from "./components/BottomTabBar";
 import { ContactSheetModal } from "./components/ContactSheetModal";
-import { AuthSheetModal } from "./components/AuthSheetModal";
+import { AuthPage } from "./components/AuthPage";
 
 export default function App() {
   const [state, setState] = useState<AppStorageState>(createInitialAppState);
@@ -757,14 +757,18 @@ export default function App() {
           }}
         />
       )}
-      <AuthSheetModal
-        open={authModalOpen}
-        onClose={() => {
-          pendingAuthCallbackRef.current = null;
-          setAuthModalOpen(false);
-        }}
-        onAuthenticated={handleAuthenticated}
-      />
+      {authModalOpen && (
+        <AuthPage
+          privacyUrl={privacyUrl}
+          termsUrl={website + "/terms"}
+          supportUrl={website + "/support"}
+          onClose={() => {
+            pendingAuthCallbackRef.current = null;
+            setAuthModalOpen(false);
+          }}
+          onAuthenticated={handleAuthenticated}
+        />
+      )}
       {undoToast && (
         <div className={`app-notice app-undo-toast ${effectiveIsDark ? "liquid-glass" : "liquid-glass-light"}`} role="status">
           <span>{undoToast.message}</span>

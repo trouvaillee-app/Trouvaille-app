@@ -39,13 +39,6 @@ export interface TranslationDictionary {
     deleteConfirmBody: string;
     deleteConfirmAction: string;
   };
-  auth: {
-    title: string;
-    subtitle: string;
-    continueWithApple: string;
-    continueCancel: string;
-    privacyNote: string;
-  };
 }
 
 const EN_DICTIONARY: TranslationDictionary = {
@@ -92,13 +85,6 @@ const EN_DICTIONARY: TranslationDictionary = {
     deleteConfirmBody:
       "This permanently removes your @handle and profile from Supabase. Photographs saved on this iPhone stay untouched.",
     deleteConfirmAction: "Delete Account",
-  },
-  auth: {
-    title: "Sign in",
-    subtitle: "Manage your Trouvaille account and access Pro purchases.",
-    continueWithApple: "Continue with Apple",
-    continueCancel: "Not now",
-    privacyNote: "Film editing runs on your device.",
   },
 };
 
