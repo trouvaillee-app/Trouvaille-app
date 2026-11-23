@@ -1,5 +1,6 @@
 import type { CropAspect, DateStampColor, DateStampSettings, DateStampStyle, FilmStockSpec, RecipeValues } from "@/types";
 import { getFilmStock } from "./filmStocks";
+import { applyFilmMood } from "./filmMoods";
 import { applyFilmTone } from "./filmTones";
 import { DEFAULT_OPTICS_INTENSITY, type FilmOptics } from "./filmOptics";
 import { drawFilmOptics, type OpticsFrame } from "./filmOpticsRenderer";
@@ -65,7 +66,15 @@ export function computeFilmPixelTransform(
     return [clamp255(r), clamp255(g), clamp255(b)];
   }
 
-  const linear = recipe.base === "original" && !recipe.tone;
+  const linear = recipe.base === "original" && !recipe.tone && !recipe.mood;
+  const moodMix = recipe.dualMix !== undefined ? clamp01(recipe.dualMix / 100) : 1;
+  const effectiveStock = recipe.mood
+    ? applyFilmTone(
+        applyFilmMood(recipe.base === "original" ? neutralStock : stockSpec, recipe.mood, moodMix),
+        recipe.tone,
+        moodMix,
+      )
+    : stockSpec;
   const hasV3Adjust =
     (recipe.temp !== undefined && recipe.temp !== 50) ||
     (recipe.tint !== undefined && recipe.tint !== 50) ||
@@ -99,12 +108,12 @@ export function computeFilmPixelTransform(
     lb *= hsGain;
 
     let [sr, sg, sb] = !linear
-      ? agxToneMapRGB(lr, lg, lb, stockSpec.agxPunch ?? 0.32)
+      ? agxToneMapRGB(lr, lg, lb, effectiveStock.agxPunch ?? 0.32)
       : [linearToSrgbChannel(lr), linearToSrgbChannel(lg), linearToSrgbChannel(lb)];
 
     const out = [sr * 255, sg * 255, sb * 255];
     if (!linear) {
-      const lut = getV3PrintLut(recipe, stockSpec);
+      const lut = getV3PrintLut(recipe, effectiveStock);
       samplePrintLut(lut, out[0], out[1], out[2], out);
     }
 
@@ -127,7 +136,7 @@ export function computeFilmPixelTransform(
       sb = clamp01(sb + fade * (1 - sb) ** 2);
     }
 
-    const vigStrength = typeof recipe.vignette === "number" ? clamp01(recipe.vignette / 100) : linear ? 0 : (stockSpec.vignette ?? 0.22);
+    const vigStrength = typeof recipe.vignette === "number" ? clamp01(recipe.vignette / 100) : linear ? 0 : (effectiveStock.vignette ?? 0.22);
     if (vigStrength > 0.001) {
       const dx = u - 0.5;
       const dy = v - 0.5;
@@ -140,7 +149,7 @@ export function computeFilmPixelTransform(
     }
 
     const rgbTuple: [number, number, number] = [sr * 255, sg * 255, sb * 255];
-    const grainSizeScale = recipe.grainSize !== undefined ? 0.6 + (recipe.grainSize / 100) * 1.2 : stockSpec.grainSize;
+    const grainSizeScale = recipe.grainSize !== undefined ? 0.6 + (recipe.grainSize / 100) * 1.2 : effectiveStock.grainSize;
     applyOrganicFilmGrainCPU(
       rgbTuple,
       u,
@@ -149,7 +158,7 @@ export function computeFilmPixelTransform(
       960,
       clamp01(recipe.grain / 100),
       grainSizeScale,
-      stockSpec.monochrome ? 0 : (stockSpec.colorGrain ?? 0.26),
+      effectiveStock.monochrome ? 0 : (effectiveStock.colorGrain ?? 0.26),
       seed,
     );
     return [clamp255(rgbTuple[0]), clamp255(rgbTuple[1]), clamp255(rgbTuple[2])];
@@ -529,7 +538,7 @@ export function renderFilmFrameToCanvas(
   options: RenderFilmOptions = {},
 ): void {
   const showOriginal = Boolean(options.showOriginal);
-  const linear = recipe.base === "original" && !recipe.tone;
+  const linear = recipe.base === "original" && !recipe.tone && !recipe.mood;
   const hasV3Sliders =
     (recipe.temp !== undefined && recipe.temp !== 50) ||
     (recipe.tint !== undefined && recipe.tint !== 50) ||
@@ -549,8 +558,9 @@ export function renderFilmFrameToCanvas(
     Boolean(recipe.optics?.leak || recipe.optics?.flare);
   const needsFilmProcessing = !showOriginal && (!linear || adjusted);
   const toneMix = recipe.dualMix !== undefined ? clamp01(recipe.dualMix / 100) : 1;
+  const baseStock = recipe.base === "original" ? neutralStock : getFilmStock(recipe.stock);
   const stockSpec = applyFilmTone(
-    recipe.base === "original" ? neutralStock : getFilmStock(recipe.stock),
+    applyFilmMood(baseStock, recipe.mood, toneMix),
     recipe.tone,
     toneMix,
   );

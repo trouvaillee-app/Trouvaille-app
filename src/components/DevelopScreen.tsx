@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import { Aperture, BookmarkPlus, CalendarDays, ChevronLeft, CircleDot, Contrast, Copy, Crop, Droplet, Layers2, Palette, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer } from "lucide-react";
+import { Aperture, BookmarkPlus, CalendarDays, ChevronDown, ChevronLeft, CircleDot, Contrast, Copy, Crop, Droplet, Layers2, Palette, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer } from "lucide-react";
 import type { CropAspect, FilmStockId, RecipeValues, RollPhotoItem, SavedLookPreset } from "@/types";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
+import { getFilmMood } from "@/lib/filmMoods";
 import {
   createLayeredLookRecipe,
   createLookRecipe,
@@ -19,27 +20,28 @@ import { DEFAULT_OPTICS_INTENSITY, FILM_OPTIC_GROUPS, getOpticsSeed, NEW_OPTICS_
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import { playDialTick } from "@/lib/soundEffects";
 import { FilmCanvas } from "./FilmCanvas";
+import { FilmMoodPicker } from "./FilmMoodPicker";
 import { FilmTonePicker } from "./FilmTonePicker";
 import { OpticPresetPicker } from "./OpticPresetPicker";
 import { GlassSheet } from "./GlassSheet";
 import { DateStampControls } from "./DateStampControls";
 
 const tools = [
-  { id: "light", label: "Light", Icon: Sun },
-  { id: "temp", label: "Temp", Icon: Thermometer },
-  { id: "tint", label: "Tint", Icon: Palette },
-  { id: "contrast", label: "Contrast", Icon: Contrast },
-  { id: "highlights", label: "Highlights", Icon: SunDim },
-  { id: "shadows", label: "Shadows", Icon: SlidersHorizontal },
-  { id: "color", label: "Color", Icon: Droplet },
-  { id: "fade", label: "Fade", Icon: Contrast },
-  { id: "halation", label: "Halation", Icon: Aperture },
-  { id: "bloom", label: "Bloom", Icon: Sparkles },
-  { id: "grain", label: "Grain", Icon: Sparkles },
-  { id: "grainSize", label: "Grain Size", Icon: CircleDot },
-  { id: "chromaticAberration", label: "Optics CA", Icon: Aperture },
-  { id: "vignette", label: "Vignette", Icon: CircleDot },
-  { id: "dualMix", label: "Dual Mix", Icon: Layers2 },
+  { id: "light", label: "Light", fullLabel: "Light", Icon: Sun },
+  { id: "temp", label: "Temp", fullLabel: "Temperature", Icon: Thermometer },
+  { id: "tint", label: "Tint", fullLabel: "Tint", Icon: Palette },
+  { id: "contrast", label: "Contrast", fullLabel: "Contrast", Icon: Contrast },
+  { id: "highlights", label: "High", fullLabel: "Highlights", Icon: SunDim },
+  { id: "shadows", label: "Shadow", fullLabel: "Shadows", Icon: SlidersHorizontal },
+  { id: "color", label: "Color", fullLabel: "Saturation", Icon: Droplet },
+  { id: "fade", label: "Fade", fullLabel: "Fade", Icon: Contrast },
+  { id: "halation", label: "Halation", fullLabel: "Halation", Icon: Aperture },
+  { id: "bloom", label: "Bloom", fullLabel: "Bloom", Icon: Sparkles },
+  { id: "grain", label: "Grain", fullLabel: "Grain", Icon: Sparkles },
+  { id: "grainSize", label: "Size", fullLabel: "Grain Size", Icon: CircleDot },
+  { id: "chromaticAberration", label: "Optics", fullLabel: "Chromatic Aberration", Icon: Aperture },
+  { id: "vignette", label: "Vignette", fullLabel: "Vignette", Icon: CircleDot },
+  { id: "dualMix", label: "Mix", fullLabel: "Dual Mix", Icon: Layers2 },
 ] as const;
 
 const stockPreviews = FILM_STOCKS.map((film) => createDefaultRecipe(film.id, false));
@@ -107,10 +109,31 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
   const stockLook = recipe.base !== "original";
   const originalLook = activeLayers.length === 0;
   const displayedLook = getRecipeLookName(recipe);
-  const label = tools.find((item) => item.id === tool)?.label;
+  const activeToolSpec = tools.find((item) => item.id === tool) ?? tools[0];
+  const label = activeToolSpec.fullLabel;
   const opticsIntensity = recipe.opticsIntensity ?? DEFAULT_OPTICS_INTENSITY;
   const stockSpec = getFilmStock(recipe.stock);
+  const moodSpec = recipe.base === "original" ? getFilmMood(recipe.mood) : undefined;
   const getToolDefault = (id: (typeof tools)[number]["id"]): number => {
+    if (moodSpec) {
+      switch (id) {
+        case "light": return moodSpec.light;
+        case "color": return moodSpec.color;
+        case "grain": return moodSpec.grain;
+        case "fade": return moodSpec.fade;
+        case "temp": return moodSpec.temp;
+        case "tint": return moodSpec.tint;
+        case "contrast": return moodSpec.userContrast;
+        case "highlights": return moodSpec.highlights;
+        case "shadows": return moodSpec.shadows;
+        case "halation": return moodSpec.halation;
+        case "bloom": return moodSpec.bloom;
+        case "chromaticAberration": return moodSpec.chromaticAberration;
+        case "vignette": return moodSpec.vignette;
+        case "dualMix": return 100;
+        default: return 50;
+      }
+    }
     switch (id) {
       case "light": return stockSpec.defaultLight;
       case "color": return stockSpec.defaultColor;
@@ -124,10 +147,14 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
       default: return 50;
     }
   };
-  const currentToolValue = (() => {
-    const v = recipe[tool as keyof RecipeValues];
-    return typeof v === "number" ? v : getToolDefault(tool);
-  })();
+  const getToolValue = (id: (typeof tools)[number]["id"]): number => {
+    const v = recipe[id as keyof RecipeValues];
+    return typeof v === "number" ? v : getToolDefault(id);
+  };
+  const currentToolValue = getToolValue(tool);
+  const hasActiveCrop = Boolean((recipe.crop?.aspect && recipe.crop.aspect !== "free") || Math.abs(recipe.crop?.angle ?? 0) > 0.05);
+  const hasActiveOptics = Boolean(recipe.optics?.leak || recipe.optics?.flare);
+  const hasDateStamp = Boolean(recipe.dateStamp);
   const isV3Tool = tool === "temp" || tool === "tint" || tool === "contrast" || tool === "highlights"
     || tool === "shadows" || tool === "bloom" || tool === "grainSize"
     || tool === "chromaticAberration" || tool === "vignette" || tool === "dualMix";
@@ -145,7 +172,7 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
   const switchStock = (id: FilmStockId) => {
     setOriginal(false);
     if (!dualPreset) {
-      if (recipe.engineVersion !== 3 || id !== recipe.stock || !stockLook || recipe.tone || recipe.optics) {
+      if (recipe.engineVersion !== 3 || id !== recipe.stock || !stockLook || recipe.mood || recipe.tone || recipe.optics) {
         onUpdateRecipe(withPreservedMetadata(createDefaultRecipe(id, recipe.dateStamp)));
       }
       setStockPicker(false);
@@ -171,10 +198,11 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
     if (!opticCategory) return recipe;
     const next = selectOpticLayer(activeLayers, opticCategory, id, dualPreset);
     const strength = recipe.optics ? opticsIntensity : NEW_OPTICS_INTENSITY;
-    const { base, tone, optics } = createLayeredLookRecipe(photo.recipe.stock, next, recipe.dateStamp, strength);
+    const { base, mood, tone, optics } = createLayeredLookRecipe(photo.recipe.stock, next, recipe.dateStamp, strength);
     return {
       ...recipe,
       base,
+      mood,
       tone,
       optics,
       opticsIntensity: optics ? strength : undefined,
@@ -210,9 +238,16 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
         <header className="editor-header">
           <button type="button" className="liquid-glass liquid-circle" onClick={onBack} aria-label="Back"><ChevronLeft size={19} /></button>
           <div className="develop-heading">
-            <h1>Develop</h1>
-            <button type="button" aria-label={`Film settings: ${displayedLook}`} onClick={() => setStockPicker(true)}>
-              {displayedLook}
+            <h1 className="sr-only">Develop</h1>
+            <button
+              type="button"
+              className="liquid-glass liquid-pill develop-look-pill"
+              aria-label={`Film settings: ${displayedLook}`}
+              onClick={() => setStockPicker(true)}
+            >
+              <Aperture size={14} strokeWidth={1.75} aria-hidden="true" />
+              <span>{displayedLook}</span>
+              <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
             </button>
           </div>
           <button type="button" className="liquid-glass liquid-circle" aria-label="Share Photo" disabled={exporting}
@@ -244,6 +279,32 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
             >
               Original
             </button>
+            <div className="liquid-glass develop-quick-actions" role="group" aria-label="Framing and optical tools">
+              <button
+                type="button"
+                aria-label="Crop & straighten"
+                aria-pressed={hasActiveCrop}
+                onClick={() => { setCropOpen(true); void triggerSelectionHaptic(); }}
+              >
+                <Crop size={15} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Optics & light leaks"
+                aria-pressed={hasActiveOptics}
+                onClick={() => { setOpticCategory("leak"); void triggerSelectionHaptic(); }}
+              >
+                <Aperture size={15} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Date stamp"
+                aria-pressed={hasDateStamp}
+                onClick={() => { setStampOpen(true); void triggerSelectionHaptic(); }}
+              >
+                <CalendarDays size={15} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+            </div>
             <button type="button" className="liquid-glass liquid-pill develop-compose" onClick={onCompose}>
               <Layers2 size={15} aria-hidden="true" /> Compose
             </button>
@@ -251,18 +312,19 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
           <div className="liquid-glass editor-panel develop-panel">
             <div className="develop-value">
               <label htmlFor="develop-adjustment">{label}</label>
-              <div className="flex items-center gap-2">
+              <div className="develop-value-meta">
                 {currentToolValue !== getToolDefault(tool) && (
                   <button
                     type="button"
                     aria-label={`Reset ${label}`}
-                    className="opacity-65 hover:opacity-100 transition-opacity"
+                    className="develop-reset-btn"
                     onClick={() => {
                       onUpdateRecipe({ ...recipe, [tool]: getToolDefault(tool) });
                       void triggerSelectionHaptic();
                     }}
                   >
-                    <RotateCcw size={13} />
+                    <RotateCcw size={12} />
+                    <span>Reset</span>
                   </button>
                 )}
                 <output htmlFor="develop-adjustment">{currentToolValue}</output>
@@ -285,10 +347,18 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
                 }}
               />
             </div>
-            <div className="editor-tabs develop-tools" role="group" aria-label="Film adjustments">
-              {tools.filter(({ id }) => id !== "dualMix" || (dualPreset && activeLayers.length > 1)).map(({ id, label, Icon }) => (
-                <button key={id} type="button" aria-pressed={tool === id} onClick={() => { setTool(id); setOriginal(false); void triggerSelectionHaptic(); }}>
-                  <Icon size={15} strokeWidth={1.7} /> {label}
+            <div className="develop-tools" role="group" aria-label="Film adjustments">
+              {tools.filter(({ id }) => id !== "dualMix" || (dualPreset && activeLayers.length > 1)).map(({ id, label: shortLabel, fullLabel, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-label={fullLabel}
+                  aria-pressed={tool === id}
+                  data-modified={getToolValue(id) !== getToolDefault(id) ? "" : undefined}
+                  onClick={() => { setTool(id); setOriginal(false); void triggerSelectionHaptic(); }}
+                >
+                  <Icon size={15} strokeWidth={1.7} aria-hidden="true" />
+                  <span>{shortLabel}</span>
                 </button>
               ))}
             </div>
@@ -329,6 +399,13 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
               );
             })}
           </div>
+
+          <p className="editor-note mt-3 mb-1">Mood</p>
+          <FilmMoodPicker stock={recipe.stock} source={photo.originalDataUrl}
+            selected={recipe.mood}
+            original={originalLook}
+            layerBadge={getLayerBadge((layer) => layer.kind === "mood")}
+            onSelect={(id) => changeLook(id ? { kind: "mood", id } : { kind: "original" })} />
 
           <p className="editor-note mt-3 mb-1">Hues</p>
           <FilmTonePicker stock={recipe.stock} source={photo.originalDataUrl}

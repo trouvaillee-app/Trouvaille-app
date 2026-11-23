@@ -550,6 +550,28 @@ async function drawFramePreset(
     await drawExhibition(ctx, options, creditsText, !paper, env);
     return;
   }
+  if (preset.id === "twin-35") {
+    const padX = Math.round(W * 0.059);
+    const imgW = W - padX * 2;
+    const imgH = Math.round(H * 0.384);
+    const radius = Math.round(W * 0.018);
+    const ys = [Math.round(H * 0.104), Math.round(H * 0.503)];
+    const fg = paper ? "#1b1a17" : "#f4f1ea";
+    const muted = paper ? "rgba(27,26,23,0.56)" : "rgba(244,241,234,0.56)";
+
+    for (let i = 0; i < 2; i++) {
+      const tile = await renderDevelopedTile(photos[i], imgW, imgH, env);
+      drawRecessedPhoto(ctx, tile, padX, ys[i], imgW, imgH, radius, !paper);
+      ctx.fillStyle = muted;
+      ctx.font = '500 14px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.textAlign = "left";
+      ctx.fillText(String(i + 1).padStart(2, "0"), padX, ys[i] - 12);
+    }
+
+    drawFrameTitle(ctx, options, 118, imgW, fg, env.scale);
+    drawCreditMark(ctx, W / 2, H - 82, creditsText, muted);
+    return;
+  }
   if (preset.id === "poetry-strip") {
     await drawPoetryStrip(ctx, options, creditsText, !paper, env);
     return;
@@ -879,10 +901,12 @@ async function drawFramePreset(
   }
 
   if (preset.id === "lookbook") {
-    // 3-Tier Magazine Editorial Spread (inspired by ins.zip lookbook reference)
-    ctx.fillStyle = "#ffffff";
+    // 3-Tier Magazine Editorial Spread matching exact Lookbook slot geometry
+    const resolved = options.paperTone ?? preset.defaultTone;
+    const isLightPaper = resolved !== "obsidian";
+    ctx.fillStyle = getPaperColor(resolved);
     ctx.fillRect(0, 0, W, H);
-    paintPaperMicroTexture(ctx, W, H, false);
+    paintPaperMicroTexture(ctx, W, H, !isLightPaper);
     const topH = Math.round(H * 0.34);
     const botH = Math.round(H * 0.34);
     const midY = topH;
@@ -900,16 +924,16 @@ async function drawFramePreset(
     const insetX = W - insetW - 64;
     const insetY = midY + Math.round((midH - insetH) / 2);
     const midTile = await renderDevelopedTile(photos[1] ?? photos[0], insetW, insetH, env);
-    drawRecessedPhoto(ctx, midTile, insetX, insetY, insetW, insetH, 0, false);
+    drawRecessedPhoto(ctx, midTile, insetX, insetY, insetW, insetH, 0, !isLightPaper);
 
     ctx.save();
-    ctx.fillStyle = "#191816";
+    ctx.fillStyle = isLightPaper ? "#191816" : "#f4efe6";
     ctx.textAlign = "left";
     ctx.font = getTitleFontCss(options.titleFont, 42);
     if (options.title.trim()) {
       ctx.fillText(options.title.trim(), 64, insetY + 46, insetX - 96);
     }
-    ctx.fillStyle = "#6b665d";
+    ctx.fillStyle = isLightPaper ? "#6b665d" : "rgba(244,239,230,0.6)";
     ctx.font = '500 14px ui-monospace, "SF Mono", Menlo, monospace';
     const stockSpec = getFilmStock(photos[0].recipe.stock);
     ctx.fillText(`${stockSpec.name.toUpperCase()} · ISO ${stockSpec.iso}`, 64, insetY + insetH - 28);

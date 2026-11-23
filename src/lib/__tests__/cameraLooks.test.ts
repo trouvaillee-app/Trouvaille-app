@@ -96,6 +96,27 @@ describe("cameraLooks & dual presets", () => {
     expect(extractLookLayersFromRecipe(recipe)).toEqual(dual);
   });
 
+  it("handles Mood presets with single exclusivity, built-in optics bundling, and dual layering", () => {
+    const seaGlow = createLayeredLookRecipe("aster-400", [{ kind: "mood", id: "sea-glow" }], true);
+    expect(seaGlow.base).toBe("original");
+    expect(seaGlow.mood).toBe("sea-glow");
+    expect(seaGlow.optics).toEqual({ leak: "apricot" });
+    expect(getRecipeLookName(seaGlow)).toBe("Sea Glow");
+    expect(extractLookLayersFromRecipe(seaGlow)).toEqual([{ kind: "mood", id: "sea-glow" }]);
+
+    const layered = createLayeredLookRecipe("aster-400", [
+      { kind: "mood", id: "amber-room" },
+      { kind: "optic", category: "flare", id: "halo" },
+    ], true, 72);
+    expect(layered.mood).toBe("amber-room");
+    expect(layered.optics).toEqual({ flare: "halo" });
+    expect(getRecipeLookName(layered)).toBe("Amber Room + Halo");
+    expect(extractLookLayersFromRecipe(layered)).toEqual([
+      { kind: "mood", id: "amber-room" },
+      { kind: "optic", category: "flare", id: "halo" },
+    ]);
+  });
+
   it("recognizes all new stocks, tones, optics, and editorial frames", () => {
     expect(getFilmStock("velvet-500").name).toBe("Velvet");
     expect(getFilmStock("linen-160").name).toBe("Linen");

@@ -77,6 +77,16 @@ export function RollScreen({
   const coverSource = (showPhotos ? coverPhoto?.originalDataUrl : posters[0]?.renderedDataUrl) ?? RECIPE_SAMPLE_IMAGE;
   const datedCover = showPhotos && coverDay && coverDay !== "Undated" && coverPhoto ? new Date(coverPhoto.createdAt) : null;
   const count = showPhotos ? photos.length : posters.length;
+  const visibleIds = useMemo(
+    () => (showPhotos ? photoDays.flatMap(([, frames]) => frames.map((photo) => photo.id)) : posters.map((piece) => piece.id)),
+    [showPhotos, photoDays, posters],
+  );
+  const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.includes(id));
+
+  const toggleSelectAll = () => {
+    void triggerSelectionHaptic();
+    setSelectedIds(allSelected ? [] : visibleIds);
+  };
 
   const compose = () => {
     const byId = new Map(photos.map((photo) => [photo.id, photo]));
@@ -137,11 +147,24 @@ export function RollScreen({
       />
 
       <div className="library-actions">
-        <button type="button" className={`${glass} liquid-circle`} onClick={onGoToCapture} aria-label="Back to Capture"><ChevronLeft size={22} strokeWidth={1.75} /></button>
+        {selecting ? (
+          <button
+            type="button"
+            className={`${glass} liquid-pill library-select-all`}
+            aria-pressed={allSelected}
+            disabled={visibleIds.length === 0}
+            onClick={toggleSelectAll}
+          >
+            {allSelected ? "Deselect All" : "Select All"}
+          </button>
+        ) : (
+          <button type="button" className={`${glass} liquid-circle`} onClick={onGoToCapture} aria-label="Back to Capture">
+            <ChevronLeft size={22} strokeWidth={1.75} />
+          </button>
+        )}
         <div>
           {selecting ? (
             <>
-              <button type="button" className={`${glass} liquid-circle`} onClick={cancelSelection} aria-label="Cancel selection"><X size={19} /></button>
               <button
                 type="button"
                 className={`${glass} liquid-circle library-delete`}
@@ -186,6 +209,9 @@ export function RollScreen({
                   Compose{selectedIds.length ? ` (${selectedIds.length})` : ""}
                 </button>
               )}
+              <button type="button" className={`${glass} liquid-circle`} onClick={cancelSelection} aria-label="Cancel selection">
+                <X size={19} />
+              </button>
             </>
           ) : (
             <>

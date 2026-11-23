@@ -10,6 +10,7 @@ import type {
 import { CAMERA_FRAME_PRESETS, getFramePreviewImages, PAPER_SWATCHES, type CameraFrameSpec } from "@/lib/framePresets";
 import { FILM_STOCKS } from "@/lib/filmStocks";
 import { triggerSelectionHaptic } from "@/lib/haptics";
+import { FrameTemplateArt } from "./FrameTemplateArt";
 import { GlassSheet } from "./GlassSheet";
 
 const CATEGORIES: { id: TemplateCategory; label: string; thumb: string }[] = [
@@ -122,24 +123,11 @@ export function TemplatesScreen({
               className="cosmos-tile"
               onClick={() => openTemplate(item, photos)}
             >
-              <span
-                className="camera-frame-card-art cosmos-tile-art"
-                data-preset={item.id}
-                data-aspect={item.aspect}
-                aria-hidden="true"
-              >
-                {(item.id === "journal" || item.id === "folio" || item.id === "proof" || item.id === "monograph"
-                  || item.id === "exhibition" || item.id === "poetry-strip" || item.id === "stanza"
-                  || item.id === "triptych-grid" || item.id === "monolith") && (
-                  <span>{item.title || item.name}</span>
-                )}
-                {images.map((src, idx) => (
-                  <img key={`${item.id}-${idx}-${src.slice(-24)}`} src={src} alt="" loading="lazy" />
-                ))}
-                {(item.id === "cinema" || item.id === "interlude" || item.id === "triptych-press" || item.id === "polaroid-float" || item.id === "contact-strip") && (
-                  <span>{item.title || item.name}</span>
-                )}
-              </span>
+              <FrameTemplateArt
+                preset={item}
+                images={images}
+                className="cosmos-tile-art"
+              />
               <span className="cosmos-tile-caption">
                 <strong>{item.name}</strong>
                 <small>{item.count} {item.count === 1 ? "frame" : "frames"} · {item.aspect}</small>

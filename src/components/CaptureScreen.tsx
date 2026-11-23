@@ -13,11 +13,12 @@ import { triggerHaptic, triggerSelectionHaptic } from "@/lib/haptics";
 import { playFilmAdvance, playShutterSound } from "@/lib/soundEffects";
 import { useTranslation } from "@/lib/i18n";
 import { RECIPE_SAMPLE_IMAGE } from "@/lib/samplePhotos";
-import { getCameraFramePreset } from "@/lib/framePresets";
+import { getCameraFramePreset, getPosterRatio } from "@/lib/framePresets";
 import { CameraFrameCards } from "./CameraFrameCards";
 import { CameraSettingsDeck, WB_PRESETS, type FrameGuide } from "./CameraSettingsDeck";
 import { CaptureHorizon } from "./CaptureHorizon";
 import { FilmCanvas } from "./FilmCanvas";
+import { FilmMoodPicker } from "./FilmMoodPicker";
 import { FilmTonePicker } from "./FilmTonePicker";
 import { OpticPresetPicker } from "./OpticPresetPicker";
 import { GlassSheet } from "./GlassSheet";
@@ -77,7 +78,7 @@ interface CaptureScreenProps {
 
 type CameraStatus = "studio" | "starting" | "live" | "denied" | "unavailable";
 type CapturePanel = "film" | "frame" | "settings";
-const presetCategories = [{ id: "film", label: "Film" }, { id: "tone", label: "Tones" }, { id: "leak", label: "Leaks" }, { id: "flare", label: "Flare" }, { id: "saved", label: "Saved" }] as const;
+const presetCategories = [{ id: "film", label: "Film" }, { id: "mood", label: "Mood" }, { id: "tone", label: "Tones" }, { id: "leak", label: "Leaks" }, { id: "flare", label: "Flare" }, { id: "saved", label: "Saved" }] as const;
 const defaultDateStamp: DateStampSettings = { dateStamp: true };
 const frameCategories: { id: TemplateCategory; label: string }[] = [{ id: "all", label: "All" }, { id: "cinema", label: "Cinema" }, { id: "editorial", label: "Editorial" }, { id: "strip", label: "Strip" }, { id: "archive", label: "Archive" }];
 const frameRatios = { "3:4": 3 / 4, "4:5": 4 / 5, "1:1": 1, "9:16": 9 / 16 };
@@ -102,20 +103,55 @@ function getFocusModes(track: MediaStreamTrack) {
   }
 }
 
-function traceRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
-  if (typeof ctx.roundRect === "function") {
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, radius);
-    return;
+function resolveStageOrSlotCrop(
+  source: { width: number; height: number },
+  stage: DOMRect,
+  frame: DOMRect,
+  zoom: number,
+  fullFrame: boolean,
+  hasHardwareUltraWide: boolean,
+  presetId?: string,
+  activeSlot?: { x: number; y: number; w: number; h: number },
+) {
+  if (!presetId || presetId === "cinema") {
+    const captureRect = fullFrame
+      ? { x: 0, y: 0, width: stage.width, height: stage.height }
+      : presetId && activeSlot
+        ? {
+            x: (frame.left - stage.left) + activeSlot.x * frame.width,
+            y: (frame.top - stage.top) + activeSlot.y * frame.height,
+            width: activeSlot.w * frame.width,
+            height: activeSlot.h * frame.height,
+          }
+        : {
+            x: frame.left - stage.left,
+            y: frame.top - stage.top,
+            width: frame.width,
+            height: frame.height,
+          };
+    return getCaptureCrop(source, { width: stage.width, height: stage.height }, captureRect, zoom);
   }
-  ctx.beginPath();
+  const target = fullFrame
+    ? "full"
+    : activeSlot
+      ? { width: frame.width * activeSlot.w, height: frame.height * activeSlot.h }
+      : { width: frame.width, height: frame.height };
+  return getFrameCaptureCrop(source, target, zoom, hasHardwareUltraWide);
+}
+
+function appendRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.moveTo(x + radius, y);
   ctx.arcTo(x + w, y, x + w, y + h, radius);
   ctx.arcTo(x + w, y + h, x, y + h, radius);
   ctx.arcTo(x, y + h, x, y, radius);
   ctx.arcTo(x, y, x + w, y, radius);
   ctx.closePath();
+}
+
+function traceRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  appendRoundedRect(ctx, x, y, w, h, r);
 }
 
 export function CaptureScreen({
@@ -206,6 +242,7 @@ export function CaptureScreen({
   const stock = getFilmStock(stockId);
   const isOriginalLook = looks.length === 0;
   const hasStockLook = looks.some((item) => item.kind === "stock");
+  const activeMoodId = looks.find((item) => item.kind === "mood")?.id;
   const activeToneId = looks.find((item) => item.kind === "tone")?.id;
   const activeOpticCat: ActiveFilmOpticCategory = presetCategory === "flare" ? "flare" : "leak";
   const getActiveOpticId = (category: ActiveFilmOpticCategory) =>
@@ -251,9 +288,11 @@ export function CaptureScreen({
   };
   const full = activeRoll.frameIds.length >= activeRoll.frameLimit;
   const preset = framePreset && getCameraFramePreset(framePreset);
+  const activeSlotIndex = preset ? Math.min(capturedSlotPhotos.length, Math.max(0, preset.slots.length - 1)) : 0;
+  const activeSlot = preset?.slots[activeSlotIndex];
   const fullFrame = !preset && ratio === "full";
   const sourceRatio = live ? videoRatio : sampleRatio;
-  const captureRatio = preset?.photoRatio ?? (ratio === "full" ? sourceRatio : frameRatios[ratio]);
+  const captureRatio = preset ? getPosterRatio(preset.aspect) : (ratio === "full" ? sourceRatio : frameRatios[ratio]);
   const controlsDisabled = camera === "starting" || remaining > 0 || flash || lighting;
   const flashAvailable = !live || hasTorch;
   const flashArmed = flashAvailable && flashEnabled;
@@ -446,12 +485,8 @@ export function CaptureScreen({
 
     const raw = document.createElement("canvas");
     const ctx = raw.getContext("2d");
+    const graded = document.createElement("canvas");
     if (!ctx) return;
-
-    const ambient = document.createElement("canvas");
-    ambient.width = 28;
-    ambient.height = 50;
-    const actx = ambient.getContext("2d");
 
     const sample = studio ? new Image() : undefined;
     let width = 0;
@@ -472,80 +507,218 @@ export function CaptureScreen({
       if (!srcW || !srcH || (source instanceof HTMLVideoElement && source.readyState < 2)) return;
 
       const targetWidth = Math.min(420, width);
-      const targetHeight = Math.round(targetWidth * height / width);
-      if (raw.width !== targetWidth) raw.width = targetWidth;
-      if (raw.height !== targetHeight) raw.height = targetHeight;
+      const targetHeight = Math.max(2, Math.round(targetWidth * height / width));
+      if (canvas.width !== targetWidth) canvas.width = targetWidth;
+      if (canvas.height !== targetHeight) canvas.height = targetHeight;
 
-      const activeFrame = fullFrame
-        ? { x: 0, y: 0, width: targetWidth, height: targetHeight }
-        : frameRect && frameRect.width > 0 && frameRect.height > 0
-          ? frameRect
-          : { x: 0, y: 0, width: targetWidth, height: targetHeight };
-      const frameCrop = fullFrame
-        ? getCaptureCrop({ width: srcW, height: srcH }, { width: targetWidth, height: targetHeight }, activeFrame, effectiveZoom)
-        : getFrameCaptureCrop({ width: srcW, height: srcH }, activeFrame, effectiveZoom, hasHardwareUltraWide);
+      const seed = live && recipe.engineVersion >= 2 ? Math.floor(performance.now() / 100) : undefined;
 
-      // Seamless iOS 27 viewfinder: smooth full-bleed ambient surround + sharp optical frame
-      ctx.save();
-      ctx.fillStyle = "#18191d";
-      ctx.fillRect(0, 0, targetWidth, targetHeight);
-      if (actx) {
-        const ambScale = Math.max(ambient.width / srcW, ambient.height / srcH);
-        const aw = srcW * ambScale;
-        const ah = srcH * ambScale;
-        actx.save();
-        actx.clearRect(0, 0, ambient.width, ambient.height);
-        if (mirrorPreview) {
-          actx.translate(ambient.width, 0);
-          actx.scale(-1, 1);
-        }
-        actx.drawImage(source, (ambient.width - aw) / 2, (ambient.height - ah) / 2, aw, ah);
-        actx.restore();
-        ctx.imageSmoothingEnabled = true;
-        ctx.drawImage(ambient, 0, 0, targetWidth, targetHeight);
-      }
-
-      const scaleX = activeFrame.width / Math.max(1, frameCrop.width);
-      const scaleY = activeFrame.height / Math.max(1, frameCrop.height);
-      const fullW = srcW * scaleX;
-      const fullH = srcH * scaleY;
-      const fullX = activeFrame.x - frameCrop.x * scaleX;
-      const fullY = activeFrame.y - frameCrop.y * scaleY;
-      const coversStage = fullFrame || (fullX <= 1 && fullY <= 1 && fullX + fullW >= targetWidth - 1 && fullY + fullH >= targetHeight - 1);
-
-      if (coversStage) {
+      if (fullFrame) {
+        const fullTarget = { x: 0, y: 0, width: targetWidth, height: targetHeight };
+        const frameCrop = getCaptureCrop({ width: srcW, height: srcH }, { width: targetWidth, height: targetHeight }, fullTarget, effectiveZoom);
+        if (raw.width !== targetWidth) raw.width = targetWidth;
+        if (raw.height !== targetHeight) raw.height = targetHeight;
+        ctx.save();
+        ctx.clearRect(0, 0, targetWidth, targetHeight);
         if (mirrorPreview) {
           ctx.translate(targetWidth, 0);
           ctx.scale(-1, 1);
         }
-        const drawFullX = mirrorPreview ? targetWidth - fullX - fullW : fullX;
-        ctx.drawImage(source, 0, 0, srcW, srcH, drawFullX, fullY, fullW, fullH);
-      } else {
-        const frameRadius = Math.round(20 * (targetWidth / width));
-        traceRoundedRect(ctx, activeFrame.x, activeFrame.y, activeFrame.width, activeFrame.height, frameRadius);
-        ctx.clip();
-        if (mirrorPreview) {
-          ctx.translate(targetWidth, 0);
-          ctx.scale(-1, 1);
-        }
-        const drawX = mirrorPreview ? targetWidth - activeFrame.x - activeFrame.width : activeFrame.x;
         ctx.drawImage(
           source,
           frameCrop.x,
           frameCrop.y,
           frameCrop.width,
           frameCrop.height,
-          drawX,
-          activeFrame.y,
-          activeFrame.width,
-          activeFrame.height,
+          0,
+          0,
+          targetWidth,
+          targetHeight,
         );
+        ctx.restore();
+        rawViewfinder.current = { canvas: raw, frame: fullTarget };
+        const opticsFrame = recipe.optics ? fullTarget : undefined;
+        renderFilmFrameToCanvas(canvas, raw, recipe, { targetWidth, targetHeight, opticsFrame, seed });
+        return;
       }
+
+      const baseFrame = frameRect && frameRect.width > 0 && frameRect.height > 0
+        ? frameRect
+        : { x: 0, y: 0, width: targetWidth, height: targetHeight };
+      const slotRect = preset && activeSlot
+        ? {
+            x: baseFrame.x + activeSlot.x * baseFrame.width,
+            y: baseFrame.y + activeSlot.y * baseFrame.height,
+            width: Math.max(2, activeSlot.w * baseFrame.width),
+            height: Math.max(2, activeSlot.h * baseFrame.height),
+          }
+        : baseFrame;
+
+      const showOutsideSensor = !preset || preset.id === "cinema";
+      const vctx = canvas.getContext("2d");
+      if (!vctx) return;
+      const pxScale = targetWidth / width;
+
+      if (showOutsideSensor) {
+        const stageCrop = getCaptureCrop(
+          { width: srcW, height: srcH },
+          { width: targetWidth, height: targetHeight },
+          { x: 0, y: 0, width: targetWidth, height: targetHeight },
+          effectiveZoom,
+        );
+        if (raw.width !== targetWidth) raw.width = targetWidth;
+        if (raw.height !== targetHeight) raw.height = targetHeight;
+
+        ctx.save();
+        ctx.clearRect(0, 0, targetWidth, targetHeight);
+        if (mirrorPreview) {
+          ctx.translate(targetWidth, 0);
+          ctx.scale(-1, 1);
+        }
+        ctx.drawImage(
+          source,
+          stageCrop.x,
+          stageCrop.y,
+          stageCrop.width,
+          stageCrop.height,
+          0,
+          0,
+          targetWidth,
+          targetHeight,
+        );
+        ctx.restore();
+
+        rawViewfinder.current = { canvas: raw, frame: slotRect };
+        const opticsFrame = recipe.optics ? slotRect : undefined;
+        renderFilmFrameToCanvas(graded, raw, recipe, { targetWidth, targetHeight, opticsFrame, seed });
+
+        const frameRadius = Math.round((preset ? 16 : 20) * pxScale);
+        vctx.save();
+        // Full-bleed crisp graded image edge-to-edge (no black bars, no blur/glassing)
+        vctx.drawImage(graded, 0, 0, targetWidth, targetHeight);
+
+        // Clean translucent dark scrim outside the rounded framing box
+        vctx.save();
+        vctx.beginPath();
+        vctx.rect(0, 0, targetWidth, targetHeight);
+        appendRoundedRect(vctx, baseFrame.x, baseFrame.y, baseFrame.width, baseFrame.height, frameRadius);
+        vctx.clip("evenodd");
+        vctx.fillStyle = "rgba(10, 11, 14, 0.54)";
+        vctx.fillRect(0, 0, targetWidth, targetHeight);
+        vctx.restore();
+
+        if (preset) {
+          // Cinema 2.39:1 subtle dark trim inside baseFrame with exact sub-pixel aligned inner still
+          traceRoundedRect(vctx, baseFrame.x, baseFrame.y, baseFrame.width, baseFrame.height, frameRadius);
+          vctx.clip();
+          vctx.fillStyle = preset.previewBg;
+          vctx.fillRect(baseFrame.x, baseFrame.y, baseFrame.width, baseFrame.height);
+          const slotRadius = Math.round((activeSlot?.radius ?? 0) * baseFrame.width);
+          traceRoundedRect(vctx, slotRect.x, slotRect.y, slotRect.width, slotRect.height, slotRadius);
+          vctx.clip();
+          vctx.drawImage(graded, 0, 0, targetWidth, targetHeight);
+        }
+        vctx.restore();
+        return;
+      }
+
+      const frameCrop = getFrameCaptureCrop({ width: srcW, height: srcH }, slotRect, effectiveZoom, hasHardwareUltraWide);
+
+      const slotW = Math.max(2, Math.round(slotRect.width));
+      const slotH = Math.max(2, Math.round(slotRect.height));
+      if (raw.width !== slotW) raw.width = slotW;
+      if (raw.height !== slotH) raw.height = slotH;
+
+      ctx.save();
+      ctx.clearRect(0, 0, slotW, slotH);
+      if (mirrorPreview) {
+        ctx.translate(slotW, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(
+        source,
+        frameCrop.x,
+        frameCrop.y,
+        frameCrop.width,
+        frameCrop.height,
+        0,
+        0,
+        slotW,
+        slotH,
+      );
       ctx.restore();
 
-      rawViewfinder.current = { canvas: raw, frame: activeFrame };
-      const opticsFrame = recipe.optics ? activeFrame : undefined;
-      renderFilmFrameToCanvas(canvas, raw, recipe, { targetWidth, targetHeight, opticsFrame, seed: live && recipe.engineVersion >= 2 ? Math.floor(performance.now() / 100) : undefined });
+      rawViewfinder.current = { canvas: raw, frame: { x: 0, y: 0, width: slotW, height: slotH } };
+      const opticsFrame = recipe.optics ? { x: 0, y: 0, width: slotW, height: slotH } : undefined;
+      renderFilmFrameToCanvas(graded, raw, recipe, { targetWidth: slotW, targetHeight: slotH, opticsFrame, seed });
+
+      vctx.save();
+      // Calm, clean dark matte surround without upscaled pixelated background blocks
+      vctx.fillStyle = "#131417";
+      vctx.fillRect(0, 0, targetWidth, targetHeight);
+
+      traceRoundedRect(vctx, baseFrame.x, baseFrame.y, baseFrame.width, baseFrame.height, Math.round(16 * pxScale));
+      vctx.clip();
+
+      if (preset.id === "glass-mount" || preset.id === "polaroid-float" || preset.id === "viewfinder") {
+        const g = vctx.createRadialGradient(
+          baseFrame.x + baseFrame.width * 0.5,
+          baseFrame.y + baseFrame.height * 0.45,
+          baseFrame.width * 0.1,
+          baseFrame.x + baseFrame.width * 0.5,
+          baseFrame.y + baseFrame.height * 0.45,
+          baseFrame.height * 0.72,
+        );
+        if (preset.id === "glass-mount") {
+          g.addColorStop(0, "#2c313b");
+          g.addColorStop(1, "#14161b");
+        } else if (preset.id === "polaroid-float") {
+          g.addColorStop(0, "#38342e");
+          g.addColorStop(1, "#111215");
+        } else {
+          g.addColorStop(0, "#1c1f1e");
+          g.addColorStop(1, "#0d0f0e");
+        }
+        vctx.fillStyle = g;
+      } else {
+        vctx.fillStyle = preset.previewBg;
+      }
+      vctx.fillRect(baseFrame.x, baseFrame.y, baseFrame.width, baseFrame.height);
+
+      if (preset.id === "contact-strip") {
+        vctx.fillStyle = "#0e0e0f";
+        vctx.fillRect(baseFrame.x + baseFrame.width * 0.25, baseFrame.y, baseFrame.width * 0.5, baseFrame.height);
+      } else if (preset.id === "polaroid-float") {
+        vctx.save();
+        vctx.fillStyle = "#ffffff";
+        vctx.shadowColor = "rgba(0,0,0,0.45)";
+        vctx.shadowBlur = Math.round(16 * pxScale);
+        vctx.shadowOffsetY = Math.round(6 * pxScale);
+        vctx.fillRect(
+          baseFrame.x + baseFrame.width * 0.159,
+          baseFrame.y + baseFrame.height * 0.254,
+          baseFrame.width * 0.681,
+          baseFrame.height * 0.474,
+        );
+        vctx.restore();
+      } else if (preset.id === "glass-mount") {
+        const sx = baseFrame.x + baseFrame.width * 0.07;
+        const sy = baseFrame.y + baseFrame.height * 0.071;
+        const sw = baseFrame.width * 0.86;
+        const sh = baseFrame.height * 0.858;
+        traceRoundedRect(vctx, sx, sy, sw, sh, Math.round(baseFrame.width * 0.032));
+        vctx.fillStyle = "rgba(255, 255, 255, 0.10)";
+        vctx.fill();
+        vctx.strokeStyle = "rgba(255, 255, 255, 0.34)";
+        vctx.lineWidth = Math.max(1, pxScale);
+        vctx.stroke();
+      }
+
+      const slotRadius = Math.round((activeSlot?.radius ?? 0) * baseFrame.width);
+      traceRoundedRect(vctx, slotRect.x, slotRect.y, slotRect.width, slotRect.height, slotRadius);
+      vctx.clip();
+      vctx.drawImage(graded, slotRect.x, slotRect.y, slotRect.width, slotRect.height);
+      vctx.restore();
     }
 
     const measure = () => {
@@ -564,7 +737,7 @@ export function CaptureScreen({
     };
     const observer = new ResizeObserver(() => {
       measure();
-      if (studio && sample?.complete) draw();
+      if ((studio && sample?.complete) || live) draw();
     });
     observer.observe(stage);
     observer.observe(captureFrame);
@@ -609,7 +782,7 @@ export function CaptureScreen({
       else cancelAnimationFrame(frame);
       if (sample) sample.onload = null;
     };
-  }, [live, studio, recipe, effectiveZoom, mirrorPreview, hasHardwareUltraWide, fullFrame]);
+  }, [live, studio, recipe, effectiveZoom, mirrorPreview, hasHardwareUltraWide, fullFrame, preset, activeSlot, activeSlotIndex]);
 
   const snapshotLookScene = () => {
     const scene = rawViewfinder.current;
@@ -691,8 +864,8 @@ export function CaptureScreen({
 
   const selectLook = (next: CameraLook, opts?: { keepIfSameStock?: boolean }) => {
     setLookVersion(3);
-    if (next.kind === "original") {
-      setLightOffset(0);
+    if (next.kind === "original" || next.kind === "mood") {
+      if (next.kind === "original") setLightOffset(0);
       setGrainOverride(undefined);
       setFadeOverride(undefined);
       setHalationOverride(undefined);
@@ -768,11 +941,15 @@ export function CaptureScreen({
     if (!live || full || !video || video.readyState < 2 || !video.videoWidth || !video.videoHeight
       || !stage?.width || !stage.height || !frame?.width || !frame.height) return;
 
-    const crop = getFrameCaptureCrop(
+    const crop = resolveStageOrSlotCrop(
       { width: video.videoWidth, height: video.videoHeight },
-      fullFrame ? "full" : { width: frame.width, height: frame.height },
+      stage,
+      frame,
       effectiveZoom,
+      fullFrame,
       hasHardwareUltraWide,
+      preset?.id,
+      activeSlot,
     );
     const photo = document.createElement("canvas");
     photo.width = highResExport ? Math.max(1, Math.floor(crop.width)) : 900;
@@ -901,7 +1078,16 @@ export function CaptureScreen({
 
     try {
       const source = { width: video.videoWidth, height: video.videoHeight };
-      const crop = getFrameCaptureCrop(source, fullFrame ? "full" : { width: frame.width, height: frame.height }, effectiveZoom, hasHardwareUltraWide);
+      const crop = resolveStageOrSlotCrop(
+        source,
+        stage,
+        frame,
+        effectiveZoom,
+        fullFrame,
+        hasHardwareUltraWide,
+        preset?.id,
+        activeSlot,
+      );
       const sensorPointX = mirrorPreview ? 1 - point.x : point.x;
       const sensorPoint = {
         x: (crop.x + crop.width * sensorPointX) / source.width,
@@ -1048,9 +1234,25 @@ export function CaptureScreen({
             )}
             <div ref={frameRef} className="capture-frame" data-template={preset?.id}>
               {preset && <LiveTemplateOverlay preset={preset} stock={stock} capturedSlots={capturedSlotPhotos} frameNumber={activeRoll.frameIds.length + 1} />}
-              {guide === "grid" && <div className="capture-grid" aria-hidden="true"><span /><span /><span /><span /></div>}
-              {levelEnabled && orientationAllowed && <CaptureHorizon />}
-              {guide === "center" && <div className="capture-center-guide" aria-hidden="true" />}
+              <div
+                className="capture-slot-stage"
+                style={preset && activeSlot ? {
+                  left: `${activeSlot.x * 100}%`,
+                  top: `${activeSlot.y * 100}%`,
+                  width: `${activeSlot.w * 100}%`,
+                  height: `${activeSlot.h * 100}%`,
+                } : undefined}
+              >
+                {guide === "grid" && <div className="capture-grid" aria-hidden="true"><span /><span /><span /><span /></div>}
+                {levelEnabled && orientationAllowed && <CaptureHorizon />}
+                {guide === "center" && <div className="capture-center-guide" aria-hidden="true" />}
+                {dateStamp && (
+                  <span className="capture-date" data-position={datePosition ?? "bottom-right"} aria-hidden="true"
+                    style={{ "--stamp-ink": stampPalette.ink, "--stamp-shadow": stampPalette.shadow } as CSSProperties}>
+                    {formatFilmDateStamp(stampDate, dateStyle)}
+                  </span>
+                )}
+              </div>
               {firstExposure && (
                 <>
                   <img
@@ -1088,12 +1290,6 @@ export function CaptureScreen({
                   </div>
                 </>
               )}
-              {dateStamp && (
-                <span className="capture-date" data-position={datePosition ?? "bottom-right"} aria-hidden="true"
-                  style={{ "--stamp-ink": stampPalette.ink, "--stamp-shadow": stampPalette.shadow } as CSSProperties}>
-                  {formatFilmDateStamp(stampDate, dateStyle)}
-                </span>
-              )}
               {!panel && !remaining && !flash && !lighting && camera !== "starting" && (
                 <ViewfinderLight light={lightOffset} onLightChange={setLightOffset} onSelectPoint={focusCameraAt}
                   lockedPoint={lockedPoint} onToggleLock={canLockFocus ? toggleFocusLock : undefined}
@@ -1102,7 +1298,7 @@ export function CaptureScreen({
             </div>
           </div>
         </div>
-        <div className="capture-shade" aria-hidden="true" />
+        <div className="capture-shade" data-full={fullFrame || undefined} aria-hidden="true" />
 
         <header className="capture-header" inert={dockOpen}>
           <h1 className="sr-only">Trouvaille</h1>
@@ -1361,13 +1557,15 @@ export function CaptureScreen({
                   {presetCategories.filter(({ id }) => id !== "saved" || savedLooks.length > 0).map(({ id, label }) => {
                     const hasActiveLayer = id === "film"
                       ? hasStockLook
-                      : id === "tone"
-                        ? Boolean(activeToneId)
-                        : id === "leak"
-                          ? Boolean(recipe.optics?.leak)
-                          : id === "flare"
-                            ? Boolean(recipe.optics?.flare)
-                            : false;
+                      : id === "mood"
+                        ? Boolean(activeMoodId)
+                        : id === "tone"
+                          ? Boolean(activeToneId)
+                          : id === "leak"
+                            ? Boolean(getActiveOpticId("leak"))
+                            : id === "flare"
+                              ? Boolean(getActiveOpticId("flare"))
+                              : false;
                     return (
                       <button
                         key={id}
@@ -1435,6 +1633,11 @@ export function CaptureScreen({
                     );
                   })}
                 </div>
+              ) : presetCategory === "mood" ? (
+                <FilmMoodPicker source={(live && opticPreviewUrl) || RECIPE_SAMPLE_IMAGE} stock={stockId} selected={activeMoodId}
+                  original={isOriginalLook}
+                  layerBadge={getLayerBadge((item) => item.kind === "mood")}
+                  onSelect={(id) => selectLook(id ? { kind: "mood", id } : { kind: "original" })} />
               ) : presetCategory === "tone" ? (
                 <FilmTonePicker source={(live && opticPreviewUrl) || RECIPE_SAMPLE_IMAGE} stock={stockId} selected={activeToneId}
                   original={isOriginalLook}
@@ -1505,7 +1708,7 @@ export function CaptureScreen({
                   ref={(element) => focusTrigger("film", element)}
                   type="button"
                   className="capture-tool-pill liquid-glass liquid-pill"
-                  data-toned={looks.length > 1 || Boolean(activeToneId) || Boolean(recipe.optics) ? "" : undefined}
+                  data-toned={looks.length > 1 || Boolean(activeMoodId) || Boolean(activeToneId) || Boolean(recipe.optics) ? "" : undefined}
                   aria-label="Camera presets"
                   aria-expanded={false}
                   disabled={controlsDisabled}

@@ -77,4 +77,30 @@ describe("camera framing", () => {
       });
     }
   });
+
+  it("nests inner aspect and Cinema crops strictly inside full-stage viewfinder crop at identical scale", () => {
+    const portraitSource = { width: 1080, height: 1440 };
+    const stage = { width: 390, height: 844 };
+
+    for (const zoom of [1, 2]) {
+      const stageCrop = getCaptureCrop(portraitSource, stage, { x: 0, y: 0, ...stage }, zoom);
+      const stageScaleX = stageCrop.width / stage.width;
+      const stageScaleY = stageCrop.height / stage.height;
+
+      for (const innerRect of [
+        { x: 14, y: 182, width: 362, height: 482.667 }, // 3:4
+        { x: 14, y: 241, width: 362, height: 362 },     // 1:1
+        { x: 45, y: 120, width: 300, height: 533.333 }, // 9:16
+        { x: 22, y: 346, width: 346, height: 145 },     // 2.39:1
+      ]) {
+        const innerCrop = getCaptureCrop(portraitSource, stage, innerRect, zoom);
+        expect(innerCrop.width / innerRect.width).toBeCloseTo(stageScaleX, 5);
+        expect(innerCrop.height / innerRect.height).toBeCloseTo(stageScaleY, 5);
+        expect(innerCrop.x).toBeGreaterThanOrEqual(stageCrop.x - 1e-4);
+        expect(innerCrop.y).toBeGreaterThanOrEqual(stageCrop.y - 1e-4);
+        expect(innerCrop.x + innerCrop.width).toBeLessThanOrEqual(stageCrop.x + stageCrop.width + 1e-4);
+        expect(innerCrop.y + innerCrop.height).toBeLessThanOrEqual(stageCrop.y + stageCrop.height + 1e-4);
+      }
+    }
+  });
 });

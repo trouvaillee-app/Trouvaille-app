@@ -1,5 +1,6 @@
 import type { CameraFramePreset, TemplateCategory } from "@/types";
 import { CAMERA_FRAME_PRESETS, getFramePreviewImages } from "@/lib/framePresets";
+import { FrameTemplateArt } from "./FrameTemplateArt";
 
 export function CameraFrameCards({
   selected,
@@ -16,17 +17,17 @@ export function CameraFrameCards({
 
   return (
     <div className="camera-frame-cards" role="group" aria-label="Frame presets">
-      {visible.map(({ id, name, title, count }) => (
-        <button key={id} type="button" aria-pressed={selected === id} onClick={() => onSelect(id)}>
-          <span className="camera-frame-card-art" data-preset={id} aria-hidden="true">
-            {(id === "journal" || id === "folio" || id === "proof" || id === "monograph"
-              || id === "exhibition" || id === "poetry-strip" || id === "stanza"
-              || id === "triptych-grid" || id === "monolith") && <span>{title || name}</span>}
-            {getFramePreviewImages(id, count).map((src, idx) => <img key={`${id}-${idx}-${src}`} src={src} alt="" />)}
-            {(id === "cinema" || id === "interlude" || id === "triptych-press" || id === "polaroid-float" || id === "contact-strip") && <span>{title || name}</span>}
+      {visible.map((preset) => (
+        <button key={preset.id} type="button" aria-pressed={selected === preset.id} onClick={() => onSelect(preset.id)}>
+          <span className="camera-frame-card-stage" aria-hidden="true">
+            <FrameTemplateArt
+              preset={preset}
+              images={getFramePreviewImages(preset.id, preset.count)}
+              className="camera-frame-card-art"
+            />
           </span>
-          <span>{name}</span>
-          <small>{count} {count === 1 ? "photo" : "photos"}</small>
+          <span>{preset.name}</span>
+          <small>{preset.count} {preset.count === 1 ? "photo" : "photos"}</small>
         </button>
       ))}
     </div>

@@ -1,4 +1,4 @@
-import type { FilmStockSpec, RecipeValues } from "@/types";
+import type { FilmMoodId, FilmStockSpec, RecipeValues } from "@/types";
 import tableBase64 from "../assets/print-tables.b64?raw";
 
 // DAEDAL's display-referred 17³ CC0 color tables (resampled smoothly to 33³ for Engine v3).
@@ -18,12 +18,15 @@ const printProfiles: Partial<Record<FilmStockSpec["id"], [number, number]>> = {
   "dune-200": [6, 0.48],
   "ash-50": [7, 0.58],
   "koda-200": [0, 0.48],
-  // New v3 signature stocks inspired by ins.zip references
+  // Signature v3 stocks
   "jade-800": [2, 0.76], // Wong Kar-wai emerald night tungsten
-  "amber-400": [1, 0.54], // Golden backlit halation & creamy AgX skin
+  "amber-400": [1, 0.54], // Legacy warm portrait
   "flash-35": [0, 0.64], // Punchy direct-flash 35mm compact
   "mist-200": [7, 0.68], // Rainy Japanese street slate-teal
-  // Dazz Cam elevated signature stocks
+  // Authentic Dazz Cam signature stocks
+  "sunset-400": [3, 0.48], // Dazz CPM35 / Film Pro 400 golden-orange sunset
+  "cobalt-200": [7, 0.54], // Dazz FQS / Slide twilight sapphire blue
+  "classic-400": [0, 0.50], // Dazz Classic U / D Classic everyday 35mm
   "natsu-400": [1, 0.36],
   "dia-100": [3, 0.56],
   "ccd-200": [6, 0.32],
@@ -98,6 +101,30 @@ function applyStockSpectralCurve(
     graded[0] += 0.01 * gDom - 0.014 * sh;
     graded[1] += 0.045 * gDom + 0.008 * sh;
     graded[2] += 0.024 * sh;
+  } else if (stockId === "sunset-400") {
+    // Dazz Cam golden-orange sunset: warm amber upper midtones & highlights, grounded dark espresso toe
+    const hi = clamp((lum - 0.34) / 0.66);
+    const sh = (1 - clamp(lum)) ** 2.4;
+    const sky = clamp((input[2] - input[0]) / 0.32);
+    graded[0] += 0.064 * hi + 0.024 * sky - 0.012 * sh;
+    graded[1] += 0.026 * hi - 0.016 * sh;
+    graded[2] += -0.062 * hi - 0.032 * sky - 0.024 * sh;
+  } else if (stockId === "cobalt-200") {
+    // Dazz Cam cool twilight blue: rich sapphire shadows & cerulean skies with crisp highlight clarity
+    const sh = (1 - clamp(lum)) ** 1.8;
+    const sky = clamp((input[2] - input[0] + 0.06) / 0.34);
+    const hi = clamp((lum - 0.58) / 0.42);
+    graded[0] += -0.042 * sh - 0.028 * sky - 0.008 * hi;
+    graded[1] += 0.010 * sh + 0.010 * sky + 0.010 * hi;
+    graded[2] += 0.074 * sh + 0.056 * sky + 0.032 * hi;
+  } else if (stockId === "classic-400") {
+    // Dazz Cam everyday 35mm: cyan-blue skies, vintage olive-emerald foliage & warm golden highlights
+    const sky = clamp((input[2] - input[0]) / 0.28);
+    const gDom = clamp((input[1] - Math.max(input[0], input[2])) / 0.24);
+    const hi = clamp((lum - 0.52) / 0.48);
+    graded[0] += -0.028 * sky - 0.014 * gDom + 0.038 * hi;
+    graded[1] += 0.018 * sky + 0.028 * gDom + 0.020 * hi;
+    graded[2] += 0.046 * sky - 0.018 * gDom - 0.028 * hi;
   } else if (stockId === "gr-400") {
     // Positive-film street documentary: vermilion-red pop, cobalt sky & deep crisp shadow toe
     const redDom = clamp((input[0] - Math.max(input[1], input[2])) / 0.25) * (1 - skin * 0.6);
@@ -106,6 +133,61 @@ function applyStockSpectralCurve(
     graded[0] += 0.065 * redDom - 0.022 * sky - 0.032 * sh;
     graded[1] += -0.015 * redDom - 0.032 * sh;
     graded[2] += -0.02 * redDom + 0.038 * sky - 0.032 * sh;
+  }
+}
+
+function applyMoodSpectralCurve(
+  moodId: FilmMoodId,
+  graded: number[],
+  input: readonly number[],
+  lum: number,
+  skin: number,
+) {
+  const hi = clamp((lum - 0.42) / 0.58);
+  const sh = (1 - clamp(lum)) ** 2.0;
+  const sky = clamp((input[2] - input[0]) / 0.30);
+  const redDom = clamp((input[0] - Math.max(input[1], input[2])) / 0.25);
+
+  if (moodId === "amber-room") {
+    // Warm 7900K cafe terracotta + moody olive-brown shadow floor
+    graded[0] += 0.048 * hi + 0.030 * redDom - 0.012 * sh;
+    graded[1] += 0.020 * hi + 0.010 * sh;
+    graded[2] += -0.048 * hi - 0.024 * redDom - 0.026 * sh;
+  } else if (moodId === "sunset-flash") {
+    // Blazing sunset orange highlights + punchy cyan-teal shadow separation
+    graded[0] += 0.072 * hi + 0.026 * redDom - 0.038 * sh;
+    graded[1] += 0.022 * hi + 0.018 * sh;
+    graded[2] += -0.068 * hi + 0.028 * sh;
+  } else if (moodId === "hong-kong") {
+    // Coastal Hong Kong teal-indigo sea/shadows + vintage crimson-gold pop
+    graded[0] += -0.042 * sh - 0.024 * sky + 0.056 * redDom * (1 - skin * 0.4) + 0.026 * hi;
+    graded[1] += 0.024 * sh + 0.016 * sky - 0.012 * redDom + 0.012 * hi;
+    graded[2] += 0.050 * sh + 0.044 * sky - 0.018 * redDom - 0.020 * hi;
+  } else if (moodId === "emerald-dusk") {
+    // Moody bottle-green emerald shadows + glowing warm amber highlights
+    graded[0] += -0.046 * sh + 0.064 * hi;
+    graded[1] += 0.044 * sh + 0.030 * hi;
+    graded[2] += -0.004 * sh - 0.046 * hi;
+  } else if (moodId === "matte-35") {
+    // Retro indie flash: lifted sage-olive matte shadows + warm coral-skin fidelity
+    graded[0] += -0.014 * sh + 0.022 * redDom + 0.014 * hi;
+    graded[1] += 0.018 * sh + 0.010 * hi;
+    graded[2] += -0.006 * sh - 0.012 * hi;
+  } else if (moodId === "sea-glow") {
+    // Misty seaside teal horizon + radiant golden-orange sunset glow
+    graded[0] += -0.040 * sh - 0.024 * sky + 0.070 * hi;
+    graded[1] += 0.024 * sh + 0.016 * sky + 0.032 * hi;
+    graded[2] += 0.048 * sh + 0.040 * sky - 0.050 * hi;
+  } else if (moodId === "sunlit-halo") {
+    // Backlit golden hour nostalgia: luminous honey highlights over deep warm-olive darks
+    graded[0] += 0.066 * hi - 0.016 * sh;
+    graded[1] += 0.044 * hi - 0.006 * sh;
+    graded[2] += -0.048 * hi - 0.028 * sh;
+  } else if (moodId === "rainlight") {
+    // Rainy/snowy steel-blue twilight + warm tungsten/crimson highlight glint
+    graded[0] += -0.036 * sh - 0.022 * sky + 0.044 * redDom + 0.024 * hi;
+    graded[1] += 0.010 * sh + 0.006 * sky + 0.010 * hi;
+    graded[2] += 0.054 * sh + 0.042 * sky - 0.018 * redDom - 0.012 * hi;
   }
 }
 
@@ -138,7 +220,7 @@ function sampleCubeAtSize(lut: Uint8Array, size: number, r: number, g: number, b
 function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, includeExposureFade: boolean): Uint8Array {
   const last = size - 1;
   const axis = size === V3_LUT_SIZE ? axis33 : axis17;
-  const original = recipe.base === "original" && !recipe.tone;
+  const original = recipe.base === "original" && !recipe.tone && !recipe.mood;
   const gain = includeExposureFade ? 2 ** ((recipe.light - 50) / 46) : 1;
   const warmth = original ? 0 : stock.warmth;
   const gains = [gain * 2 ** (warmth * 1.5), gain, gain * 2 ** (-warmth * 1.7)];
@@ -193,15 +275,21 @@ function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, incl
           stock.monochrome || original
             ? 0
             : skin *
-              (stock.id === "linen-160" || stock.id === "amber-400"
-                ? 0.78
-                : stock.id === "natsu-400"
-                  ? 0.72
-                  : stock.id === "flash-35"
-                    ? 0.60
-                    : stock.id === "aero-400" || stock.id === "sirocco-200"
-                      ? 0.15
-                      : 0.30);
+              (recipe.mood
+                ? 0.26
+                : stock.id === "linen-160" || stock.id === "amber-400"
+                  ? 0.78
+                  : stock.id === "natsu-400"
+                    ? 0.72
+                    : stock.id === "flash-35"
+                      ? 0.54
+                      : stock.id === "sunset-400" || stock.id === "classic-400"
+                        ? 0.34
+                        : stock.id === "cobalt-200"
+                          ? 0.30
+                          : stock.id === "aero-400" || stock.id === "sirocco-200"
+                            ? 0.15
+                            : 0.30);
         const input = [r / last, g / last, b / last];
         const inputLum = input[0] * 0.2126 + input[1] * 0.7152 + input[2] * 0.0722;
         const stockSat = original ? 1 : stock.saturation;
@@ -224,6 +312,9 @@ function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, incl
         if (!original && recipe.base !== "original") {
           applyStockSpectralCurve(stock.id, gradedRgb, input, inputLum, skin);
         }
+        if (recipe.mood) {
+          applyMoodSpectralCurve(recipe.mood, gradedRgb, input, inputLum, skin);
+        }
         for (let c = 0; c < 3; c++) {
           const graded = gradedRgb[c];
           const skinChannel = print + (input[c] - inputLum) * (1 + color * 0.48);
@@ -240,7 +331,7 @@ function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, incl
  * Engine v2 17³ LUT (kept intact for v2 compatibility & existing tests).
  */
 export function getPrintLut(recipe: RecipeValues, stock: FilmStockSpec) {
-  const key = [recipe.base, stock.id, recipe.tone, recipe.light, recipe.color, recipe.fade].join("|");
+  const key = [recipe.base, stock.id, recipe.mood, recipe.tone, recipe.light, recipe.color, recipe.fade].join("|");
   const cached = cacheV2.get(key);
   if (cached) return cached;
   const lut = buildLut(recipe, stock, CUBE_SIZE, true);
@@ -254,7 +345,7 @@ export function getPrintLut(recipe: RecipeValues, stock: FilmStockSpec) {
  * so the 33³ LUT stays cached across slider drags for zero-stutter 60fps interaction!).
  */
 export function getV3PrintLut(recipe: RecipeValues, stock: FilmStockSpec) {
-  const key = [recipe.base, stock.id, recipe.tone, recipe.color, recipe.dualMix ?? 100].join("|");
+  const key = [recipe.base, stock.id, recipe.mood, recipe.tone, recipe.color, recipe.dualMix ?? 100].join("|");
   const cached = cacheV3.get(key);
   if (cached) return cached;
   const lut = buildLut(recipe, stock, V3_LUT_SIZE, false);

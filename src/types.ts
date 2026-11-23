@@ -24,7 +24,20 @@ export type FilmStockId =
   | "ccd-200"
   | "gr-400"
   | "aero-400"
-  | "sirocco-200";
+  | "sirocco-200"
+  | "sunset-400"
+  | "cobalt-200"
+  | "classic-400";
+
+export type FilmMoodId =
+  | "amber-room"
+  | "sunset-flash"
+  | "hong-kong"
+  | "emerald-dusk"
+  | "matte-35"
+  | "sea-glow"
+  | "sunlit-halo"
+  | "rainlight";
 
 export type WhiteBalancePreset = "auto" | "tungsten" | "fluorescent" | "daylight" | "cloudy" | "shade";
 
@@ -99,6 +112,7 @@ export interface FilmStockSpec {
 export interface RecipeValues extends DateStampSettings {
   stock: FilmStockId;
   base?: "original";
+  mood?: FilmMoodId;
   tone?: FilmToneId;
   optics?: FilmOptics;
   opticsIntensity?: number; // 0..100 (default 75 when omitted)
@@ -176,6 +190,7 @@ export interface FilmRollSession {
 
 export type CameraFramePreset =
   | "half-frame"
+  | "twin-35"
   | "square-print"
   | "instant-paper"
   | "cinema"

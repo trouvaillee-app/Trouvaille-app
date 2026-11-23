@@ -80,7 +80,10 @@ export function ComposeScreen({
   const [preview, setPreview] = useState<{ key: string; url: string }>();
   const [failedKey, setFailedKey] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
-  const selectedLayout = layouts.find((layout) => layout.id === draft.layout)!;
+  const selectedLayout = layouts.find((layout) => layout.id === draft.layout) ?? (() => {
+    const legacy = getCameraFramePreset(draft.layout);
+    return legacy ? { id: legacy.id, name: legacy.name, minPhotos: legacy.count, maxPhotos: legacy.count } : layouts[0];
+  })();
   const framePreset = getCameraFramePreset(draft.layout);
   const usedPhotos = useMemo(() => {
     const sliced = photos.slice(0, selectedLayout.maxPhotos);

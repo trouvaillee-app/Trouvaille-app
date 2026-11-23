@@ -4,9 +4,11 @@ import { applyOrganicFilmGrainCPU } from "@/lib/shaders/filmGrain";
 import { mapFlareIdToGpuMode, mapLeakIdToGpuMode } from "@/lib/shaders/v3Pipeline";
 import { getV3PrintLut, samplePrintLut, V3_LUT_SIZE } from "@/lib/printLut";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock, LEGACY_FILM_STOCKS } from "@/lib/filmStocks";
+import { FILM_MOODS, getFilmMood } from "@/lib/filmMoods";
 import { FILM_TONES, getFilmTone, LEGACY_FILM_TONES } from "@/lib/filmTones";
+import { createLookRecipe } from "@/lib/cameraLooks";
 import { computeFilmPixelTransform } from "@/lib/filmEngine";
-import { CAMERA_FRAME_PRESETS, getCameraFramePreset } from "@/lib/framePresets";
+import { CAMERA_FRAME_PRESETS, getCameraFramePreset, LEGACY_CAMERA_FRAME_PRESETS } from "@/lib/framePresets";
 
 describe("Trouvaille Engine v3", () => {
   it("applies AgX filmic roll-off without clipping highlights harshly", () => {
@@ -30,19 +32,43 @@ describe("Trouvaille Engine v3", () => {
     expect(out[0]).toBeLessThanOrEqual(255);
   });
 
-  it("includes curated 16 active stocks including all 6 Dazz Cam elevated v3 LUT profiles", () => {
-    expect(FILM_STOCKS).toHaveLength(16);
-    const dazzIds = ["natsu-400", "dia-100", "ccd-200", "gr-400", "aero-400", "sirocco-200"] as const;
+  it("curates 13 active stocks with authentic Dazz Cam looks and refined fine grain", () => {
+    expect(FILM_STOCKS).toHaveLength(13);
+    const retiredIds = ["linen-160", "natsu-400", "amber-400", "ccd-200", "moss-250", "sirocco-200"] as const;
+    for (const id of retiredIds) {
+      expect(FILM_STOCKS.some((s) => s.id === id)).toBe(false);
+      expect(LEGACY_FILM_STOCKS.some((s) => s.id === id)).toBe(true);
+    }
+
+    const dazzIds = ["sunset-400", "cobalt-200", "classic-400", "dia-100", "gr-400", "aero-400"] as const;
     for (const id of dazzIds) {
       const stock = FILM_STOCKS.find((s) => s.id === id);
       expect(stock).toBeDefined();
       expect(stock?.bloom).toBeGreaterThan(0);
       expect(stock?.agxPunch).toBeGreaterThan(0);
+      expect(stock?.defaultGrain).toBeLessThanOrEqual(24);
       const recipe = createDefaultRecipe(id, false);
       const lut = getV3PrintLut(recipe, stock!);
       expect(lut.length).toBe(V3_LUT_SIZE ** 3 * 4);
       expect(getV3PrintLut(recipe, stock!)).toBe(lut);
     }
+
+    // Nightfall B&W grain should remain refined and never overly heavy
+    const nightfall = getFilmStock("noir-800");
+    expect(nightfall.defaultGrain).toBeLessThanOrEqual(26);
+    expect(nightfall.grainSize).toBeLessThanOrEqual(1.0);
+  });
+
+  it("produces distinct warm sunset-orange on sunset-400 and cool sapphire blue on cobalt-200", () => {
+    const sunset = getFilmStock("sunset-400");
+    const sunsetRecipe = { ...createDefaultRecipe("sunset-400", false), grain: 0 };
+    const [rSun, , bSun] = computeFilmPixelTransform(150, 150, 150, 0.5, 0.5, sunsetRecipe, sunset, 1, false);
+    expect(rSun).toBeGreaterThan(bSun + 15);
+
+    const cobalt = getFilmStock("cobalt-200");
+    const cobaltRecipe = { ...createDefaultRecipe("cobalt-200", false), grain: 0 };
+    const [rCob, , bCob] = computeFilmPixelTransform(120, 120, 120, 0.5, 0.5, cobaltRecipe, cobalt, 1, false);
+    expect(bCob).toBeGreaterThan(rCob + 15);
   });
 
   it("shifts foliage green to crimson while preserving cerulean sky on aero-400 infrared", () => {
@@ -55,16 +81,21 @@ describe("Trouvaille Engine v3", () => {
     expect(bSky).toBeGreaterThan(rSky);
   });
 
-  it("attenuates blue relative to molten amber on sirocco-200 redscale", () => {
-    const stock = getFilmStock("sirocco-200");
-    const recipe = { ...createDefaultRecipe("sirocco-200", false), grain: 0 };
-    const [r, g, b] = computeFilmPixelTransform(140, 140, 140, 0.5, 0.5, recipe, stock, 1, false);
-    expect(r).toBeGreaterThan(g);
-    expect(g).toBeGreaterThan(b);
+  it("provides 8 curated Mood presets inspired by tone-preset references with valid 33^3 LUTs", () => {
+    expect(FILM_MOODS).toHaveLength(8);
+    const neutral = [135, 135, 135] as const;
+    for (const mood of FILM_MOODS) {
+      expect(getFilmMood(mood.id)?.name).toBe(mood.name);
+      expect(mood.grain).toBeLessThanOrEqual(24);
+      const recipe = { ...createLookRecipe("aster-400", { kind: "mood", id: mood.id }, false), grain: 0 };
+      const [r, g, b] = computeFilmPixelTransform(neutral[0], neutral[1], neutral[2], 0.5, 0.5, recipe, getFilmStock("aster-400"), 1, false);
+      const delta = Math.abs(r - neutral[0]) + Math.abs(g - neutral[1]) + Math.abs(b - neutral[2]);
+      expect(delta).toBeGreaterThan(8);
+    }
   });
 
   it("resolves every retired legacy stock and tone without breaking stored recipes", () => {
-    expect(LEGACY_FILM_STOCKS).toHaveLength(8);
+    expect(LEGACY_FILM_STOCKS).toHaveLength(14);
     for (const legacy of LEGACY_FILM_STOCKS) {
       expect(FILM_STOCKS.some((s) => s.id === legacy.id)).toBe(false);
       expect(getFilmStock(legacy.id).id).toBe(legacy.id);
@@ -105,11 +136,28 @@ describe("Trouvaille Engine v3", () => {
     expect(rWarm - bWarm).toBeGreaterThan(rCool - bCool);
   });
 
-  it("registers all 6 new editorial and film frames inspired by references", () => {
-    const newFrames = ["viewfinder", "medium-67", "super-8", "specimen", "lookbook", "glass-mount"] as const;
-    for (const id of newFrames) {
-      expect(getCameraFramePreset(id)).toBeDefined();
+  it("curates 19 active templates with slot-accurate geometry and preserves all legacy frames", () => {
+    const heroFrames = ["viewfinder", "medium-67", "super-8", "specimen", "lookbook", "glass-mount", "twin-35"] as const;
+    for (const id of heroFrames) {
+      expect(CAMERA_FRAME_PRESETS.some((p) => p.id === id)).toBe(true);
     }
-    expect(CAMERA_FRAME_PRESETS.length).toBeGreaterThanOrEqual(25);
+    expect(CAMERA_FRAME_PRESETS).toHaveLength(19);
+    for (const preset of CAMERA_FRAME_PRESETS) {
+      expect(preset.slots).toHaveLength(preset.count);
+      for (const slot of preset.slots) {
+        expect(slot.x).toBeGreaterThanOrEqual(0);
+        expect(slot.y).toBeGreaterThanOrEqual(0);
+        expect(slot.w).toBeGreaterThan(0);
+        expect(slot.h).toBeGreaterThan(0);
+        expect(slot.x + slot.w).toBeLessThanOrEqual(1.005);
+        expect(slot.y + slot.h).toBeLessThanOrEqual(1.005);
+      }
+    }
+
+    expect(LEGACY_CAMERA_FRAME_PRESETS).toHaveLength(7);
+    for (const legacy of LEGACY_CAMERA_FRAME_PRESETS) {
+      expect(CAMERA_FRAME_PRESETS.some((p) => p.id === legacy.id)).toBe(false);
+      expect(getCameraFramePreset(legacy.id)?.id).toBe(legacy.id);
+    }
   });
 });

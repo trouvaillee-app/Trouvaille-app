@@ -1,11 +1,13 @@
-import type { FilmStockId, FilmToneId, RecipeValues } from "@/types";
+import type { FilmMoodId, FilmStockId, FilmToneId, RecipeValues } from "@/types";
 import { DEFAULT_OPTICS_INTENSITY, getFilmOptic, type FilmOpticCategory, type FilmOpticId, type FilmOptics } from "./filmOptics";
+import { createMoodRecipe, getFilmMood } from "./filmMoods";
 import { createDefaultRecipe, getFilmStock } from "./filmStocks";
 import { getFilmTone } from "./filmTones";
 
 export type CameraLook =
   | { kind: "stock" }
   | { kind: "original" }
+  | { kind: "mood"; id: FilmMoodId }
   | { kind: "tone"; id: FilmToneId }
   | { kind: "optic"; category: FilmOpticCategory; id: FilmOpticId };
 
@@ -18,6 +20,7 @@ export function getLookCategoryKey(look: CameraLookLayer): string {
 export function isSameLookLayer(a: CameraLookLayer, b: CameraLookLayer): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === "stock" && b.kind === "stock") return true;
+  if (a.kind === "mood" && b.kind === "mood") return a.id === b.id;
   if (a.kind === "tone" && b.kind === "tone") return a.id === b.id;
   if (a.kind === "optic" && b.kind === "optic") return a.category === b.category && a.id === b.id;
   return false;
@@ -65,6 +68,7 @@ export function selectOpticLayer(
 
 export function createLookRecipe(stock: FilmStockId, look: CameraLook, dateStamp = true): RecipeValues {
   if (look.kind === "stock") return createDefaultRecipe(stock, dateStamp);
+  if (look.kind === "mood") return createMoodRecipe(stock, look.id, dateStamp);
   return {
     stock, base: "original", light: 50, color: 50, grain: 0, fade: 0,
     dateStamp: look.kind !== "original" && dateStamp,
@@ -84,26 +88,31 @@ export function createLayeredLookRecipe(
   if (layers.length === 0) return createLookRecipe(stock, { kind: "original" }, false);
   if (layers.length === 1) {
     const single = createLookRecipe(stock, layers[0], dateStamp);
-    return single.optics ? { ...single, opticsIntensity } : single;
+    if (layers[0].kind === "optic" && single.optics) return { ...single, opticsIntensity };
+    return single;
   }
 
   const hasStock = layers.some((layer) => layer.kind === "stock");
+  const moodLayer = layers.find((layer): layer is { kind: "mood"; id: FilmMoodId } => layer.kind === "mood");
   const toneLayer = layers.find((layer): layer is { kind: "tone"; id: FilmToneId } => layer.kind === "tone");
   const opticLayers = layers.filter((layer): layer is { kind: "optic"; category: FilmOpticCategory; id: FilmOpticId } => layer.kind === "optic");
 
-  let optics: FilmOptics | undefined;
+  const baseRecipe: RecipeValues = hasStock
+    ? createDefaultRecipe(stock, dateStamp)
+    : moodLayer
+      ? createMoodRecipe(stock, moodLayer.id, dateStamp)
+      : { stock, base: "original", light: 50, color: 50, grain: 0, fade: 0, dateStamp, engineVersion: 3 };
+
+  let optics: FilmOptics | undefined = baseRecipe.optics ? { ...baseRecipe.optics } : undefined;
   for (const optic of opticLayers) {
     optics = { ...optics, [optic.category]: optic.id };
   }
 
-  const baseRecipe: RecipeValues = hasStock
-    ? createDefaultRecipe(stock, dateStamp)
-    : { stock, base: "original", light: 50, color: 50, grain: 0, fade: 0, dateStamp, engineVersion: 3 };
-
   return {
     ...baseRecipe,
+    ...(moodLayer ? { mood: moodLayer.id } : {}),
     ...(toneLayer ? { tone: toneLayer.id } : {}),
-    ...(optics ? { optics, opticsIntensity } : {}),
+    ...(optics ? { optics, opticsIntensity: opticLayers.length > 0 ? opticsIntensity : baseRecipe.opticsIntensity ?? opticsIntensity } : {}),
     ...(typeof dualMix === "number" ? { dualMix } : {}),
   };
 }
@@ -111,10 +120,15 @@ export function createLayeredLookRecipe(
 export function extractLookLayersFromRecipe(recipe: RecipeValues): CameraLookLayer[] {
   const layers: CameraLookLayer[] = [];
   if (recipe.base !== "original") layers.push({ kind: "stock" });
+  if (recipe.mood && getFilmMood(recipe.mood)) layers.push({ kind: "mood", id: recipe.mood });
   if (recipe.tone) layers.push({ kind: "tone", id: recipe.tone });
+  const moodDefaultOptics = recipe.mood ? getFilmMood(recipe.mood)?.defaultOptics : undefined;
   if (recipe.optics) {
     for (const [category, id] of Object.entries(recipe.optics) as [FilmOpticCategory, FilmOpticId | undefined][]) {
-      if (id) layers.push({ kind: "optic", category, id });
+      if (!id) continue;
+      // Built-in mood optics (e.g. Sea Glow's subtle edge bleed) stay bundled with the mood layer
+      if (moodDefaultOptics && moodDefaultOptics[category] === id) continue;
+      layers.push({ kind: "optic", category, id });
     }
   }
   return layers;
@@ -126,10 +140,15 @@ export function getRecipeLookName(recipe: RecipeValues, includeIso = true): stri
     const { name, iso } = getFilmStock(recipe.stock);
     parts.push(includeIso ? `${name} ${iso}` : name);
   }
+  const moodName = getFilmMood(recipe.mood)?.name;
+  if (moodName) parts.push(moodName);
   const toneName = getFilmTone(recipe.tone)?.name;
   if (toneName) parts.push(toneName);
+  const moodDefaultOptics = recipe.mood ? getFilmMood(recipe.mood)?.defaultOptics : undefined;
   if (recipe.optics) {
-    for (const id of Object.values(recipe.optics)) {
+    for (const [category, id] of Object.entries(recipe.optics) as [FilmOpticCategory, FilmOpticId | undefined][]) {
+      if (!id) continue;
+      if (moodDefaultOptics && moodDefaultOptics[category] === id) continue;
       const opticName = getFilmOptic(id)?.name;
       if (opticName) parts.push(opticName);
     }
