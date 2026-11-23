@@ -33,7 +33,6 @@ import {
   getActiveRoll,
   getRollFrames,
   importPhotoToRoll,
-  INITIAL_SHARED_RECIPES,
   loadAppState,
   saveAppState,
   setCreatorProfile,
@@ -851,27 +850,9 @@ export default function App() {
           termsUrl={`${website}/terms`}
           profile={state.profile}
           ownRecipes={ownRecipes}
-          curatedRecipes={INITIAL_SHARED_RECIPES}
           savedLooks={state.savedLooks ?? []}
-          activeRoll={activeRoll}
-          stats={{
-            photosCount: state.photos.length,
-            rollsCount: state.rolls.length,
-            piecesCount: state.posters.length,
-            looksCount: (state.savedLooks ?? []).length,
-          }}
-          dualPreset={dualPreset}
-          onToggleDualPreset={handleToggleDualPreset}
-          exportQuality={exportQuality}
-          onChangeExportQuality={(q) => {
-            if (q === "high" && !hasPro) { setProOpen(true); return; }
-            void updateState((prev) => setExportQualityPreference(prev, q));
-          }}
           hasPro={hasPro}
           onOpenPro={() => setProOpen(true)}
-          soundEnabled={soundEnabled}
-          onToggleSound={(val) => void updateState((prev) => setSoundPreference(prev, val))}
-          onOpenContactSheet={() => setContactSheetRollId(activeRoll.id)}
           theme={state.theme}
           onChangeTheme={(t) => void updateState((prev) => setThemePreference(prev, t))}
           onOpenAuth={() => setAuthModalOpen(true)}
