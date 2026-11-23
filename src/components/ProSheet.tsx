@@ -52,7 +52,7 @@ export function ProSheet({ ownerId, active, privacyUrl, onClose, onSignIn, onSta
   };
 
   return (
-    <GlassSheet title="Trouvaille Pro" onClose={() => { if (!pending.current) onClose(); }}>
+    <GlassSheet title="Trouvaille Pro" className="pro-sheet" onClose={() => { if (!pending.current) onClose(); }}>
       <p className="editor-note my-3">Layer two presets and export photos at source resolution.</p>
       {active && <p role="status" className="editor-note my-3">Pro is active on this account.</p>}
       {message && <p role="status" className="editor-note my-3">{message}</p>}
@@ -63,7 +63,7 @@ export function ProSheet({ ownerId, active, privacyUrl, onClose, onSignIn, onSta
           return (
             <li key={plan.id}>
               {ownerId && isStoreConfigured ? (
-                <button className="control-quiet flex w-full justify-between gap-3 text-left" type="button"
+                <button className="control-quiet pro-plan-purchase" type="button"
                   disabled={busy || !item || active}
                   onClick={() => { if (item) void run(item); }}>
                   {label}

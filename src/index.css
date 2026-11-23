@@ -371,6 +371,18 @@ button:disabled { cursor: default; }
 }
 .glass-sheet-footer { padding: 10px 16px 14px; border-top: 1px solid var(--border-hairline); }
 
+.pro-sheet { --glass-base: #17202af0; }
+.pro-sheet::backdrop { background: #050b195c; }
+.control-quiet.pro-plan-purchase {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  text-align: left;
+}
+.pro-plan-purchase > span:last-child { white-space: nowrap; }
+
 .develop-film-sheet { --glass-base: #17202ade; }
 .develop-film-sections {
   display: flex;
