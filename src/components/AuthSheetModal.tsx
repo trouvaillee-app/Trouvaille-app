@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import type { CreatorProfile } from "@/types";
 import { useTranslation } from "@/lib/i18n";
-import { isGoogleSignInAvailable, signInWithAppleLazy, signInWithGoogle } from "@/lib/supabase";
+import { isGoogleSignInAvailable, isSupabaseConfigured, signInWithAppleLazy, signInWithEmail, signInWithGoogle } from "@/lib/supabase";
 import { triggerHaptic, triggerSuccessHaptic } from "@/lib/haptics";
 import { GlassSheet } from "./GlassSheet";
 
@@ -18,32 +18,39 @@ export function AuthSheetModal({
   onAuthenticated,
 }: AuthSheetModalProps) {
   const { t } = useTranslation();
-  const [loading, setLoading] = useState<"apple" | "google" | null>(null);
+  const [loading, setLoading] = useState<"apple" | "google" | "email" | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showEmailSignIn, setShowEmailSignIn] = useState(false);
 
   if (!open) return null;
 
-  const handleSignIn = async (provider: "apple" | "google") => {
+  const handleSignIn = async (provider: "apple" | "google" | "email", authenticate: () => Promise<CreatorProfile | null>) => {
     if (loading) return;
     setLoading(provider);
     setErrorMsg(null);
     void triggerHaptic("medium");
     try {
-      const profile = await (provider === "apple" ? signInWithAppleLazy() : signInWithGoogle());
+      const profile = await authenticate();
       if (profile) {
+        setShowEmailSignIn(false);
         void triggerSuccessHaptic();
         onAuthenticated(profile);
         onClose();
       }
-    } catch (err: any) {
-      setErrorMsg(err?.message || "Unable to complete sign-in.");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Unable to complete sign-in.");
     } finally {
       setLoading(null);
     }
   };
 
   return (
-    <GlassSheet title={t.auth.title} onClose={onClose}>
+    <GlassSheet title={t.auth.title} onClose={() => {
+      if (loading) return;
+      setErrorMsg(null);
+      setShowEmailSignIn(false);
+      onClose();
+    }}>
         <p className="editor-note mt-3">{t.auth.subtitle}</p>
 
         {errorMsg && (
@@ -56,7 +63,7 @@ export function AuthSheetModal({
           <button
             type="button"
             disabled={loading !== null}
-            onClick={() => void handleSignIn("apple")}
+            onClick={() => void handleSignIn("apple", signInWithAppleLazy)}
             className="control-primary w-full"
           >
             <svg
@@ -70,13 +77,37 @@ export function AuthSheetModal({
           </button>
 
           {isGoogleSignInAvailable && (
-            <button type="button" disabled={loading !== null} onClick={() => void handleSignIn("google")} className="control-quiet w-full">
+            <button type="button" disabled={loading !== null} onClick={() => void handleSignIn("google", signInWithGoogle)} className="control-quiet w-full">
               {loading === "google" ? "Signing in…" : "Continue with Google"}
             </button>
           )}
+          {isSupabaseConfigured && (showEmailSignIn ? (
+            <form className="grid gap-2" onSubmit={(event) => {
+              event.preventDefault();
+              const credentials = new FormData(event.currentTarget);
+              void handleSignIn("email", () => signInWithEmail(String(credentials.get("email")), String(credentials.get("password"))));
+            }}>
+              <div className="editor-field">
+                <label htmlFor="sign-in-email">Email</label>
+                <input id="sign-in-email" name="email" type="email" autoComplete="username" autoCapitalize="none" required />
+              </div>
+              <div className="editor-field">
+                <label htmlFor="sign-in-password">Password</label>
+                <input id="sign-in-password" name="password" type="password" autoComplete="current-password" required />
+              </div>
+              <button type="submit" className="control-quiet w-full" disabled={loading !== null}>
+                {loading === "email" ? "Signing in…" : "Sign in with email"}
+              </button>
+            </form>
+          ) : (
+            <button type="button" className="control-quiet w-full" disabled={loading !== null} onClick={() => setShowEmailSignIn(true)}>
+              Sign in with email
+            </button>
+          ))}
           <button
             type="button"
-            onClick={onClose}
+            disabled={loading !== null}
+            onClick={() => { setErrorMsg(null); setShowEmailSignIn(false); onClose(); }}
             className="control-quiet w-full"
           >
             {t.auth.continueCancel}

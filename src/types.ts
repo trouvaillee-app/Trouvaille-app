@@ -284,7 +284,7 @@ export interface CreatorProfile {
   name: string;
   handle: string;
   isSignedIn: boolean;
-  authProvider: "apple" | "google" | "local";
+  authProvider: "apple" | "google" | "email" | "local";
 }
 
 export interface AppStorageState {

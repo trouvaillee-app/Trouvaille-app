@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { App as CapacitorApp } from "@capacitor/app";
-import { Capacitor } from "@capacitor/core";
 import type {
   AppStorageState,
   CameraFramePreset,
@@ -9,17 +7,14 @@ import type {
   ComposedPosterItem,
   CreatorProfile,
   FilmStockId,
-  LineageRef,
   RecipeValues,
   RollPhotoItem,
   ScreenId,
-  SharedRecipeRecord,
 } from "@/types";
 import {
   addComposedPoster,
   addSavedLook,
   addStudioRollPhotos,
-  addSharedRecipe,
   deleteComposedPosters,
   deleteRollPhotos,
   deleteSavedLook,
@@ -29,7 +24,6 @@ import {
   closeRollEarly,
   confirmSwitchRollStock,
   createInitialAppState,
-  createRemixedPhotoSession,
   getActiveRoll,
   getRollFrames,
   importPhotoToRoll,
@@ -49,7 +43,7 @@ import {
   togglePinnedStock,
   updatePhotoRecipe,
 } from "@/lib/rollStorage";
-import { fetchSharedRecipeBySlug, getSupabaseClient, signOutCreator } from "@/lib/supabase";
+import { getSupabaseClient, signOutCreator } from "@/lib/supabase";
 import { getProStatus } from "@/lib/proBilling";
 import { ProSheet } from "./components/ProSheet";
 import { RECIPE_SAMPLE_IMAGE, STUDIO_FRAME_TITLE } from "@/lib/samplePhotos";
@@ -64,23 +58,10 @@ import { TemplatesScreen, type TemplateLaunchOptions } from "./components/Templa
 import { DevelopScreen } from "./components/DevelopScreen";
 import { ComposeScreen } from "./components/ComposeScreen";
 import { ShareScreen } from "./components/ShareScreen";
-import { RecipeScreen } from "./components/RecipeScreen";
 import { ProfileScreen } from "./components/ProfileScreen";
 import { BottomTabBar, type PrimaryTab } from "./components/BottomTabBar";
 import { ContactSheetModal } from "./components/ContactSheetModal";
 import { AuthSheetModal } from "./components/AuthSheetModal";
-
-function extractSlugFromUrl(urlStr: string): string | null {
-  try {
-    const url = new URL(urlStr, "https://trouvaille.app");
-    const q = url.searchParams.get("r") || url.searchParams.get("recipe");
-    if (q) return q;
-    const match = url.pathname.match(/\/r\/([a-z0-9-]+)/i);
-    return match ? match[1] : null;
-  } catch {
-    return null;
-  }
-}
 
 export default function App() {
   const [state, setState] = useState<AppStorageState>(createInitialAppState);
@@ -101,16 +82,11 @@ export default function App() {
   const draftAnchor = useRef<string>(undefined);
   const [composeFrom, setComposeFrom] = useState<ScreenId>("develop");
   const [developFrom, setDevelopFrom] = useState<ScreenId>("capture");
-  const [recipeFrom, setRecipeFrom] = useState<PrimaryTab | "share">("capture");
   const [notice, setNotice] = useState("");
   const [copiedRecipe, setCopiedRecipe] = useState<RecipeValues>();
   const [undoToast, setUndoToast] = useState<{ message: string; snapshot: AppStorageState }>();
   const undoTimer = useRef<number>(undefined);
-  const recipeRequest = useRef(0);
   const [sharePiece, setSharePiece] = useState<ComposedPosterItem | null>(null);
-  const [activeRecipe, setActiveRecipe] = useState<SharedRecipeRecord | null>(
-    null,
-  );
   const [contactSheetRollId, setContactSheetRollId] = useState<string | null>(
     null,
   );
@@ -262,49 +238,6 @@ export default function App() {
       .filter((photo): photo is RollPhotoItem => Boolean(photo));
   }, [state.photos, frameSession.photoIds]);
 
-  const openRecipeSlug = useCallback(
-    async (slug: string, from?: PrimaryTab) => {
-      const request = ++recipeRequest.current;
-      const found = await fetchSharedRecipeBySlug(slug, latestState.current.sharedRecipes).catch(() => null);
-      if (request !== recipeRequest.current) return;
-      if (found) {
-        setNotice("");
-        if (from) setRecipeFrom(from);
-        setActiveRecipe(found);
-        setScreen("recipe");
-      } else {
-        setNotice("This recipe link is unavailable.");
-      }
-    },
-    [],
-  );
-
-  // Initial URL query/path check + Capacitor Universal Links
-  useEffect(() => {
-    if (!libraryReady) return;
-    if (typeof window !== "undefined") {
-      const slug = extractSlugFromUrl(window.location.href);
-      if (slug) {
-        void openRecipeSlug(slug, "capture");
-      }
-    }
-
-    const listener = CapacitorApp.addListener("appUrlOpen", (event) => {
-      const slug = extractSlugFromUrl(event.url);
-      if (slug) void openRecipeSlug(slug, "capture");
-    });
-    if (Capacitor.isNativePlatform()) {
-      void CapacitorApp.getLaunchUrl().then((launch) => {
-        const slug = launch?.url && extractSlugFromUrl(launch.url);
-        if (slug) void openRecipeSlug(slug, "capture");
-      }).catch(() => undefined);
-    }
-
-    return () => {
-      void listener.then((handle) => handle.remove()).catch(() => undefined);
-    };
-  }, [libraryReady, openRecipeSlug]);
-
   const activeRoll = useMemo(() => getActiveRoll(state), [state]);
   const parkedRolls = useMemo(
     () => state.rolls.filter((r) => r.status === "parked"),
@@ -338,15 +271,6 @@ export default function App() {
     () => getRollFrames(state, contactSheetRoll.id),
     [state, contactSheetRoll.id],
   );
-
-  const ownRecipes = useMemo(() => {
-    if (!state.profile) return [];
-    return state.sharedRecipes.filter(
-      (r) =>
-        r.authorId === state.profile?.id ||
-        r.authorHandle === state.profile?.handle,
-    );
-  }, [state.sharedRecipes, state.profile]);
 
   // Handlers
   const handleSelectPrimaryTab = (tab: PrimaryTab) => {
@@ -517,21 +441,10 @@ export default function App() {
     addDraftPhoto(input.photo.id);
   };
 
-  const linkPublishedRecipe = (piece: ComposedPosterItem) => {
-    if (piece.layout !== "poster") return piece;
-    const saved = latestState.current.posters.find((item) => item.id === piece.id);
-    const corresponding = [sharePiece, saved].find((item) =>
-      item?.id === piece.id && item.publishedRecipeId &&
-      JSON.stringify(item.recipe) === JSON.stringify(piece.recipe) &&
-      item.parentRecipe?.recipeId === piece.parentRecipe?.recipeId,
-    );
-    return { ...piece, publishedRecipeId: corresponding?.publishedRecipeId };
-  };
-
   const finalizePiece = (piece: ComposedPosterItem) => {
     const samples = [...draftSamplePhotos, ...(studioPhoto ? [studioPhoto] : [])];
     const sampleSources = samples.filter((photo) => piece.photoIds.includes(photo.id));
-    return linkPublishedRecipe({ ...piece, sampleSources: sampleSources.length ? sampleSources : undefined });
+    return { ...piece, sampleSources: sampleSources.length ? sampleSources : undefined };
   };
 
   const handleSavePiece = async (piece: ComposedPosterItem) => {
@@ -547,40 +460,6 @@ export default function App() {
       current.layout === piece.layout &&
       JSON.stringify(current.recipe) === JSON.stringify(piece.recipe) ? current : linked);
     setScreen("share");
-  };
-
-  const handleTryOnExistingPhoto = (
-    photoId: string,
-    recipe: SharedRecipeRecord,
-  ) => {
-    void updateState((prev) => createRemixedPhotoSession(prev, recipe, photoId));
-    setActivePhotoId(photoId);
-    setDevelopFrom("recipe");
-    setScreen("develop");
-  };
-
-  const handleTryOnImportedPhoto = (
-    dataUrl: string,
-    recipe: SharedRecipeRecord,
-  ) => {
-    const lineage: LineageRef = {
-      recipeId: recipe.id,
-      slug: recipe.slug,
-      title: recipe.title,
-      authorHandle: recipe.authorHandle,
-      stock: recipe.values.stock,
-    };
-    const res = importPhotoToRoll(
-      latestState.current,
-      dataUrl,
-      recipe.values.stock,
-      recipe.values,
-      lineage,
-    );
-    void updateState(() => res.nextState);
-    setActivePhotoId(res.photo.id);
-    setDevelopFrom("recipe");
-    setScreen("develop");
   };
 
   const handleAuthenticated = (profile: CreatorProfile) => {
@@ -777,8 +656,6 @@ export default function App() {
           <ShareScreen
             key={sharePiece.createdAt}
             piece={sharePiece}
-            published={state.sharedRecipes.find((recipe) => recipe.id === sharePiece.publishedRecipeId)}
-            profile={state.profile}
             onBack={() => setScreen(draft && composeFrom !== "share" ? "compose" : "roll")}
             onEditInCompose={() => {
               if (draft?.id === sharePiece.id) {
@@ -804,42 +681,8 @@ export default function App() {
               setComposeFrom("share");
               setScreen("compose");
             }}
-            onRequestAuth={(cb) => {
-              pendingAuthCallbackRef.current = cb;
-              setAuthModalOpen(true);
-            }}
-            onRecipePublished={(record) => {
-              setSharePiece((current) => current?.createdAt === sharePiece.createdAt && current.id === sharePiece.id
-                ? { ...current, publishedRecipeId: record.id }
-                : current);
-              void updateState((prev) => ({
-                ...addSharedRecipe(prev, record),
-                posters: prev.posters.map((poster) => poster.id === sharePiece.id &&
-                  poster.layout === "poster" &&
-                  JSON.stringify(poster.recipe) === JSON.stringify(sharePiece.recipe) &&
-                  poster.parentRecipe?.recipeId === sharePiece.parentRecipe?.recipeId
-                  ? { ...poster, publishedRecipeId: record.id }
-                  : poster),
-              }));
-            }}
-            onPreviewRecipePage={(record) => {
-              setActiveRecipe(record);
-              setRecipeFrom("share");
-              setScreen("recipe");
-            }}
           />
         </div>
-      )}
-
-      {screen === "recipe" && activeRecipe && (
-        <RecipeScreen
-          recipe={activeRecipe}
-          rollPhotos={state.photos}
-          onBack={() => setScreen(recipeFrom)}
-          onTryOnExistingPhoto={handleTryOnExistingPhoto}
-          onTryOnImportedPhoto={handleTryOnImportedPhoto}
-          onOpenParentRecipe={(slug) => void openRecipeSlug(slug)}
-        />
       )}
 
       {screen === "profile" && (
@@ -849,7 +692,6 @@ export default function App() {
           privacyUrl={privacyUrl}
           termsUrl={`${website}/terms`}
           profile={state.profile}
-          ownRecipes={ownRecipes}
           savedLooks={state.savedLooks ?? []}
           photoCount={state.photos.length}
           onOpenRoll={() => handleSelectPrimaryTab("roll")}
@@ -866,11 +708,6 @@ export default function App() {
               setProStatus(undefined);
               return updateState((prev) => clearLocalCreatorSession(prev));
             }).catch(() => setNotice("Couldn’t sign out. Try again."));
-          }}
-          onOpenRecipe={(rec) => {
-            setActiveRecipe(rec);
-            setRecipeFrom("profile");
-            setScreen("recipe");
           }}
           onSelectSavedLook={(look) => handleTryStudio(look.recipe)}
           onDeleteSavedLook={(id) => void updateState((prev) => deleteSavedLook(prev, id), true)}

@@ -160,7 +160,7 @@ async function createLoginNonce() {
 }
 
 async function loadCreatorProfile(
-  sb: SupabaseClient, userId: string, provider: "apple" | "google", name?: string, email?: string,
+  sb: SupabaseClient, userId: string, provider: "apple" | "google" | "email", name?: string, email?: string,
 ): Promise<CreatorProfile> {
   const displayName = name?.trim() || "Creator";
   const existing = await sb.from("profiles").select("handle, display_name").eq("id", userId).maybeSingle();
@@ -175,6 +175,20 @@ async function loadCreatorProfile(
 
 export const isGoogleSignInAvailable = Capacitor.getPlatform() === "ios" && isSupabaseConfigured;
 let googleInitialization: Promise<void> | undefined;
+
+export async function signInWithEmail(email: string, password: string): Promise<CreatorProfile> {
+  const sb = getSupabaseClient();
+  if (!sb) throw new Error("Email sign-in is unavailable.");
+  const { data, error } = await sb.auth.signInWithPassword({ email: email.trim(), password });
+  if (error || !data.user) throw new Error("Couldn’t sign in. Check your email and password.");
+  try {
+    const name = typeof data.user.user_metadata.full_name === "string" ? data.user.user_metadata.full_name : undefined;
+    return await loadCreatorProfile(sb, data.user.id, "email", name, data.user.email);
+  } catch {
+    await sb.auth.signOut({ scope: "local" });
+    throw new Error("Couldn’t load your profile. Try again.");
+  }
+}
 
 export async function signInWithGoogle(): Promise<CreatorProfile | null> {
   const sb = getSupabaseClient();

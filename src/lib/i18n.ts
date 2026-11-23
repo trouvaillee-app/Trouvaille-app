@@ -94,12 +94,11 @@ const EN_DICTIONARY: TranslationDictionary = {
     deleteConfirmAction: "Delete Account",
   },
   auth: {
-    title: "Sign in to share recipes",
-    subtitle:
-      "Attach your @handle and remix lineage to this recipe link. Your photographs never leave this device.",
+    title: "Sign in",
+    subtitle: "Manage your Trouvaille account and access Pro purchases.",
     continueWithApple: "Continue with Apple",
     continueCancel: "Not now",
-    privacyNote: "Zero photos uploaded · Only ~200B recipe values & credit",
+    privacyNote: "Film editing runs on your device.",
   },
 };
 

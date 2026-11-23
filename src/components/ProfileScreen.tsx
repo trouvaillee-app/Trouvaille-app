@@ -6,7 +6,6 @@ import { version } from "../../package.json";
 import type {
   CreatorProfile,
   SavedLookPreset,
-  SharedRecipeRecord,
   ThemePreference,
 } from "@/types";
 import { getRecipeLookName } from "@/lib/cameraLooks";
@@ -19,7 +18,6 @@ import { GlassSheet } from "./GlassSheet";
 
 interface ProfileScreenProps {
   profile: CreatorProfile | null;
-  ownRecipes: SharedRecipeRecord[];
   savedLooks: SavedLookPreset[];
   photoCount: number;
   onOpenRoll: () => void;
@@ -34,7 +32,6 @@ interface ProfileScreenProps {
   onChangeTheme: (theme: ThemePreference) => void;
   onOpenAuth: () => void;
   onUpdateProfile: (profile: CreatorProfile | null) => void;
-  onOpenRecipe: (recipe: SharedRecipeRecord) => void;
   onSelectSavedLook?: (look: SavedLookPreset) => void;
   onDeleteSavedLook?: (id: string) => void;
   onAccountDeleted: () => void;
@@ -43,8 +40,8 @@ interface ProfileScreenProps {
 const themes = ["system", "light", "dark"] as const;
 
 export function ProfileScreen({
-  profile, ownRecipes, savedLooks, photoCount, onOpenRoll, onOpenGallery, hasPro, onOpenPro, theme, dark,
-  supportUrl, privacyUrl, termsUrl, onChangeTheme, onOpenAuth, onUpdateProfile, onOpenRecipe,
+  profile, savedLooks, photoCount, onOpenRoll, onOpenGallery, hasPro, onOpenPro, theme, dark,
+  supportUrl, privacyUrl, termsUrl, onChangeTheme, onOpenAuth, onUpdateProfile,
   onSelectSavedLook, onDeleteSavedLook, onAccountDeleted,
 }: ProfileScreenProps) {
   const { t } = useTranslation();
@@ -95,11 +92,6 @@ export function ProfileScreen({
     }
   };
 
-  const openRecipe = (recipe: SharedRecipeRecord) => {
-    void triggerHaptic("light");
-    onOpenRecipe(recipe);
-  };
-
   return (
     <main className="profile-screen" data-appearance={dark ? "dark" : "light"}>
       <header className="profile-hero screen-dark-locked">
@@ -109,7 +101,7 @@ export function ProfileScreen({
           {profile?.isSignedIn ? (
             <>
               <h2 className="profile-account-title">{profile.name}</h2>
-              {profile.authProvider !== "local" && <p>Signed in with {profile.authProvider === "apple" ? "Apple" : "Google"}</p>}
+              {profile.authProvider !== "local" && <p>Signed in with {{ apple: "Apple", google: "Google", email: "email" }[profile.authProvider]}</p>}
               <form className="profile-handle" onSubmit={(event) => { event.preventDefault(); void saveHandle(); }}>
                 <label className="sr-only" htmlFor="profile-handle">{t.profile.handleLabel}</label>
                 <span aria-hidden="true">@</span>
@@ -131,7 +123,7 @@ export function ProfileScreen({
           ) : (
             <>
               <h2 className="profile-account-title">Your studio</h2>
-              <p>Sign in to publish and credit your recipes.</p>
+              <p>Sign in to manage your account and access Trouvaille Pro.</p>
               <button type="button" className="control-primary" onClick={onOpenAuth}>Sign in</button>
             </>
           )}
@@ -214,22 +206,6 @@ export function ProfileScreen({
                 </div>
               ))}
             </div>
-          </section>
-        )}
-
-        {profile?.isSignedIn && (
-          <section aria-labelledby="owned-recipes">
-            <h2 id="owned-recipes" className="profile-section-title">{t.profile.myRecipesTitle}</h2>
-            {ownRecipes.length ? (
-              <div className={`${glass} profile-list`}>
-                {ownRecipes.map((recipe) => (
-                  <button type="button" key={recipe.id} onClick={() => openRecipe(recipe)}>
-                    <span><strong>{recipe.title}</strong><small>{getRecipeLookName(recipe.values)}</small></span>
-                    <ChevronRight size={17} />
-                  </button>
-                ))}
-              </div>
-            ) : <p className="profile-note">{t.profile.myRecipesEmpty}</p>}
           </section>
         )}
 
