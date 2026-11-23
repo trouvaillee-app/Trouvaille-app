@@ -32,9 +32,62 @@ export interface CameraFrameSpec {
   defaultTone: TemplatePaperTone;
   previewBg: string;
   slots: readonly TemplateSlotRect[];
+  captionAt?: number;
 }
 
 export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
+  {
+    id: "field-notes",
+    name: "Field Notes",
+    title: "Field notes",
+    subtitle: "",
+    description: "A landscape print with a wide paper margin and a small caption.",
+    category: "editorial",
+    count: 1,
+    aspect: "3:2",
+    photoRatio: 2,
+    defaultTone: "ivory",
+    previewBg: "#efeae0",
+    slots: [{ x: .08, y: .075, w: .84, h: .63 }],
+    captionAt: .765,
+  },
+  {
+    id: "quiet-pair",
+    name: "Quiet Pair",
+    title: "In passing",
+    subtitle: "",
+    description: "An asymmetrical diptych for a scene and the detail that goes with it.",
+    category: "editorial",
+    count: 2,
+    aspect: "4:5",
+    photoRatio: 4 / 5,
+    defaultTone: "white",
+    previewBg: "#ffffff",
+    slots: [
+      { x: .08, y: .09, w: .5, h: .59 },
+      { x: .62, y: .36, w: .3, h: .32 },
+    ],
+    captionAt: .755,
+  },
+  {
+    id: "light-studies",
+    name: "Light Studies",
+    title: "Light studies",
+    subtitle: "",
+    description: "One wide photograph and two smaller studies on a dark mount.",
+    category: "editorial",
+    count: 3,
+    aspect: "4:5",
+    photoRatio: 3 / 2,
+    defaultTone: "obsidian",
+    previewBg: "#141415",
+    slots: [
+      { x: .08, y: .075, w: .84, h: .39 },
+      { x: .08, y: .49, w: .405, h: .235 },
+      { x: .515, y: .49, w: .405, h: .235 },
+    ],
+    captionAt: .785,
+  },
   {
     id: "viewfinder",
     name: "Viewfinder",
@@ -492,6 +545,9 @@ export function getPosterRatio(aspect: PosterAspect) {
 
 const defaultSamples = [STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[4], STUDIO_ROLL_PHOTOS[1], STUDIO_ROLL_PHOTOS[10]];
 const presetSamples: Partial<Record<CameraFramePreset, readonly (typeof STUDIO_ROLL_PHOTOS)[number][]>> = {
+  "field-notes": [STUDIO_ROLL_PHOTOS[11]],
+  "quiet-pair": [STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[7]],
+  "light-studies": [STUDIO_ROLL_PHOTOS[10], STUDIO_ROLL_PHOTOS[4], STUDIO_ROLL_PHOTOS[0]],
   viewfinder: [STUDIO_ROLL_PHOTOS[1]],
   "medium-67": [STUDIO_ROLL_PHOTOS[11]],
   "super-8": [STUDIO_ROLL_PHOTOS[4]],

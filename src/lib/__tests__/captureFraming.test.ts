@@ -4,12 +4,21 @@ import {
   formatZoomFactor,
   getActiveZoomStop,
   getCaptureCrop,
-  getFrameCaptureCrop,
 } from "../captureFraming";
 
 describe("camera framing", () => {
   const source = { width: 1440, height: 1080 };
   const viewfinder = { width: 360, height: 720 };
+
+  it("maps an off-center slot onto the same subject in a mirrored preview", () => {
+    const sensor = { width: 1080, height: 1440 };
+    const slot = { x: 16, y: 142, width: 180, height: 240 };
+    const front = getCaptureCrop(sensor, viewfinder, slot, 1, true);
+    const rear = getCaptureCrop(sensor, viewfinder, slot, 1);
+    expect(front.x).toBe(sensor.width - rear.x - rear.width);
+    expect(front.y).toBe(rear.y);
+    expect(front.width).toBe(rear.width);
+  });
 
   it("maps the visible 3:4 frame into a landscape camera source", () => {
     expect(getCaptureCrop(source, viewfinder, { x: 0, y: 90, width: 360, height: 480 }, 1))
@@ -21,28 +30,15 @@ describe("camera framing", () => {
       .toEqual({ x: 605.25, y: 324, width: 229.5, height: 408 });
   });
 
-  it("frames 1x close to full sensor and 0.5x at full limiting sensor edge without negative offsets", () => {
+  it("adds a software crop only above the default 1×", () => {
     const portraitSource = { width: 1080, height: 1440 };
-    const frame = { width: 360, height: 480 };
-
-    const crop05 = getFrameCaptureCrop(portraitSource, frame, 0.5, false);
-    expect(crop05.x).toBeGreaterThanOrEqual(0);
-    expect(crop05.y).toBeGreaterThanOrEqual(0);
-    expect(crop05.width).toBeCloseTo(1080, 1);
-    expect(crop05.height).toBeCloseTo(1440, 1);
-
-    const crop10 = getFrameCaptureCrop(portraitSource, frame, 1, false);
-    expect(crop10.x).toBe(0);
-    expect(crop10.y).toBe(0);
-    expect(crop10.width / portraitSource.width).toBeCloseTo(1, 2);
-
-    const crop20 = getFrameCaptureCrop(portraitSource, frame, 2, false);
-    const crop30 = getFrameCaptureCrop(portraitSource, frame, 3, false);
-    expect(crop20.width).toBeCloseTo(crop10.width / 2, 1);
-    expect(crop30.width).toBeCloseTo(crop10.width / 3, 1);
-
-    const hwCrop05 = getFrameCaptureCrop(portraitSource, frame, 0.5, true);
-    expect(hwCrop05.width).toBeCloseTo(1080, 1);
+    const frame = { x: 0, y: 0, ...viewfinder };
+    const normal = { x: 180, y: 0, width: 720, height: 1440 };
+    expect(getCaptureCrop(portraitSource, viewfinder, frame, 0.5)).toEqual(normal);
+    expect(getCaptureCrop(portraitSource, viewfinder, frame, 1)).toEqual(normal);
+    expect(getCaptureCrop(portraitSource, viewfinder, frame, 2)).toEqual({
+      x: 360, y: 360, width: 360, height: 720,
+    });
   });
 
   it("clamps, resolves active stops, and formats zoom labels across [0.5, 5.0]", () => {
@@ -66,40 +62,24 @@ describe("camera framing", () => {
     expect(formatZoomFactor(2, false)).toBe("2");
   });
 
-  it("preserves the full source at 1× in either orientation until the user zooms in", () => {
-    for (const sensor of [source, { width: 1080, height: 1440 }]) {
-      for (const zoom of [0.5, 1]) {
-        expect(getFrameCaptureCrop(sensor, "full", zoom)).toEqual({ x: 0, y: 0, ...sensor });
-      }
-      expect(getFrameCaptureCrop(sensor, "full", 2)).toEqual({
-        x: sensor.width / 4, y: sensor.height / 4,
-        width: sensor.width / 2, height: sensor.height / 2,
-      });
-    }
-  });
-
-  it("nests inner aspect and Cinema crops strictly inside full-stage viewfinder crop at identical scale", () => {
+  it("uses one preview scale across formats and off-center template slots", () => {
     const portraitSource = { width: 1080, height: 1440 };
     const stage = { width: 390, height: 844 };
-
+    const full = { x: 0, y: 0, ...stage };
     for (const zoom of [1, 2]) {
-      const stageCrop = getCaptureCrop(portraitSource, stage, { x: 0, y: 0, ...stage }, zoom);
-      const stageScaleX = stageCrop.width / stage.width;
-      const stageScaleY = stageCrop.height / stage.height;
-
-      for (const innerRect of [
+      const preview = getCaptureCrop(portraitSource, stage, full, zoom);
+      const scale = preview.width / stage.width;
+      for (const frame of [
         { x: 14, y: 182, width: 362, height: 482.667 }, // 3:4
         { x: 14, y: 241, width: 362, height: 362 },     // 1:1
         { x: 45, y: 120, width: 300, height: 533.333 }, // 9:16
         { x: 22, y: 346, width: 346, height: 145 },     // 2.39:1
       ]) {
-        const innerCrop = getCaptureCrop(portraitSource, stage, innerRect, zoom);
-        expect(innerCrop.width / innerRect.width).toBeCloseTo(stageScaleX, 5);
-        expect(innerCrop.height / innerRect.height).toBeCloseTo(stageScaleY, 5);
-        expect(innerCrop.x).toBeGreaterThanOrEqual(stageCrop.x - 1e-4);
-        expect(innerCrop.y).toBeGreaterThanOrEqual(stageCrop.y - 1e-4);
-        expect(innerCrop.x + innerCrop.width).toBeLessThanOrEqual(stageCrop.x + stageCrop.width + 1e-4);
-        expect(innerCrop.y + innerCrop.height).toBeLessThanOrEqual(stageCrop.y + stageCrop.height + 1e-4);
+        const crop = getCaptureCrop(portraitSource, stage, frame, zoom);
+        expect(crop.x).toBeCloseTo(preview.x + frame.x * scale, 5);
+        expect(crop.y).toBeCloseTo(preview.y + frame.y * scale, 5);
+        expect(crop.width).toBeCloseTo(frame.width * scale, 5);
+        expect(crop.height).toBeCloseTo(frame.height * scale, 5);
       }
     }
   });

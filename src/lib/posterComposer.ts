@@ -501,6 +501,29 @@ async function drawFramePreset(
     ctx.fillStyle = shade;
     ctx.fillRect(0, 0, W, H);
   }
+  if (preset.captionAt !== undefined) {
+    for (const [index, slot] of preset.slots.entries()) {
+      const width = Math.round(W * slot.w);
+      const height = Math.round(H * slot.h);
+      const tile = await renderDevelopedTile(photos[index], width, height, env);
+      ctx.drawImage(tile, W * slot.x, H * slot.y, width, height);
+    }
+    const left = W * .08;
+    const top = H * preset.captionAt;
+    const line = W * .84;
+    ctx.fillStyle = paper ? "#39362e50" : "#f4efe652";
+    ctx.fillRect(left, top, line, 1);
+    ctx.fillStyle = paper ? "#26231d" : "#f4efe6";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.font = getTitleFontCss(options.titleFont, W * .045);
+    ctx.fillText(options.title.trim(), left, top + W * .015, line);
+    ctx.font = `500 ${W * .021}px -apple-system, BlinkMacSystemFont, sans-serif`;
+    ctx.fillText(options.subtitle?.trim() ?? "", left, top + W * .066, line);
+    ctx.textBaseline = "alphabetic";
+    drawCreditMark(ctx, W / 2, H * .974, creditsText, ctx.fillStyle);
+    return;
+  }
   if (preset.id === "half-frame" || preset.id === "square-print" || preset.id === "instant-paper") {
     const pair = preset.id === "half-frame";
     const margin = Math.round(W * (pair ? .023 : .05));

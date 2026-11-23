@@ -136,12 +136,12 @@ describe("Trouvaille Engine v3", () => {
     expect(rWarm - bWarm).toBeGreaterThan(rCool - bCool);
   });
 
-  it("curates 19 active templates with slot-accurate geometry and preserves all legacy frames", () => {
-    const heroFrames = ["viewfinder", "medium-67", "super-8", "specimen", "lookbook", "glass-mount", "twin-35"] as const;
+  it("curates 22 active templates with slot-accurate geometry and preserves all legacy frames", () => {
+    const heroFrames = ["field-notes", "quiet-pair", "light-studies", "viewfinder", "medium-67", "super-8", "specimen", "lookbook", "glass-mount", "twin-35"] as const;
     for (const id of heroFrames) {
       expect(CAMERA_FRAME_PRESETS.some((p) => p.id === id)).toBe(true);
     }
-    expect(CAMERA_FRAME_PRESETS).toHaveLength(19);
+    expect(CAMERA_FRAME_PRESETS).toHaveLength(22);
     for (const preset of CAMERA_FRAME_PRESETS) {
       expect(preset.slots).toHaveLength(preset.count);
       for (const slot of preset.slots) {

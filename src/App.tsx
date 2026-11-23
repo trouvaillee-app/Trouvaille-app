@@ -851,6 +851,9 @@ export default function App() {
           profile={state.profile}
           ownRecipes={ownRecipes}
           savedLooks={state.savedLooks ?? []}
+          photoCount={state.photos.length}
+          onOpenRoll={() => handleSelectPrimaryTab("roll")}
+          onOpenGallery={() => handleSelectPrimaryTab("templates")}
           hasPro={hasPro}
           onOpenPro={() => setProOpen(true)}
           theme={state.theme}

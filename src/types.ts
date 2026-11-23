@@ -189,6 +189,9 @@ export interface FilmRollSession {
 }
 
 export type CameraFramePreset =
+  | "field-notes"
+  | "quiet-pair"
+  | "light-studies"
   | "half-frame"
   | "twin-35"
   | "square-print"

@@ -1,5 +1,6 @@
 export const RECIPE_SAMPLE_IMAGE = "/studio-low-tide.jpg";
 export const STUDIO_FRAME_TITLE = "Low tide";
+export const CAMERA_SAMPLE_IMAGE = "/studio-riverlight.jpg";
 
 export const STUDIO_ROLL_PHOTOS = [
   { id: "ph_seed_1", file: "volcanic-shore", caption: "Volcanic shore" },

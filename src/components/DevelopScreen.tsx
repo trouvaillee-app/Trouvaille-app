@@ -46,6 +46,7 @@ const tools = [
 
 const stockPreviews = FILM_STOCKS.map((film) => createDefaultRecipe(film.id, false));
 const originalPreview = createLookRecipe("aster-400", { kind: "original" }, false);
+const filmSections = ["Emulsion", "Mood", "Hues", "Saved"] as const;
 
 const cropAspects: { id: CropAspect; label: string }[] = [
   { id: "free", label: "Original" },
@@ -101,6 +102,7 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
   const [tool, setTool] = useState<(typeof tools)[number]["id"]>("light");
   const [original, setOriginal] = useState(false);
   const [stockPicker, setStockPicker] = useState(false);
+  const [filmSection, setFilmSection] = useState<(typeof filmSections)[number]>("Emulsion");
   const [opticCategory, setOpticCategory] = useState<ActiveFilmOpticCategory>();
   const [cropOpen, setCropOpen] = useState(false);
   const [stampOpen, setStampOpen] = useState(false);
@@ -366,12 +368,72 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
         </div>
       </div>
       {stockPicker && (
-        <GlassSheet title="Film settings" onClose={() => setStockPicker(false)}>
+        <GlassSheet
+          title="Film settings"
+          className="develop-film-sheet"
+          onClose={() => setStockPicker(false)}
+          footer={
+            <div className="develop-film-footer">
+              <div className="develop-film-tools">
+                <button type="button" className="control-quiet" onClick={() => {
+                  setStockPicker(false);
+                  setStampOpen(true);
+                }}>
+                  <CalendarDays size={15} aria-hidden="true" /> Date stamp
+                </button>
+                <button type="button" className="control-quiet" onClick={() => {
+                  setStockPicker(false);
+                  setOpticCategory("leak");
+                }}>
+                  <Aperture size={15} aria-hidden="true" /> Optics
+                </button>
+                <button type="button" className="control-quiet" onClick={() => {
+                  setStockPicker(false);
+                  setCropOpen(true);
+                }}>
+                  <Crop size={15} aria-hidden="true" /> Crop
+                </button>
+              </div>
+              {(onCopyRecipe || onSaveLook) && (
+                <div className="develop-film-actions">
+                  {onCopyRecipe && (
+                    <button type="button" className="control-quiet" onClick={() => {
+                      onCopyRecipe(recipe);
+                      setStockPicker(false);
+                      void triggerSelectionHaptic();
+                    }}>
+                      <Copy size={15} aria-hidden="true" /> Copy look
+                    </button>
+                  )}
+                  {onSaveLook && (
+                    <button type="button" className="control-primary" onClick={() => {
+                      onSaveLook(getRecipeLookName(recipe, false), recipe);
+                      setLookSavedNotice(true);
+                      window.clearTimeout(savedNoticeTimer.current);
+                      savedNoticeTimer.current = window.setTimeout(() => setLookSavedNotice(false), 1600);
+                      void triggerSelectionHaptic();
+                    }}>
+                      <BookmarkPlus size={15} aria-hidden="true" /> {lookSavedNotice ? "Look saved" : "Save look"}
+                    </button>
+                  )}
+                  <span className="sr-only" role="status">{lookSavedNotice ? "Saved to your looks" : ""}</span>
+                </div>
+              )}
+            </div>
+          }
+        >
+          <div className="develop-film-sections" role="group" aria-label="Film settings categories">
+            {filmSections.filter((section) => section !== "Saved" || savedLooks.length > 0).map((section) => (
+              <button type="button" key={section} aria-pressed={section === filmSection} onClick={() => {
+                setFilmSection(section);
+                void triggerSelectionHaptic();
+              }}>{section}</button>
+            ))}
+          </div>
           {dualPreset && (
-            <p className="editor-note mt-2">Dual preset active · {displayedLook}</p>
+            <p className="editor-note">Dual preset active · {displayedLook}</p>
           )}
-          <p className="editor-note mb-1">Emulsion</p>
-          <div className="capture-film-picker capture-stock-strip" role="group" aria-label="Film stocks">
+          {filmSection === "Emulsion" && <div className="capture-film-picker capture-stock-strip" role="group" aria-label="Film stocks">
             <button type="button" aria-pressed={originalLook} onClick={() => changeLook({ kind: "original" })}>
               <span className="capture-film-thumbnail">
                 <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={originalPreview} targetWidth={126} targetHeight={160} />
@@ -398,25 +460,21 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
                 </button>
               );
             })}
-          </div>
+          </div>}
 
-          <p className="editor-note mt-3 mb-1">Mood</p>
-          <FilmMoodPicker stock={recipe.stock} source={photo.originalDataUrl}
+          {filmSection === "Mood" && <FilmMoodPicker stock={recipe.stock} source={photo.originalDataUrl}
             selected={recipe.mood}
             original={originalLook}
             layerBadge={getLayerBadge((layer) => layer.kind === "mood")}
-            onSelect={(id) => changeLook(id ? { kind: "mood", id } : { kind: "original" })} />
+            onSelect={(id) => changeLook(id ? { kind: "mood", id } : { kind: "original" })} />}
 
-          <p className="editor-note mt-3 mb-1">Hues</p>
-          <FilmTonePicker stock={recipe.stock} source={photo.originalDataUrl}
+          {filmSection === "Hues" && <FilmTonePicker stock={recipe.stock} source={photo.originalDataUrl}
             selected={recipe.tone}
             original={originalLook}
             layerBadge={getLayerBadge((layer) => layer.kind === "tone")}
-            onSelect={(id) => changeLook(id ? { kind: "tone", id } : { kind: "original" })} />
+            onSelect={(id) => changeLook(id ? { kind: "tone", id } : { kind: "original" })} />}
 
-          {savedLooks.length > 0 && (
-            <>
-              <p className="editor-note mt-3 mb-1">Saved looks</p>
+          {filmSection === "Saved" && (
               <div className="capture-film-picker capture-stock-strip" role="group" aria-label="Saved custom looks">
                 {savedLooks.map((item) => (
                   <button key={item.id} type="button" onClick={() => applySaved(item)}>
@@ -427,50 +485,7 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
                   </button>
                 ))}
               </div>
-            </>
           )}
-
-          <div className="grid grid-cols-2 gap-2 mt-3">
-            <button type="button" className="control-quiet" onClick={() => {
-              setStockPicker(false);
-              setStampOpen(true);
-            }}>
-              <CalendarDays size={15} aria-hidden="true" /> Date stamp
-            </button>
-            <button type="button" className="control-quiet" onClick={() => {
-              setStockPicker(false);
-              setOpticCategory("leak");
-            }}>
-              <Aperture size={15} /> Optics
-            </button>
-            <button type="button" className="control-quiet" onClick={() => {
-              setStockPicker(false);
-              setCropOpen(true);
-            }}>
-              <Crop size={15} /> Crop
-            </button>
-            {onCopyRecipe && (
-              <button type="button" className="control-quiet" onClick={() => {
-                onCopyRecipe(recipe);
-                setStockPicker(false);
-                void triggerSelectionHaptic();
-              }}>
-                <Copy size={15} /> Copy
-              </button>
-            )}
-            {onSaveLook && (
-              <button type="button" className="control-quiet" onClick={() => {
-                onSaveLook(getRecipeLookName(recipe, false), recipe);
-                setLookSavedNotice(true);
-                window.clearTimeout(savedNoticeTimer.current);
-                savedNoticeTimer.current = window.setTimeout(() => setLookSavedNotice(false), 1600);
-                void triggerSelectionHaptic();
-              }}>
-                <BookmarkPlus size={15} /> Save
-              </button>
-            )}
-          </div>
-          {lookSavedNotice && <p className="capture-saved-toast" role="status">Saved to your looks</p>}
         </GlassSheet>
       )}
       {opticCategory && (

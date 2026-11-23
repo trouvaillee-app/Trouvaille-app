@@ -7,12 +7,16 @@ export function GlassSheet({
   children,
   placement = "bottom",
   appearance = "dark",
+  footer,
+  className = "",
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   placement?: "top" | "bottom";
   appearance?: "dark" | "light";
+  footer?: ReactNode;
+  className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -25,7 +29,7 @@ export function GlassSheet({
   return (
     <dialog
       ref={ref}
-      className={`glass-sheet ${isLight ? "glass-sheet-light liquid-glass-light" : "screen-dark-locked liquid-glass"} ${placement === "top" ? "glass-sheet-top" : ""}`}
+      className={`glass-sheet ${isLight ? "glass-sheet-light liquid-glass-light" : "screen-dark-locked liquid-glass"} ${placement === "top" ? "glass-sheet-top" : ""} ${footer ? "glass-sheet-docked" : ""} ${className}`}
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
@@ -47,7 +51,8 @@ export function GlassSheet({
             <X size={18} />
           </button>
         </header>
-        {children}
+        {footer ? <div className="glass-sheet-scroll">{children}</div> : children}
+        {footer && <footer className="glass-sheet-footer">{footer}</footer>}
       </div>
     </dialog>
   );

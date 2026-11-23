@@ -50,7 +50,6 @@ export function LiveTemplateOverlay({
             <div
               key={`${id}-live-${index}`}
               className="live-tpl-active-slot"
-              data-multi={preset.count > 1 || undefined}
               style={style}
             >
               {id === "viewfinder" && (

@@ -58,6 +58,14 @@ describe("cameraFlash helpers", () => {
     expect(applyConstraints).toHaveBeenNthCalledWith(2, { torch: true });
   });
 
+  it("keeps the selected ultra-wide lens when changing torch state", async () => {
+    const applyConstraints = vi.fn().mockResolvedValue(undefined);
+    const track = { applyConstraints } as unknown as MediaStreamTrack;
+
+    await setCameraTorch(track, true, 0.5);
+    expect(applyConstraints).toHaveBeenCalledWith({ zoom: { exact: 0.5 }, advanced: [{ torch: true }] });
+  });
+
   it("resolves waitForTorchExposure immediately on abort and after settle window", async () => {
     const controller = new AbortController();
     controller.abort();

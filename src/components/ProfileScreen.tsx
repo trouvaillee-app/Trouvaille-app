@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
-import { ArrowUpRight, ChevronRight, LogOut, ShieldCheck, Trash2 } from "lucide-react";
+import { App as CapacitorApp } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
+import { ArrowUpRight, ChevronRight, FileText, Images, LayoutTemplate, LifeBuoy, LogOut, ShieldCheck, Trash2 } from "lucide-react";
+import { version } from "../../package.json";
 import type {
   CreatorProfile,
   SavedLookPreset,
@@ -18,6 +21,9 @@ interface ProfileScreenProps {
   profile: CreatorProfile | null;
   ownRecipes: SharedRecipeRecord[];
   savedLooks: SavedLookPreset[];
+  photoCount: number;
+  onOpenRoll: () => void;
+  onOpenGallery: () => void;
   hasPro: boolean;
   onOpenPro: () => void;
   theme: ThemePreference;
@@ -37,7 +43,9 @@ interface ProfileScreenProps {
 const themes = ["system", "light", "dark"] as const;
 
 export function ProfileScreen({
-  profile, ownRecipes, savedLooks, hasPro, onOpenPro, theme, dark, supportUrl, privacyUrl, termsUrl, onChangeTheme, onOpenAuth, onUpdateProfile, onOpenRecipe, onSelectSavedLook, onDeleteSavedLook, onAccountDeleted,
+  profile, ownRecipes, savedLooks, photoCount, onOpenRoll, onOpenGallery, hasPro, onOpenPro, theme, dark,
+  supportUrl, privacyUrl, termsUrl, onChangeTheme, onOpenAuth, onUpdateProfile, onOpenRecipe,
+  onSelectSavedLook, onDeleteSavedLook, onAccountDeleted,
 }: ProfileScreenProps) {
   const { t } = useTranslation();
   const [handle, setHandle] = useState(profile?.handle ?? "");
@@ -45,9 +53,18 @@ export function ProfileScreen({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(false);
+  const [appVersion, setAppVersion] = useState(version);
   const glass = dark ? "liquid-glass" : "liquid-glass-light";
 
   useEffect(() => { setHandle(profile?.handle ?? ""); }, [profile?.handle]);
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let active = true;
+    void CapacitorApp.getInfo().then(({ version, build }) => {
+      if (active) setAppVersion(`${version} (${build})`);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   const saveHandle = async () => {
     if (!profile || handleStatus === "saving") return;
@@ -92,6 +109,7 @@ export function ProfileScreen({
           {profile?.isSignedIn ? (
             <>
               <h2 className="profile-account-title">{profile.name}</h2>
+              {profile.authProvider !== "local" && <p>Signed in with {profile.authProvider === "apple" ? "Apple" : "Google"}</p>}
               <form className="profile-handle" onSubmit={(event) => { event.preventDefault(); void saveHandle(); }}>
                 <label className="sr-only" htmlFor="profile-handle">{t.profile.handleLabel}</label>
                 <span aria-hidden="true">@</span>
@@ -99,10 +117,12 @@ export function ProfileScreen({
                   id="profile-handle"
                   type="text"
                   autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   value={handle}
                   onChange={(event) => { setHandle(event.target.value); setHandleStatus("idle"); }}
                 />
-                <button type="submit" className="control-primary" disabled={handleStatus === "saving"}>
+                <button type="submit" className="control-primary" disabled={handleStatus === "saving" || handle.trim() === profile.handle}>
                   {handleStatus === "saving" ? "Saving…" : handleStatus === "saved" ? t.profile.handleSaved : t.profile.saveHandle}
                 </button>
               </form>
@@ -121,8 +141,41 @@ export function ProfileScreen({
       <div className="profile-body">
         <button type="button" className={`${glass} profile-pref-row w-full`} onClick={onOpenPro}>
           <span>Trouvaille Pro</span>
-          <span>{hasPro ? "Active" : "View plans"}</span>
+          <span>{hasPro ? "Active" : "Plans & restore"} <ChevronRight size={15} aria-hidden="true" /></span>
         </button>
+
+        <section aria-labelledby="profile-appearance">
+          <h2 id="profile-appearance" className="profile-section-title">{t.profile.appearanceLabel}</h2>
+          <div className={`${glass} profile-theme`} role="group" aria-label={t.profile.appearanceLabel}>
+            {themes.map((option) => (
+              <button
+                type="button"
+                key={option}
+                aria-pressed={option === theme}
+                onClick={() => { void triggerSelectionHaptic(); onChangeTheme(option); }}
+              >
+                {t.profile.themes[option]}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section aria-labelledby="profile-library">
+          <h2 id="profile-library" className="profile-section-title">Studio</h2>
+          <div className={`${glass} profile-list`}>
+            <button type="button" onClick={onOpenRoll}>
+              <span className="profile-row-label">
+                <Images size={17} aria-hidden="true" />
+                <span><strong>Photo library</strong><small>{photoCount} {photoCount === 1 ? "photo" : "photos"}</small></span>
+              </span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+            <button type="button" onClick={onOpenGallery}>
+              <span className="profile-row-label"><LayoutTemplate size={17} aria-hidden="true" /> <strong>Browse templates</strong></span>
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
+          </div>
+        </section>
 
         {savedLooks.length > 0 && (
           <section aria-labelledby="saved-looks-heading">
@@ -180,40 +233,37 @@ export function ProfileScreen({
           </section>
         )}
 
-        <section aria-labelledby="profile-appearance">
-          <h2 id="profile-appearance" className="profile-section-title">{t.profile.appearanceLabel}</h2>
-          <div className={`${glass} profile-theme`} role="group" aria-label={t.profile.appearanceLabel}>
-            {themes.map((option) => (
-              <button
-                type="button"
-                key={option}
-                aria-pressed={option === theme}
-                onClick={() => { void triggerSelectionHaptic(); onChangeTheme(option); }}
-              >
-                {t.profile.themes[option]}
-              </button>
-            ))}
-          </div>
-        </section>
-
-        <p className="profile-note profile-privacy"><ShieldCheck size={16} /> {t.profile.localPrivacyNote}</p>
-        <nav className={`${glass} profile-resource-links`} aria-label="Support and policies">
-          {[
-            ["Support", supportUrl],
-            ["Privacy Policy", privacyUrl],
-            ["Terms of Use", termsUrl],
-          ].map(([label, href]) => (
-            <a key={label} href={href} target="_blank" rel="noreferrer">
-              {label} <ArrowUpRight size={15} aria-hidden="true" />
-            </a>
-          ))}
-        </nav>
         {profile?.isSignedIn && (
-          <div className="profile-account-actions">
-            <button type="button" onClick={() => onUpdateProfile(null)}><LogOut size={15} /> {t.profile.signOut}</button>
-            <button type="button" onClick={() => { setDeleteError(false); setDeleteOpen(true); }}><Trash2 size={15} /> {t.profile.deleteAccount}</button>
-          </div>
+          <section aria-labelledby="profile-account-settings">
+            <h2 id="profile-account-settings" className="profile-section-title">Account</h2>
+            <div className={`${glass} profile-list`}>
+              <button type="button" onClick={() => onUpdateProfile(null)}>
+                <span className="profile-row-label"><LogOut size={17} aria-hidden="true" /> {t.profile.signOut}</span>
+              </button>
+              <button type="button" className="profile-delete-action" onClick={() => { setDeleteError(false); setDeleteOpen(true); }}>
+                <span className="profile-row-label"><Trash2 size={17} aria-hidden="true" /> {t.profile.deleteAccount}</span>
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+          </section>
         )}
+        <section aria-labelledby="profile-support">
+          <h2 id="profile-support" className="profile-section-title">Help & privacy</h2>
+          <nav className={`${glass} profile-resource-links`} aria-label="Support and policies">
+            {[
+              { label: "Support", href: supportUrl, Icon: LifeBuoy },
+              { label: "Privacy Policy", href: privacyUrl, Icon: ShieldCheck },
+              { label: "Terms of Use", href: termsUrl, Icon: FileText },
+            ].map(({ label, href, Icon }) => (
+              <a key={label} href={href} target="_blank" rel="noreferrer">
+                <span className="profile-row-label"><Icon size={17} aria-hidden="true" /> {label}</span>
+                <ArrowUpRight size={15} aria-hidden="true" />
+              </a>
+            ))}
+          </nav>
+          <p className="profile-note profile-privacy"><ShieldCheck size={16} aria-hidden="true" /> {t.profile.localPrivacyNote}</p>
+        </section>
+        <p className="profile-version">Trouvaille {appVersion}</p>
       </div>
 
       {deleteOpen && (

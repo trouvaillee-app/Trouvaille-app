@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import type { CameraFrameSpec } from "@/lib/framePresets";
-import { getPosterRatio } from "@/lib/framePresets";
+import { getPosterRatio, PAPER_SWATCHES } from "@/lib/framePresets";
+import type { TemplatePaperTone } from "@/types";
 
 function getBackdropStyle(preset: CameraFrameSpec): string {
   if (preset.id === "glass-mount") return "radial-gradient(circle at 50% 42%, #2e3440, #14161b 82%)";
@@ -17,12 +18,20 @@ export function FrameTemplateArt({
   preset,
   images,
   className = "",
+  paperTone = preset.defaultTone,
+  title = preset.title,
+  subtitle = preset.subtitle,
 }: {
   preset: CameraFrameSpec;
   images: readonly string[];
   className?: string;
+  paperTone?: TemplatePaperTone;
+  title?: string;
+  subtitle?: string;
 }) {
   const aspectRatio = getPosterRatio(preset.aspect);
+  const captionAt = preset.captionAt;
+  const paper = captionAt === undefined ? undefined : PAPER_SWATCHES.find(({ id }) => id === paperTone);
 
   return (
     <span
@@ -31,7 +40,9 @@ export function FrameTemplateArt({
       data-aspect={preset.aspect}
       style={{
         aspectRatio: String(aspectRatio),
-        background: getBackdropStyle(preset),
+        "--tpl-ratio": aspectRatio,
+        background: paper?.hex ?? getBackdropStyle(preset),
+        color: paper ? (paperTone === "obsidian" ? "#f4efe6" : "#26231d") : undefined,
       } as CSSProperties}
       aria-hidden="true"
     >
@@ -59,6 +70,13 @@ export function FrameTemplateArt({
           />
         );
       })}
+
+      {captionAt !== undefined && (
+        <span className="tpl-art-caption" style={{ top: `${captionAt * 100}%` }}>
+          {title && <strong>{title}</strong>}
+          {subtitle && <small>{subtitle}</small>}
+        </span>
+      )}
 
       {preset.id === "viewfinder" && (
         <span className="tpl-art-vf">

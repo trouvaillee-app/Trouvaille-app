@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowUpRight, Camera, Images, Sparkles } from "lucide-react";
+import { ArrowUpRight, Camera, Images } from "lucide-react";
 import type {
   CameraFramePreset,
   FilmStockId,
@@ -13,12 +13,12 @@ import { triggerSelectionHaptic } from "@/lib/haptics";
 import { FrameTemplateArt } from "./FrameTemplateArt";
 import { GlassSheet } from "./GlassSheet";
 
-const CATEGORIES: { id: TemplateCategory; label: string; thumb: string }[] = [
-  { id: "all", label: "Curated", thumb: "/studio-roll/hill-village.jpg" },
-  { id: "cinema", label: "Cinema Stills", thumb: "/studio-roll/last-train.jpg" },
-  { id: "editorial", label: "Editorial Prints", thumb: "/studio-roll/blood-orange.jpg" },
-  { id: "strip", label: "Film Strips", thumb: "/studio-roll/rain-bus.jpg" },
-  { id: "archive", label: "Darkroom Archive", thumb: "/studio-roll/concrete-passage.jpg" },
+const CATEGORIES: { id: TemplateCategory; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "editorial", label: "Editorial" },
+  { id: "cinema", label: "Cinema" },
+  { id: "strip", label: "Strips" },
+  { id: "archive", label: "Archive" },
 ];
 
 export interface TemplateLaunchOptions {
@@ -46,6 +46,7 @@ export function TemplatesScreen({
   const [previewMine, setPreviewMine] = useState(false);
   const [selected, setSelected] = useState<CameraFrameSpec>();
   const [selectedPhotoIds, setSelectedPhotoIds] = useState<string[]>();
+  const [selectedImages, setSelectedImages] = useState<readonly string[]>([]);
   const [customTitle, setCustomTitle] = useState("");
   const [customSubtitle, setCustomSubtitle] = useState("");
   const [paperTone, setPaperTone] = useState<TemplatePaperTone>("ivory");
@@ -60,14 +61,23 @@ export function TemplatesScreen({
     [category],
   );
 
-  const openTemplate = (item: CameraFrameSpec, photos?: RollPhotoItem[]) => {
+  const openTemplate = (item: CameraFrameSpec, images: readonly string[], photos?: RollPhotoItem[]) => {
     setSelected(item);
+    setSelectedImages(images);
     setSelectedPhotoIds(photos?.map((photo) => photo.id));
-    setCustomTitle("");
+    setCustomTitle(item.captionAt === undefined ? "" : item.title);
     setCustomSubtitle("");
     setPaperTone(item.defaultTone);
     setStockOverride(undefined);
     void triggerSelectionHaptic();
+  };
+
+  const launchTemplate = (preset: CameraFramePreset, useSamples: boolean) => {
+    setSelected(undefined);
+    onUseTemplate({
+      preset, title: customTitle, subtitle: customSubtitle, paperTone, stockOverride, useSamples,
+      photoIds: useSamples ? undefined : selectedPhotoIds,
+    });
   };
 
   return (
@@ -75,7 +85,6 @@ export function TemplatesScreen({
       <header className="cosmos-header">
         <div>
           <h1 className="templates-title">Gallery</h1>
-          <span className="cosmos-count">{visibleTemplates.length} editions</span>
         </div>
         {hasRoll && (
           <button
@@ -92,25 +101,24 @@ export function TemplatesScreen({
         )}
       </header>
 
-      <div className="cosmos-pill-bar" role="group" aria-label="Curated collections">
-        {CATEGORIES.map(({ id, label, thumb }) => (
+      <div className="cosmos-pill-bar" role="group" aria-label="Template collections">
+        {CATEGORIES.map(({ id, label }) => (
           <button
             key={id}
             type="button"
-            className={`${glass} cosmos-pill`}
+            className={category === id ? `${glass} cosmos-pill` : "cosmos-pill"}
             aria-pressed={category === id}
             onClick={() => {
               setCategory(id);
               void triggerSelectionHaptic();
             }}
           >
-            <img src={thumb} alt="" aria-hidden="true" />
-            <span>{label}</span>
+            {label}
           </button>
         ))}
       </div>
 
-      <section className="cosmos-masonry" aria-label="Museum template collection">
+      <section className="cosmos-grid" aria-label="Templates">
         {visibleTemplates.map((item, cardIndex) => {
           const photos = previewMine && hasRoll
             ? Array.from({ length: Math.min(item.count, rollPhotos.length) }, (_, index) => rollPhotos[(cardIndex + index) % rollPhotos.length])
@@ -121,13 +129,12 @@ export function TemplatesScreen({
               key={item.id}
               type="button"
               className="cosmos-tile"
-              onClick={() => openTemplate(item, photos)}
+              data-featured={item.id === "field-notes" || undefined}
+              onClick={() => openTemplate(item, images, photos)}
             >
-              <FrameTemplateArt
-                preset={item}
-                images={images}
-                className="cosmos-tile-art"
-              />
+              <span className="cosmos-tile-mount">
+                <FrameTemplateArt preset={item} images={images} className="cosmos-tile-art" />
+              </span>
               <span className="cosmos-tile-caption">
                 <strong>{item.name}</strong>
                 <small>{item.count} {item.count === 1 ? "frame" : "frames"} · {item.aspect}</small>
@@ -138,9 +145,42 @@ export function TemplatesScreen({
       </section>
 
       {selected && (
-        <GlassSheet title={selected.name} appearance={dark ? "dark" : "light"} onClose={() => setSelected(undefined)}>
-          <p className="editor-note mt-2">{selected.description}</p>
-          <div className="grid gap-2 pt-3">
+        <GlassSheet
+          title={selected.name}
+          className="template-detail-sheet"
+          appearance={dark ? "dark" : "light"}
+          onClose={() => setSelected(undefined)}
+          footer={
+            <div className="template-detail-actions">
+              {hasRoll && (
+                <button type="button" className="control-primary" onClick={() => launchTemplate(selected.id, false)}>
+                  <Images size={16} aria-hidden="true" /> Use Roll photos
+                </button>
+              )}
+              <div className="template-detail-alternatives">
+                <button type="button" className={hasRoll ? "control-quiet" : "control-primary"}
+                  onClick={() => launchTemplate(selected.id, true)}>
+                  <ArrowUpRight size={15} aria-hidden="true" /> Try with samples
+                </button>
+                <button type="button" className="control-quiet" onClick={() => {
+                  setSelected(undefined);
+                  onShootWithFrame(selected.id);
+                }}>
+                  <Camera size={15} aria-hidden="true" /> Shoot in frame
+                </button>
+              </div>
+            </div>
+          }
+        >
+          <div className="template-detail-intro">
+            <FrameTemplateArt preset={selected} images={selectedImages} paperTone={paperTone}
+              title={customTitle} subtitle={customSubtitle} className="template-detail-art" />
+            <div>
+              <p>{selected.description}</p>
+              <small>{selected.count} {selected.count === 1 ? "frame" : "frames"} · {selected.aspect}</small>
+            </div>
+          </div>
+          <div className="grid min-w-0 gap-2 pt-3">
             <div className="editor-field">
               <label htmlFor="template-custom-title">Title</label>
               <input
@@ -201,59 +241,6 @@ export function TemplatesScreen({
                 ))}
               </div>
             </div>
-          </div>
-
-          <div className="grid gap-2 mt-4">
-            {hasRoll && (
-              <button
-                type="button"
-                className="control-primary w-full"
-                onClick={() => {
-                  const target = selected;
-                  setSelected(undefined);
-                  onUseTemplate({
-                    preset: target.id,
-                    title: customTitle,
-                    subtitle: customSubtitle,
-                    paperTone,
-                    stockOverride,
-                    useSamples: false,
-                    photoIds: selectedPhotoIds,
-                  });
-                }}
-              >
-                <Sparkles size={16} aria-hidden="true" /> Use with your Roll
-              </button>
-            )}
-            <button
-              type="button"
-              className={hasRoll ? "control-quiet w-full" : "control-primary w-full"}
-              onClick={() => {
-                const target = selected;
-                setSelected(undefined);
-                onUseTemplate({
-                  preset: target.id,
-                  title: customTitle,
-                  subtitle: customSubtitle,
-                  paperTone,
-                  stockOverride,
-                  useSamples: true,
-                });
-              }}
-            >
-              <ArrowUpRight size={16} aria-hidden="true" /> Customize with Studio Samples
-            </button>
-            <button
-              type="button"
-              className="control-quiet w-full"
-              onClick={() => {
-                const target = selected;
-                setSelected(undefined);
-                onShootWithFrame(target.id);
-              }}
-            >
-              <Camera size={16} aria-hidden="true" /> Shoot live in this frame
-            </button>
           </div>
         </GlassSheet>
       )}

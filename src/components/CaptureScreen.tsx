@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { Aperture, ArrowUpRight, ImagePlus, Images, LayoutTemplate, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, Video, X, Zap, ZapOff } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
 import type { CameraFramePreset, CameraPreservedSettings, DateStampSettings, FilmRollSession, FilmStockId, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, WhiteBalancePreset } from "@/types";
-import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, clampCameraZoom, formatZoomFactor, getCaptureCrop, getFrameCaptureCrop } from "@/lib/captureFraming";
+import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, clampCameraZoom, formatZoomFactor, getCaptureCrop } from "@/lib/captureFraming";
 import { canUseCameraTorch, setCameraTorch, waitForTorchExposure } from "@/lib/cameraFlash";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
 import { DEFAULT_OPTICS_INTENSITY, NEW_OPTICS_INTENSITY, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
@@ -12,8 +12,8 @@ import { DATE_STAMP_COLORS, formatFilmDateStamp, renderFilmFrameToCanvas } from 
 import { triggerHaptic, triggerSelectionHaptic } from "@/lib/haptics";
 import { playFilmAdvance, playShutterSound } from "@/lib/soundEffects";
 import { useTranslation } from "@/lib/i18n";
-import { RECIPE_SAMPLE_IMAGE } from "@/lib/samplePhotos";
-import { getCameraFramePreset, getPosterRatio } from "@/lib/framePresets";
+import { CAMERA_SAMPLE_IMAGE } from "@/lib/samplePhotos";
+import { getCameraFramePreset, getPosterRatio, type TemplateSlotRect } from "@/lib/framePresets";
 import { CameraFrameCards } from "./CameraFrameCards";
 import { CameraSettingsDeck, WB_PRESETS, type FrameGuide } from "./CameraSettingsDeck";
 import { CaptureHorizon } from "./CaptureHorizon";
@@ -90,7 +90,21 @@ const originalPreview = createLookRecipe("aster-400", { kind: "original" });
 type FocusMode = "continuous" | "single-shot";
 type Point = { x: number; y: number };
 type FocusCapabilities = MediaTrackCapabilities & { focusMode?: string[] };
+type ZoomConstraints = MediaTrackConstraints & { zoom?: ConstrainDouble };
 type OrientationWithPermission = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<PermissionState> };
+
+function readTrackZoom(track: MediaStreamTrack) {
+  return (track.getSettings() as MediaTrackSettings & { zoom?: number }).zoom;
+}
+
+async function setTrackZoom(track: MediaStreamTrack, zoom: number) {
+  if (Math.abs((readTrackZoom(track) ?? Infinity) - zoom) < 0.05) return;
+  const constraints: ZoomConstraints = { ...track.getConstraints(), zoom: { exact: zoom } };
+  await track.applyConstraints(constraints);
+  if (Math.abs((readTrackZoom(track) ?? Infinity) - zoom) >= 0.05) {
+    throw new Error("Camera zoom unavailable");
+  }
+}
 
 function getFocusModes(track: MediaStreamTrack) {
   try {
@@ -103,55 +117,17 @@ function getFocusModes(track: MediaStreamTrack) {
   }
 }
 
-function resolveStageOrSlotCrop(
-  source: { width: number; height: number },
+function getViewfinderFrame(
   stage: DOMRect,
   frame: DOMRect,
-  zoom: number,
-  fullFrame: boolean,
-  hasHardwareUltraWide: boolean,
-  presetId?: string,
-  activeSlot?: { x: number; y: number; w: number; h: number },
-) {
-  if (!presetId || presetId === "cinema") {
-    const captureRect = fullFrame
-      ? { x: 0, y: 0, width: stage.width, height: stage.height }
-      : presetId && activeSlot
-        ? {
-            x: (frame.left - stage.left) + activeSlot.x * frame.width,
-            y: (frame.top - stage.top) + activeSlot.y * frame.height,
-            width: activeSlot.w * frame.width,
-            height: activeSlot.h * frame.height,
-          }
-        : {
-            x: frame.left - stage.left,
-            y: frame.top - stage.top,
-            width: frame.width,
-            height: frame.height,
-          };
-    return getCaptureCrop(source, { width: stage.width, height: stage.height }, captureRect, zoom);
-  }
-  const target = fullFrame
-    ? "full"
-    : activeSlot
-      ? { width: frame.width * activeSlot.w, height: frame.height * activeSlot.h }
-      : { width: frame.width, height: frame.height };
-  return getFrameCaptureCrop(source, target, zoom, hasHardwareUltraWide);
-}
-
-function appendRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
-  ctx.moveTo(x + radius, y);
-  ctx.arcTo(x + w, y, x + w, y + h, radius);
-  ctx.arcTo(x + w, y + h, x, y + h, radius);
-  ctx.arcTo(x, y + h, x, y, radius);
-  ctx.arcTo(x, y, x + w, y, radius);
-  ctx.closePath();
-}
-
-function traceRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
-  ctx.beginPath();
-  appendRoundedRect(ctx, x, y, w, h, r);
+  slot?: TemplateSlotRect,
+): OpticsFrame {
+  return {
+    x: frame.left - stage.left + (slot?.x ?? 0) * frame.width,
+    y: frame.top - stage.top + (slot?.y ?? 0) * frame.height,
+    width: frame.width * (slot?.w ?? 1),
+    height: frame.height * (slot?.h ?? 1),
+  };
 }
 
 export function CaptureScreen({
@@ -177,8 +153,7 @@ export function CaptureScreen({
   const zoomDialRef = useRef<HTMLDivElement>(null);
   const changingLock = useRef(false);
   const lastSavedPrefsJson = useRef<string>(undefined);
-  const defaultHwZoomRef = useRef<number>(1);
-  const hwZoomAppliedRef = useRef<boolean>(false);
+  const zoomQueue = useRef(Promise.resolve());
   const [wantsCamera, setWantsCamera] = useState(() => resumeCamera || Capacitor.isNativePlatform());
   const [camera, setCamera] = useState<CameraStatus>(() => wantsCamera ? "starting" : "studio");
   const [attempt, setAttempt] = useState(0);
@@ -186,10 +161,11 @@ export function CaptureScreen({
   const [frontCamera, setFrontCamera] = useState(false);
   const [ratio, setRatio] = useState<FrameRatio>(() => initialPrefs?.ratio ?? "3:4");
   const [videoRatio, setVideoRatio] = useState(3 / 4);
-  const [sampleRatio, setSampleRatio] = useState(2 / 3);
+  const [sampleRatio, setSampleRatio] = useState(9 / 16);
   const [effectiveZoom, setZoom] = useState(1);
   const [zoomDialOpen, setZoomDialOpen] = useState(false);
-  const [hwZoomRange, setHwZoomRange] = useState<{ min: number; max: number; base: number }>();
+  const [ultraWideAvailable, setUltraWideAvailable] = useState(false);
+  const [appliedLensZoom, setAppliedLensZoom] = useState(1);
   const { dateStamp, dateStyle, dateColor, datePosition } = cameraDateStamp;
   const [guide, setGuide] = useState<FrameGuide>(() => initialPrefs?.guide ?? "off");
   const [levelEnabled, setLevelEnabled] = useState(() => Boolean(initialPrefs?.levelEnabled));
@@ -296,12 +272,14 @@ export function CaptureScreen({
   const controlsDisabled = camera === "starting" || remaining > 0 || flash || lighting;
   const flashAvailable = !live || hasTorch;
   const flashArmed = flashAvailable && flashEnabled;
-  const hasHardwareUltraWide = live && Boolean(hwZoomRange && hwZoomRange.min <= hwZoomRange.base * 0.65);
+  const hasHardwareUltraWide = live && ultraWideAvailable;
+  const requestedLensZoom = hasHardwareUltraWide ? Math.min(1, effectiveZoom) : 1;
+  const switchingLens = live && requestedLensZoom !== appliedLensZoom;
   const stampDate = new Date().toISOString();
   const stampPalette = DATE_STAMP_COLORS[dateColor ?? "white"] ?? DATE_STAMP_COLORS.white;
 
   const applyZoom = (value: number) => {
-    const next = clampCameraZoom(value);
+    const next = clampCameraZoom(Math.max(hasHardwareUltraWide ? MIN_CAMERA_ZOOM : 1, value));
     if (Math.floor(effectiveZoom * 2) !== Math.floor(next * 2)) void triggerSelectionHaptic();
     setZoom(next);
   };
@@ -362,10 +340,8 @@ export function CaptureScreen({
     async function connect() {
       try {
         if (!navigator.mediaDevices?.getUserMedia || !video) throw new Error("Camera unavailable");
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: facing, width: { ideal: 1080 }, height: { ideal: 1440 } },
-          audio: false,
-        });
+        const constraints: ZoomConstraints = { facingMode: facing, width: { ideal: 1440 }, zoom: { ideal: 1 } };
+        stream = await navigator.mediaDevices.getUserMedia({ video: constraints, audio: false });
         if (cancelled) {
           stream.getTracks().forEach((track) => track.stop());
           return;
@@ -392,42 +368,39 @@ export function CaptureScreen({
         }
         if (track) {
           setFocusModes(getFocusModes(track));
-          const initialHwZoom = (track.getSettings() as MediaTrackSettings & { zoom?: number }).zoom;
-          const baseZoom = typeof initialHwZoom === "number" && Number.isFinite(initialHwZoom) && initialHwZoom > 0 ? initialHwZoom : 1;
-          defaultHwZoomRef.current = baseZoom;
-          hwZoomAppliedRef.current = false;
+          let ultraWide = false;
           try {
             const zoomCap = (track.getCapabilities() as MediaTrackCapabilities & { zoom?: { min?: number; max?: number } }).zoom;
-            if (zoomCap && typeof zoomCap.max === "number" && zoomCap.max > (zoomCap.min ?? 1)) {
-              setHwZoomRange({ min: zoomCap.min ?? 1, max: zoomCap.max, base: baseZoom });
-            } else {
-              setHwZoomRange(undefined);
+            if ((zoomCap?.min ?? 1) <= 1 && (zoomCap?.max ?? 0) >= 1) {
+              await setTrackZoom(track, 1);
+              ultraWide = !isFront && (zoomCap?.min ?? 1) <= MIN_CAMERA_ZOOM;
             }
           } catch {
-            setHwZoomRange(undefined);
+            const actualZoom = readTrackZoom(track);
+            if (actualZoom !== undefined && Math.abs(actualZoom - 1) >= 0.05) {
+              throw new Error("Could not reset camera to the main lens");
+            }
           }
+          if (cancelled) return;
+          setUltraWideAvailable(ultraWide);
           track.onended = () => {
             if (cancelled) return;
             torchExposure.current?.abort();
             setLockedPoint(undefined);
-            setHwZoomRange(undefined);
-            hwZoomAppliedRef.current = false;
+            setUltraWideAvailable(false);
             setCamera("unavailable");
           };
         } else {
-          defaultHwZoomRef.current = 1;
-          hwZoomAppliedRef.current = false;
-          setHwZoomRange(undefined);
+          setUltraWideAvailable(false);
         }
-        // Always open on native uncropped 1x wide lens like iPhone Camera.
+        setAppliedLensZoom(1);
         setZoom(1);
         setCamera("live");
         onCameraConnected(true);
       } catch (error) {
         stream?.getTracks().forEach((track) => track.stop());
         if (!cancelled) {
-          hwZoomAppliedRef.current = false;
-          setHwZoomRange(undefined);
+          setUltraWideAvailable(false);
           setCamera(error instanceof DOMException && error.name === "NotAllowedError" ? "denied" : "unavailable");
         }
       }
@@ -443,38 +416,32 @@ export function CaptureScreen({
   }, [wantsCamera, attempt, facing, onCameraConnected]);
 
   useEffect(() => {
-    if (!hasHardwareUltraWide || !hwZoomRange) return;
-    // Never force zoom constraints automatically on startup when at default 1x lens.
-    if (effectiveZoom >= 1 && !hwZoomAppliedRef.current) return;
+    if (!hasHardwareUltraWide) return;
     const track = (videoRef.current?.srcObject as MediaStream | null | undefined)?.getVideoTracks()[0];
     if (!track || track.readyState !== "live") return;
-    const requestingWide = effectiveZoom < 1;
-    const targetHwZoom = requestingWide
-      ? Math.max(hwZoomRange.min, Math.min(hwZoomRange.base, hwZoomRange.base * effectiveZoom))
-      : hwZoomRange.base;
-    const appliedZoom = (track.getSettings() as MediaTrackSettings & { zoom?: number }).zoom;
-    if (appliedZoom !== undefined && Math.abs(appliedZoom - targetHwZoom) < 0.05) {
-      hwZoomAppliedRef.current = requestingWide;
-      return;
-    }
     let cancelled = false;
-    void track.applyConstraints({ advanced: [{ zoom: targetHwZoom } as MediaTrackConstraintSet] }).then(() => {
-      if (cancelled) return;
-      const actual = (track.getSettings() as MediaTrackSettings & { zoom?: number }).zoom;
-      if (typeof actual !== "number" || Math.abs(actual - targetHwZoom) > 0.15) {
-        hwZoomAppliedRef.current = false;
-        setHwZoomRange(undefined);
-      } else {
-        hwZoomAppliedRef.current = requestingWide;
-      }
-    }).catch(() => {
-      if (!cancelled) {
-        hwZoomAppliedRef.current = false;
-        setHwZoomRange(undefined);
+    zoomQueue.current = zoomQueue.current.then(async () => {
+      if (cancelled || track.readyState !== "live") return;
+      try {
+        await setTrackZoom(track, requestedLensZoom);
+        if (!cancelled) setAppliedLensZoom(requestedLensZoom);
+      } catch {
+        if (cancelled) return;
+        try {
+          await setTrackZoom(track, 1);
+        } catch {
+          if (cancelled) return;
+          track.stop();
+          setCamera("unavailable");
+        }
+        if (cancelled) return;
+        setUltraWideAvailable(false);
+        setAppliedLensZoom(1);
+        setZoom(1);
       }
     });
     return () => { cancelled = true; };
-  }, [hasHardwareUltraWide, hwZoomRange, effectiveZoom]);
+  }, [hasHardwareUltraWide, requestedLensZoom]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -485,13 +452,11 @@ export function CaptureScreen({
 
     const raw = document.createElement("canvas");
     const ctx = raw.getContext("2d");
-    const graded = document.createElement("canvas");
     if (!ctx) return;
 
     const sample = studio ? new Image() : undefined;
-    let width = 0;
-    let height = 0;
-    let frameRect: OpticsFrame | undefined;
+    let bounds = stage.getBoundingClientRect();
+    let frameRect = getViewfinderFrame(bounds, captureFrame.getBoundingClientRect(), activeSlot);
     let frame = 0;
     let last = -Infinity;
     let lastVideoTime = -1;
@@ -499,241 +464,51 @@ export function CaptureScreen({
     let frameTimeout: number | undefined;
 
     function draw() {
-      if (!canvas || !ctx || !width || !height) return;
+      if (!canvas || !ctx || !bounds.width || !bounds.height || !frameRect.width || !frameRect.height) return;
       const source = live ? video : sample;
       if (!source) return;
-      const srcW = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth;
-      const srcH = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight;
-      if (!srcW || !srcH || (source instanceof HTMLVideoElement && source.readyState < 2)) return;
+      const sourceSize = source instanceof HTMLVideoElement
+        ? { width: source.videoWidth, height: source.videoHeight }
+        : { width: source.naturalWidth, height: source.naturalHeight };
+      if (!sourceSize.width || !sourceSize.height || (source instanceof HTMLVideoElement && source.readyState < 2)) return;
 
-      const targetWidth = Math.min(420, width);
-      const targetHeight = Math.max(2, Math.round(targetWidth * height / width));
-      if (canvas.width !== targetWidth) canvas.width = targetWidth;
-      if (canvas.height !== targetHeight) canvas.height = targetHeight;
-
-      const seed = live && recipe.engineVersion >= 2 ? Math.floor(performance.now() / 100) : undefined;
-
-      if (fullFrame) {
-        const fullTarget = { x: 0, y: 0, width: targetWidth, height: targetHeight };
-        const frameCrop = getCaptureCrop({ width: srcW, height: srcH }, { width: targetWidth, height: targetHeight }, fullTarget, effectiveZoom);
-        if (raw.width !== targetWidth) raw.width = targetWidth;
-        if (raw.height !== targetHeight) raw.height = targetHeight;
-        ctx.save();
-        ctx.clearRect(0, 0, targetWidth, targetHeight);
-        if (mirrorPreview) {
-          ctx.translate(targetWidth, 0);
-          ctx.scale(-1, 1);
-        }
-        ctx.drawImage(
-          source,
-          frameCrop.x,
-          frameCrop.y,
-          frameCrop.width,
-          frameCrop.height,
-          0,
-          0,
-          targetWidth,
-          targetHeight,
-        );
-        ctx.restore();
-        rawViewfinder.current = { canvas: raw, frame: fullTarget };
-        const opticsFrame = recipe.optics ? fullTarget : undefined;
-        renderFilmFrameToCanvas(canvas, raw, recipe, { targetWidth, targetHeight, opticsFrame, seed });
-        return;
-      }
-
-      const baseFrame = frameRect && frameRect.width > 0 && frameRect.height > 0
-        ? frameRect
-        : { x: 0, y: 0, width: targetWidth, height: targetHeight };
-      const slotRect = preset && activeSlot
-        ? {
-            x: baseFrame.x + activeSlot.x * baseFrame.width,
-            y: baseFrame.y + activeSlot.y * baseFrame.height,
-            width: Math.max(2, activeSlot.w * baseFrame.width),
-            height: Math.max(2, activeSlot.h * baseFrame.height),
-          }
-        : baseFrame;
-
-      const showOutsideSensor = !preset || preset.id === "cinema";
-      const vctx = canvas.getContext("2d");
-      if (!vctx) return;
-      const pxScale = targetWidth / width;
-
-      if (showOutsideSensor) {
-        const stageCrop = getCaptureCrop(
-          { width: srcW, height: srcH },
-          { width: targetWidth, height: targetHeight },
-          { x: 0, y: 0, width: targetWidth, height: targetHeight },
-          effectiveZoom,
-        );
-        if (raw.width !== targetWidth) raw.width = targetWidth;
-        if (raw.height !== targetHeight) raw.height = targetHeight;
-
-        ctx.save();
-        ctx.clearRect(0, 0, targetWidth, targetHeight);
-        if (mirrorPreview) {
-          ctx.translate(targetWidth, 0);
-          ctx.scale(-1, 1);
-        }
-        ctx.drawImage(
-          source,
-          stageCrop.x,
-          stageCrop.y,
-          stageCrop.width,
-          stageCrop.height,
-          0,
-          0,
-          targetWidth,
-          targetHeight,
-        );
-        ctx.restore();
-
-        rawViewfinder.current = { canvas: raw, frame: slotRect };
-        const opticsFrame = recipe.optics ? slotRect : undefined;
-        renderFilmFrameToCanvas(graded, raw, recipe, { targetWidth, targetHeight, opticsFrame, seed });
-
-        const frameRadius = Math.round((preset ? 16 : 20) * pxScale);
-        vctx.save();
-        // Full-bleed crisp graded image edge-to-edge (no black bars, no blur/glassing)
-        vctx.drawImage(graded, 0, 0, targetWidth, targetHeight);
-
-        // Clean translucent dark scrim outside the rounded framing box
-        vctx.save();
-        vctx.beginPath();
-        vctx.rect(0, 0, targetWidth, targetHeight);
-        appendRoundedRect(vctx, baseFrame.x, baseFrame.y, baseFrame.width, baseFrame.height, frameRadius);
-        vctx.clip("evenodd");
-        vctx.fillStyle = "rgba(10, 11, 14, 0.54)";
-        vctx.fillRect(0, 0, targetWidth, targetHeight);
-        vctx.restore();
-
-        if (preset) {
-          // Cinema 2.39:1 subtle dark trim inside baseFrame with exact sub-pixel aligned inner still
-          traceRoundedRect(vctx, baseFrame.x, baseFrame.y, baseFrame.width, baseFrame.height, frameRadius);
-          vctx.clip();
-          vctx.fillStyle = preset.previewBg;
-          vctx.fillRect(baseFrame.x, baseFrame.y, baseFrame.width, baseFrame.height);
-          const slotRadius = Math.round((activeSlot?.radius ?? 0) * baseFrame.width);
-          traceRoundedRect(vctx, slotRect.x, slotRect.y, slotRect.width, slotRect.height, slotRadius);
-          vctx.clip();
-          vctx.drawImage(graded, 0, 0, targetWidth, targetHeight);
-        }
-        vctx.restore();
-        return;
-      }
-
-      const frameCrop = getFrameCaptureCrop({ width: srcW, height: srcH }, slotRect, effectiveZoom, hasHardwareUltraWide);
-
-      const slotW = Math.max(2, Math.round(slotRect.width));
-      const slotH = Math.max(2, Math.round(slotRect.height));
-      if (raw.width !== slotW) raw.width = slotW;
-      if (raw.height !== slotH) raw.height = slotH;
+      const targetWidth = Math.min(420, Math.round(bounds.width));
+      const targetHeight = Math.max(1, Math.round(targetWidth * bounds.height / bounds.width));
+      const stageRect = { x: 0, y: 0, width: bounds.width, height: bounds.height };
+      // Keep a single projection for every frame and template. Capture selects a rectangle from this feed.
+      const crop = getCaptureCrop(sourceSize, bounds, stageRect, effectiveZoom);
+      if (raw.width !== targetWidth) raw.width = targetWidth;
+      if (raw.height !== targetHeight) raw.height = targetHeight;
 
       ctx.save();
-      ctx.clearRect(0, 0, slotW, slotH);
       if (mirrorPreview) {
-        ctx.translate(slotW, 0);
+        ctx.translate(targetWidth, 0);
         ctx.scale(-1, 1);
       }
-      ctx.drawImage(
-        source,
-        frameCrop.x,
-        frameCrop.y,
-        frameCrop.width,
-        frameCrop.height,
-        0,
-        0,
-        slotW,
-        slotH,
-      );
+      ctx.drawImage(source, crop.x, crop.y, crop.width, crop.height, 0, 0, targetWidth, targetHeight);
       ctx.restore();
 
-      rawViewfinder.current = { canvas: raw, frame: { x: 0, y: 0, width: slotW, height: slotH } };
-      const opticsFrame = recipe.optics ? { x: 0, y: 0, width: slotW, height: slotH } : undefined;
-      renderFilmFrameToCanvas(graded, raw, recipe, { targetWidth: slotW, targetHeight: slotH, opticsFrame, seed });
-
-      vctx.save();
-      // Calm, clean dark matte surround without upscaled pixelated background blocks
-      vctx.fillStyle = "#131417";
-      vctx.fillRect(0, 0, targetWidth, targetHeight);
-
-      traceRoundedRect(vctx, baseFrame.x, baseFrame.y, baseFrame.width, baseFrame.height, Math.round(16 * pxScale));
-      vctx.clip();
-
-      if (preset.id === "glass-mount" || preset.id === "polaroid-float" || preset.id === "viewfinder") {
-        const g = vctx.createRadialGradient(
-          baseFrame.x + baseFrame.width * 0.5,
-          baseFrame.y + baseFrame.height * 0.45,
-          baseFrame.width * 0.1,
-          baseFrame.x + baseFrame.width * 0.5,
-          baseFrame.y + baseFrame.height * 0.45,
-          baseFrame.height * 0.72,
-        );
-        if (preset.id === "glass-mount") {
-          g.addColorStop(0, "#2c313b");
-          g.addColorStop(1, "#14161b");
-        } else if (preset.id === "polaroid-float") {
-          g.addColorStop(0, "#38342e");
-          g.addColorStop(1, "#111215");
-        } else {
-          g.addColorStop(0, "#1c1f1e");
-          g.addColorStop(1, "#0d0f0e");
-        }
-        vctx.fillStyle = g;
-      } else {
-        vctx.fillStyle = preset.previewBg;
-      }
-      vctx.fillRect(baseFrame.x, baseFrame.y, baseFrame.width, baseFrame.height);
-
-      if (preset.id === "contact-strip") {
-        vctx.fillStyle = "#0e0e0f";
-        vctx.fillRect(baseFrame.x + baseFrame.width * 0.25, baseFrame.y, baseFrame.width * 0.5, baseFrame.height);
-      } else if (preset.id === "polaroid-float") {
-        vctx.save();
-        vctx.fillStyle = "#ffffff";
-        vctx.shadowColor = "rgba(0,0,0,0.45)";
-        vctx.shadowBlur = Math.round(16 * pxScale);
-        vctx.shadowOffsetY = Math.round(6 * pxScale);
-        vctx.fillRect(
-          baseFrame.x + baseFrame.width * 0.159,
-          baseFrame.y + baseFrame.height * 0.254,
-          baseFrame.width * 0.681,
-          baseFrame.height * 0.474,
-        );
-        vctx.restore();
-      } else if (preset.id === "glass-mount") {
-        const sx = baseFrame.x + baseFrame.width * 0.07;
-        const sy = baseFrame.y + baseFrame.height * 0.071;
-        const sw = baseFrame.width * 0.86;
-        const sh = baseFrame.height * 0.858;
-        traceRoundedRect(vctx, sx, sy, sw, sh, Math.round(baseFrame.width * 0.032));
-        vctx.fillStyle = "rgba(255, 255, 255, 0.10)";
-        vctx.fill();
-        vctx.strokeStyle = "rgba(255, 255, 255, 0.34)";
-        vctx.lineWidth = Math.max(1, pxScale);
-        vctx.stroke();
-      }
-
-      const slotRadius = Math.round((activeSlot?.radius ?? 0) * baseFrame.width);
-      traceRoundedRect(vctx, slotRect.x, slotRect.y, slotRect.width, slotRect.height, slotRadius);
-      vctx.clip();
-      vctx.drawImage(graded, slotRect.x, slotRect.y, slotRect.width, slotRect.height);
-      vctx.restore();
+      const scaleX = targetWidth / bounds.width;
+      const scaleY = targetHeight / bounds.height;
+      const slot = {
+        x: frameRect.x * scaleX,
+        y: frameRect.y * scaleY,
+        width: frameRect.width * scaleX,
+        height: frameRect.height * scaleY,
+      };
+      rawViewfinder.current = { canvas: raw, frame: slot };
+      const seed = live && recipe.engineVersion >= 2 ? Math.floor(performance.now() / 100) : undefined;
+      renderFilmFrameToCanvas(canvas, raw, recipe, {
+        targetWidth,
+        targetHeight,
+        opticsFrame: recipe.optics ? slot : undefined,
+        seed,
+      });
     }
 
     const measure = () => {
-      width = stage.clientWidth;
-      height = stage.clientHeight;
-      if (!width || !height) return;
-      const stageBounds = stage.getBoundingClientRect();
-      const frameBounds = captureFrame.getBoundingClientRect();
-      const scale = Math.min(420, width) / width;
-      frameRect = {
-        x: (frameBounds.left - stageBounds.left) * scale,
-        y: (frameBounds.top - stageBounds.top) * scale,
-        width: frameBounds.width * scale,
-        height: frameBounds.height * scale,
-      };
+      bounds = stage.getBoundingClientRect();
+      frameRect = getViewfinderFrame(bounds, captureFrame.getBoundingClientRect(), activeSlot);
     };
     const observer = new ResizeObserver(() => {
       measure();
@@ -744,8 +519,11 @@ export function CaptureScreen({
     measure();
 
     if (sample) {
-      sample.onload = draw;
-      sample.src = RECIPE_SAMPLE_IMAGE;
+      sample.onload = () => {
+        setSampleRatio(sample.naturalWidth / sample.naturalHeight);
+        draw();
+      };
+      sample.src = CAMERA_SAMPLE_IMAGE;
     } else {
       const schedule = () => {
         if (!useVideoFrames || !video) {
@@ -782,7 +560,7 @@ export function CaptureScreen({
       else cancelAnimationFrame(frame);
       if (sample) sample.onload = null;
     };
-  }, [live, studio, recipe, effectiveZoom, mirrorPreview, hasHardwareUltraWide, fullFrame, preset, activeSlot, activeSlotIndex]);
+  }, [live, studio, recipe, effectiveZoom, mirrorPreview, activeSlot]);
 
   const snapshotLookScene = () => {
     const scene = rawViewfinder.current;
@@ -941,15 +719,12 @@ export function CaptureScreen({
     if (!live || full || !video || video.readyState < 2 || !video.videoWidth || !video.videoHeight
       || !stage?.width || !stage.height || !frame?.width || !frame.height) return;
 
-    const crop = resolveStageOrSlotCrop(
+    const crop = getCaptureCrop(
       { width: video.videoWidth, height: video.videoHeight },
       stage,
-      frame,
+      getViewfinderFrame(stage, frame, activeSlot),
       effectiveZoom,
-      fullFrame,
-      hasHardwareUltraWide,
-      preset?.id,
-      activeSlot,
+      mirrorPreview,
     );
     const photo = document.createElement("canvas");
     photo.width = highResExport ? Math.max(1, Math.floor(crop.width)) : 900;
@@ -1012,7 +787,7 @@ export function CaptureScreen({
   };
 
   const fireShutter = async () => {
-    if (torchExposure.current) return;
+    if (torchExposure.current || switchingLens) return;
     if (!flashEnabled || !hasTorch) {
       takePhoto();
       return;
@@ -1029,13 +804,13 @@ export function CaptureScreen({
     let torchLit = false;
     try {
       try {
-        await setCameraTorch(track, true);
+        await setCameraTorch(track, true, readTrackZoom(track));
         torchLit = true;
       } catch {
         if (!exposure.signal.aborted && track.readyState === "live") {
           await new Promise((resolve) => window.setTimeout(resolve, 60));
           try {
-            await setCameraTorch(track, true);
+            await setCameraTorch(track, true, readTrackZoom(track));
             torchLit = true;
           } catch {
             if (!canUseCameraTorch(track)) setHasTorch(false);
@@ -1049,7 +824,7 @@ export function CaptureScreen({
     } finally {
       try {
         if (torchLit && track.readyState === "live") {
-          await setCameraTorch(track, false);
+          await setCameraTorch(track, false, readTrackZoom(track));
         }
       } catch {
         // Stopping the stream releases the torch if the device rejects the off constraint.
@@ -1070,7 +845,7 @@ export function CaptureScreen({
     const track = stream?.getVideoTracks()[0];
     const stage = stageRef.current?.getBoundingClientRect();
     const frame = frameRef.current?.getBoundingClientRect();
-    if (!live || !video?.videoWidth || !video.videoHeight || !track || track.readyState !== "live"
+    if (!live || switchingLens || !video?.videoWidth || !video.videoHeight || !track || track.readyState !== "live"
       || !stage?.width || !stage.height || !frame?.width || !frame.height) return false;
 
     const mode = requestedMode ?? (focusModes.includes("continuous") ? "continuous" : focusModes[0]);
@@ -1078,15 +853,12 @@ export function CaptureScreen({
 
     try {
       const source = { width: video.videoWidth, height: video.videoHeight };
-      const crop = resolveStageOrSlotCrop(
+      const crop = getCaptureCrop(
         source,
         stage,
-        frame,
+        getViewfinderFrame(stage, frame, activeSlot),
         effectiveZoom,
-        fullFrame,
-        hasHardwareUltraWide,
-        preset?.id,
-        activeSlot,
+        mirrorPreview,
       );
       const sensorPointX = mirrorPreview ? 1 - point.x : point.x;
       const sensorPoint = {
@@ -1163,7 +935,7 @@ export function CaptureScreen({
 
   const pressShutter = () => {
     closeZoomDial();
-    if (flash || torchExposure.current) return;
+    if (flash || torchExposure.current || switchingLens) return;
     if (shutterTimer.current !== undefined) return cancelCountdown();
     if (!live) return openCamera();
     if (full) return openProof();
@@ -1222,8 +994,6 @@ export function CaptureScreen({
         <video ref={videoRef} playsInline muted aria-hidden="true"
           className={live ? "capture-photo opacity-0 pointer-events-none" : "hidden"}
           onResize={(event) => updateVideoRatio(event.currentTarget)} />
-        {studio && <img className="capture-photo opacity-0 pointer-events-none" src={RECIPE_SAMPLE_IMAGE} alt="" fetchPriority="high"
-          onLoad={({ currentTarget }) => setSampleRatio(currentTarget.naturalWidth / currentTarget.naturalHeight)} />}
         <canvas ref={viewfinder} className="capture-preview" aria-label={live ? "Live viewfinder" : "Studio preview"} />
         <div className="capture-frame-space" data-full={fullFrame || undefined}>
           <div className="capture-frame-wrap" style={{ "--frame-ratio": captureRatio } as CSSProperties}>
@@ -1490,7 +1260,6 @@ export function CaptureScreen({
                   {aspectChoices.map((choice) => (
                     <button key={choice} type="button" aria-pressed={!preset && ratio === choice} onClick={() => {
                       setRatio(choice);
-                      if (choice === "full") setZoom(1);
                       onChangeFramePreset(undefined);
                       closePanel();
                       void triggerSelectionHaptic();
@@ -1591,7 +1360,7 @@ export function CaptureScreen({
                   <button ref={isOriginalLook ? selectedStock : undefined}
                     type="button" aria-pressed={isOriginalLook} onClick={() => selectLook({ kind: "original" })}>
                     <span className="capture-film-thumbnail">
-                      <FilmCanvas sourceUrl={(live && opticPreviewUrl) || RECIPE_SAMPLE_IMAGE} recipe={originalPreview} targetWidth={126} targetHeight={160} />
+                      <FilmCanvas sourceUrl={(live && opticPreviewUrl) || CAMERA_SAMPLE_IMAGE} recipe={originalPreview} targetWidth={126} targetHeight={160} />
                     </span>
                     <span>Original</span>
                   </button>
@@ -1608,7 +1377,7 @@ export function CaptureScreen({
                         <button ref={active ? selectedStock : undefined}
                           type="button" aria-pressed={active} aria-label={`${film.name} ${film.iso}`} onClick={() => changeStock(film.id)}>
                           <span className="capture-film-thumbnail">
-                            <FilmCanvas sourceUrl={(live && opticPreviewUrl) || RECIPE_SAMPLE_IMAGE} recipe={filmPreviews[idx]} targetWidth={126} targetHeight={160} />
+                            <FilmCanvas sourceUrl={(live && opticPreviewUrl) || CAMERA_SAMPLE_IMAGE} recipe={filmPreviews[idx]} targetWidth={126} targetHeight={160} />
                             {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
                           </span>
                           <span>{film.name}</span>
@@ -1634,12 +1403,12 @@ export function CaptureScreen({
                   })}
                 </div>
               ) : presetCategory === "mood" ? (
-                <FilmMoodPicker source={(live && opticPreviewUrl) || RECIPE_SAMPLE_IMAGE} stock={stockId} selected={activeMoodId}
+                <FilmMoodPicker source={(live && opticPreviewUrl) || CAMERA_SAMPLE_IMAGE} stock={stockId} selected={activeMoodId}
                   original={isOriginalLook}
                   layerBadge={getLayerBadge((item) => item.kind === "mood")}
                   onSelect={(id) => selectLook(id ? { kind: "mood", id } : { kind: "original" })} />
               ) : presetCategory === "tone" ? (
-                <FilmTonePicker source={(live && opticPreviewUrl) || RECIPE_SAMPLE_IMAGE} stock={stockId} selected={activeToneId}
+                <FilmTonePicker source={(live && opticPreviewUrl) || CAMERA_SAMPLE_IMAGE} stock={stockId} selected={activeToneId}
                   original={isOriginalLook}
                   layerBadge={getLayerBadge((item) => item.kind === "tone")}
                   onSelect={(id) => selectLook(id ? { kind: "tone", id } : { kind: "original" })} />
@@ -1649,7 +1418,7 @@ export function CaptureScreen({
                     <div key={item.id} className="capture-saved-card">
                       <button type="button" onClick={() => applySavedLook(item)}>
                         <span className="capture-film-thumbnail">
-                          <FilmCanvas sourceUrl={(live && opticPreviewUrl) || RECIPE_SAMPLE_IMAGE} recipe={item.recipe} targetWidth={126} targetHeight={160} />
+                          <FilmCanvas sourceUrl={(live && opticPreviewUrl) || CAMERA_SAMPLE_IMAGE} recipe={item.recipe} targetWidth={126} targetHeight={160} />
                         </span>
                         <span>{item.name}</span>
                       </button>
@@ -1674,22 +1443,23 @@ export function CaptureScreen({
                   {zoomDialOpen && (
                     <div ref={zoomDialRef} className="liquid-glass capture-zoom-dial">
                       <input type="range" className="develop-range" aria-label="Fine zoom"
-                        aria-valuetext={formatZoomFactor(effectiveZoom, true)} min={MIN_CAMERA_ZOOM} max={MAX_CAMERA_ZOOM} step={0.1}
+                        aria-valuetext={formatZoomFactor(effectiveZoom, true)} min={hasHardwareUltraWide ? MIN_CAMERA_ZOOM : 1} max={MAX_CAMERA_ZOOM} step={0.1}
+                        disabled={controlsDisabled}
                         value={effectiveZoom} onChange={(event) => { applyZoom(Number(event.target.value)); scheduleZoomClose(); }}
                         onPointerDown={() => window.clearTimeout(zoomDialTimer.current)}
                         onPointerUp={scheduleZoomClose} onPointerCancel={scheduleZoomClose} onBlur={scheduleZoomClose} />
                     </div>
                   )}
 
-                  <div className="liquid-glass capture-zoom-ring" role="group" aria-label="Camera zoom">
+                  <div className="liquid-glass capture-zoom-ring" role="group" aria-label="Camera zoom" aria-busy={switchingLens}>
                     {quickZoomStops.map((stop) => {
                       const active = stop === (effectiveZoom < 0.85 ? 0.5 : effectiveZoom < 1.75 ? 1 : 2);
                       const label = formatZoomFactor(active ? effectiveZoom : stop, active);
-                      const isSoftwareWide = stop === MIN_CAMERA_ZOOM && !hasHardwareUltraWide;
+                      const unavailable = stop === MIN_CAMERA_ZOOM && !hasHardwareUltraWide;
                       return <button key={stop} type="button" className="capture-zoom-stop" aria-pressed={active}
-                        aria-expanded={active ? zoomDialOpen : undefined} disabled={controlsDisabled}
-                        aria-label={`Zoom ${label}${isSoftwareWide ? ", wide crop" : ""}${active ? ", fine control" : ""}`}
-                        title={isSoftwareWide ? "Widest available crop" : undefined}
+                        aria-expanded={active ? zoomDialOpen : undefined} disabled={controlsDisabled || unavailable}
+                        aria-label={`Zoom ${label}${unavailable ? ", ultra wide unavailable" : ""}${active ? ", fine control" : ""}`}
+                        title={unavailable ? "Ultra wide unavailable on this camera" : undefined}
                         onClick={() => {
                           if (active && Math.abs(effectiveZoom - stop) < 0.05 && !zoomDialOpen) {
                             setZoomDialOpen(true);
@@ -1725,7 +1495,7 @@ export function CaptureScreen({
                   disabled={flash || lighting} aria-label="Open Roll gallery">
                   {lastPhoto ? <img src={lastPhoto.originalDataUrl} alt="" /> : <Images size={20} strokeWidth={1.6} />}
                 </button>
-                <button type="button" className="capture-shutter" aria-label={shutterLabel} disabled={camera === "starting" || flash || lighting} onClick={pressShutter}>
+                <button type="button" className="capture-shutter" aria-label={shutterLabel} disabled={camera === "starting" || switchingLens || flash || lighting} onClick={pressShutter}>
                   <span />
                 </button>
                 <button

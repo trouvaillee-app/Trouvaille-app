@@ -13,12 +13,13 @@ export function canUseCameraTorch(track: MediaStreamTrack) {
  * Toggle device torch using minimal constraint payloads so mobile Safari / WKWebView
  * and Android WebView do not reject unrelated stream constraints.
  */
-export async function setCameraTorch(track: MediaStreamTrack, enabled: boolean): Promise<void> {
+export async function setCameraTorch(track: MediaStreamTrack, enabled: boolean, zoom?: number): Promise<void> {
   const torchConstraint: TorchConstraintSet = { torch: enabled };
+  const lens = zoom === undefined ? {} : { zoom: { exact: zoom } };
   try {
-    await track.applyConstraints({ advanced: [torchConstraint] });
+    await track.applyConstraints({ ...lens, advanced: [torchConstraint] });
   } catch {
-    await track.applyConstraints(torchConstraint as MediaTrackConstraints);
+    await track.applyConstraints({ ...lens, ...torchConstraint });
   }
 }
 
