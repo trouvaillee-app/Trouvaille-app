@@ -745,6 +745,7 @@ export default function App() {
           key={ownerId ?? "guest"}
           ownerId={ownerId}
           active={hasPro}
+          appearance={effectiveIsDark ? "dark" : "light"}
           privacyUrl={privacyUrl}
           onClose={() => setProOpen(false)}
           onSignIn={() => {

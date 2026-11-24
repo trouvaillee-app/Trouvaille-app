@@ -5,9 +5,10 @@ import { MANAGE_APP_STORE_SUBSCRIPTIONS_URL, PRO_PLANS, getProPackages, isStoreC
 import { GlassSheet } from "./GlassSheet";
 import "./ProSheet.css";
 
-export function ProSheet({ ownerId, active, privacyUrl, onClose, onSignIn, onStatus }: {
+export function ProSheet({ ownerId, active, appearance, privacyUrl, onClose, onSignIn, onStatus }: {
   ownerId: string | null;
   active: boolean;
+  appearance: "dark" | "light";
   privacyUrl: string;
   onClose: () => void;
   onSignIn: () => void;
@@ -62,7 +63,7 @@ export function ProSheet({ ownerId, active, privacyUrl, onClose, onSignIn, onSta
 
   return (
     <GlassSheet title={activation === "purchase" ? "Welcome to Pro" : activation === "restore" ? "Pro restored" : "Trouvaille Pro"}
-      appearance="light" className="pro-sheet" onClose={() => { if (!pending.current) onClose(); }}>
+      appearance={appearance} className="pro-sheet" onClose={() => { if (!pending.current) onClose(); }}>
       <div className="pro-content">
         {activation && (
           <p className="pro-activation" role="status">

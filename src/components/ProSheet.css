@@ -1,31 +1,27 @@
-.glass-sheet.pro-sheet {
-  --ink: #172039;
-  --bg: #fff;
-  --surface-card: #ffffffb8;
-  --border-hairline: #9eafcb75;
-  color: var(--ink);
-  background:
-    radial-gradient(ellipse at 5% 0%, #c4f4ff 0%, transparent 46%),
-    radial-gradient(ellipse at 100% 10%, #e5d6ff 0%, transparent 48%),
-    linear-gradient(146deg, #ffffff, #f5faff 58%, #fff2f7);
-  border: 1px solid #fff;
+.pro-sheet {
+  --pro-surface: #ffffff12;
+  --pro-border: #ffffff30;
+  --pro-secondary-ink: #f6f5f2d9;
 }
-
-.pro-sheet::backdrop { background: #10182d69; }
+.pro-sheet:not(.glass-sheet-light) { --glass-base: #17202ae8; }
+.pro-sheet.glass-sheet-light {
+  --pro-surface: #ffffff70;
+  --pro-border: #12131620;
+  --pro-secondary-ink: #45444a;
+}
 .pro-content { display: grid; gap: 12px; margin-top: 16px; }
 .pro-benefits, .pro-plans { display: grid; gap: 7px; }
 .pro-benefits {
   padding: 12px;
-  background: #ffffff94;
-  border: 1px solid #fff;
+  background: var(--pro-surface);
+  border: 1px solid var(--pro-border);
   border-radius: 18px;
-  box-shadow: 0 2px 12px #53658c14;
 }
 .pro-benefits li, .pro-progress, .pro-activation { display: flex; align-items: center; gap: 11px; }
-.pro-benefits svg, .pro-progress svg, .pro-activation svg { flex: none; color: #394b79; }
+.pro-benefits svg, .pro-progress svg, .pro-activation svg { flex: none; }
 .pro-content :is(strong, small) { display: block; }
 .pro-content strong { font-size: 14px; }
-.pro-content small, .pro-note, .pro-links { color: #42506b; font-size: 12px; line-height: 1.45; }
+.pro-content small, .pro-note, .pro-links { color: var(--pro-secondary-ink); font-size: 12px; line-height: 1.45; }
 .pro-plans li > span, .pro-sheet .pro-plan-purchase {
   display: flex;
   width: 100%;
@@ -37,11 +33,11 @@
   text-align: left;
   border-radius: 14px;
 }
-.pro-plans li > span { display: block; background: #ffffff88; }
-.pro-plan-purchase > span:last-child { flex: none; color: #263454; font-size: 13px; }
+.pro-plans li > span { display: block; background: var(--pro-surface); }
+.pro-plan-purchase > span:last-child { flex: none; font-size: 13px; }
 .pro-progress, .pro-activation, .pro-feedback {
-  background: linear-gradient(115deg, #eefcff, #fff 52%, #f5efff);
-  border: 1px solid #cbd7e9;
+  background: var(--pro-surface);
+  border: 1px solid var(--pro-border);
   border-radius: 15px;
   padding: 11px;
   font-size: 13px;

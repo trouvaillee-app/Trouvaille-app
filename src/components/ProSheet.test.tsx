@@ -26,7 +26,7 @@ describe("Trouvaille Pro", () => {
     });
     host = document.createElement("div");
     root = createRoot(host);
-    await act(async () => root.render(<ProSheet ownerId="account" active={false} privacyUrl="/privacy"
+    await act(async () => root.render(<ProSheet ownerId="account" active={false} appearance="dark" privacyUrl="/privacy"
       onClose={vi.fn()} onSignIn={vi.fn()} onStatus={onStatus} />));
   });
 
