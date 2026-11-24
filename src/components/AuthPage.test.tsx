@@ -12,6 +12,8 @@ vi.mock("@/lib/supabase", () => ({
   signInWithEmail: vi.fn(),
   signInWithGoogle: vi.fn(),
   signUpWithEmail: vi.fn(),
+  verifyEmailSignupOtp: vi.fn(),
+  resendEmailSignupOtp: vi.fn(),
 }));
 
 vi.mock("@/lib/haptics", () => ({ triggerHaptic: vi.fn(), triggerSuccessHaptic: vi.fn() }));
@@ -73,7 +75,7 @@ describe("account access", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("asks new email users to confirm without opening an authenticated session", async () => {
+  it("opens the account only after the new user's code is verified", async () => {
     vi.mocked(auth.signUpWithEmail).mockResolvedValue(null);
     clickButton("Create an account");
     clickButton("Sign up with email");
@@ -81,7 +83,26 @@ describe("account access", () => {
     expect(auth.signUpWithEmail).toHaveBeenCalledWith("example@trouvaille.test", "sample-password");
     expect(target.querySelector("h1")?.textContent).toBe("Check your email");
     expect(onAuthenticated).not.toHaveBeenCalled();
-    clickButton("Back to sign in");
-    expect(target.querySelector("h1")?.textContent).toBe("Sign in");
+    const profile: CreatorProfile = { id: "new-user", handle: "photo.user", name: "Creator", isSignedIn: true, authProvider: "email" };
+    vi.mocked(auth.verifyEmailSignupOtp).mockResolvedValue(profile);
+    const code = target.querySelector<HTMLInputElement>("input[autocomplete=one-time-code]");
+    expect(code).not.toBeNull();
+    code!.value = "123456";
+    await act(async () => code!.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(auth.verifyEmailSignupOtp).toHaveBeenCalledWith("example@trouvaille.test", "123456");
+    expect(onAuthenticated).toHaveBeenCalledWith(profile);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("keeps provider internals out of the login alert", async () => {
+    const technicalError = "Unacceptable audience in id_token: " + "a".repeat(170);
+    vi.mocked(auth.signInWithGoogle).mockRejectedValue(new Error(technicalError));
+    await act(async () => {
+      const google = [...target.querySelectorAll("button")].find(button => button.textContent?.trim() === "Continue with Google");
+      google!.click();
+    });
+    const alert = target.querySelector("[role=alert]")?.textContent;
+    expect(alert).toContain("Google");
+    expect(alert).not.toContain("id_token");
   });
 });

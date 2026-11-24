@@ -1,6 +1,5 @@
 import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
 import { Capacitor } from "@capacitor/core";
-import { SignInWithApple } from "@capacitor-community/apple-sign-in";
 import { SocialLogin } from "@capgo/capacitor-social-login";
 import type {
   CreatorProfile,
@@ -84,15 +83,10 @@ export async function signInWithAppleLazy(): Promise<CreatorProfile | null> {
     if (!sb) throw new Error("Trouvaille sign-in is not configured.");
 
     try {
-      const { nonce, digest: appleNonce } = await createLoginNonce();
-
-      const apple = await SignInWithApple.authorize({
-        clientId: "com.syntheticae.trouvaille",
-        redirectURI: SUPABASE_URL + "/auth/v1/callback",
-        scopes: "email name",
-        nonce: appleNonce,
-      });
-      const identityToken = apple.response?.identityToken;
+      await initializeNativeSocialLogin();
+      const { nonce, digest } = await createLoginNonce();
+      const { result } = await SocialLogin.login({ provider: "apple", options: { nonce: digest } });
+      const identityToken = result.idToken;
       if (!identityToken) throw new Error("No identity token returned from Apple.");
 
       const { data, error } = await sb.auth.signInWithIdToken({
@@ -104,12 +98,12 @@ export async function signInWithAppleLazy(): Promise<CreatorProfile | null> {
       if (!data.user) throw new Error("Apple sign-in returned no user.");
 
       const userId = data.user.id;
-      const name = [apple.response.givenName, apple.response.familyName].filter(Boolean).join(" ").trim();
+      const name = [result.profile.givenName, result.profile.familyName].filter(Boolean).join(" ").trim();
       return await loadCreatorProfile(sb, userId, "apple", name, data.user.email);
-    } catch (err: any) {
-      const msg = String(err?.message ?? "").toLowerCase();
-      if (msg.includes("cancel") || err?.code === "1001") return null;
-      throw err;
+    } catch (error) {
+      const { code, message } = (error ?? {}) as { code?: string | number; message?: string };
+      if (/cancel/i.test(message ?? "") || String(code) === "1001") return null;
+      throw error;
     }
   }
 
@@ -173,13 +167,30 @@ async function loadCreatorProfile(
 }
 
 export const isGoogleSignInAvailable = Capacitor.getPlatform() === "ios" && isSupabaseConfigured;
-let googleInitialization: Promise<void> | undefined;
+let socialInitialization: Promise<void> | undefined;
+
+function initializeNativeSocialLogin() {
+  socialInitialization ??= SocialLogin.initialize({
+    apple: { clientId: "com.syntheticae.trouvaille", useProperTokenExchange: true },
+    google: {
+      iOSClientId: "76742759077-g994o9s7e7s9bdj41vqfbqklvaem80mi.apps.googleusercontent.com",
+      iOSServerClientId: "76742759077-4trao58vb6q6f3rcphs79bmpedgb5ce5.apps.googleusercontent.com",
+      mode: "online",
+    },
+  }).then(() => undefined).catch((error) => {
+    socialInitialization = undefined;
+    throw error;
+  });
+  return socialInitialization;
+}
 
 export async function signInWithEmail(email: string, password: string): Promise<CreatorProfile> {
   const sb = getSupabaseClient();
   if (!sb) throw new Error("Email sign-in is unavailable.");
-  const { data, error } = await sb.auth.signInWithPassword({ email: email.trim(), password });
-  if (error?.code === "email_not_confirmed") throw new Error("Verify your email before signing in.");
+  const { data, error } = await sb.auth.signInWithPassword({ email: email.trim().toLowerCase(), password });
+  if (error?.code === "email_not_confirmed") {
+    throw Object.assign(new Error("Verify your email before signing in."), { code: error.code });
+  }
   if (error || !data.user) throw new Error("Couldn’t sign in. Check your email and password.");
   return finishEmailSignIn(sb, data.user);
 }
@@ -188,7 +199,7 @@ export async function signUpWithEmail(email: string, password: string): Promise<
   const sb = getSupabaseClient();
   if (!sb) throw new Error("Email sign-up is unavailable.");
 
-  const { data, error } = await sb.auth.signUp({ email: email.trim(), password });
+  const { data, error } = await sb.auth.signUp({ email: email.trim().toLowerCase(), password });
   if (error?.code === "weak_password") throw new Error("Choose a stronger password and try again.");
   if (error?.code === "over_email_send_rate_limit") throw new Error("Too many verification emails requested. Wait a little and try again.");
   if (error?.code === "email_address_not_authorized" || error?.code === "signup_disabled") {
@@ -197,6 +208,23 @@ export async function signUpWithEmail(email: string, password: string): Promise<
   if (error) throw new Error("Couldn’t create an account. Try again.");
   if (!data.session || !data.user) return null;
   return finishEmailSignIn(sb, data.user);
+}
+
+export async function verifyEmailSignupOtp(email: string, token: string): Promise<CreatorProfile> {
+  const sb = getSupabaseClient();
+  if (!sb) throw new Error("Email verification is unavailable.");
+  const { data, error } = await sb.auth.verifyOtp({ email: email.trim().toLowerCase(), token, type: "email" });
+  if (error?.code === "otp_expired") throw new Error("That code is incorrect or expired. Use the most recent email or request a new code.");
+  if (error || !data.session || !data.user) throw new Error("Couldn’t verify the code. Try again.");
+  return finishEmailSignIn(sb, data.user);
+}
+
+export async function resendEmailSignupOtp(email: string): Promise<void> {
+  const sb = getSupabaseClient();
+  if (!sb) throw new Error("Email verification is unavailable.");
+  const { error } = await sb.auth.resend({ type: "signup", email: email.trim().toLowerCase() });
+  if (error?.code === "over_email_send_rate_limit") throw new Error("Wait a little before requesting another code.");
+  if (error) throw new Error("Couldn’t send another code. Try again.");
 }
 
 async function finishEmailSignIn(sb: SupabaseClient, user: User): Promise<CreatorProfile> {
@@ -212,15 +240,7 @@ async function finishEmailSignIn(sb: SupabaseClient, user: User): Promise<Creato
 export async function signInWithGoogle(): Promise<CreatorProfile | null> {
   const sb = getSupabaseClient();
   if (!sb || !isGoogleSignInAvailable) throw new Error("Google sign-in is available in the iOS app.");
-  googleInitialization ??= SocialLogin.initialize({ google: {
-    iOSClientId: "76742759077-g994o9s7e7s9bdj41vqfbqklvaem80mi.apps.googleusercontent.com",
-    iOSServerClientId: "76742759077-4trao58vb6q6f3rcphs79bmpedgb5ce5.apps.googleusercontent.com",
-    mode: "online",
-  }}).then(() => undefined).catch((error) => {
-    googleInitialization = undefined;
-    throw error;
-  });
-  await googleInitialization;
+  await initializeNativeSocialLogin();
   const { nonce, digest } = await createLoginNonce();
   try {
     const { result } = await SocialLogin.login({ provider: "google", options: { nonce: digest } });
@@ -241,7 +261,9 @@ export async function signOutCreator(profile: CreatorProfile | null) {
     const { error } = await sb.auth.signOut({ scope: "local" });
     if (error) throw error;
   }
-  if (profile?.authProvider === "google") await SocialLogin.logout({ provider: "google" }).catch(() => undefined);
+  if (profile?.authProvider === "google" || profile?.authProvider === "apple") {
+    await SocialLogin.logout({ provider: profile.authProvider }).catch(() => undefined);
+  }
 }
 
 export async function updateCreatorHandle(

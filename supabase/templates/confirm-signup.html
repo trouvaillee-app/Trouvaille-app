@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Confirm your Trouvaille account</title>
+</head>
+<body style="margin:0;padding:0;background:#111719;color:#f6f2e9;font-family:Arial,sans-serif">
+  <div style="display:none;max-height:0;overflow:hidden">Enter your verification code in Trouvaille to finish creating your account.</div>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#111719">
+    <tr><td align="center" style="padding:32px 14px">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#202b30;border:1px solid #607074;border-radius:22px">
+        <tr><td style="padding:32px 25px">
+          <p style="margin:0 0 22px;color:#f4eade;font:32px Georgia,serif">Trouvaille</p>
+          <h1 style="margin:0 0 12px;color:#fffaf1;font:30px/1.1 Georgia,serif">Confirm your email</h1>
+          <p style="margin:0 0 22px;color:#e0e2dd;font:15px/1.55 Arial,sans-serif">Enter this 6-digit code in the Trouvaille app to finish creating your account.</p>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #61716e;border-radius:14px;background:#131d22">
+            <tr><td align="center" style="padding:21px 10px">
+              <p style="margin:0 0 9px;color:#bac6c2;font:13px Arial,sans-serif">Verification code</p>
+              <strong style="color:#fffaf1;font:700 30px/1.2 'Courier New',monospace;letter-spacing:6px">{{ .Token }}</strong>
+            </td></tr>
+          </table>
+          <p style="margin:22px 0 0;color:#e0e2dd;font:14px/1.55 Arial,sans-serif"><a href="{{ .ConfirmationURL }}" style="color:#ffefcf">Confirm by link</a> if you prefer to verify in your browser.</p>
+          <p style="margin:18px 0 0;color:#bac6c2;font:13px/1.55 Arial,sans-serif">Keep this code private. If you didn’t create a Trouvaille account, you can ignore this email.</p>
+        </td></tr>
+      </table>
+      <p style="margin:18px 0 0;color:#bac6c2;font:12px/1.5 Arial,sans-serif">
+        <a href="https://trouvaille-web.trouvaillee-app.workers.dev/support" style="color:#dce1dd">Support</a>
+        &nbsp;·&nbsp;
+        <a href="https://trouvaille-web.trouvaillee-app.workers.dev/privacy" style="color:#dce1dd">Privacy</a>
+      </p>
+    </td></tr>
+  </table>
+</body>
+</html>

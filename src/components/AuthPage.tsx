@@ -4,13 +4,14 @@ import { triggerHaptic, triggerSuccessHaptic } from "@/lib/haptics";
 import { RECIPE_SAMPLE_IMAGE } from "@/lib/samplePhotos";
 import {
   isGoogleSignInAvailable, isSupabaseConfigured, signInWithAppleLazy, signInWithEmail,
-  signInWithGoogle, signUpWithEmail,
+  signInWithGoogle, signUpWithEmail, verifyEmailSignupOtp, resendEmailSignupOtp,
 } from "@/lib/supabase";
 import type { CreatorProfile } from "@/types";
 import "./AuthPage.css";
 
 type AuthView = "sign-in" | "sign-up" | "email-sign-in" | "email-sign-up" | "confirm-email";
-type AuthMethod = "apple" | "google" | "email";
+type AuthMethod = "apple" | "google" | "email" | "verify" | "resend";
+const resendDelay = 60;
 
 const headings: Record<AuthView, string> = {
   "sign-in": "Sign in",
@@ -53,6 +54,9 @@ export function AuthPage({ onClose, onAuthenticated, privacyUrl, termsUrl, suppo
   const [busy, setBusy] = useState<AuthMethod | null>(null);
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [verificationEmail, setVerificationEmail] = useState("");
+  const [resendSeconds, setResendSeconds] = useState(0);
+  const [codeResent, setCodeResent] = useState(false);
   const isEmail = view === "email-sign-in" || view === "email-sign-up";
   const isSignUp = view === "sign-up" || view === "email-sign-up";
   const awaitingConfirmation = view === "confirm-email";
@@ -65,6 +69,12 @@ export function AuthPage({ onClose, onAuthenticated, privacyUrl, termsUrl, suppo
     heading.current?.focus({ preventScroll: true });
   }, [view]);
 
+  useEffect(() => {
+    if (!awaitingConfirmation || resendSeconds === 0) return;
+    const timer = window.setTimeout(() => setResendSeconds((seconds) => seconds - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [awaitingConfirmation, resendSeconds]);
+
   function changeView(next: AuthView) {
     setError("");
     setShowPassword(false);
@@ -74,11 +84,19 @@ export function AuthPage({ onClose, onAuthenticated, privacyUrl, termsUrl, suppo
   function goBack() {
     if (busy) return;
     if (isEmail) changeView(isSignUp ? "sign-up" : "sign-in");
+    else if (awaitingConfirmation) changeView("email-sign-in");
     else if (view !== "sign-in") changeView("sign-in");
     else onClose();
   }
 
-  async function authenticate(method: AuthMethod, request: () => Promise<CreatorProfile | null>) {
+  function requestVerification(email: string, justSent: boolean) {
+    setVerificationEmail(email);
+    setResendSeconds(justSent ? resendDelay : 0);
+    setCodeResent(false);
+    changeView("confirm-email");
+  }
+
+  async function authenticate(method: AuthMethod, request: () => Promise<CreatorProfile | null>, email?: string) {
     if (busy) return;
     setBusy(method);
     setError("");
@@ -89,11 +107,18 @@ export function AuthPage({ onClose, onAuthenticated, privacyUrl, termsUrl, suppo
         void triggerSuccessHaptic();
         onAuthenticated(profile);
         onClose();
-      } else if (view === "email-sign-up") {
-        changeView("confirm-email");
+      } else if (view === "email-sign-up" && email) {
+        requestVerification(email, true);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn’t continue. Try again.");
+      if (email && err instanceof Error && "code" in err && err.code === "email_not_confirmed") {
+        requestVerification(email, false);
+      } else if (method === "apple" || method === "google") {
+        const provider = method === "apple" ? "Apple" : "Google";
+        setError("Couldn’t sign in with " + provider + ". Try again or use email.");
+      } else {
+        setError(err instanceof Error ? err.message : "Couldn’t continue. Try again.");
+      }
     } finally {
       setBusy(null);
     }
@@ -102,9 +127,35 @@ export function AuthPage({ onClose, onAuthenticated, privacyUrl, termsUrl, suppo
   function submitEmail(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const credentials = new FormData(event.currentTarget);
-    const email = String(credentials.get("email") ?? "").trim();
+    const email = String(credentials.get("email") ?? "").trim().toLowerCase();
     const password = String(credentials.get("password") ?? "");
-    void authenticate("email", () => isSignUp ? signUpWithEmail(email, password) : signInWithEmail(email, password));
+    void authenticate("email", () => isSignUp ? signUpWithEmail(email, password) : signInWithEmail(email, password), email);
+  }
+
+  function submitCode(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const code = String(new FormData(event.currentTarget).get("code") ?? "").trim();
+    if (!/^[0-9]{6}$/.test(code)) {
+      setError("Enter the 6-digit code from your email.");
+      return;
+    }
+    void authenticate("verify", () => verifyEmailSignupOtp(verificationEmail, code));
+  }
+
+  async function resendCode() {
+    if (busy || resendSeconds > 0) return;
+    setBusy("resend");
+    setError("");
+    setCodeResent(false);
+    try {
+      await resendEmailSignupOtp(verificationEmail);
+      setResendSeconds(resendDelay);
+      setCodeResent(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn’t send another code. Try again.");
+    } finally {
+      setBusy(null);
+    }
   }
 
   return (
@@ -128,14 +179,14 @@ export function AuthPage({ onClose, onAuthenticated, privacyUrl, termsUrl, suppo
             <h1 ref={heading} id={titleId} tabIndex={-1}>{headings[view]}</h1>
             {view === "sign-in" && <p className="auth-description">Manage your account and access Trouvaille Pro.</p>}
             {awaitingConfirmation && (
-              <p className="auth-description" role="status">Open the verification link in your email, then return to Trouvaille to sign in.</p>
+              <p className="auth-description">Enter the 6-digit code from the confirmation email for <strong>{verificationEmail}</strong>.</p>
             )}
             {error && <p className="auth-error" role="alert">{error}</p>}
             {isEmail ? (
               <form key={view} className="auth-form" onSubmit={submitEmail}>
                 <label className="auth-field">
                   <span>Email</span>
-                  <input name="email" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} required disabled={busy !== null} />
+                  <input name="email" type="email" autoComplete="username" autoCapitalize="none" spellCheck={false} defaultValue={verificationEmail} required disabled={busy !== null} />
                 </label>
                 <div className="auth-field">
                   <label htmlFor={titleId + "-password"}>Password</label>
@@ -164,7 +215,23 @@ export function AuthPage({ onClose, onAuthenticated, privacyUrl, termsUrl, suppo
                 {!isSignUp && <a className="auth-help" href={supportUrl} target="_blank" rel="noreferrer">Need help signing in?</a>}
               </form>
             ) : awaitingConfirmation ? (
-              <button type="button" className="control-primary auth-action" onClick={() => changeView("sign-in")}>Back to sign in</button>
+              <form className="auth-form" onSubmit={submitCode}>
+                <label className="auth-field">
+                  <span>Verification code</span>
+                  <input name="code" className="auth-code" type="text" inputMode="numeric" autoComplete="one-time-code"
+                    pattern="[0-9]{6}" maxLength={6} required disabled={busy !== null} />
+                </label>
+                <button type="submit" className="control-primary auth-action" disabled={busy !== null}>
+                  {busy === "verify" ? "Verifying…" : "Verify email"}
+                </button>
+                {codeResent && <p className="auth-hint" role="status">A new verification code was requested.</p>}
+                <div className="auth-verification-actions">
+                  <button type="button" disabled={busy !== null || resendSeconds > 0} onClick={() => void resendCode()}>
+                    {busy === "resend" ? "Sending…" : resendSeconds ? "Resend in " + resendSeconds + "s" : "Resend code"}
+                  </button>
+                  <button type="button" disabled={busy !== null} onClick={() => changeView("email-sign-in")}>Back to sign in</button>
+                </div>
+              </form>
             ) : (
               <>
                 <div className="auth-methods">
