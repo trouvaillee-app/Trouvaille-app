@@ -35,7 +35,9 @@ private class TrouvailleBridgeViewController: CAPBridgeViewController {
 class TrouvailleAppleAccountPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "TrouvailleAppleAccountPlugin"
     let jsName = "TrouvailleAppleAccount"
-    let pluginMethods = [CAPPluginMethod(name: "checkCredential", returnType: CAPPluginReturnPromise)]
+    let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "checkCredential", returnType: CAPPluginReturnPromise)
+    ]
 
     override func load() {
         NotificationCenter.default.addObserver(
