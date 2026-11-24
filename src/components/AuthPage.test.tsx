@@ -75,7 +75,7 @@ describe("account access", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
-  it("opens the account only after the new user's code is verified", async () => {
+  it.each(["12345678", "123456"])("opens the account after verifying the entire %s code", async (token) => {
     vi.mocked(auth.signUpWithEmail).mockResolvedValue(null);
     clickButton("Create an account");
     clickButton("Sign up with email");
@@ -87,9 +87,11 @@ describe("account access", () => {
     vi.mocked(auth.verifyEmailSignupOtp).mockResolvedValue(profile);
     const code = target.querySelector<HTMLInputElement>("input[autocomplete=one-time-code]");
     expect(code).not.toBeNull();
-    code!.value = "123456";
+    expect(code!.maxLength).toBeGreaterThanOrEqual(token.length);
+    expect(new RegExp("^" + code!.pattern + "$").test(token)).toBe(true);
+    code!.value = token;
     await act(async () => code!.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    expect(auth.verifyEmailSignupOtp).toHaveBeenCalledWith("example@trouvaille.test", "123456");
+    expect(auth.verifyEmailSignupOtp).toHaveBeenCalledWith("example@trouvaille.test", token);
     expect(onAuthenticated).toHaveBeenCalledWith(profile);
     expect(onClose).toHaveBeenCalledOnce();
   });

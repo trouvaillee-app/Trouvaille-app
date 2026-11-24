@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { ArrowUpRight, ChevronRight, FileText, Images, LayoutTemplate, LifeBuoy, LogOut, ShieldCheck, Trash2 } from "lucide-react";
@@ -10,6 +10,7 @@ import type {
 } from "@/types";
 import { getRecipeLookName } from "@/lib/cameraLooks";
 import { deleteUserAccount, updateCreatorHandle } from "@/lib/supabase";
+import { MANAGE_APP_STORE_SUBSCRIPTIONS_URL } from "@/lib/proBilling";
 import { triggerHaptic, triggerSelectionHaptic, triggerSuccessHaptic } from "@/lib/haptics";
 import { useTranslation } from "@/lib/i18n";
 import { RECIPE_SAMPLE_IMAGE } from "@/lib/samplePhotos";
@@ -47,9 +48,11 @@ export function ProfileScreen({
   const { t } = useTranslation();
   const [handle, setHandle] = useState(profile?.handle ?? "");
   const [handleStatus, setHandleStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
-  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletingProfileId, setDeletingProfileId] = useState<string | null>(null);
+  const [deleteConfirmed, setDeleteConfirmed] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(false);
+  const deletePending = useRef(false);
   const [appVersion, setAppVersion] = useState(version);
   const glass = dark ? "liquid-glass" : "liquid-glass-light";
 
@@ -78,16 +81,18 @@ export function ProfileScreen({
   };
 
   const deleteAccount = async () => {
-    if (!profile || deleting) return;
+    if (!profile || deletingProfileId !== profile.id || !deleteConfirmed || deletePending.current) return;
+    deletePending.current = true;
     setDeleting(true);
     setDeleteError(false);
     try {
       await deleteUserAccount(profile);
       onAccountDeleted();
-      setDeleteOpen(false);
+      setDeletingProfileId(null);
     } catch {
       setDeleteError(true);
     } finally {
+      deletePending.current = false;
       setDeleting(false);
     }
   };
@@ -216,7 +221,11 @@ export function ProfileScreen({
               <button type="button" onClick={() => onUpdateProfile(null)}>
                 <span className="profile-row-label"><LogOut size={17} aria-hidden="true" /> {t.profile.signOut}</span>
               </button>
-              <button type="button" className="profile-delete-action" onClick={() => { setDeleteError(false); setDeleteOpen(true); }}>
+              <button type="button" className="profile-delete-action" onClick={() => {
+                setDeleteError(false);
+                setDeleteConfirmed(false);
+                setDeletingProfileId(profile.id);
+              }}>
                 <span className="profile-row-label"><Trash2 size={17} aria-hidden="true" /> {t.profile.deleteAccount}</span>
                 <ChevronRight size={16} aria-hidden="true" />
               </button>
@@ -242,14 +251,28 @@ export function ProfileScreen({
         <p className="profile-version">Trouvaille {appVersion}</p>
       </div>
 
-      {deleteOpen && (
-        <GlassSheet title={t.profile.deleteConfirmTitle} appearance={dark ? "dark" : "light"} onClose={() => { if (!deleting) setDeleteOpen(false); }}>
-          <p className="editor-note mt-3">{t.profile.deleteConfirmBody}</p>
-          {deleteError && <p className="editor-note mt-3" role="alert">Couldn’t delete the account. Try again.</p>}
-          <div className="editor-actions mt-4">
-            <button type="button" className="control-quiet" disabled={deleting} onClick={() => setDeleteOpen(false)}>Cancel</button>
-            <button type="button" className="control-primary" disabled={deleting} onClick={() => void deleteAccount()}>{deleting ? "Deleting…" : t.profile.deleteConfirmAction}</button>
-          </div>
+      {deletingProfileId && deletingProfileId === profile?.id && (
+        <GlassSheet title={t.profile.deleteConfirmTitle} className="account-deletion-sheet"
+          appearance={dark ? "dark" : "light"} onClose={() => { if (!deletePending.current) setDeletingProfileId(null); }}>
+          <form onSubmit={(event) => { event.preventDefault(); void deleteAccount(); }}>
+            <p>{t.profile.deleteConfirmBody}</p>
+            {profile.authProvider !== "local" && (
+              <p>If you have an Apple subscription, cancel it in the App Store before deleting your account. Billing can continue after deletion.
+                {" "}<a href={MANAGE_APP_STORE_SUBSCRIPTIONS_URL} target="_blank" rel="noreferrer">Manage Apple subscriptions</a>
+              </p>
+            )}
+            <label className="account-delete-consent">
+              <input type="checkbox" checked={deleteConfirmed} disabled={deleting} onChange={(event) => setDeleteConfirmed(event.target.checked)} />
+              <span>I understand that this permanently deletes my Trouvaille account.</span>
+            </label>
+            {deleteError && <p role="alert">Couldn’t delete the account. Try again.</p>}
+            <div className="editor-actions">
+              <button type="button" className="control-quiet" disabled={deleting} onClick={() => setDeletingProfileId(null)}>Cancel</button>
+              <button type="submit" className="control-primary account-delete-confirm" disabled={!deleteConfirmed || deleting}>
+                {deleting ? "Deleting…" : "Delete permanently"}
+              </button>
+            </div>
+          </form>
         </GlassSheet>
       )}
     </main>

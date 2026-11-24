@@ -37,7 +37,6 @@ export interface TranslationDictionary {
     deleteAccount: string;
     deleteConfirmTitle: string;
     deleteConfirmBody: string;
-    deleteConfirmAction: string;
   };
 }
 
@@ -83,8 +82,7 @@ const EN_DICTIONARY: TranslationDictionary = {
     deleteAccount: "Delete Account",
     deleteConfirmTitle: "Delete creator account?",
     deleteConfirmBody:
-      "This permanently removes your @handle and profile from Supabase. Photographs saved on this iPhone stay untouched.",
-    deleteConfirmAction: "Delete Account",
+      "Your account and profile will be removed. Photos stored on this iPhone will stay here.",
   },
 };
 

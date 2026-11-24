@@ -3,6 +3,7 @@ import { Purchases, type CustomerInfo, type PurchasesPackage } from "@revenuecat
 import { getSupabaseClient } from "./supabase";
 
 export const PRO_ENTITLEMENT = "trouvaille_pro";
+export const MANAGE_APP_STORE_SUBSCRIPTIONS_URL = "https://apps.apple.com/account/subscriptions";
 export const PRO_PLANS = [
   { id: "trouvaille_pro_monthly", label: "Monthly", term: "Renews monthly" },
   { id: "trouvaille_pro_yearly", label: "Yearly", term: "Renews yearly" },

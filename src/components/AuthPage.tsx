@@ -135,8 +135,8 @@ export function AuthPage({ onClose, onAuthenticated, privacyUrl, termsUrl, suppo
   function submitCode(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const code = String(new FormData(event.currentTarget).get("code") ?? "").trim();
-    if (!/^[0-9]{6}$/.test(code)) {
-      setError("Enter the 6-digit code from your email.");
+    if (!/^[0-9]{6,10}$/.test(code)) {
+      setError("Enter the full verification code from your email.");
       return;
     }
     void authenticate("verify", () => verifyEmailSignupOtp(verificationEmail, code));
@@ -179,7 +179,7 @@ export function AuthPage({ onClose, onAuthenticated, privacyUrl, termsUrl, suppo
             <h1 ref={heading} id={titleId} tabIndex={-1}>{headings[view]}</h1>
             {view === "sign-in" && <p className="auth-description">Manage your account and access Trouvaille Pro.</p>}
             {awaitingConfirmation && (
-              <p className="auth-description">Enter the 6-digit code from the confirmation email for <strong>{verificationEmail}</strong>.</p>
+              <p className="auth-description">Enter the verification code sent to <strong>{verificationEmail}</strong>.</p>
             )}
             {error && <p className="auth-error" role="alert">{error}</p>}
             {isEmail ? (
@@ -219,7 +219,7 @@ export function AuthPage({ onClose, onAuthenticated, privacyUrl, termsUrl, suppo
                 <label className="auth-field">
                   <span>Verification code</span>
                   <input name="code" className="auth-code" type="text" inputMode="numeric" autoComplete="one-time-code"
-                    pattern="[0-9]{6}" maxLength={6} required disabled={busy !== null} />
+                    pattern="[0-9]{6,10}" maxLength={10} required disabled={busy !== null} />
                 </label>
                 <button type="submit" className="control-primary auth-action" disabled={busy !== null}>
                   {busy === "verify" ? "Verifying…" : "Verify email"}

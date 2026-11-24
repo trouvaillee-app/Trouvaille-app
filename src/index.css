@@ -371,18 +371,6 @@ button:disabled { cursor: default; }
 }
 .glass-sheet-footer { padding: 10px 16px 14px; border-top: 1px solid var(--border-hairline); }
 
-.pro-sheet { --glass-base: #17202af0; }
-.pro-sheet::backdrop { background: #050b195c; }
-.control-quiet.pro-plan-purchase {
-  display: flex;
-  width: 100%;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 16px;
-  text-align: left;
-}
-.pro-plan-purchase > span:last-child { white-space: nowrap; }
-
 .develop-film-sheet { --glass-base: #17202ade; }
 .develop-film-sections {
   display: flex;
@@ -1966,10 +1954,11 @@ button:disabled { cursor: default; }
 .profile-note { color: var(--mu); font-size: 12px; line-height: 1.45; }
 .profile-privacy { display: flex; align-items: center; gap: 7px; }
 .profile-privacy svg { flex: none; }
-.pro-plan-summary { padding-inline: 14px; border-radius: 16px; background: #fff1; }
-.pro-plan-summary li { padding-block: 8px; font-size: 14px; }
-.pro-plan-summary li + li { border-top: 1px solid #fff2; }
-.pro-plan-summary small { color: #f6f2eacc; }
+.account-deletion-sheet form { display: grid; gap: 14px; margin-top: 16px; font-size: 14px; line-height: 1.5; }
+.account-deletion-sheet a { text-decoration: underline; text-underline-offset: 3px; }
+.account-delete-consent { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid currentColor; border-radius: 14px; }
+.account-delete-consent input { appearance: auto; flex: none; margin-top: 3px; width: 20px; height: 20px; accent-color: #a42236; }
+.account-deletion-sheet .account-delete-confirm { background: #a42236; color: #fff; }
 .profile-resource-links { display: grid; padding: 0 14px; border-radius: 16px; }
 .profile-resource-links a {
   display: flex;

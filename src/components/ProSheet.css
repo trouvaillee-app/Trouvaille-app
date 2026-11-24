@@ -1,0 +1,58 @@
+.glass-sheet.pro-sheet {
+  --ink: #172039;
+  --bg: #fff;
+  --surface-card: #ffffffb8;
+  --border-hairline: #9eafcb75;
+  color: var(--ink);
+  background:
+    radial-gradient(ellipse at 5% 0%, #c4f4ff 0%, transparent 46%),
+    radial-gradient(ellipse at 100% 10%, #e5d6ff 0%, transparent 48%),
+    linear-gradient(146deg, #ffffff, #f5faff 58%, #fff2f7);
+  border: 1px solid #fff;
+}
+
+.pro-sheet::backdrop { background: #10182d69; }
+.pro-content { display: grid; gap: 12px; margin-top: 16px; }
+.pro-benefits, .pro-plans { display: grid; gap: 7px; }
+.pro-benefits {
+  padding: 12px;
+  background: #ffffff94;
+  border: 1px solid #fff;
+  border-radius: 18px;
+  box-shadow: 0 2px 12px #53658c14;
+}
+.pro-benefits li, .pro-progress, .pro-activation { display: flex; align-items: center; gap: 11px; }
+.pro-benefits svg, .pro-progress svg, .pro-activation svg { flex: none; color: #394b79; }
+.pro-content :is(strong, small) { display: block; }
+.pro-content strong { font-size: 14px; }
+.pro-content small, .pro-note, .pro-links { color: #42506b; font-size: 12px; line-height: 1.45; }
+.pro-plans li > span, .pro-sheet .pro-plan-purchase {
+  display: flex;
+  width: 100%;
+  min-height: 46px;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 13px;
+  text-align: left;
+  border-radius: 14px;
+}
+.pro-plans li > span { display: block; background: #ffffff88; }
+.pro-plan-purchase > span:last-child { flex: none; color: #263454; font-size: 13px; }
+.pro-progress, .pro-activation, .pro-feedback {
+  background: linear-gradient(115deg, #eefcff, #fff 52%, #f5efff);
+  border: 1px solid #cbd7e9;
+  border-radius: 15px;
+  padding: 11px;
+  font-size: 13px;
+}
+.pro-spinner { animation: pro-spin 1.1s linear infinite; }
+.pro-activation { animation: pro-appear .3s ease-out both; }
+.pro-manage { gap: 8px; }
+.pro-links { display: flex; flex-wrap: wrap; gap: 7px 14px; }
+.pro-links a { display: inline-flex; align-items: center; min-height: 35px; text-decoration: underline; text-underline-offset: 3px; }
+@keyframes pro-spin { to { transform: rotate(360deg); } }
+@keyframes pro-appear { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .pro-spinner, .pro-activation { animation: none; }
+}
