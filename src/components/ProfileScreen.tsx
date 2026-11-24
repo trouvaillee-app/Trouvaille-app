@@ -50,6 +50,7 @@ export function ProfileScreen({
   const [handleStatus, setHandleStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [deletingProfileId, setDeletingProfileId] = useState<string | null>(null);
   const [deleteConfirmed, setDeleteConfirmed] = useState(false);
+  const [appleAccessNeedsRemoval, setAppleAccessNeedsRemoval] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(false);
   const deletePending = useRef(false);
@@ -86,9 +87,10 @@ export function ProfileScreen({
     setDeleting(true);
     setDeleteError(false);
     try {
-      await deleteUserAccount(profile);
-      onAccountDeleted();
+      const linkedToApple = await deleteUserAccount(profile);
       setDeletingProfileId(null);
+      setAppleAccessNeedsRemoval(linkedToApple);
+      onAccountDeleted();
     } catch {
       setDeleteError(true);
     } finally {
@@ -273,6 +275,16 @@ export function ProfileScreen({
               </button>
             </div>
           </form>
+        </GlassSheet>
+      )}
+      {appleAccessNeedsRemoval && (
+        <GlassSheet title="Account deleted" className="account-deletion-sheet" appearance={dark ? "dark" : "light"}
+          onClose={() => setAppleAccessNeedsRemoval(false)}>
+          <div className="account-delete-followup">
+            <p>To remove Trouvaille’s Sign in with Apple access, open Settings, tap your name, then choose Sign in with Apple. Select Trouvaille, tap Delete, and confirm Stop Using.</p>
+            <a href="https://support.apple.com/en-us/102571" target="_blank" rel="noreferrer">View Apple’s instructions</a>
+            <button type="button" className="control-primary" onClick={() => setAppleAccessNeedsRemoval(false)}>Done</button>
+          </div>
         </GlassSheet>
       )}
     </main>

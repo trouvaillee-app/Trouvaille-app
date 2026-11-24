@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Aperture, ArrowUpRight, ImagePlus, Images, LayoutTemplate, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, Video, X, Zap, ZapOff } from "lucide-react";
+import { Aperture, ArrowUpRight, ImagePlus, Images, LayoutTemplate, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, X, Zap, ZapOff } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
 import type { CameraFramePreset, CameraPreservedSettings, DateStampSettings, FilmRollSession, FilmStockId, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, WhiteBalancePreset } from "@/types";
 import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, clampCameraZoom, formatZoomFactor, getCaptureCrop } from "@/lib/captureFraming";
@@ -149,7 +149,6 @@ export function CaptureScreen({
   const torchExposure = useRef<AbortController>(undefined);
   const shutterTimer = useRef<number>(undefined);
   const zoomDialTimer = useRef<number>(undefined);
-  const videoNoticeTimer = useRef<number>(undefined);
   const zoomDialRef = useRef<HTMLDivElement>(null);
   const changingLock = useRef(false);
   const lastSavedPrefsJson = useRef<string>(undefined);
@@ -193,7 +192,6 @@ export function CaptureScreen({
   const [doubleOpacity, setDoubleOpacity] = useState<number>(0.65);
   const [firstExposure, setFirstExposure] = useState<string>();
   const [lookSavedNotice, setLookSavedNotice] = useState(false);
-  const [videoNotice, setVideoNotice] = useState(false);
   const swipeStartY = useRef<number | null>(null);
   const [delay, setDelay] = useState(() => initialPrefs?.delay ?? 0);
   const [remaining, setRemaining] = useState(0);
@@ -594,7 +592,6 @@ export function CaptureScreen({
       window.clearInterval(shutterTimer.current);
       window.clearTimeout(flashTimer.current);
       window.clearTimeout(zoomDialTimer.current);
-      window.clearTimeout(videoNoticeTimer.current);
       torchExposure.current?.abort();
     };
   }, [cancelCountdown]);
@@ -1075,22 +1072,6 @@ export function CaptureScreen({
           <div className="capture-header-actions capture-header-left liquid-glass">
             <button
               type="button"
-              className="capture-video-trigger"
-              aria-label="Video mode (coming soon)"
-              title="Video mode (coming soon)"
-              disabled={controlsDisabled}
-              onClick={() => {
-                // TODO: Implement film video recording mode
-                void triggerSelectionHaptic();
-                window.clearTimeout(videoNoticeTimer.current);
-                setVideoNotice(true);
-                videoNoticeTimer.current = window.setTimeout(() => setVideoNotice(false), 1800);
-              }}
-            >
-              <Video size={18} strokeWidth={1.7} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
               aria-label="Flip camera"
               title={live ? "Flip camera" : "Camera inactive"}
               disabled={controlsDisabled || !live}
@@ -1135,7 +1116,6 @@ export function CaptureScreen({
           )}
         </header>
 
-        {videoNotice && <p className="capture-hud-toast liquid-glass" role="status">Video · Coming soon</p>}
         {lookSavedNotice && <p className="capture-hud-toast liquid-glass" role="status">Saved to your looks</p>}
         {remaining > 0 && <output className="capture-countdown" aria-label="Shutter countdown">{remaining}</output>}
         {panel && <button type="button" className="capture-dismiss-panel" aria-label="Close camera panel" onClick={closePanel} />}

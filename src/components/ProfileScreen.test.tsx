@@ -5,7 +5,7 @@ import { deleteUserAccount } from "@/lib/supabase";
 import { ProfileScreen } from "./ProfileScreen";
 
 vi.mock("@/lib/supabase", () => ({
-  deleteUserAccount: vi.fn().mockResolvedValue(undefined),
+  deleteUserAccount: vi.fn().mockResolvedValue(true),
   updateCreatorHandle: vi.fn(),
   getSupabaseClient: vi.fn(),
 }));
@@ -43,6 +43,9 @@ it("requires an explicit acknowledgement and a final action before deleting an a
     await act(async () => button("Delete permanently").click());
     expect(deleteUserAccount).toHaveBeenCalledExactlyOnceWith(profile);
     expect(onAccountDeleted).toHaveBeenCalledOnce();
+    expect(host.querySelector("dialog h2")?.textContent).toBe("Account deleted");
+    expect(host.querySelector("dialog")?.textContent).toContain("Stop Using");
+    expect(host.querySelector("dialog a")?.getAttribute("href")).toBe("https://support.apple.com/en-us/102571");
   } finally {
     act(() => root.unmount());
     host.remove();

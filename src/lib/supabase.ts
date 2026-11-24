@@ -255,14 +255,20 @@ export async function signInWithGoogle(): Promise<CreatorProfile | null> {
   }
 }
 
-export async function signOutCreator(profile: CreatorProfile | null) {
+export async function signOutCreator(profile: CreatorProfile | null, clearCachedAppleUser = false) {
   const sb = getSupabaseClient();
-  if (sb && profile && profile.authProvider !== "local") {
-    const { error } = await sb.auth.signOut({ scope: "local" });
-    if (error) throw error;
-  }
-  if (profile?.authProvider === "google" || profile?.authProvider === "apple") {
-    await SocialLogin.logout({ provider: profile.authProvider }).catch(() => undefined);
+  try {
+    if (sb && profile && profile.authProvider !== "local") {
+      const { error } = await sb.auth.signOut({ scope: "local" });
+      if (error) throw error;
+    }
+  } finally {
+    if (clearCachedAppleUser) {
+      await SocialLogin.logout({ provider: "apple", clearCachedUserInfo: true }).catch(() => undefined);
+    }
+    if (profile?.authProvider === "google" || (profile?.authProvider === "apple" && !clearCachedAppleUser)) {
+      await SocialLogin.logout({ provider: profile.authProvider }).catch(() => undefined);
+    }
   }
 }
 
@@ -407,13 +413,15 @@ export async function fetchSharedRecipeBySlug(
   };
 }
 
-export async function deleteUserAccount(profile: CreatorProfile | null): Promise<void> {
+export async function deleteUserAccount(profile: CreatorProfile): Promise<boolean> {
+  if (profile.authProvider === "local") return false;
   const sb = getSupabaseClient();
-  if (sb && profile && profile.authProvider !== "local") {
-    const { data } = await sb.auth.getSession();
-    if (data.session?.user.id !== profile.id) throw new Error("Please sign in again.");
-    const { error } = await sb.rpc("delete_user_account");
-    if (error) throw error;
-    await signOutCreator(profile).catch(() => undefined);
-  }
+  if (!sb) throw new Error("Account deletion is unavailable.");
+  const { data, error: authError } = await sb.auth.getUser();
+  if (authError || data.user?.id !== profile.id) throw new Error("Please sign in again.");
+  const linkedToApple = profile.authProvider === "apple" || data.user.identities?.some(identity => identity.provider === "apple") === true;
+  const { error } = await sb.rpc("delete_user_account");
+  if (error) throw error;
+  await signOutCreator(profile, linkedToApple).catch(() => undefined);
+  return linkedToApple;
 }

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { App as CapacitorApp } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
 import type {
   AppStorageState,
   CameraFramePreset,
@@ -44,6 +46,7 @@ import {
   updatePhotoRecipe,
 } from "@/lib/rollStorage";
 import { getSupabaseClient, signOutCreator } from "@/lib/supabase";
+import { AppleCredential } from "@/lib/appleCredential";
 import { getProStatus } from "@/lib/proBilling";
 import { ProSheet } from "./components/ProSheet";
 import { RECIPE_SAMPLE_IMAGE, STUDIO_FRAME_TITLE } from "@/lib/samplePhotos";
@@ -129,7 +132,7 @@ export default function App() {
     return write;
   }, []);
 
-  const updateState = (apply: (snapshot: AppStorageState) => AppStorageState, flush = false) => {
+  const updateState = useCallback((apply: (snapshot: AppStorageState) => AppStorageState, flush = false) => {
     const next = apply(latestState.current);
     latestState.current = next;
     setState(next);
@@ -143,7 +146,45 @@ export default function App() {
       void enqueueSave(latestState.current);
     }, 220);
     return Promise.resolve();
-  };
+  }, [enqueueSave]);
+
+  const appleProfileId = state.profile?.authProvider === "apple" ? state.profile.id : null;
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client || !appleProfileId || appleProfileId !== sessionOwnerId || Capacitor.getPlatform() !== "ios") return;
+    let current = true;
+    let checking = false;
+    const check = async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const { data: { session } } = await client.auth.getSession();
+        if (!current || session?.user.id !== appleProfileId) return;
+        const subject = session.user.identities?.find(identity => identity.provider === "apple")?.identity_data?.sub;
+        if (typeof subject !== "string" || !subject) return;
+        const { revoked } = await AppleCredential.checkCredential({ subject });
+        const profile = latestState.current.profile;
+        if (!current || !revoked || profile?.id !== appleProfileId || profile.authProvider !== "apple") return;
+        await signOutCreator(profile, true).catch(() => undefined);
+        if (latestState.current.profile === profile) {
+          setUndoToast(undefined);
+          await updateState(clearLocalCreatorSession, true);
+        }
+      } catch {
+        // A temporary credential check failure can be retried when the app becomes active.
+      } finally {
+        checking = false;
+      }
+    };
+    const revoked = AppleCredential.addListener("credentialsRevoked", () => { void check(); });
+    const foreground = CapacitorApp.addListener("appStateChange", ({ isActive }) => { if (isActive) void check(); });
+    void check();
+    return () => {
+      current = false;
+      void revoked.then(handle => handle.remove()).catch(() => undefined);
+      void foreground.then(handle => handle.remove()).catch(() => undefined);
+    };
+  }, [appleProfileId, sessionOwnerId, updateState]);
 
   useEffect(() => {
     const flushPending = () => {
@@ -711,9 +752,11 @@ export default function App() {
           }}
           onSelectSavedLook={(look) => handleTryStudio(look.recipe)}
           onDeleteSavedLook={(id) => void updateState((prev) => deleteSavedLook(prev, id), true)}
-          onAccountDeleted={() =>
-            void updateState((prev) => clearLocalCreatorSession(prev))
-          }
+          onAccountDeleted={() => {
+            setProStatus(undefined);
+            setUndoToast(undefined);
+            void updateState(clearLocalCreatorSession, true);
+          }}
         />
       )}
 

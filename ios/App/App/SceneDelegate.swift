@@ -1,5 +1,6 @@
 import UIKit
 import Capacitor
+import AuthenticationServices
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
@@ -8,7 +9,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = CAPBridgeViewController()
+        window?.rootViewController = TrouvailleBridgeViewController()
         window?.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
@@ -20,5 +21,51 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
         SceneDelegateProxy.shared.scene(scene, continue: userActivity)
+    }
+}
+
+private class TrouvailleBridgeViewController: CAPBridgeViewController {
+    override func capacitorDidLoad() {
+        super.capacitorDidLoad()
+        bridge?.registerPluginInstance(TrouvailleAppleAccountPlugin())
+    }
+}
+
+@objc(TrouvailleAppleAccountPlugin)
+class TrouvailleAppleAccountPlugin: CAPPlugin, CAPBridgedPlugin {
+    let identifier = "TrouvailleAppleAccountPlugin"
+    let jsName = "TrouvailleAppleAccount"
+    let pluginMethods = [CAPPluginMethod(name: "checkCredential", returnType: CAPPluginReturnPromise)]
+
+    override func load() {
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(credentialWasRevoked(_:)),
+            name: ASAuthorizationAppleIDProvider.credentialRevokedNotification, object: nil
+        )
+    }
+
+    @objc private func credentialWasRevoked(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            self?.notifyListeners("credentialsRevoked", data: nil)
+        }
+    }
+
+    @objc func checkCredential(_ call: CAPPluginCall) {
+        guard let subject = call.getString("subject"), !subject.isEmpty else {
+            call.reject("Missing Apple user identifier.")
+            return
+        }
+        ASAuthorizationAppleIDProvider().getCredentialState(forUserID: subject) { state, error in
+            if error != nil {
+                call.reject("Couldn’t check Apple credentials.")
+                return
+            }
+            switch state {
+            case .revoked, .notFound:
+                call.resolve(["revoked": true])
+            default:
+                call.resolve(["revoked": false])
+            }
+        }
     }
 }
