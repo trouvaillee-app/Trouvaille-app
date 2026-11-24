@@ -195,16 +195,28 @@ export async function signInWithEmail(email: string, password: string): Promise<
   return finishEmailSignIn(sb, data.user);
 }
 
+function isEmailSendLimited(error: { code?: string; status?: number }) {
+  return error.code === "over_email_send_rate_limit" || error.status === 429;
+}
+
+function emailSendLimitedError() {
+  return Object.assign(new Error("Wait before resending. If you already received a code, you can enter it now."), {
+    code: "over_email_send_rate_limit",
+  });
+}
+
 export async function signUpWithEmail(email: string, password: string): Promise<CreatorProfile | null> {
   const sb = getSupabaseClient();
   if (!sb) throw new Error("Email sign-up is unavailable.");
 
   const { data, error } = await sb.auth.signUp({ email: email.trim().toLowerCase(), password });
   if (error?.code === "weak_password") throw new Error("Choose a stronger password and try again.");
-  if (error?.code === "over_email_send_rate_limit") throw new Error("Too many verification emails requested. Wait a little and try again.");
+  if (error && isEmailSendLimited(error)) throw emailSendLimitedError();
   if (error?.code === "email_address_not_authorized" || error?.code === "signup_disabled") {
     throw new Error("Email sign-up is unavailable right now. Try Apple or Google.");
   }
+  // Some Auth configurations report an existing account explicitly. Keep the same UI as an obfuscated response.
+  if (error?.code === "user_already_exists" || error?.code === "email_exists") return null;
   if (error) throw new Error("Couldn’t create an account. Try again.");
   if (!data.session || !data.user) return null;
   return finishEmailSignIn(sb, data.user);
@@ -223,8 +235,37 @@ export async function resendEmailSignupOtp(email: string): Promise<void> {
   const sb = getSupabaseClient();
   if (!sb) throw new Error("Email verification is unavailable.");
   const { error } = await sb.auth.resend({ type: "signup", email: email.trim().toLowerCase() });
-  if (error?.code === "over_email_send_rate_limit") throw new Error("Wait a little before requesting another code.");
+  if (error && isEmailSendLimited(error)) throw emailSendLimitedError();
   if (error) throw new Error("Couldn’t send another code. Try again.");
+}
+
+export async function sendPasswordResetCode(email: string): Promise<void> {
+  const sb = getSupabaseClient();
+  if (!sb) throw new Error("Password reset is unavailable.");
+  const { error } = await sb.auth.resetPasswordForEmail(email.trim().toLowerCase());
+  if (error && isEmailSendLimited(error)) throw emailSendLimitedError();
+  if (error && error.code !== "user_not_found") throw new Error("Couldn’t request a reset code. Try again.");
+}
+
+export async function resetPasswordWithCode(email: string, token: string, password: string): Promise<void> {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) throw new Error("Password reset is unavailable.");
+  // The recovery session is only for this update. Keep it out of the app's persisted login state.
+  const recovery = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { storageKey: "trouvaille-password-recovery", persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+  const { data, error } = await recovery.auth.verifyOtp({ email: email.trim().toLowerCase(), token, type: "recovery" });
+  if (error?.code === "otp_expired") throw new Error("That code is incorrect or expired. Use the most recent email or request a new code.");
+  if (error || !data.session) throw new Error("Couldn’t verify the reset code. Try again.");
+
+  try {
+    const { error: updateError } = await recovery.auth.updateUser({ password });
+    if (updateError?.code === "weak_password" || updateError?.code === "same_password") {
+      throw new Error("Choose a stronger, different password and request a new reset code.");
+    }
+    if (updateError) throw new Error("Couldn’t update your password. Request a new reset code and try again.");
+  } finally {
+    await recovery.auth.signOut({ scope: "local" }).catch(() => undefined);
+  }
 }
 
 async function finishEmailSignIn(sb: SupabaseClient, user: User): Promise<CreatorProfile> {

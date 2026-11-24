@@ -14,6 +14,8 @@ vi.mock("@/lib/supabase", () => ({
   signUpWithEmail: vi.fn(),
   verifyEmailSignupOtp: vi.fn(),
   resendEmailSignupOtp: vi.fn(),
+  sendPasswordResetCode: vi.fn(),
+  resetPasswordWithCode: vi.fn(),
 }));
 
 vi.mock("@/lib/haptics", () => ({ triggerHaptic: vi.fn(), triggerSuccessHaptic: vi.fn() }));
@@ -106,5 +108,40 @@ describe("account access", () => {
     const alert = target.querySelector("[role=alert]")?.textContent;
     expect(alert).toContain("Google");
     expect(alert).not.toContain("id_token");
+  });
+
+  it("lets a rate-limited signup resume verification with a previous code", async () => {
+    vi.mocked(auth.signUpWithEmail).mockRejectedValue(Object.assign(new Error("Wait before resending."), {
+      code: "over_email_send_rate_limit",
+    }));
+    clickButton("Create an account");
+    clickButton("Sign up with email");
+    await submitEmailForm();
+    expect(target.querySelector("h1")?.textContent).toBe("Check your email");
+    expect(target.querySelector("[role=alert]")?.textContent).toContain("Wait before resending.");
+    expect(target.querySelector("input[autocomplete=one-time-code]")).not.toBeNull();
+    expect(target.textContent).toContain("Resend in 60s");
+    clickButton("Forgot password?");
+    expect(target.querySelector<HTMLInputElement>("input[name=email]")?.value).toBe("example@trouvaille.test");
+  });
+
+  it("resets a password using the email code and returns to sign-in", async () => {
+    clickButton("Sign in with email");
+    target.querySelector<HTMLInputElement>("input[name=email]")!.value = "example@trouvaille.test";
+    clickButton("Forgot password?");
+    const requestForm = target.querySelector("form")!;
+    expect(requestForm.querySelector<HTMLInputElement>("input[name=email]")?.value).toBe("example@trouvaille.test");
+    await act(async () => requestForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(auth.sendPasswordResetCode).toHaveBeenCalledWith("example@trouvaille.test");
+    expect(target.querySelector("h1")?.textContent).toBe("Reset your password");
+    const resetForm = target.querySelector("form")!;
+    resetForm.querySelector<HTMLInputElement>("input[autocomplete=one-time-code]")!.value = "123456";
+    resetForm.querySelector<HTMLInputElement>("input[autocomplete=new-password]")!.value = "new-sample-password";
+    await act(async () => resetForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(auth.resetPasswordWithCode).toHaveBeenCalledWith("example@trouvaille.test", "123456", "new-sample-password");
+    expect(target.querySelector("h1")?.textContent).toBe("Sign in with email");
+    expect(target.querySelector("[role=status]")?.textContent).toContain("Password updated");
+    expect(onAuthenticated).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
