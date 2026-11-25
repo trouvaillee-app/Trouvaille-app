@@ -9,6 +9,7 @@ import { GlassSheet } from "./GlassSheet";
 
 interface ContactSheetModalProps {
   open: boolean;
+  dark?: boolean;
   placement?: "top" | "bottom";
   roll: FilmRollSession;
   frames: RollPhotoItem[];
@@ -19,7 +20,7 @@ interface ContactSheetModalProps {
   onOpenSampleInDevelop: (photo: RollPhotoItem) => void;
 }
 
-export function ContactSheetModal({ open, placement, roll, frames, onClose, onCreatePiece, onStartFreshRoll, onOpenPhotoInDevelop, onOpenSampleInDevelop }: ContactSheetModalProps) {
+export function ContactSheetModal({ open, dark = true, placement, roll, frames, onClose, onCreatePiece, onStartFreshRoll, onOpenPhotoInDevelop, onOpenSampleInDevelop }: ContactSheetModalProps) {
   const { t } = useTranslation();
   if (!open) return null;
   const stock = getFilmStock(roll.stock);
@@ -36,7 +37,7 @@ export function ContactSheetModal({ open, placement, roll, frames, onClose, onCr
   })) : frames;
 
   return (
-    <GlassSheet title="Contact sheet" onClose={onClose} placement={placement}>
+    <GlassSheet title="Contact sheet" appearance={dark ? "dark" : "light"} onClose={onClose} placement={placement}>
       <p className="editor-note mt-2">{stock.name} {stock.iso} · {count}{complete ? " · Roll complete" : ""}</p>
       {showingSamples && <p id="contact-sample-label" className="contact-sample-label">Sample frames</p>}
       <div className="contact-proof" role="group" aria-labelledby={showingSamples ? "contact-sample-label" : undefined} aria-label={showingSamples ? undefined : "Roll frames"}>
@@ -55,11 +56,16 @@ export function ContactSheetModal({ open, placement, roll, frames, onClose, onCr
 
       {!showingSamples && (
         <div className="mt-3 grid gap-2">
-          <button type="button" className="control-primary" onClick={() => { void triggerHaptic("medium"); onCreatePiece("contact", frames); }}>
-            <Grid2x2 size={17} /> Compose sheet
+          <button type="button" className="control-primary" onClick={() => {
+            void triggerHaptic("medium");
+            onCreatePiece(frames.length >= 3 ? "contact" : frames.length === 2 ? "half-sprocket" : "sprocket-135", frames);
+          }}>
+            <Grid2x2 size={17} /> {frames.length >= 3 ? "Compose sheet" : "Compose piece"}
           </button>
           <div className="editor-actions">
-            <button type="button" className="control-quiet" onClick={() => onCreatePiece("strip", frames.slice(0, 3))}>Compose strip</button>
+            {frames.length >= 3 && (
+              <button type="button" className="control-quiet" onClick={() => onCreatePiece("strip", frames.slice(0, 3))}>Compose strip</button>
+            )}
             <button type="button" className="control-quiet" onClick={onStartFreshRoll}>{complete ? "Load fresh roll" : "Finish roll early"}</button>
           </div>
         </div>

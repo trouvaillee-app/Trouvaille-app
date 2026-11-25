@@ -41,10 +41,10 @@ void main() {
   vec3 c = texture2D(u_baseTex, v_uv).rgb;
   float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
   // Soft knee for lens bloom / Pro-Mist diffusion
-  float bloomKnee = smoothstep(0.56, 0.98, luma);
+  float bloomKnee = smoothstep(0.60, 0.98, luma);
   vec3 bloomColor = c * bloomKnee * bloomKnee;
   // Tighter threshold for anti-halation backing reflection
-  float halKnee = smoothstep(0.74, 0.99, luma);
+  float halKnee = smoothstep(0.72, 0.98, luma);
   float halEnergy = halKnee * halKnee;
   gl_FragColor = vec4(bloomColor, halEnergy);
 }
@@ -282,5 +282,118 @@ vec3 computeGpuOpticalFlare(sampler2D bloomTex, vec2 uv, int flareMode, float st
     }
     return (rays * 0.075 * vec3(1.0, 0.92, 0.78) + b.rgb * 0.22) * strength;
   }
+}
+
+/**
+ * Physical screw-on optical lenses, negative dust specks, and xenon flash-gel falloff.
+ */
+vec3 sampleLensBase(
+  sampler2D baseTex,
+  vec2 screenUv,
+  vec2 frameUv,
+  vec4 frameRect,
+  int lensMode,
+  float strength,
+  float ca
+) {
+  vec2 centered = frameUv - 0.5;
+  float r2 = dot(centered, centered);
+  vec2 sampleFrameUv = frameUv;
+
+  if (lensMode == 3 && strength > 0.001) {
+    // fisheye / Wide 0.6x barrel curve
+    float k = 0.22 * strength;
+    sampleFrameUv = 0.5 + centered * (1.0 + k * r2 * 2.2) / (1.0 + k * 0.55);
+  }
+
+  vec2 uv = frameRect.xy + clamp(sampleFrameUv, 0.0, 1.0) * frameRect.zw;
+  vec2 radialDir = centered;
+  float edge = smoothstep(0.08, 0.55, r2);
+  float caAmt = ca + (lensMode == 1 ? 0.42 * strength : lensMode == 3 ? 0.26 * strength : 0.0);
+
+  vec3 c;
+  if (caAmt > 0.001) {
+    vec2 shift = radialDir * r2 * caAmt * 0.016 * frameRect.zw;
+    float r = texture2D(baseTex, clamp(uv + shift, 0.0, 1.0)).r;
+    float g = texture2D(baseTex, clamp(uv, 0.0, 1.0)).g;
+    float b = texture2D(baseTex, clamp(uv - shift, 0.0, 1.0)).b;
+    c = vec3(r, g, b);
+  } else {
+    c = texture2D(baseTex, clamp(uv, 0.0, 1.0)).rgb;
+  }
+
+  if (lensMode == 1 && strength > 0.001) {
+    // holga: plastic-lens peripheral radial smear keeping center sharp
+    vec2 smear = radialDir * edge * 0.022 * strength * frameRect.zw;
+    vec3 s1 = texture2D(baseTex, clamp(uv + smear * 0.5, 0.0, 1.0)).rgb;
+    vec3 s2 = texture2D(baseTex, clamp(uv - smear * 0.5, 0.0, 1.0)).rgb;
+    vec3 s3 = texture2D(baseTex, clamp(uv + smear, 0.0, 1.0)).rgb;
+    c = mix(c, (c + s1 + s2 + s3) * 0.25, clamp(edge * strength * 0.85, 0.0, 0.92));
+    c *= 1.0 - smoothstep(0.18, 0.72, r2) * 0.34 * strength;
+  } else if (lensMode == 2 && strength > 0.001) {
+    // prism-lens: crisp multi-facet refractive ghosting from baseTex
+    vec2 facetA = clamp(uv + vec2(0.055, -0.032) * strength * frameRect.zw, 0.0, 1.0);
+    vec2 facetB = clamp(uv + vec2(-0.048, 0.038) * strength * frameRect.zw, 0.0, 1.0);
+    vec3 gA = vec3(
+      texture2D(baseTex, clamp(facetA + vec2(0.008, 0.0) * frameRect.zw, 0.0, 1.0)).r,
+      texture2D(baseTex, facetA).g,
+      texture2D(baseTex, clamp(facetA - vec2(0.008, 0.0) * frameRect.zw, 0.0, 1.0)).b
+    );
+    vec3 gB = texture2D(baseTex, facetB).rgb;
+    float prismMask = smoothstep(0.04, 0.45, r2) * 0.44 * strength;
+    c = mix(c, max(c, (gA * 0.65 + gB * 0.55)), prismMask);
+  }
+  return c;
+}
+
+vec3 applyGpuFlashAndDust(
+  vec3 c,
+  vec2 frameUv,
+  int lensMode,
+  float strength,
+  float flashFired,
+  float seed
+) {
+  vec2 centered = frameUv - 0.5;
+  float r2 = dot(centered, centered);
+
+  // Authentic direct-flash hotspot + inverse-square cool perimeter falloff
+  float flashAmt = flashFired > 0.5 ? 0.52 : 0.0;
+  int gelMode = 0;
+  if (lensMode >= 5 && lensMode <= 7 && strength > 0.001) {
+    flashAmt = max(flashAmt, strength * 0.85);
+    gelMode = lensMode - 4;
+  }
+  if (flashAmt > 0.001) {
+    float centerHot = exp(-r2 * 4.4);
+    float edgeCool = smoothstep(0.14, 0.68, r2);
+    vec3 hotTint = gelMode == 2
+      ? vec3(1.16, 0.94, 0.90)
+      : gelMode == 3
+        ? vec3(0.86, 1.02, 1.22)
+        : vec3(1.14, 1.06, 0.96);
+    vec3 falloffTint = gelMode == 2
+      ? vec3(0.76, 0.92, 0.98)
+      : gelMode == 3
+        ? vec3(0.74, 0.80, 1.06)
+        : vec3(0.82, 0.90, 0.96);
+    c *= mix(vec3(1.0), hotTint, centerHot * flashAmt * 0.55);
+    c *= mix(vec3(1.0), falloffTint * (1.0 - 0.36 * flashAmt), edgeCool * flashAmt);
+  }
+
+  // dust-specks (mode 4): sparse crisp white negative dust specks & micro lint
+  if (lensMode == 4 && strength > 0.001) {
+    float s = mod(seed, 53.0) * 0.19;
+    vec2 cell = floor(frameUv * vec2(26.0, 34.0) + vec2(s, s * 1.3));
+    vec2 local = fract(frameUv * vec2(26.0, 34.0) + vec2(s, s * 1.3)) - 0.5;
+    float rnd = hash21(cell);
+    if (rnd > 0.965) {
+      vec2 jitter = vec2(hash21(cell + 3.1) - 0.5, hash21(cell + 7.7) - 0.5) * 0.55;
+      float d = length(local - jitter);
+      float speck = smoothstep(0.085, 0.02, d);
+      c = mix(c, vec3(0.96, 0.95, 0.92), speck * 0.72 * strength);
+    }
+  }
+  return c;
 }
 `;

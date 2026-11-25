@@ -15,6 +15,7 @@ import { GlassSheet } from "./GlassSheet";
 
 const CATEGORIES: { id: TemplateCategory; label: string }[] = [
   { id: "all", label: "All" },
+  { id: "film", label: "Film" },
   { id: "editorial", label: "Editorial" },
   { id: "cinema", label: "Cinema" },
   { id: "strip", label: "Strips" },
@@ -66,7 +67,7 @@ export function TemplatesScreen({
     setSelectedImages(images);
     setSelectedPhotoIds(photos?.map((photo) => photo.id));
     setCustomTitle(item.captionAt === undefined ? "" : item.title);
-    setCustomSubtitle("");
+    setCustomSubtitle(item.subtitle ?? "");
     setPaperTone(item.defaultTone);
     setStockOverride(undefined);
     void triggerSelectionHaptic();
@@ -123,7 +124,8 @@ export function TemplatesScreen({
           const photos = previewMine && hasRoll
             ? Array.from({ length: Math.min(item.count, rollPhotos.length) }, (_, index) => rollPhotos[(cardIndex + index) % rollPhotos.length])
             : undefined;
-          const images = photos?.map((photo) => photo.originalDataUrl) ?? getFramePreviewImages(item.id, item.count);
+          const images = photos?.map((photo) => photo.previewDataUrl ?? photo.originalDataUrl) ?? getFramePreviewImages(item.id, item.count);
+          const isEditing = selected?.id === item.id;
           return (
             <button
               key={item.id}
@@ -133,7 +135,14 @@ export function TemplatesScreen({
               onClick={() => openTemplate(item, images, photos)}
             >
               <span className="cosmos-tile-mount">
-                <FrameTemplateArt preset={item} images={images} className="cosmos-tile-art" />
+                <FrameTemplateArt
+                  preset={item}
+                  images={images}
+                  paperTone={isEditing ? paperTone : item.defaultTone}
+                  title={isEditing ? customTitle : item.title}
+                  subtitle={isEditing ? customSubtitle : item.subtitle}
+                  className="cosmos-tile-art"
+                />
               </span>
               <span className="cosmos-tile-caption">
                 <strong>{item.name}</strong>

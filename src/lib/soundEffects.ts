@@ -19,7 +19,8 @@ function getContext(): AudioContext | null {
   const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctor) return null;
   if (!audioCtx) audioCtx = new Ctor();
-  if (audioCtx.state === "suspended") void audioCtx.resume().catch(() => undefined);
+  const state = audioCtx.state as string;
+  if (state === "suspended" || state === "interrupted") void audioCtx.resume().catch(() => undefined);
   return audioCtx;
 }
 

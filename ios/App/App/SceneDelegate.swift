@@ -1,6 +1,7 @@
 import UIKit
 import Capacitor
 import AuthenticationServices
+import WebKit
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
@@ -25,9 +26,16 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 }
 
 private class TrouvailleBridgeViewController: CAPBridgeViewController {
+    override func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
+        let config = super.webViewConfiguration(for: instanceConfiguration)
+        config.setURLSchemeHandler(TrouvailleCameraFrameSchemeHandler(), forURLScheme: "trouvaille-cam")
+        return config
+    }
+
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(TrouvailleAppleAccountPlugin())
+        bridge?.registerPluginInstance(TrouvailleCameraPlugin())
     }
 }
 

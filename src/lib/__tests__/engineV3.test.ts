@@ -1,22 +1,27 @@
 import { describe, expect, it } from "vitest";
 import { agxToneMapRGB } from "@/lib/shaders/agxToneMap";
 import { applyOrganicFilmGrainCPU } from "@/lib/shaders/filmGrain";
-import { mapFlareIdToGpuMode, mapLeakIdToGpuMode } from "@/lib/shaders/v3Pipeline";
+import { mapFlareIdToGpuMode, mapLeakIdToGpuMode, mapLensIdToGpuMode } from "@/lib/shaders/v3Pipeline";
 import { getV3PrintLut, samplePrintLut, V3_LUT_SIZE } from "@/lib/printLut";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock, LEGACY_FILM_STOCKS } from "@/lib/filmStocks";
 import { FILM_MOODS, getFilmMood } from "@/lib/filmMoods";
 import { FILM_TONES, getFilmTone, LEGACY_FILM_TONES } from "@/lib/filmTones";
 import { createLookRecipe } from "@/lib/cameraLooks";
-import { computeFilmPixelTransform } from "@/lib/filmEngine";
+import { computeFilmPixelTransform, formatFilmDateStamp } from "@/lib/filmEngine";
 import { CAMERA_FRAME_PRESETS, getCameraFramePreset, LEGACY_CAMERA_FRAME_PRESETS } from "@/lib/framePresets";
 
 describe("Trouvaille Engine v3", () => {
-  it("applies AgX filmic roll-off without clipping highlights harshly", () => {
+  it("applies AgX filmic roll-off without clipping highlights harshly and preserves SDR white", () => {
     const [r, g, b] = agxToneMapRGB(1.8, 0.9, 0.2, 0.35);
     expect(r).toBeGreaterThan(g);
     expect(g).toBeGreaterThan(b);
     expect(r).toBeLessThanOrEqual(1);
     expect(r).toBeGreaterThan(0.75);
+
+    const [wr, wg, wb] = agxToneMapRGB(1.0, 1.0, 1.0, 0.32);
+    expect(wr).toBeGreaterThan(0.92);
+    expect(wg).toBeGreaterThan(0.92);
+    expect(wb).toBeGreaterThan(0.92);
   });
 
   it("builds cached 33^3 LUTs for Engine v3 stocks", () => {
@@ -32,15 +37,15 @@ describe("Trouvaille Engine v3", () => {
     expect(out[0]).toBeLessThanOrEqual(255);
   });
 
-  it("curates 13 active stocks with authentic Dazz Cam looks and refined fine grain", () => {
-    expect(FILM_STOCKS).toHaveLength(13);
-    const retiredIds = ["linen-160", "natsu-400", "amber-400", "ccd-200", "moss-250", "sirocco-200"] as const;
+  it("curates 16 active stocks with authentic Dazz Cam looks and refined fine grain", () => {
+    expect(FILM_STOCKS).toHaveLength(16);
+    const retiredIds = ["linen-160", "natsu-400", "amber-400", "moss-250", "sirocco-200"] as const;
     for (const id of retiredIds) {
       expect(FILM_STOCKS.some((s) => s.id === id)).toBe(false);
       expect(LEGACY_FILM_STOCKS.some((s) => s.id === id)).toBe(true);
     }
 
-    const dazzIds = ["sunset-400", "cobalt-200", "classic-400", "dia-100", "gr-400", "aero-400"] as const;
+    const dazzIds = ["sunset-400", "cobalt-200", "classic-400", "dia-100", "gr-400", "aero-400", "ccd-200", "fxn-400", "inst-c"] as const;
     for (const id of dazzIds) {
       const stock = FILM_STOCKS.find((s) => s.id === id);
       expect(stock).toBeDefined();
@@ -95,7 +100,7 @@ describe("Trouvaille Engine v3", () => {
   });
 
   it("resolves every retired legacy stock and tone without breaking stored recipes", () => {
-    expect(LEGACY_FILM_STOCKS).toHaveLength(14);
+    expect(LEGACY_FILM_STOCKS).toHaveLength(13);
     for (const legacy of LEGACY_FILM_STOCKS) {
       expect(FILM_STOCKS.some((s) => s.id === legacy.id)).toBe(false);
       expect(getFilmStock(legacy.id).id).toBe(legacy.id);
@@ -120,11 +125,20 @@ describe("Trouvaille Engine v3", () => {
     expect(monoPx[1]).toBeCloseTo(monoPx[2], 5);
   });
 
-  it("maps light leaks and optical flares to GPU shader modes", () => {
+  it("maps light leaks, optical flares, and analog lenses to GPU shader modes", () => {
     expect(mapLeakIdToGpuMode("edge-leak")).toBe(1);
     expect(mapLeakIdToGpuMode("frame-seam")).toBe(7);
     expect(mapFlareIdToGpuMode("blue-streak")).toBe(7);
     expect(mapFlareIdToGpuMode("star-filter")).toBe(9);
+    expect(mapLensIdToGpuMode("holga")).toBe(1);
+    expect(mapLensIdToGpuMode("prism-lens")).toBe(2);
+    expect(mapLensIdToGpuMode("fisheye")).toBe(3);
+    expect(mapLensIdToGpuMode("flash-gel-cyber")).toBe(7);
+  });
+
+  it("formats quartz dot and kanji Japanese date stamps accurately", () => {
+    expect(formatFilmDateStamp("2026-04-21T12:00:00.000Z", "dot")).toBe("'26.04.21");
+    expect(formatFilmDateStamp("2026-04-21T12:00:00.000Z", "kanji")).toBe("2026年04月21日");
   });
 
   it("responds to v3 white balance temperature in CPU parity transform", () => {
@@ -136,12 +150,12 @@ describe("Trouvaille Engine v3", () => {
     expect(rWarm - bWarm).toBeGreaterThan(rCool - bCool);
   });
 
-  it("curates 22 active templates with slot-accurate geometry and preserves all legacy frames", () => {
-    const heroFrames = ["field-notes", "quiet-pair", "light-studies", "viewfinder", "medium-67", "super-8", "specimen", "lookbook", "glass-mount", "twin-35"] as const;
+  it("curates 32 active templates with slot-accurate geometry and preserves all legacy frames", () => {
+    const heroFrames = ["field-notes", "quiet-pair", "light-studies", "viewfinder", "medium-67", "super-8", "specimen", "lookbook", "glass-mount", "twin-35", "sprocket-135", "over-sprocket", "instax-mini"] as const;
     for (const id of heroFrames) {
       expect(CAMERA_FRAME_PRESETS.some((p) => p.id === id)).toBe(true);
     }
-    expect(CAMERA_FRAME_PRESETS).toHaveLength(22);
+    expect(CAMERA_FRAME_PRESETS).toHaveLength(32);
     for (const preset of CAMERA_FRAME_PRESETS) {
       expect(preset.slots).toHaveLength(preset.count);
       for (const slot of preset.slots) {

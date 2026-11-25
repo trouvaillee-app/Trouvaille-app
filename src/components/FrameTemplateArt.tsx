@@ -47,6 +47,11 @@ export function FrameTemplateArt({
       aria-hidden="true"
     >
       {preset.id === "contact-strip" && <span className="tpl-art-strip" />}
+      {(preset.id === "sprocket-135" || preset.id === "over-sprocket" || preset.id === "half-sprocket" || preset.id === "cinema-5") && (
+        <span className="tpl-art-sprocket-35" />
+      )}
+      {preset.id === "slide-mount" && <span className="tpl-art-slide-mount" />}
+      {preset.id === "darkroom-carrier" && <span className="tpl-art-darkroom" />}
       {preset.id === "polaroid-float" && <span className="tpl-art-polaroid" />}
       {preset.id === "glass-mount" && <span className="tpl-art-glass-slab" />}
 

@@ -27,7 +27,9 @@ export type FilmStockId =
   | "sirocco-200"
   | "sunset-400"
   | "cobalt-200"
-  | "classic-400";
+  | "classic-400"
+  | "fxn-400"
+  | "inst-c";
 
 export type FilmMoodId =
   | "amber-room"
@@ -51,6 +53,8 @@ export interface CameraPreservedSettings {
   tempOverride?: number;
   tintOverride?: number;
   doubleExposure?: boolean;
+  histogramEnabled?: boolean;
+  zebraEnabled?: boolean;
 }
 
 export type FilmToneId =
@@ -67,9 +71,9 @@ export type FilmToneId =
   | "soft-daylight"
   | "cool-print";
 
-export type DateStampStyle = "classic" | "editorial" | "iso" | "numeric" | "short" | "time";
+export type DateStampStyle = "classic" | "editorial" | "iso" | "numeric" | "short" | "time" | "kanji" | "dot";
 export type DateStampColor = "amber" | "red" | "ivory" | "white" | "ink";
-export type DateStampPosition = "bottom-right" | "bottom-left" | "top-right" | "top-left";
+export type DateStampPosition = "bottom-right" | "bottom-left" | "top-right" | "top-left" | "vertical-left";
 export interface DateStampSettings {
   dateStamp: boolean;
   dateStyle?: DateStampStyle;
@@ -133,6 +137,9 @@ export interface RecipeValues extends DateStampSettings {
   chromaticAberration?: number; // 0..100 lateral RGB lens fringe
   vignette?: number; // 0..100 optical corner falloff
   dualMix?: number; // 0..100 secondary layer blend when dualPreset is active
+  flashFired?: boolean;
+  customLutData?: string; // base64 33^3 RGBA LUT bytes imported from .cube
+  customLutName?: string;
   crop?: RecipeCrop;
   engineVersion: 1 | 2 | 3;
 }
@@ -141,6 +148,8 @@ export interface SavedLookPreset {
   id: string;
   name: string;
   recipe: RecipeValues;
+  customLutData?: string;
+  customLutName?: string;
   createdAt: string;
 }
 
@@ -169,6 +178,8 @@ export interface SharedRecipeRecord {
 export interface RollPhotoItem {
   id: string;
   originalDataUrl: string;
+  previewDataUrl?: string;
+  flashFired?: boolean;
   caption?: string;
   createdAt: string;
   source: "capture" | "import";
@@ -217,9 +228,19 @@ export type CameraFramePreset =
   | "super-8"
   | "specimen"
   | "lookbook"
-  | "glass-mount";
+  | "glass-mount"
+  | "sprocket-135"
+  | "over-sprocket"
+  | "half-sprocket"
+  | "square-120"
+  | "slide-mount"
+  | "darkroom-carrier"
+  | "instax-mini"
+  | "contact-register"
+  | "chroniques"
+  | "cinema-5";
 
-export type TemplateCategory = "all" | "cinema" | "editorial" | "strip" | "archive";
+export type TemplateCategory = "all" | "film" | "cinema" | "editorial" | "strip" | "archive";
 
 export type ComposeLayout = "poster" | "strip" | "diptych" | "contact" | CameraFramePreset;
 export type PosterAspect = "3:2" | "1:1" | "4:5" | "9:16" | "2.39:1";
@@ -279,12 +300,15 @@ export type ScreenId =
 
 export type ThemePreference = "system" | "dark" | "light";
 
+export type FinderStyle = "glass" | "rangefinder" | "minimal";
+
 export interface CreatorProfile {
   id: string;
   name: string;
   handle: string;
   isSignedIn: boolean;
   authProvider: "apple" | "google" | "email" | "local";
+  colophonEnabled?: boolean;
 }
 
 export interface AppStorageState {
@@ -296,6 +320,10 @@ export interface AppStorageState {
   savedLooks?: SavedLookPreset[];
   profile: CreatorProfile | null;
   theme: ThemePreference;
+  finderStyle?: FinderStyle;
+  histogramEnabled?: boolean;
+  zebraEnabled?: boolean;
+  colophonEnabled?: boolean;
   dualPreset?: boolean;
   pinnedStocks?: FilmStockId[];
   exportQuality?: ExportQuality;

@@ -5,10 +5,11 @@ import { applyFilmTone } from "./filmTones";
 import { DEFAULT_OPTICS_INTENSITY, type FilmOptics } from "./filmOptics";
 import { drawFilmOptics, type OpticsFrame } from "./filmOpticsRenderer";
 import { CUBE_SIZE, getPrintLut, getV3PrintLut, samplePrintLut } from "./printLut";
+import { decodeLut33FromBase64 } from "./cubeLutParser";
 import { makePrintLightField, finishPrintPixel, PRINT_SHADER } from "./printFinish";
 import { agxToneMapRGB, linearToSrgbChannel, srgbToLinearChannel } from "./shaders/agxToneMap";
 import { applyOrganicFilmGrainCPU } from "./shaders/filmGrain";
-import { mapFlareIdToGpuMode, mapLeakIdToGpuMode, renderV3WebGL } from "./shaders/v3Pipeline";
+import { mapFlareIdToGpuMode, mapLeakIdToGpuMode, mapLensIdToGpuMode, renderV3WebGL } from "./shaders/v3Pipeline";
 
 const neutralStock: FilmStockSpec = {
   ...getFilmStock("aster-400"),
@@ -66,15 +67,12 @@ export function computeFilmPixelTransform(
     return [clamp255(r), clamp255(g), clamp255(b)];
   }
 
-  const linear = recipe.base === "original" && !recipe.tone && !recipe.mood;
+  const hasCustomLut = Boolean(recipe.customLutData);
+  const linear = recipe.base === "original" && !recipe.tone && !recipe.mood && !hasCustomLut;
   const moodMix = recipe.dualMix !== undefined ? clamp01(recipe.dualMix / 100) : 1;
-  const effectiveStock = recipe.mood
-    ? applyFilmTone(
-        applyFilmMood(recipe.base === "original" ? neutralStock : stockSpec, recipe.mood, moodMix),
-        recipe.tone,
-        moodMix,
-      )
-    : stockSpec;
+  const baseOrNeutral = recipe.base === "original" ? neutralStock : stockSpec;
+  const moodedStock = recipe.mood ? applyFilmMood(baseOrNeutral, recipe.mood, moodMix) : baseOrNeutral;
+  const effectiveStock = recipe.tone ? applyFilmTone(moodedStock, recipe.tone, moodMix) : moodedStock;
   const hasV3Adjust =
     (recipe.temp !== undefined && recipe.temp !== 50) ||
     (recipe.tint !== undefined && recipe.tint !== 50) ||
@@ -113,7 +111,8 @@ export function computeFilmPixelTransform(
 
     const out = [sr * 255, sg * 255, sb * 255];
     if (!linear) {
-      const lut = getV3PrintLut(recipe, effectiveStock);
+      const customLut = recipe.customLutData ? decodeLut33FromBase64(recipe.customLutData) : undefined;
+      const lut = customLut ?? getV3PrintLut(recipe, effectiveStock);
       samplePrintLut(lut, out[0], out[1], out[2], out);
     }
 
@@ -281,6 +280,8 @@ export function formatFilmDateStamp(isoDate: string, style: DateStampStyle = "cl
   if (style === "numeric") return `${dd}/${mm}/${yyyy}`;
   if (style === "short") return `${dd} ${MONTHS[d.getMonth()]}`;
   if (style === "time") return `${dd} ${MONTHS[d.getMonth()]} · ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  if (style === "kanji") return `${yyyy}年${mm}月${dd}日`;
+  if (style === "dot") return `'${yy}.${mm}.${dd}`;
   return `'${yy} ${mm} ${dd}`;
 }
 
@@ -481,6 +482,10 @@ function initWebGL(canvas: HTMLCanvasElement): WebGLRendererState | null {
     gl.activeTexture(gl.TEXTURE0);
     const state = { gl, program, texture, cubeTexture, lightTexture, maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE) as number };
     glCache.set(canvas, state);
+    canvas.addEventListener("webglcontextlost", (e) => {
+      e.preventDefault();
+      glCache.delete(canvas);
+    }, { once: true });
     return state;
   } catch {
     return null;
@@ -505,23 +510,38 @@ function drawDiegeticDateStamp(
   dateText: string,
   settings: DateStampSettings,
 ): void {
-  const fontSize = Math.max(11, Math.round(Math.min(width, height) * 0.028));
-  const palette = DATE_STAMP_COLORS[settings.dateColor ?? "white"] ?? DATE_STAMP_COLORS.white;
+  const style = settings.dateStyle ?? "classic";
+  const fontSize = Math.max(11, Math.round(Math.min(width, height) * (style === "dot" ? 0.026 : 0.028)));
+  const defaultColor = style === "dot" ? "amber" : "white";
+  const palette = DATE_STAMP_COLORS[settings.dateColor ?? defaultColor] ?? DATE_STAMP_COLORS.white;
   const position = settings.datePosition ?? "bottom-right";
-  const left = position.endsWith("left");
-  const top = position.startsWith("top");
   ctx.save();
   ctx.font = `600 ${fontSize}px ui-monospace, "SF Mono", Menlo, monospace`;
-  ctx.textAlign = left ? "left" : "right";
-  ctx.textBaseline = top ? "top" : "bottom";
-  ctx.shadowColor = palette.shadow;
-  ctx.shadowBlur = Math.max(2, Math.round(fontSize * 0.22));
+  if (style === "dot") {
+    ctx.shadowColor = "rgba(255, 118, 28, 0.72)";
+    ctx.shadowBlur = Math.max(4, Math.round(fontSize * 0.42));
+  } else {
+    ctx.shadowColor = palette.shadow;
+    ctx.shadowBlur = Math.max(2, Math.round(fontSize * 0.22));
+  }
   ctx.fillStyle = palette.ink;
-  ctx.fillText(
-    dateText,
-    Math.round(width * (left ? 0.055 : 0.945)),
-    Math.round(height * (top ? 0.045 : 0.955)),
-  );
+  if (position === "vertical-left") {
+    ctx.translate(Math.round(width * 0.048), Math.round(height * 0.94));
+    ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(dateText, 0, 0);
+  } else {
+    const left = position.endsWith("left");
+    const top = position.startsWith("top");
+    ctx.textAlign = left ? "left" : "right";
+    ctx.textBaseline = top ? "top" : "bottom";
+    ctx.fillText(
+      dateText,
+      Math.round(width * (left ? 0.055 : 0.945)),
+      Math.round(height * (top ? 0.045 : 0.955)),
+    );
+  }
   ctx.restore();
 }
 
@@ -538,7 +558,8 @@ export function renderFilmFrameToCanvas(
   options: RenderFilmOptions = {},
 ): void {
   const showOriginal = Boolean(options.showOriginal);
-  const linear = recipe.base === "original" && !recipe.tone && !recipe.mood;
+  const hasCustomLut = Boolean(recipe.customLutData);
+  const linear = recipe.base === "original" && !recipe.tone && !recipe.mood && !hasCustomLut;
   const hasV3Sliders =
     (recipe.temp !== undefined && recipe.temp !== 50) ||
     (recipe.tint !== undefined && recipe.tint !== 50) ||
@@ -555,7 +576,9 @@ export function renderFilmFrameToCanvas(
     recipe.fade !== 0 ||
     typeof recipe.halation === "number" ||
     hasV3Sliders ||
-    Boolean(recipe.optics?.leak || recipe.optics?.flare);
+    hasCustomLut ||
+    Boolean(recipe.flashFired) ||
+    Boolean(recipe.optics?.leak || recipe.optics?.flare || recipe.optics?.lens);
   const needsFilmProcessing = !showOriginal && (!linear || adjusted);
   const toneMix = recipe.dualMix !== undefined ? clamp01(recipe.dualMix / 100) : 1;
   const baseStock = recipe.base === "original" ? neutralStock : getFilmStock(recipe.stock);
@@ -669,10 +692,20 @@ export function renderFilmFrameToCanvas(
       textureSource = printInput;
     }
 
-    const lut33 = !linear ? getV3PrintLut(recipe, stockSpec) : undefined;
+    const customLut = recipe.customLutData ? decodeLut33FromBase64(recipe.customLutData) : undefined;
+    const lut33 = customLut ?? (!linear ? getV3PrintLut(recipe, stockSpec) : undefined);
     const opticsAlpha = clamp01((recipe.opticsIntensity ?? DEFAULT_OPTICS_INTENSITY) / 100);
     const leakMode = mapLeakIdToGpuMode(recipe.optics?.leak);
     const flareMode = mapFlareIdToGpuMode(recipe.optics?.flare);
+    const lensMode = mapLensIdToGpuMode(recipe.optics?.lens);
+    const frameRect: [number, number, number, number] | undefined = options.opticsFrame
+      ? [
+          options.opticsFrame.x / w,
+          options.opticsFrame.y / h,
+          options.opticsFrame.width / w,
+          options.opticsFrame.height / h,
+        ]
+      : undefined;
     const halationVal = typeof recipe.halation === "number" ? clamp01(recipe.halation / 100) : linear ? 0 : stockSpec.halation;
     const bloomVal = typeof recipe.bloom === "number" ? clamp01(recipe.bloom / 100) : linear ? 0 : (stockSpec.bloom ?? 0.14);
     const caVal = typeof recipe.chromaticAberration === "number" ? clamp01(recipe.chromaticAberration / 100) : linear ? 0 : (stockSpec.chromaticAberration ?? 0.10);
@@ -685,6 +718,7 @@ export function renderFilmFrameToCanvas(
       height: h,
       cropX: downsample ? 1 : cropX,
       cropY: downsample ? 1 : cropY,
+      frameRect,
       lut: lut33,
       useLut: !linear,
       agxPunch: linear ? 0 : (stockSpec.agxPunch ?? 0.34),
@@ -708,6 +742,9 @@ export function renderFilmFrameToCanvas(
       leakStrength: leakMode > 0 ? opticsAlpha : 0,
       flareMode,
       flareStrength: flareMode > 0 ? opticsAlpha : 0,
+      lensMode,
+      lensStrength: lensMode > 0 ? opticsAlpha : 0,
+      flashFired: Boolean(recipe.flashFired),
     });
 
     if (ok) {

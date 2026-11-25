@@ -53,9 +53,10 @@ vec3 applyOrganicFilmGrain(
   vec2 p = uv * (resolution / max(1.0, max(resolution.x, resolution.y))) * (refEdge * 0.56 / scale);
 
   float z = mod(seed, 997.0) * 0.37;
+  float halide = hash33(vec3(floor(p * 1.45), z)).x * 2.0 - 1.0;
   float fine = valueNoise3D(vec3(p, z));
   float coarse = valueNoise3D(vec3(p * 0.48 + vec2(17.3, 9.1), z + 11.7));
-  float lumaGrain = fine * 0.72 + coarse * 0.28;
+  float lumaGrain = halide * 0.46 + fine * 0.34 + coarse * 0.20;
 
   vec3 grain = vec3(lumaGrain);
   if (colorGrainRatio > 0.001) {

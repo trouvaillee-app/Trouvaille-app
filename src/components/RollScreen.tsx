@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { ArrowDownUp, Check, ChevronDown, ChevronLeft, ClipboardPaste, Copy, Film, ImagePlus, Layers2, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowDownUp, Check, ChevronLeft, ClipboardPaste, Copy, Film, ImagePlus, Layers2, Sparkles, Trash2, X } from "lucide-react";
 import type { ComposeLayout, ComposedPosterItem, FilmRollSession, RecipeValues, RollPhotoItem } from "@/types";
 import { getRecipeLookName } from "@/lib/cameraLooks";
 import { getFilmStock } from "@/lib/filmStocks";
@@ -8,6 +8,28 @@ import { useTranslation } from "@/lib/i18n";
 import { RECIPE_SAMPLE_IMAGE } from "@/lib/samplePhotos";
 import { FilmCanvas } from "./FilmCanvas";
 import { GlassSheet } from "./GlassSheet";
+
+async function normalizeImportedImage(file: File, maxEdge = 3200): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Invalid file")));
+    reader.onerror = () => reject(reader.error ?? new Error("Read failed"));
+    reader.readAsDataURL(file);
+  });
+  const image = new Image();
+  image.src = dataUrl;
+  await image.decode();
+  const longest = Math.max(image.naturalWidth, image.naturalHeight);
+  if (!longest || longest <= maxEdge) return dataUrl;
+  const scale = maxEdge / longest;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return dataUrl;
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", 0.92);
+}
 
 interface RollScreenProps {
   photos: RollPhotoItem[];
@@ -119,15 +141,7 @@ export function RollScreen({
           const urls: string[] = [];
           for (const file of selected) {
             try {
-              const url = await new Promise<string>((resolve, reject) => {
-                const reader = new FileReader();
-                reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject();
-                reader.onerror = () => reject(reader.error);
-                reader.readAsDataURL(file);
-              });
-              const image = new Image();
-              image.src = url;
-              await image.decode();
+              const url = await normalizeImportedImage(file);
               urls.push(url);
             } catch {
               // Keep readable files when the picker also returned an unsupported item.
@@ -225,7 +239,18 @@ export function RollScreen({
       </div>
 
       <header className="library-header">
-        <img src={coverSource} alt="" fetchPriority="high" />
+        {showPhotos && coverPhoto ? (
+          <FilmCanvas
+            sourceUrl={coverPhoto.originalDataUrl}
+            recipe={coverPhoto.recipe}
+            createdAt={coverPhoto.createdAt}
+            targetWidth={760}
+            targetHeight={640}
+            className="library-cover-canvas"
+          />
+        ) : (
+          <img src={coverSource} alt="" fetchPriority="high" />
+        )}
         <div className="library-cover-caption">
           <h1 className="library-title">
             {datedCover ? <>{coverDate.format(datedCover)} <span>{datedCover.getFullYear()}</span></> : showPhotos ? "Roll" : "Pieces"}
@@ -240,16 +265,35 @@ export function RollScreen({
 
       <div className="library-body">
         <div className="library-collection">
-          <div className="library-view">
-            <select aria-label="Collection" value={tab} onChange={(event) => {
-              setTab(event.target.value === "pieces" ? "pieces" : "photos");
-              cancelSelection();
-              library.current?.scrollTo(0, 0);
-            }}>
-              <option value="photos">All Images</option>
-              <option value="pieces">Pieces</option>
-            </select>
-            <ChevronDown size={13} aria-hidden="true" />
+          <div className={`${glass} library-view-pills`} role="tablist" aria-label="Collection">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={showPhotos}
+              onClick={() => {
+                if (showPhotos) return;
+                setTab("photos");
+                cancelSelection();
+                void triggerSelectionHaptic();
+                library.current?.scrollTo(0, 0);
+              }}
+            >
+              Photos
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!showPhotos}
+              onClick={() => {
+                if (!showPhotos) return;
+                setTab("pieces");
+                cancelSelection();
+                void triggerSelectionHaptic();
+                library.current?.scrollTo(0, 0);
+              }}
+            >
+              Pieces
+            </button>
           </div>
           <p aria-live="polite"><span className="sr-only">{showPhotos ? "Photographs: " : "Pieces: "}</span>{rollCount.format(count)}</p>
         </div>

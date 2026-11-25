@@ -1,5 +1,6 @@
 import { useId, useState, type RefCallback } from "react";
 import {
+  Activity,
   BookmarkPlus,
   CalendarDays,
   Cloud,
@@ -15,6 +16,7 @@ import {
   Layers2,
   LayoutTemplate,
   Minus,
+  Scan,
   Settings2,
   SlidersHorizontal,
   Sparkles,
@@ -29,6 +31,7 @@ import {
 import type {
   DateStampSettings,
   FilmStockSpec,
+  FinderStyle,
   RecipeValues,
   WhiteBalancePreset,
 } from "@/types";
@@ -83,6 +86,7 @@ interface CameraSettingsDeckProps {
   tintOverride?: number;
   onSelectWbPreset: (preset: WhiteBalancePreset) => void;
   onChangeTemp: (value?: number) => void;
+  onChangeTint?: (value?: number) => void;
   lightOffset: number;
   onChangeLightOffset: (value: number) => void;
   delay: number;
@@ -93,6 +97,12 @@ interface CameraSettingsDeckProps {
   onToggleLevel: () => void;
   showFocalTag: boolean;
   onToggleFocalTag: (enabled: boolean) => void;
+  histogramEnabled?: boolean;
+  onToggleHistogram?: () => void;
+  zebraEnabled?: boolean;
+  onToggleZebra?: () => void;
+  finderStyle?: FinderStyle;
+  onChangeFinderStyle?: (style: FinderStyle) => void;
   dualPreset: boolean;
   onToggleDualPreset: (enabled: boolean) => void;
   grainOverride?: number;
@@ -167,8 +177,10 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     hasPro,
     wbPreset,
     tempOverride,
+    tintOverride,
     onSelectWbPreset,
     onChangeTemp,
+    onChangeTint,
     lightOffset,
     onChangeLightOffset,
     delay,
@@ -179,6 +191,12 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     onToggleLevel,
     showFocalTag,
     onToggleFocalTag,
+    histogramEnabled = false,
+    onToggleHistogram,
+    zebraEnabled = false,
+    onToggleZebra,
+    finderStyle = "glass",
+    onChangeFinderStyle,
     dualPreset,
     onToggleDualPreset,
     grainOverride,
@@ -250,9 +268,12 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
 
   const guidesDisplay = (() => {
     const parts: string[] = [];
+    if (finderStyle === "rangefinder") parts.push("RANGEFINDER");
     if (guide === "grid") parts.push("3×3 GRID");
     else if (guide === "center") parts.push("CENTER");
     if (levelEnabled) parts.push("LEVEL");
+    if (histogramEnabled) parts.push("HIST");
+    if (zebraEnabled) parts.push("ZEBRA");
     return parts.length > 0 ? parts.join(" · ") : "OFF";
   })();
 
@@ -264,7 +285,12 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     wb: { kicker: "WHITE BALANCE", value: wbDisplay, modified: wbIsCustom, resetLabel: "Reset white balance to Auto" },
     ev: { kicker: "EXPOSURE", value: formatEv(lightOffset), modified: lightOffset !== 0, resetLabel: "Reset exposure to 0.0 EV" },
     timer: { kicker: "SELF TIMER", value: delay ? `${delay} SEC` : "OFF", modified: delay !== 0, resetLabel: "Turn timer off" },
-    guides: { kicker: "COMPOSITION", value: guidesDisplay, modified: guide !== "off" || levelEnabled, resetLabel: "Turn guides and level off" },
+    guides: {
+      kicker: "COMPOSITION",
+      value: guidesDisplay,
+      modified: guide !== "off" || levelEnabled || histogramEnabled || zebraEnabled || finderStyle === "rangefinder",
+      resetLabel: "Turn guides and level off",
+    },
     tune: { kicker: "LOOK FINE-TUNE", value: `${activeDial.label.toUpperCase()} · ${activeDial.value}`, modified: anyTuneCustom, resetLabel: "Reset all look adjustments" },
     stamp: { kicker: "DATE STAMP", value: stampDisplay, modified: Boolean(cameraDateStamp.dateStamp), resetLabel: "Turn date stamp off" },
     prefs: { kicker: "CAMERA", value: "PREFERENCES", modified: false, resetLabel: "Save current look" },
@@ -283,6 +309,9 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     } else if (mode === "guides") {
       onChangeGuide("off");
       if (levelEnabled) onToggleLevel();
+      if (histogramEnabled) onToggleHistogram?.();
+      if (zebraEnabled) onToggleZebra?.();
+      if (finderStyle === "rangefinder") onChangeFinderStyle?.("glass");
     } else if (mode === "tune") {
       onChangeGrain(undefined);
       onChangeFade(undefined);
@@ -381,7 +410,10 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                   max={100}
                   value={tempOverride ?? currentWb.temp ?? 50}
                   aria-label="Fine white balance temperature"
-                  onChange={(e) => onChangeTemp(Number(e.target.value))}
+                  onChange={(e) => {
+                    onChangeTemp(Number(e.target.value));
+                    if (wbPreset === "auto" && tintOverride === undefined) onChangeTint?.(50);
+                  }}
                 />
               </div>
             </div>
@@ -477,6 +509,51 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                 <span>Focal (mm)</span>
                 <small>{showFocalTag ? "On" : "Off"}</small>
               </button>
+              {onToggleHistogram && (
+                <button
+                  type="button"
+                  className="capture-tile"
+                  aria-pressed={histogramEnabled}
+                  onClick={() => {
+                    onToggleHistogram();
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <Activity size={15} strokeWidth={1.65} aria-hidden="true" />
+                  <span>Histogram</span>
+                  <small>{histogramEnabled ? "On" : "Off"}</small>
+                </button>
+              )}
+              {onToggleZebra && (
+                <button
+                  type="button"
+                  className="capture-tile"
+                  aria-pressed={zebraEnabled}
+                  onClick={() => {
+                    onToggleZebra();
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <Contrast size={15} strokeWidth={1.65} aria-hidden="true" />
+                  <span>Zebras</span>
+                  <small>{zebraEnabled ? "On" : "Off"}</small>
+                </button>
+              )}
+              {onChangeFinderStyle && (
+                <button
+                  type="button"
+                  className="capture-tile"
+                  aria-pressed={finderStyle === "rangefinder"}
+                  onClick={() => {
+                    onChangeFinderStyle(finderStyle === "rangefinder" ? "glass" : "rangefinder");
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <Scan size={15} strokeWidth={1.65} aria-hidden="true" />
+                  <span>Finder</span>
+                  <small>{finderStyle === "rangefinder" ? "Rangefinder" : "Glass"}</small>
+                </button>
+              )}
             </div>
           </>
         )}

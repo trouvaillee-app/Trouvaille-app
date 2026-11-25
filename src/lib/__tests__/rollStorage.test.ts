@@ -6,6 +6,7 @@ import {
   confirmSwitchRollStock,
   createInitialAppState,
   createRemixedPhotoSession,
+  deleteRollPhotos,
   getActiveRoll,
   importPhotoToRoll,
   loadAppState,
@@ -46,10 +47,32 @@ describe("rollStorage & 24-frame roll lifecycle", () => {
     }
   });
 
-  it("starts a fresh install with an empty camera roll and photo library", () => {
+  it("starts a fresh install with an empty camera roll, photo library, and mirrorCamera enabled", () => {
     const state = createInitialAppState();
     expect(getActiveRoll(state).frameIds).toEqual([]);
     expect(state.photos).toEqual([]);
+    expect(state.mirrorCamera).toBe(true);
+    expect(state.finderStyle).toBe("glass");
+  });
+
+  it("keeps frame numbers monotonic after mid-roll deletions and reopens completed rolls if frames are deleted", () => {
+    let state = createInitialAppState();
+    for (let i = 0; i < 24; i++) {
+      state = captureFrameToActiveRoll(state, sampleFrame).nextState;
+    }
+    expect(getActiveRoll(state).status).toBe("completed");
+
+    const frame5 = state.photos.find((p) => p.frameNumber === 5)!;
+    const frame24 = state.photos.find((p) => p.frameNumber === 24)!;
+    state = deleteRollPhotos(state, [frame5.id, frame24.id]);
+
+    const reopened = getActiveRoll(state);
+    expect(reopened.status).toBe("active");
+    expect(reopened.completedAt).toBeUndefined();
+    expect(reopened.frameIds).toHaveLength(22);
+
+    const nextShot = captureFrameToActiveRoll(state, sampleFrame);
+    expect(nextShot.photo.frameNumber).toBe(24);
   });
 
   it("requires confirmation when switching stocks mid-roll and parks/resumes properly", () => {

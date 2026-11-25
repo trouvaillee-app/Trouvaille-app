@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { canUseCameraTorch, setCameraTorch, waitForTorchExposure } from "../cameraFlash";
+import { canUseCameraTorch, setCameraTorch, waitForRetinaFlashExposure, waitForTorchExposure } from "../cameraFlash";
 
 describe("cameraFlash helpers", () => {
   beforeEach(() => {
@@ -82,5 +82,18 @@ describe("cameraFlash helpers", () => {
     await vi.advanceTimersByTimeAsync(70);
     await promise;
     expect(done).toBe(true);
+  });
+
+  it("supports front Retina screen flash pre-illumination settle", async () => {
+    const controller = new AbortController();
+    let settled = false;
+    const promise = waitForRetinaFlashExposure(controller.signal, undefined, 240).then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(50);
+    await promise;
+    expect(settled).toBe(true);
   });
 });

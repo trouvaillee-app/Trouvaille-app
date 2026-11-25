@@ -1,16 +1,44 @@
 import { useEffect, useRef, useState } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
-import { ArrowUpRight, ChevronRight, FileText, Images, LayoutTemplate, LifeBuoy, LogOut, ShieldCheck, Trash2 } from "lucide-react";
+import {
+  Aperture,
+  ArrowUpRight,
+  Check,
+  ChevronRight,
+  Copy,
+  FileText,
+  Film,
+  FlipHorizontal2,
+  Images,
+  LayoutTemplate,
+  LifeBuoy,
+  LogOut,
+  Scan,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  Vibrate,
+  Volume2,
+} from "lucide-react";
 import { version } from "../../package.json";
 import type {
   CreatorProfile,
+  FilmRollSession,
+  FilmStockId,
+  FinderStyle,
+  RecipeValues,
+  RollPhotoItem,
   SavedLookPreset,
   ThemePreference,
 } from "@/types";
 import { getRecipeLookName } from "@/lib/cameraLooks";
-import { deleteUserAccount, updateCreatorHandle } from "@/lib/supabase";
+import { parseCubeLutFile, encodeLut33ToBase64 } from "@/lib/cubeLutParser";
+import { getFilmStock } from "@/lib/filmStocks";
 import { MANAGE_APP_STORE_SUBSCRIPTIONS_URL } from "@/lib/proBilling";
+import { decodeRecipeCode, encodeRecipeCode } from "@/lib/recipeCard";
+import { deleteUserAccount, updateCreatorHandle } from "@/lib/supabase";
 import { triggerHaptic, triggerSelectionHaptic, triggerSuccessHaptic } from "@/lib/haptics";
 import { useTranslation } from "@/lib/i18n";
 import { RECIPE_SAMPLE_IMAGE } from "@/lib/samplePhotos";
@@ -21,6 +49,28 @@ interface ProfileScreenProps {
   profile: CreatorProfile | null;
   savedLooks: SavedLookPreset[];
   photoCount: number;
+  rollCount?: number;
+  pieceCount?: number;
+  latestPhoto?: RollPhotoItem;
+  activeRoll?: FilmRollSession;
+  parkedRolls?: FilmRollSession[];
+  finderStyle?: FinderStyle;
+  mirrorCamera?: boolean;
+  soundEnabled?: boolean;
+  hapticsEnabled?: boolean;
+  preserveCameraSettings?: boolean;
+  highResExport?: boolean;
+  colophonEnabled?: boolean;
+  onChangeFinderStyle?: (style: FinderStyle) => void;
+  onToggleMirror?: (enabled: boolean) => void;
+  onToggleSound?: (enabled: boolean) => void;
+  onToggleHaptics?: (enabled: boolean) => void;
+  onTogglePreserveCameraSettings?: (enabled: boolean) => void;
+  onToggleHighResExport?: (enabled: boolean) => void;
+  onToggleColophon?: (enabled: boolean) => void;
+  onImportLook?: (name: string, recipe: RecipeValues, customLut?: { data: string; name?: string }) => void;
+  onResumeParkedRoll?: (stock: FilmStockId) => void;
+  onOpenContactSheet?: () => void;
   onOpenRoll: () => void;
   onOpenGallery: () => void;
   hasPro: boolean;
@@ -41,19 +91,62 @@ interface ProfileScreenProps {
 const themes = ["system", "light", "dark"] as const;
 
 export function ProfileScreen({
-  profile, savedLooks, photoCount, onOpenRoll, onOpenGallery, hasPro, onOpenPro, theme, dark,
-  supportUrl, privacyUrl, termsUrl, onChangeTheme, onOpenAuth, onUpdateProfile,
-  onSelectSavedLook, onDeleteSavedLook, onAccountDeleted,
+  profile,
+  savedLooks,
+  photoCount,
+  rollCount = 1,
+  pieceCount = 0,
+  latestPhoto,
+  activeRoll,
+  parkedRolls = [],
+  finderStyle = "glass",
+  mirrorCamera = true,
+  soundEnabled = true,
+  hapticsEnabled = true,
+  preserveCameraSettings = false,
+  highResExport = false,
+  colophonEnabled = true,
+  onChangeFinderStyle,
+  onToggleMirror,
+  onToggleSound,
+  onToggleHaptics,
+  onTogglePreserveCameraSettings,
+  onToggleHighResExport,
+  onToggleColophon,
+  onImportLook,
+  onResumeParkedRoll,
+  onOpenContactSheet,
+  onOpenRoll,
+  onOpenGallery,
+  hasPro,
+  onOpenPro,
+  theme,
+  dark,
+  supportUrl,
+  privacyUrl,
+  termsUrl,
+  onChangeTheme,
+  onOpenAuth,
+  onUpdateProfile,
+  onSelectSavedLook,
+  onDeleteSavedLook,
+  onAccountDeleted,
 }: ProfileScreenProps) {
   const { t } = useTranslation();
   const [handle, setHandle] = useState(profile?.handle ?? "");
+  const [editingHandle, setEditingHandle] = useState(false);
   const [handleStatus, setHandleStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [deletingProfileId, setDeletingProfileId] = useState<string | null>(null);
   const [deleteConfirmed, setDeleteConfirmed] = useState(false);
   const [appleAccessNeedsRemoval, setAppleAccessNeedsRemoval] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(false);
+  const [copiedLookId, setCopiedLookId] = useState<string>();
+  const [codeSheetOpen, setCodeSheetOpen] = useState(false);
+  const [recipeCodeInput, setRecipeCodeInput] = useState("");
+  const [recipeCodeError, setRecipeCodeError] = useState("");
   const deletePending = useRef(false);
+  const cubeInputRef = useRef<HTMLInputElement>(null);
   const [appVersion, setAppVersion] = useState(version);
   const glass = dark ? "liquid-glass" : "liquid-glass-light";
 
@@ -75,6 +168,7 @@ export function ProfileScreen({
       onUpdateProfile(edited);
       setHandle(edited.handle);
       setHandleStatus("saved");
+      setEditingHandle(false);
       void triggerSuccessHaptic();
     } catch {
       setHandleStatus("error");
@@ -99,49 +193,272 @@ export function ProfileScreen({
     }
   };
 
+  const handleCubeImport = async (file: File) => {
+    if (!onImportLook) return;
+    try {
+      const parsed = parseCubeLutFile(await file.text());
+      const customLutData = encodeLut33ToBase64(parsed.lut33);
+      const name = parsed.title || file.name.replace(/\.cube$/i, "");
+      const recipe: RecipeValues = {
+        stock: "aster-400",
+        base: "original",
+        light: 50,
+        color: 50,
+        grain: 12,
+        fade: 0,
+        dateStamp: false,
+        engineVersion: 3,
+        customLutData,
+        customLutName: name,
+      };
+      onImportLook(name, recipe, { data: customLutData, name });
+      void triggerSuccessHaptic();
+    } catch {
+      setRecipeCodeError("Couldn't read that .cube LUT file.");
+      setCodeSheetOpen(true);
+    }
+  };
+
+  const handleImportCode = () => {
+    if (!onImportLook) return;
+    const decoded = decodeRecipeCode(recipeCodeInput);
+    if (!decoded) {
+      setRecipeCodeError("Paste a valid TRV1 recipe code.");
+      return;
+    }
+    onImportLook(decoded.name, decoded.recipe);
+    setRecipeCodeInput("");
+    setRecipeCodeError("");
+    setCodeSheetOpen(false);
+    void triggerSuccessHaptic();
+  };
+
+  const activeStock = activeRoll ? getFilmStock(activeRoll.stock) : undefined;
+  const heroBgSrc = latestPhoto ? (latestPhoto.previewDataUrl ?? latestPhoto.originalDataUrl) : RECIPE_SAMPLE_IMAGE;
+
   return (
     <main className="profile-screen" data-appearance={dark ? "dark" : "light"}>
       <header className="profile-hero screen-dark-locked">
-        <img src={RECIPE_SAMPLE_IMAGE} alt="" fetchPriority="high" />
-        <h1 className="profile-heading">{t.profile.title}</h1>
-        <section className="liquid-glass profile-account" aria-label="Account">
-          {profile?.isSignedIn ? (
-            <>
-              <h2 className="profile-account-title">{profile.name}</h2>
-              {profile.authProvider !== "local" && <p>Signed in with {{ apple: "Apple", google: "Google", email: "email" }[profile.authProvider]}</p>}
-              <form className="profile-handle" onSubmit={(event) => { event.preventDefault(); void saveHandle(); }}>
-                <label className="sr-only" htmlFor="profile-handle">{t.profile.handleLabel}</label>
-                <span aria-hidden="true">@</span>
-                <input
-                  id="profile-handle"
-                  type="text"
-                  autoComplete="username"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  value={handle}
-                  onChange={(event) => { setHandle(event.target.value); setHandleStatus("idle"); }}
-                />
-                <button type="submit" className="control-primary" disabled={handleStatus === "saving" || handle.trim() === profile.handle}>
-                  {handleStatus === "saving" ? "Saving…" : handleStatus === "saved" ? t.profile.handleSaved : t.profile.saveHandle}
+        <img src={heroBgSrc} alt="" fetchPriority="high" />
+        <div className="profile-hero-top">
+          <h1 className="profile-heading">{t.profile.title}</h1>
+          <button type="button" className="liquid-glass liquid-pill profile-pro-pill" onClick={onOpenPro}>
+            <Sparkles size={13} aria-hidden="true" />
+            <span>{hasPro ? "Pro Active" : "Pro"}</span>
+          </button>
+        </div>
+
+        <section className="liquid-glass profile-passport" aria-label="Account">
+          <div className="profile-passport-head">
+            {profile?.isSignedIn ? (
+              <div className="profile-passport-identity">
+                <span className="profile-passport-kicker">FILM PASSPORT</span>
+                <h2 className="profile-account-title">{profile.name}</h2>
+                <button
+                  type="button"
+                  className="profile-handle-pill"
+                  onClick={() => setEditingHandle((v) => !v)}
+                >
+                  @{profile.handle || "set-handle"}
                 </button>
-              </form>
-              {handleStatus === "error" && <p className="profile-handle-error" role="alert">Couldn’t save the handle. Try again.</p>}
-            </>
-          ) : (
-            <>
-              <h2 className="profile-account-title">Your studio</h2>
-              <p>Sign in or create an account to access Trouvaille Pro.</p>
+              </div>
+            ) : (
+              <div className="profile-passport-identity">
+                <span className="profile-passport-kicker">FILM PASSPORT</span>
+                <h2 className="profile-account-title">Your studio</h2>
+                <p className="profile-passport-sub">Sign in to sync handles and unlock Trouvaille Pro.</p>
+              </div>
+            )}
+            {!profile?.isSignedIn && (
               <button type="button" className="control-primary" onClick={onOpenAuth}>Sign in</button>
-            </>
+            )}
+          </div>
+
+          {profile?.isSignedIn && editingHandle && (
+            <form className="profile-handle" onSubmit={(event) => { event.preventDefault(); void saveHandle(); }}>
+              <label className="sr-only" htmlFor="profile-handle">{t.profile.handleLabel}</label>
+              <span aria-hidden="true">@</span>
+              <input
+                id="profile-handle"
+                type="text"
+                autoComplete="username"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={handle}
+                onChange={(event) => { setHandle(event.target.value); setHandleStatus("idle"); }}
+              />
+              <button type="submit" className="control-primary" disabled={handleStatus === "saving" || handle.trim() === profile.handle}>
+                {handleStatus === "saving" ? "Saving..." : handleStatus === "saved" ? t.profile.handleSaved : t.profile.saveHandle}
+              </button>
+            </form>
           )}
+          {handleStatus === "error" && <p className="profile-handle-error" role="alert">Couldn't save the handle. Try again.</p>}
+
+          {profile?.isSignedIn && onToggleColophon && profile.handle && (
+            <button
+              type="button"
+              className="profile-colophon-row"
+              aria-pressed={colophonEnabled}
+              onClick={() => {
+                onToggleColophon(!colophonEnabled);
+                void triggerSelectionHaptic();
+              }}
+            >
+              <span>Sign prints as @{profile.handle}</span>
+              <small>{colophonEnabled ? "On" : "Off"}</small>
+            </button>
+          )}
+
+          <div className="profile-ledger" role="group" aria-label="Darkroom ledger">
+            <button type="button" onClick={onOpenRoll}>
+              <strong>{photoCount}</strong>
+              <small>Frames</small>
+            </button>
+            <button type="button" onClick={onOpenRoll}>
+              <strong>{rollCount}</strong>
+              <small>Rolls</small>
+            </button>
+            <button type="button" onClick={onOpenGallery}>
+              <strong>{pieceCount}</strong>
+              <small>Pieces</small>
+            </button>
+            <div>
+              <strong>{savedLooks.length}</strong>
+              <small>Looks</small>
+            </div>
+          </div>
         </section>
       </header>
 
       <div className="profile-body">
-        <button type="button" className={`${glass} profile-pref-row w-full`} onClick={onOpenPro}>
-          <span>Trouvaille Pro</span>
-          <span>{hasPro ? "Active" : "Plans & restore"} <ChevronRight size={15} aria-hidden="true" /></span>
-        </button>
+        {activeRoll && activeStock && (
+          <section aria-labelledby="profile-locker-heading">
+            <div className="profile-section-head">
+              <h2 id="profile-locker-heading" className="profile-section-title">Film locker</h2>
+              {onOpenContactSheet && (
+                <button type="button" className={`${glass} liquid-pill profile-mini-action`} onClick={onOpenContactSheet}>
+                  Contact sheet
+                </button>
+              )}
+            </div>
+            <div className={`${glass} profile-locker-card`}>
+              <div className="profile-locker-top">
+                <div>
+                  <span className="profile-locker-kicker">LOADED EMULSION</span>
+                  <strong>{activeStock.name} {activeStock.iso}</strong>
+                </div>
+                <span className="profile-locker-count">{activeRoll.frameIds.length}/{activeRoll.frameLimit}</span>
+              </div>
+              <div className="profile-locker-bar" aria-hidden="true">
+                <span style={{ width: `${Math.min(100, Math.round((activeRoll.frameIds.length / Math.max(1, activeRoll.frameLimit)) * 100))}%` }} />
+              </div>
+              {parkedRolls.length > 0 && (
+                <div className="profile-parked-strip" role="group" aria-label="Parked rolls">
+                  {parkedRolls.map((roll) => {
+                    const st = getFilmStock(roll.stock);
+                    return (
+                      <button
+                        key={roll.id}
+                        type="button"
+                        className="profile-parked-pill"
+                        onClick={() => {
+                          onResumeParkedRoll?.(roll.stock);
+                          void triggerSelectionHaptic();
+                        }}
+                      >
+                        <Film size={13} aria-hidden="true" />
+                        <span>{st.name}</span>
+                        <small>{roll.frameIds.length}/{roll.frameLimit}</small>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        <section aria-labelledby="saved-looks-heading">
+          <div className="profile-section-head">
+            <h2 id="saved-looks-heading" className="profile-section-title">Saved looks</h2>
+            {onImportLook && (
+              <div className="profile-look-actions">
+                <input
+                  ref={cubeInputRef}
+                  type="file"
+                  accept=".cube,text/plain"
+                  hidden
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) void handleCubeImport(file);
+                  }}
+                />
+                <button type="button" className={`${glass} liquid-pill profile-mini-action`} onClick={() => cubeInputRef.current?.click()}>
+                  <Upload size={13} aria-hidden="true" /> .cube
+                </button>
+                <button type="button" className={`${glass} liquid-pill profile-mini-action`} onClick={() => { setRecipeCodeError(""); setCodeSheetOpen(true); }}>
+                  <Aperture size={13} aria-hidden="true" /> TRV1
+                </button>
+              </div>
+            )}
+          </div>
+          {savedLooks.length > 0 ? (
+            <div className="profile-studio">
+              {savedLooks.map((look) => {
+                const isCopied = copiedLookId === look.id;
+                return (
+                  <div key={look.id} className="profile-recipe-card">
+                    <button
+                      type="button"
+                      className="profile-recipe-trigger"
+                      aria-label={`Try saved look ${look.name}`}
+                      onClick={() => {
+                        void triggerHaptic("light");
+                        onSelectSavedLook?.(look);
+                      }}
+                    >
+                      <FilmCanvas sourceUrl={heroBgSrc} recipe={look.recipe} className="profile-recipe-photo" targetWidth={260} targetHeight={340} />
+                      <span className="liquid-glass profile-recipe-caption">
+                        <strong>{look.name}</strong>
+                        <small>{look.customLutName ?? getRecipeLookName(look.recipe)}</small>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="capture-saved-copy"
+                      aria-label={`Copy TRV1 code for ${look.name}`}
+                      onClick={() => {
+                        const code = encodeRecipeCode(look.name, look.recipe);
+                        void navigator.clipboard?.writeText(code).catch(() => undefined);
+                        setCopiedLookId(look.id);
+                        window.setTimeout(() => setCopiedLookId((cur) => cur === look.id ? undefined : cur), 1400);
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      {isCopied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
+                    </button>
+                    {onDeleteSavedLook && (
+                      <button
+                        type="button"
+                        className="capture-saved-delete"
+                        aria-label={`Delete ${look.name}`}
+                        onClick={() => {
+                          void triggerSelectionHaptic();
+                          onDeleteSavedLook(look.id);
+                        }}
+                      >
+                        <Trash2 size={11} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="profile-note">Save a look from the camera or Develop, or import a .cube LUT or TRV1 recipe code.</p>
+          )}
+        </section>
 
         <section aria-labelledby="profile-appearance">
           <h2 id="profile-appearance" className="profile-section-title">{t.profile.appearanceLabel}</h2>
@@ -159,6 +476,53 @@ export function ProfileScreen({
           </div>
         </section>
 
+        {(onChangeFinderStyle || onToggleMirror || onToggleSound || onToggleHaptics) && (
+          <section aria-labelledby="profile-instrument">
+            <h2 id="profile-instrument" className="profile-section-title">Instrument</h2>
+            <div className={`${glass} profile-list`}>
+              {onChangeFinderStyle && (
+                <button type="button" onClick={() => {
+                  onChangeFinderStyle(finderStyle === "rangefinder" ? "glass" : "rangefinder");
+                  void triggerSelectionHaptic();
+                }}>
+                  <span className="profile-row-label"><Scan size={17} aria-hidden="true" /> <strong>Viewfinder</strong></span>
+                  <span className="profile-row-value">{finderStyle === "rangefinder" ? "Rangefinder" : "Liquid Glass"}</span>
+                </button>
+              )}
+              {onToggleMirror && (
+                <button type="button" aria-pressed={mirrorCamera} onClick={() => { onToggleMirror(!mirrorCamera); void triggerSelectionHaptic(); }}>
+                  <span className="profile-row-label"><FlipHorizontal2 size={17} aria-hidden="true" /> <strong>Mirror front camera</strong></span>
+                  <span className="profile-row-value">{mirrorCamera ? "On" : "Off"}</span>
+                </button>
+              )}
+              {onToggleSound && (
+                <button type="button" aria-pressed={soundEnabled} onClick={() => { onToggleSound(!soundEnabled); void triggerSelectionHaptic(); }}>
+                  <span className="profile-row-label"><Volume2 size={17} aria-hidden="true" /> <strong>Shutter acoustics</strong></span>
+                  <span className="profile-row-value">{soundEnabled ? "On" : "Off"}</span>
+                </button>
+              )}
+              {onToggleHaptics && (
+                <button type="button" aria-pressed={hapticsEnabled} onClick={() => { onToggleHaptics(!hapticsEnabled); void triggerSelectionHaptic(); }}>
+                  <span className="profile-row-label"><Vibrate size={17} aria-hidden="true" /> <strong>Tactile haptics</strong></span>
+                  <span className="profile-row-value">{hapticsEnabled ? "On" : "Off"}</span>
+                </button>
+              )}
+              {onTogglePreserveCameraSettings && (
+                <button type="button" aria-pressed={preserveCameraSettings} onClick={() => { onTogglePreserveCameraSettings(!preserveCameraSettings); void triggerSelectionHaptic(); }}>
+                  <span className="profile-row-label"><Aperture size={17} aria-hidden="true" /> <strong>Preserve camera settings</strong></span>
+                  <span className="profile-row-value">{preserveCameraSettings ? "On" : "Off"}</span>
+                </button>
+              )}
+              {onToggleHighResExport && (
+                <button type="button" aria-pressed={highResExport} onClick={() => { onToggleHighResExport(!highResExport); void triggerSelectionHaptic(); }}>
+                  <span className="profile-row-label"><Sparkles size={17} aria-hidden="true" /> <strong>Full-res 3200px export</strong></span>
+                  <span className="profile-row-value">{highResExport ? "On" : hasPro ? "Off" : "Pro"}</span>
+                </button>
+              )}
+            </div>
+          </section>
+        )}
+
         <section aria-labelledby="profile-library">
           <h2 id="profile-library" className="profile-section-title">Studio</h2>
           <div className={`${glass} profile-list`}>
@@ -175,46 +539,6 @@ export function ProfileScreen({
             </button>
           </div>
         </section>
-
-        {savedLooks.length > 0 && (
-          <section aria-labelledby="saved-looks-heading">
-            <h2 id="saved-looks-heading" className="profile-section-title">Saved looks</h2>
-            <div className="profile-studio">
-              {savedLooks.map((look) => (
-                <div key={look.id} className="profile-recipe-card">
-                  <button
-                    type="button"
-                    className="profile-recipe-trigger"
-                    aria-label={`Try saved look ${look.name}`}
-                    onClick={() => {
-                      void triggerHaptic("light");
-                      onSelectSavedLook?.(look);
-                    }}
-                  >
-                    <FilmCanvas sourceUrl={RECIPE_SAMPLE_IMAGE} recipe={look.recipe} className="profile-recipe-photo" targetWidth={260} targetHeight={340} />
-                    <span className="liquid-glass profile-recipe-caption">
-                      <strong>{look.name}</strong>
-                      <small>{getRecipeLookName(look.recipe)}</small>
-                    </span>
-                  </button>
-                  {onDeleteSavedLook && (
-                    <button
-                      type="button"
-                      className="capture-saved-delete"
-                      aria-label={`Delete ${look.name}`}
-                      onClick={() => {
-                        void triggerSelectionHaptic();
-                        onDeleteSavedLook(look.id);
-                      }}
-                    >
-                      <Trash2 size={11} aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
 
         {profile?.isSignedIn && (
           <section aria-labelledby="profile-account-settings">
@@ -234,6 +558,7 @@ export function ProfileScreen({
             </div>
           </section>
         )}
+
         <section aria-labelledby="profile-support">
           <h2 id="profile-support" className="profile-section-title">Help & privacy</h2>
           <nav className={`${glass} profile-resource-links`} aria-label="Support and policies">
@@ -253,6 +578,27 @@ export function ProfileScreen({
         <p className="profile-version">Trouvaille {appVersion}</p>
       </div>
 
+      {codeSheetOpen && (
+        <GlassSheet title="Import recipe code" appearance={dark ? "dark" : "light"} onClose={() => setCodeSheetOpen(false)}>
+          <div className="grid gap-3 pt-2">
+            <label htmlFor="trv1-code-input" className="editor-note">Paste a shared TRV1 recipe string to save it into your looks.</label>
+            <input
+              id="trv1-code-input"
+              type="text"
+              className="profile-code-input"
+              placeholder="TRV1:..."
+              value={recipeCodeInput}
+              onChange={(event) => { setRecipeCodeInput(event.target.value); setRecipeCodeError(""); }}
+            />
+            {recipeCodeError && <p role="alert" className="profile-handle-error">{recipeCodeError}</p>}
+            <div className="editor-actions">
+              <button type="button" className="control-quiet" onClick={() => setCodeSheetOpen(false)}>Cancel</button>
+              <button type="button" className="control-primary" onClick={handleImportCode}>Import look</button>
+            </div>
+          </div>
+        </GlassSheet>
+      )}
+
       {deletingProfileId && deletingProfileId === profile?.id && (
         <GlassSheet title={t.profile.deleteConfirmTitle} className="account-deletion-sheet"
           appearance={dark ? "dark" : "light"} onClose={() => { if (!deletePending.current) setDeletingProfileId(null); }}>
@@ -267,11 +613,11 @@ export function ProfileScreen({
               <input type="checkbox" checked={deleteConfirmed} disabled={deleting} onChange={(event) => setDeleteConfirmed(event.target.checked)} />
               <span>I understand that this permanently deletes my Trouvaille account.</span>
             </label>
-            {deleteError && <p role="alert">Couldn’t delete the account. Try again.</p>}
+            {deleteError && <p role="alert">Couldn't delete the account. Try again.</p>}
             <div className="editor-actions">
               <button type="button" className="control-quiet" disabled={deleting} onClick={() => setDeletingProfileId(null)}>Cancel</button>
               <button type="submit" className="control-primary account-delete-confirm" disabled={!deleteConfirmed || deleting}>
-                {deleting ? "Deleting…" : "Delete permanently"}
+                {deleting ? "Deleting..." : "Delete permanently"}
               </button>
             </div>
           </form>
@@ -281,8 +627,8 @@ export function ProfileScreen({
         <GlassSheet title="Account deleted" className="account-deletion-sheet" appearance={dark ? "dark" : "light"}
           onClose={() => setAppleAccessNeedsRemoval(false)}>
           <div className="account-delete-followup">
-            <p>To remove Trouvaille’s Sign in with Apple access, open Settings, tap your name, then choose Sign in with Apple. Select Trouvaille, tap Delete, and confirm Stop Using.</p>
-            <a href="https://support.apple.com/en-us/102571" target="_blank" rel="noreferrer">View Apple’s instructions</a>
+            <p>To remove Trouvaille's Sign in with Apple access, open Settings, tap your name, then choose Sign in with Apple. Select Trouvaille, tap Delete, and confirm Stop Using.</p>
+            <a href="https://support.apple.com/en-us/102571" target="_blank" rel="noreferrer">View Apple's instructions</a>
             <button type="button" className="control-primary" onClick={() => setAppleAccessNeedsRemoval(false)}>Done</button>
           </div>
         </GlassSheet>

@@ -1,4 +1,4 @@
-import type { FilmMoodId, FilmStockSpec, RecipeValues } from "@/types";
+import type { FilmMoodId, FilmStockSpec, FilmToneId, RecipeValues } from "@/types";
 import tableBase64 from "../assets/print-tables.b64?raw";
 
 // DAEDAL's display-referred 17³ CC0 color tables (resampled smoothly to 33³ for Engine v3).
@@ -24,12 +24,14 @@ const printProfiles: Partial<Record<FilmStockSpec["id"], [number, number]>> = {
   "flash-35": [0, 0.64], // Punchy direct-flash 35mm compact
   "mist-200": [7, 0.68], // Rainy Japanese street slate-teal
   // Authentic Dazz Cam signature stocks
+  "fxn-400": [5, 0.52], // Fuji XN 4th-layer emerald shadow + scarlet pop
+  "inst-c": [1, 0.44], // Instax C luminous pastel instant film
   "sunset-400": [3, 0.48], // Dazz CPM35 / Film Pro 400 golden-orange sunset
   "cobalt-200": [7, 0.54], // Dazz FQS / Slide twilight sapphire blue
   "classic-400": [0, 0.50], // Dazz Classic U / D Classic everyday 35mm
   "natsu-400": [1, 0.36],
   "dia-100": [3, 0.56],
-  "ccd-200": [6, 0.32],
+  "ccd-200": [6, 0.36],
   "gr-400": [5, 0.46],
 };
 
@@ -125,14 +127,79 @@ function applyStockSpectralCurve(
     graded[0] += -0.028 * sky - 0.014 * gDom + 0.038 * hi;
     graded[1] += 0.018 * sky + 0.028 * gDom + 0.020 * hi;
     graded[2] += 0.046 * sky - 0.018 * gDom - 0.028 * hi;
+  } else if (stockId === "fxn-400") {
+    // Fuji XN (FXN R): 4th-layer emerald-cyan shadows, creamy ivory highlights, crisp scarlet pop
+    const sh = (1 - clamp(lum)) ** 2.2;
+    const hi = clamp((lum - 0.50) / 0.50);
+    const redDom = clamp((input[0] - Math.max(input[1], input[2])) / 0.25) * (1 - skin * 0.45);
+    const gDom = clamp((input[1] - Math.max(input[0], input[2])) / 0.25);
+    const sky = clamp((input[2] - input[0]) / 0.28);
+    graded[0] += -0.036 * sh + 0.042 * hi + 0.068 * redDom - 0.022 * gDom - 0.018 * sky;
+    graded[1] += 0.032 * sh + 0.026 * hi - 0.014 * redDom + 0.034 * gDom + 0.018 * sky;
+    graded[2] += 0.028 * sh - 0.018 * hi - 0.018 * redDom - 0.012 * gDom + 0.042 * sky;
+  } else if (stockId === "inst-c") {
+    // Instax C: airy pastel highlights, cobalt-plum shadow depth, soft botanical mint
+    const sh = (1 - clamp(lum)) ** 1.9;
+    const hi = clamp((lum - 0.52) / 0.48);
+    const sky = clamp((input[2] - input[0]) / 0.28);
+    graded[0] += -0.018 * sh + 0.046 * hi - 0.016 * sky;
+    graded[1] += 0.010 * sh + 0.036 * hi + 0.024 * sky;
+    graded[2] += 0.048 * sh - 0.012 * hi + 0.048 * sky;
   } else if (stockId === "gr-400") {
     // Positive-film street documentary: vermilion-red pop, cobalt sky & deep crisp shadow toe
-    const redDom = clamp((input[0] - Math.max(input[1], input[2])) / 0.25) * (1 - skin * 0.6);
+    const redDom = clamp((input[0] - Math.max(input[1], input[2])) / 0.25) * (1 - skin * 0.5);
     const sky = clamp((input[2] - input[0]) / 0.28);
     const sh = (1 - clamp(lum)) ** 2.6;
     graded[0] += 0.065 * redDom - 0.022 * sky - 0.032 * sh;
     graded[1] += -0.015 * redDom - 0.032 * sh;
     graded[2] += -0.02 * redDom + 0.038 * sky - 0.032 * sh;
+  }
+}
+
+function applyToneSpectralCurve(
+  toneId: FilmToneId,
+  graded: number[],
+  input: readonly number[],
+  lum: number,
+) {
+  const hi = clamp((lum - 0.44) / 0.56);
+  const sh = (1 - clamp(lum)) ** 2.0;
+  const sky = clamp((input[2] - input[0]) / 0.28);
+  const gDom = clamp((input[1] - Math.max(input[0], input[2])) / 0.24);
+  const redDom = clamp((input[0] - Math.max(input[1], input[2])) / 0.24);
+
+  if (toneId === "blue-hour") {
+    graded[0] += -0.046 * sh - 0.026 * sky;
+    graded[1] += 0.014 * sh + 0.012 * sky;
+    graded[2] += 0.064 * sh + 0.052 * sky;
+  } else if (toneId === "amber-veil") {
+    graded[0] += 0.066 * hi + 0.028 * redDom;
+    graded[1] += 0.034 * hi + 0.012 * gDom;
+    graded[2] += -0.054 * hi - 0.022 * sh;
+  } else if (toneId === "white-light") {
+    graded[0] += -0.024 * sh + 0.018 * hi;
+    graded[1] += -0.012 * sh + 0.022 * hi;
+    graded[2] += 0.018 * sh + 0.034 * hi;
+  } else if (toneId === "soft-rain") {
+    graded[0] += -0.028 * sh - 0.018 * gDom;
+    graded[1] += 0.028 * sh + 0.024 * gDom;
+    graded[2] += 0.048 * sh + 0.032 * sky;
+  } else if (toneId === "rose-dusk") {
+    graded[0] += 0.052 * hi + 0.026 * sh;
+    graded[1] += -0.016 * hi - 0.022 * sh;
+    graded[2] += 0.024 * hi + 0.028 * sh;
+  } else if (toneId === "neon-mist") {
+    graded[0] += -0.056 * sh + 0.058 * hi;
+    graded[1] += 0.044 * sh + 0.024 * hi;
+    graded[2] += 0.036 * sh - 0.038 * hi;
+  } else if (toneId === "velvet-plum") {
+    graded[0] += 0.034 * sh + 0.048 * hi;
+    graded[1] += -0.028 * sh + 0.016 * hi;
+    graded[2] += 0.052 * sh - 0.018 * hi;
+  } else if (toneId === "warm-ochre") {
+    graded[0] += 0.058 * hi + 0.024 * sh;
+    graded[1] += 0.018 * hi + 0.014 * sh;
+    graded[2] += -0.046 * hi - 0.026 * sh;
   }
 }
 
@@ -247,12 +314,17 @@ function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, incl
         }
         const density = encode(lum);
         const contrast = original ? 1 : stock.contrast;
-        let print =
-          density +
-          (density - 0.47) * (contrast - 1) * (1 - Math.min(1, Math.abs(density - 0.5) * 1.65));
-        if (!original && print > 0.74) {
-          const excess = print - 0.74;
-          print = 0.74 + excess / (1 + excess * 0.78);
+        // Photographic S-curve: preserves crisp shadow toe while shaping midtone punch & soft highlight roll-off
+        let print = density;
+        if (!original) {
+          const midDelta = density - 0.48;
+          const midCurve = midDelta * (contrast - 1) * (1 - Math.min(0.65, Math.abs(midDelta) * 0.95));
+          const toeAnchor = density < 0.22 ? -(0.22 - density) * (contrast - 1) * 0.32 : 0;
+          print = clamp(density + midCurve + toeAnchor);
+          if (print > 0.84) {
+            const excess = print - 0.84;
+            print = 0.84 + (excess / (1 + excess * 0.38)) * 0.96;
+          }
         }
         print += fade * (1 - clamp(print)) ** 2;
 
@@ -268,35 +340,33 @@ function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, incl
           );
         }
         const encodedLum = encoded[0] * 0.2126 + encoded[1] * 0.7152 + encoded[2] * 0.0722;
-        const greenDominance = Math.max(0, encoded[1] - Math.max(encoded[0], encoded[2]));
-        const blueDominance = Math.max(0, encoded[2] - encoded[0]);
-        const skin = clamp((encoded[0] - encoded[2]) * 4) * clamp((encoded[1] - encoded[2]) * 7);
+        // Narrow true human skin chromaticity window in midtones so sunsets, wood & sand keep full film grade
+        const isSkinHue = encoded[0] > encoded[1] && encoded[1] > encoded[2];
+        const midWindow = clamp((encodedLum - 0.14) / 0.16) * clamp((0.88 - encodedLum) / 0.16);
+        const skinRatio = isSkinHue
+          ? clamp((encoded[0] - encoded[2]) * 3.2) * clamp((encoded[1] - encoded[2]) * 4.5) * clamp(1 - Math.abs(encoded[0] - encoded[1] - 0.11) * 4.2)
+          : 0;
+        const skin = skinRatio * midWindow;
         const skinHold =
           stock.monochrome || original
             ? 0
             : skin *
               (recipe.mood
-                ? 0.26
+                ? 0.18
                 : stock.id === "linen-160" || stock.id === "amber-400"
-                  ? 0.78
-                  : stock.id === "natsu-400"
-                    ? 0.72
-                    : stock.id === "flash-35"
-                      ? 0.54
-                      : stock.id === "sunset-400" || stock.id === "classic-400"
-                        ? 0.34
-                        : stock.id === "cobalt-200"
-                          ? 0.30
-                          : stock.id === "aero-400" || stock.id === "sirocco-200"
-                            ? 0.15
-                            : 0.30);
+                  ? 0.42
+                  : stock.id === "flash-35" || stock.id === "fxn-400"
+                    ? 0.26
+                    : stock.id === "aero-400" || stock.id === "sirocco-200"
+                      ? 0.12
+                      : 0.22);
         const input = [r / last, g / last, b / last];
         const inputLum = input[0] * 0.2126 + input[1] * 0.7152 + input[2] * 0.0722;
         const stockSat = original ? 1 : stock.saturation;
         const saturation =
-          (1 + (stockSat - 1) * (1 - 0.48 * skin)) *
+          (1 + (stockSat - 1) * (1 - 0.35 * skin)) *
           (1 + color * 0.48) *
-          (1 - (original ? 0 : 0.28 * greenDominance + 0.18 * blueDominance + 0.23 * clamp((print - 0.70) / 0.30)));
+          (1 - (original ? 0 : 0.16 * clamp((print - 0.80) / 0.20)));
         const sw = (1 - clamp(density)) ** 2 * (0.16 + 0.84 * clamp(density * 4));
         const hw = clamp(density) ** 1.6 * clamp((1 - density) * 3.5);
         const at = ((g * size + b) * size + r) * 4;
@@ -314,6 +384,9 @@ function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, incl
         }
         if (recipe.mood) {
           applyMoodSpectralCurve(recipe.mood, gradedRgb, input, inputLum, skin);
+        }
+        if (recipe.tone) {
+          applyToneSpectralCurve(recipe.tone, gradedRgb, input, inputLum);
         }
         for (let c = 0; c < 3; c++) {
           const graded = gradedRgb[c];

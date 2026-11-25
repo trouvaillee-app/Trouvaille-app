@@ -14,7 +14,9 @@ export function ShareScreen({ piece, onBack, onEditInCompose }: {
   const [sharing, setSharing] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
-  const fileName = `${piece.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "trouvaille"}.jpg`;
+  const slug = piece.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "trouvaille";
+  const stamp = new Date(piece.createdAt || Date.now()).toISOString().replace(/[:.]/g, "").slice(0, 15);
+  const fileName = `${slug}-${stamp}.jpg`;
   const native = Capacitor.isNativePlatform();
   const artStyle = { "--art-ratio": getPosterRatio(piece.aspect) } as CSSProperties;
 

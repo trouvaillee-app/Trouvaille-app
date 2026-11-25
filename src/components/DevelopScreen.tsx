@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import { Aperture, BookmarkPlus, CalendarDays, ChevronDown, ChevronLeft, CircleDot, Contrast, Copy, Crop, Droplet, Layers2, Palette, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer } from "lucide-react";
+import { Aperture, BookmarkPlus, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleDot, Contrast, Copy, Crop, Droplet, Layers2, Palette, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Trash2, Upload } from "lucide-react";
 import type { CropAspect, FilmStockId, RecipeValues, RollPhotoItem, SavedLookPreset } from "@/types";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
 import { getFilmMood } from "@/lib/filmMoods";
@@ -16,6 +16,7 @@ import {
   type CameraLook,
 } from "@/lib/cameraLooks";
 import { renderPhotoForExport, STANDARD_PHOTO_EXPORT_EDGE } from "@/lib/filmEngine";
+import { encodeLut33ToBase64, parseCubeLutFile } from "@/lib/cubeLutParser";
 import { DEFAULT_OPTICS_INTENSITY, FILM_OPTIC_GROUPS, getOpticsSeed, NEW_OPTICS_INTENSITY, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import { playDialTick } from "@/lib/soundEffects";
@@ -56,7 +57,21 @@ const cropAspects: { id: CropAspect; label: string }[] = [
   { id: "16:9", label: "16:9" },
 ];
 
-export function DevelopScreen({ photo, dualPreset = false, canExportFullResolution, savedLooks = [], onSaveLook, onOpenPro, onCopyRecipe, onUpdateRecipe, onBack, onCompose }: {
+export function DevelopScreen({
+  photo,
+  dualPreset = false,
+  canExportFullResolution,
+  savedLooks = [],
+  onSaveLook,
+  onOpenPro,
+  onCopyRecipe,
+  onUpdateRecipe,
+  onBack,
+  onCompose,
+  onPrevPhoto,
+  onNextPhoto,
+  onDeletePhoto,
+}: {
   photo: RollPhotoItem;
   dualPreset?: boolean;
   canExportFullResolution: boolean;
@@ -67,6 +82,9 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
   onUpdateRecipe: (recipe: RecipeValues) => void;
   onBack: () => void;
   onCompose: () => void;
+  onPrevPhoto?: () => void;
+  onNextPhoto?: () => void;
+  onDeletePhoto?: () => void;
 }) {
   const [exporting, setExporting] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
@@ -154,8 +172,9 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
     return typeof v === "number" ? v : getToolDefault(id);
   };
   const currentToolValue = getToolValue(tool);
+  const cubeInputRef = useRef<HTMLInputElement>(null);
   const hasActiveCrop = Boolean((recipe.crop?.aspect && recipe.crop.aspect !== "free") || Math.abs(recipe.crop?.angle ?? 0) > 0.05);
-  const hasActiveOptics = Boolean(recipe.optics?.leak || recipe.optics?.flare);
+  const hasActiveOptics = Boolean(recipe.optics?.leak || recipe.optics?.flare || recipe.optics?.lens);
   const hasDateStamp = Boolean(recipe.dateStamp);
   const isV3Tool = tool === "temp" || tool === "tint" || tool === "contrast" || tool === "highlights"
     || tool === "shadows" || tool === "bloom" || tool === "grainSize"
@@ -168,14 +187,41 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
     dateColor: recipe.dateColor,
     datePosition: recipe.datePosition,
     crop: recipe.crop,
+    flashFired: recipe.flashFired,
     opticsSeed: recipe.opticsSeed ?? getOpticsSeed(photo.id),
   });
+
+  const handleImportCube = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = parseCubeLutFile(text);
+      const customLutData = encodeLut33ToBase64(parsed.lut33);
+      const customLutName = parsed.title || file.name.replace(/\.cube$/i, "");
+      const nextRecipe: RecipeValues = {
+        ...withPreservedMetadata(createLookRecipe(recipe.stock, { kind: "original" }, recipe.dateStamp)),
+        engineVersion: 3,
+        customLutData,
+        customLutName,
+      };
+      setOriginal(false);
+      onUpdateRecipe(nextRecipe);
+      onSaveLook?.(customLutName, nextRecipe);
+      void triggerSelectionHaptic();
+    } catch {
+      setExportError("Couldn't read that .cube LUT file.");
+    }
+  };
 
   const switchStock = (id: FilmStockId) => {
     setOriginal(false);
     if (!dualPreset) {
-      if (recipe.engineVersion !== 3 || id !== recipe.stock || !stockLook || recipe.mood || recipe.tone || recipe.optics) {
-        onUpdateRecipe(withPreservedMetadata(createDefaultRecipe(id, recipe.dateStamp)));
+      if (recipe.engineVersion !== 3 || id !== recipe.stock || !stockLook || recipe.mood || recipe.tone || recipe.customLutData) {
+        const nextBase = createDefaultRecipe(id, recipe.dateStamp);
+        onUpdateRecipe(withPreservedMetadata({
+          ...nextBase,
+          optics: recipe.optics,
+          opticsIntensity: recipe.opticsIntensity,
+        }));
       }
       setStockPicker(false);
       return;
@@ -238,7 +284,19 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
         />
         <div className="develop-shade" aria-hidden="true" />
         <header className="editor-header">
-          <button type="button" className="liquid-glass liquid-circle" onClick={onBack} aria-label="Back"><ChevronLeft size={19} /></button>
+          <div className="flex items-center gap-1.5">
+            <button type="button" className="liquid-glass liquid-circle" onClick={onBack} aria-label="Back"><ChevronLeft size={19} /></button>
+            {onPrevPhoto && (
+              <button type="button" className="liquid-glass liquid-circle" onClick={onPrevPhoto} aria-label="Previous photo">
+                <ChevronLeft size={16} />
+              </button>
+            )}
+            {onNextPhoto && (
+              <button type="button" className="liquid-glass liquid-circle" onClick={onNextPhoto} aria-label="Next photo">
+                <ChevronRight size={16} />
+              </button>
+            )}
+          </div>
           <div className="develop-heading">
             <h1 className="sr-only">Develop</h1>
             <button
@@ -248,14 +306,21 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
               onClick={() => setStockPicker(true)}
             >
               <Aperture size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span>{displayedLook}</span>
+              <span>{recipe.customLutName ?? displayedLook}</span>
               <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
             </button>
           </div>
-          <button type="button" className="liquid-glass liquid-circle" aria-label="Share Photo" disabled={exporting}
-            onClick={() => setExportOpen(true)}>
-            <Share2 size={17} aria-hidden="true" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {onDeletePhoto && (
+              <button type="button" className="liquid-glass liquid-circle" onClick={onDeletePhoto} aria-label="Delete photo">
+                <Trash2 size={16} aria-hidden="true" />
+              </button>
+            )}
+            <button type="button" className="liquid-glass liquid-circle" aria-label="Share Photo" disabled={exporting}
+              onClick={() => setExportOpen(true)}>
+              <Share2 size={17} aria-hidden="true" />
+            </button>
+          </div>
         </header>
 
         <div className="develop-dock">
@@ -423,7 +488,7 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
           }
         >
           <div className="develop-film-sections" role="group" aria-label="Film settings categories">
-            {filmSections.filter((section) => section !== "Saved" || savedLooks.length > 0).map((section) => (
+            {filmSections.map((section) => (
               <button type="button" key={section} aria-pressed={section === filmSection} onClick={() => {
                 setFilmSection(section);
                 void triggerSelectionHaptic();
@@ -466,16 +531,33 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
             selected={recipe.mood}
             original={originalLook}
             layerBadge={getLayerBadge((layer) => layer.kind === "mood")}
-            onSelect={(id) => changeLook(id ? { kind: "mood", id } : { kind: "original" })} />}
+            onSelect={(id) => changeLook(id ? { kind: "mood", id } : { kind: "stock" })} />}
 
           {filmSection === "Hues" && <FilmTonePicker stock={recipe.stock} source={photo.originalDataUrl}
             selected={recipe.tone}
             original={originalLook}
             layerBadge={getLayerBadge((layer) => layer.kind === "tone")}
-            onSelect={(id) => changeLook(id ? { kind: "tone", id } : { kind: "original" })} />}
+            onSelect={(id) => changeLook(id ? { kind: "tone", id } : { kind: "stock" })} />}
 
           {filmSection === "Saved" && (
               <div className="capture-film-picker capture-stock-strip" role="group" aria-label="Saved custom looks">
+                <input
+                  ref={cubeInputRef}
+                  type="file"
+                  accept=".cube,text/plain"
+                  hidden
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) void handleImportCube(file);
+                  }}
+                />
+                <button type="button" onClick={() => cubeInputRef.current?.click()}>
+                  <span className="capture-film-thumbnail grid place-content-center">
+                    <Upload size={18} aria-hidden="true" />
+                  </span>
+                  <span>Import .cube</span>
+                </button>
                 {savedLooks.map((item) => (
                   <button key={item.id} type="button" onClick={() => applySaved(item)}>
                     <span className="capture-film-thumbnail">
@@ -573,7 +655,7 @@ export function DevelopScreen({ photo, dualPreset = false, canExportFullResoluti
         </GlassSheet>
       )}
       {stampOpen && (
-        <GlassSheet title="Date stamp" onClose={() => { setStampOpen(false); setStockPicker(true); }}>
+        <GlassSheet title="Date stamp" onClose={() => setStampOpen(false)}>
           <DateStampControls settings={recipe} date={photo.createdAt}
             onChange={(changes) => { setOriginal(false); onUpdateRecipe({ ...recipe, ...changes }); }} />
         </GlassSheet>

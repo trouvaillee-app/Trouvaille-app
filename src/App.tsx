@@ -32,15 +32,19 @@ import {
   loadAppState,
   saveAppState,
   setCreatorProfile,
+  setColophonPreference,
   setDualPresetPreference,
   setExportQualityPreference,
+  setFinderStylePreference,
   setHapticsPreference,
+  setHistogramPreference,
   setMirrorPreference,
   setPreserveCameraSettingsPreference,
   setSavedCameraPrefs,
   setShowFocalTagPreference,
   setSoundPreference,
   setThemePreference,
+  setZebraPreference,
   switchRollStock,
   togglePinnedStock,
   updatePhotoRecipe,
@@ -78,7 +82,7 @@ export default function App() {
   const [studioPhoto, setStudioPhoto] = useState<RollPhotoItem>();
   const [resumeCamera, setResumeCamera] = useState(false);
   const [captureLooks, setCaptureLooks] = useState<CameraLookLayer[]>([{ kind: "stock" }]);
-  const [frameSession, setFrameSession] = useState<{ preset?: CameraFramePreset; photoIds: string[] }>({ photoIds: [] });
+  const [frameSession, setFrameSession] = useState<{ preset?: CameraFramePreset; slots: (string | null)[] }>({ slots: [] });
   const [draftSamplePhotos, setDraftSamplePhotos] = useState<RollPhotoItem[]>([]);
   const [draft, setDraft] = useState<ComposeDraft>();
   const draftSession = useRef<string>(undefined);
@@ -251,6 +255,16 @@ export default function App() {
   const hapticsEnabled = state.hapticsEnabled !== false;
   const showFocalTag = state.showFocalTag !== false;
   const preserveCameraSettings = Boolean(state.preserveCameraSettings);
+  const histogramEnabled = Boolean(state.histogramEnabled);
+  const zebraEnabled = Boolean(state.zebraEnabled);
+  const finderStyle = state.finderStyle ?? "glass";
+  const colophonEnabled = state.colophonEnabled !== false;
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(""), 3800);
+    return () => window.clearTimeout(t);
+  }, [notice]);
 
   useEffect(() => {
     setCameraSoundEnabled(soundEnabled);
@@ -274,10 +288,8 @@ export default function App() {
 
   const frameSessionPhotos = useMemo(() => {
     const byId = new Map(state.photos.map((photo) => [photo.id, photo]));
-    return frameSession.photoIds
-      .map((id) => byId.get(id))
-      .filter((photo): photo is RollPhotoItem => Boolean(photo));
-  }, [state.photos, frameSession.photoIds]);
+    return frameSession.slots.map((id) => (id ? byId.get(id) : undefined));
+  }, [state.photos, frameSession.slots]);
 
   const activeRoll = useMemo(() => getActiveRoll(state), [state]);
   const parkedRolls = useMemo(
@@ -319,23 +331,28 @@ export default function App() {
     setScreen(tab);
   };
 
-  const handleCaptureFrame = (originalDataUrl: string, recipe: RecipeValues) => {
+  const handleCaptureFrame = (originalDataUrl: string, recipe: RecipeValues, previewDataUrl?: string) => {
     const snapshot = latestState.current;
     const roll = getActiveRoll(snapshot);
     if (roll.frameIds.length >= roll.frameLimit) return;
-    const res = captureFrameToActiveRoll(snapshot, originalDataUrl, recipe);
+    const res = captureFrameToActiveRoll(snapshot, originalDataUrl, recipe, previewDataUrl);
     void updateState(() => res.nextState);
     setActivePhotoId(res.photo.id);
     const preset = frameSession.preset && getCameraFramePreset(frameSession.preset);
     if (preset) {
       const available = new Map(res.nextState.photos.map((photo) => [photo.id, photo]));
-      const photoIds = [...frameSession.photoIds.filter((id) => available.has(id)), res.photo.id];
-      if (photoIds.length >= preset.count) {
-        const frames = photoIds.map((id) => available.get(id)!);
-        setFrameSession({ preset: preset.id, photoIds: [] });
+      const nextSlots = Array.from({ length: preset.count }, (_, idx) => {
+        const existing = frameSession.slots[idx];
+        return existing && available.has(existing) ? existing : null;
+      });
+      const targetIndex = nextSlots.findIndex((id) => id === null);
+      if (targetIndex >= 0) nextSlots[targetIndex] = res.photo.id;
+      if (nextSlots.every((id) => id && available.has(id))) {
+        const frames = nextSlots.map((id) => available.get(id!)!);
+        setFrameSession({ preset: preset.id, slots: Array(preset.count).fill(null) });
         return () => handleCreatePieceFromPhotos(preset.id, frames);
       }
-      setFrameSession({ preset: preset.id, photoIds });
+      setFrameSession({ preset: preset.id, slots: nextSlots });
     }
     if (res.rollCompleted) {
       playFilmAdvance();
@@ -528,11 +545,11 @@ export default function App() {
           onCameraConnected={setResumeCamera}
           onCaptureFrame={handleCaptureFrame}
           framePreset={frameSession.preset}
-          capturedForPreset={frameSession.photoIds.length}
+          capturedForPreset={frameSessionPhotos.filter(Boolean).length}
           capturedSlotPhotos={frameSessionPhotos}
           onRetakeFrameSlot={(index) => setFrameSession((current) => ({
             ...current,
-            photoIds: current.photoIds.filter((_, i) => i !== index),
+            slots: current.slots.map((id, i) => (i === index ? null : id)),
           }))}
           looks={captureLooks}
           onChangeLooks={(looks) => setCaptureLooks(hasPro ? looks : trimLookLayersToSingle(looks))}
@@ -545,12 +562,18 @@ export default function App() {
           onToggleHaptics={(val) => void updateState((prev) => setHapticsPreference(prev, val))}
           showFocalTag={showFocalTag}
           onToggleShowFocalTag={(val) => void updateState((prev) => setShowFocalTagPreference(prev, val))}
+          histogramEnabled={histogramEnabled}
+          onToggleHistogram={() => void updateState((prev) => setHistogramPreference(prev, !histogramEnabled))}
+          zebraEnabled={zebraEnabled}
+          onToggleZebra={() => void updateState((prev) => setZebraPreference(prev, !zebraEnabled))}
+          finderStyle={finderStyle}
+          onChangeFinderStyle={(style) => void updateState((prev) => setFinderStylePreference(prev, style))}
           highResExport={exportQuality === "high"}
           onToggleHighResExport={(enabled) => {
             if (enabled && !hasPro) { setProOpen(true); return; }
             void updateState((prev) => setExportQualityPreference(prev, enabled ? "high" : "standard"));
           }}
-          mirrorCamera={Boolean(state.mirrorCamera)}
+          mirrorCamera={state.mirrorCamera !== false}
           preserveCameraSettings={preserveCameraSettings}
           onTogglePreserveCameraSettings={(val) => void updateState((prev) => setPreserveCameraSettingsPreference(prev, val))}
           savedCameraPrefs={state.savedCameraPrefs}
@@ -566,7 +589,9 @@ export default function App() {
           onTogglePinStock={(id) => void updateState((prev) => togglePinnedStock(prev, id))}
           onSaveLook={(name, recipe) => void updateState((prev) => addSavedLook(prev, name, recipe))}
           onDeleteSavedLook={(id) => void updateState((prev) => deleteSavedLook(prev, id))}
-          onChangeFramePreset={(preset) => setFrameSession((current) => current.preset === preset ? current : { preset, photoIds: [] })}
+          onChangeFramePreset={(preset) => setFrameSession((current) => current.preset === preset
+            ? current
+            : { preset, slots: preset ? Array(getCameraFramePreset(preset)?.count ?? 0).fill(null) : [] })}
           onPreviewFramePreset={(preset, recipe) => handleCreatePieceFromPhotos(preset, createFramePreviewPhotos(preset, recipe), true)}
           onTryStudio={handleTryStudio}
           onImportPhoto={handleImportPhoto}
@@ -611,7 +636,7 @@ export default function App() {
           copiedRecipe={copiedRecipe}
           onCopyRecipe={(rec) => {
             setCopiedRecipe(rec);
-            setNotice("Look copied — select photos in Roll to paste.");
+            setNotice("Look copied. Select photos in Roll to paste.");
           }}
           onPasteRecipe={(photoIds) => {
             if (!copiedRecipe) return;
@@ -624,7 +649,7 @@ export default function App() {
             void updateState((prev) => deleteRollPhotos(prev, photoIds), true);
             setFrameSession((cur) => ({
               ...cur,
-              photoIds: cur.photoIds.filter((id) => !photoIds.includes(id)),
+              slots: cur.slots.map((id) => (id && photoIds.includes(id) ? null : id)),
             }));
             showUndoToast(`Deleted ${photoIds.length} ${photoIds.length === 1 ? "photo" : "photos"}`, snap);
           }}
@@ -642,31 +667,44 @@ export default function App() {
           dark={effectiveIsDark}
           onUseTemplate={handleUseTemplate}
           onShootWithFrame={(preset) => {
-            setFrameSession({ preset, photoIds: [] });
+            const count = getCameraFramePreset(preset)?.count ?? 0;
+            setFrameSession({ preset, slots: Array(count).fill(null) });
             handleSelectPrimaryTab("capture");
           }}
         />
       )}
 
-      {screen === "develop" && activePhoto && (
-        <DevelopScreen
-          photo={activePhoto}
-          dualPreset={dualPreset}
-          canExportFullResolution={hasPro}
-          savedLooks={state.savedLooks ?? []}
-          onSaveLook={(name, recipe) => void updateState((prev) => addSavedLook(prev, name, recipe), true)}
-          onOpenPro={() => setProOpen(true)}
-          onCopyRecipe={(rec) => {
-            setCopiedRecipe(rec);
-            setNotice("Look copied — paste onto multiple photos in Roll.");
-          }}
-          onUpdateRecipe={handleUpdateActiveRecipe}
-          onBack={() => setScreen(developFrom)}
-          onCompose={() =>
-            handleCreatePieceFromPhotos("poster", [activePhoto])
-          }
-        />
-      )}
+      {screen === "develop" && activePhoto && (() => {
+        const photoIdx = state.photos.findIndex((p) => p.id === activePhoto.id);
+        return (
+          <DevelopScreen
+            photo={activePhoto}
+            dualPreset={dualPreset}
+            canExportFullResolution={hasPro}
+            savedLooks={state.savedLooks ?? []}
+            onSaveLook={(name, recipe) => void updateState((prev) => addSavedLook(prev, name, recipe), true)}
+            onOpenPro={() => setProOpen(true)}
+            onCopyRecipe={(rec) => {
+              setCopiedRecipe(rec);
+              setNotice("Look copied. Paste onto multiple photos in Roll.");
+            }}
+            onUpdateRecipe={handleUpdateActiveRecipe}
+            onBack={() => setScreen(developFrom)}
+            onCompose={() => handleCreatePieceFromPhotos("poster", [activePhoto])}
+            onPrevPhoto={photoIdx > 0 ? () => setActivePhotoId(state.photos[photoIdx - 1].id) : undefined}
+            onNextPhoto={photoIdx >= 0 && photoIdx < state.photos.length - 1 ? () => setActivePhotoId(state.photos[photoIdx + 1].id) : undefined}
+            onDeletePhoto={photoIdx >= 0 ? () => {
+              const snap = latestState.current;
+              const removedId = activePhoto.id;
+              const neighbor = state.photos[photoIdx + 1]?.id ?? state.photos[photoIdx - 1]?.id ?? "";
+              void updateState((prev) => deleteRollPhotos(prev, [removedId]), true);
+              setActivePhotoId(neighbor);
+              if (!neighbor) setScreen(developFrom);
+              showUndoToast("Deleted photo", snap);
+            } : undefined}
+          />
+        );
+      })()}
 
       {screen === "compose" && draft && (
         <ComposeScreen
@@ -675,6 +713,7 @@ export default function App() {
           savedPreview={composeFrom === "share" ? sharePiece?.renderedDataUrl : undefined}
           rollPhotos={state.photos}
           highResExport={exportQuality === "high"}
+          authorHandle={colophonEnabled ? state.profile?.handle : undefined}
           onDraftChange={(changes) => setDraft((current) => current && { ...current, ...changes })}
           onAddPhoto={addDraftPhoto}
           onRemovePhoto={(photoId) => setDraft((current) => current && { ...current, photoIds: current.photoIds.filter((id) => id !== photoId) })}
@@ -735,6 +774,34 @@ export default function App() {
           profile={state.profile}
           savedLooks={state.savedLooks ?? []}
           photoCount={state.photos.length}
+          rollCount={state.rolls.length}
+          pieceCount={state.posters.length}
+          latestPhoto={state.photos[0]}
+          activeRoll={activeRoll}
+          parkedRolls={parkedRolls}
+          finderStyle={finderStyle}
+          mirrorCamera={state.mirrorCamera !== false}
+          soundEnabled={soundEnabled}
+          hapticsEnabled={hapticsEnabled}
+          preserveCameraSettings={preserveCameraSettings}
+          highResExport={exportQuality === "high"}
+          colophonEnabled={colophonEnabled}
+          onChangeFinderStyle={(style) => void updateState((prev) => setFinderStylePreference(prev, style))}
+          onToggleMirror={(val) => void updateState((prev) => setMirrorPreference(prev, val))}
+          onToggleSound={(val) => void updateState((prev) => setSoundPreference(prev, val))}
+          onToggleHaptics={(val) => void updateState((prev) => setHapticsPreference(prev, val))}
+          onTogglePreserveCameraSettings={(val) => void updateState((prev) => setPreserveCameraSettingsPreference(prev, val))}
+          onToggleHighResExport={(enabled) => {
+            if (enabled && !hasPro) { setProOpen(true); return; }
+            void updateState((prev) => setExportQualityPreference(prev, enabled ? "high" : "standard"));
+          }}
+          onToggleColophon={(val) => void updateState((prev) => setColophonPreference(prev, val))}
+          onImportLook={(name, recipe, customLut) => void updateState((prev) => addSavedLook(prev, name, recipe, customLut), true)}
+          onResumeParkedRoll={(stock) => {
+            void updateState((prev) => confirmSwitchRollStock(prev, stock));
+            handleSelectPrimaryTab("capture");
+          }}
+          onOpenContactSheet={() => setContactSheetRollId(activeRoll.id)}
           onOpenRoll={() => handleSelectPrimaryTab("roll")}
           onOpenGallery={() => handleSelectPrimaryTab("templates")}
           hasPro={hasPro}
@@ -770,6 +837,7 @@ export default function App() {
 
       <ContactSheetModal
         open={contactSheetRollId !== null}
+        dark={effectiveIsDark}
         placement={screen === "capture" ? "top" : "bottom"}
         roll={contactSheetRoll}
         frames={contactSheetFrames}
@@ -830,7 +898,7 @@ export default function App() {
         </div>
       )}
       {notice && (
-        <div className="app-notice liquid-glass" role="status">
+        <div className={`app-notice ${effectiveIsDark ? "liquid-glass" : "liquid-glass-light"}`} role="status">
           {notice}
           <button type="button" onClick={() => setNotice("")}>Dismiss</button>
         </div>

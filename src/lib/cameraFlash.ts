@@ -29,7 +29,7 @@ export async function setCameraTorch(track: MediaStreamTrack, enabled: boolean, 
 export function waitForTorchExposure(
   signal: AbortSignal,
   video?: HTMLVideoElement,
-  settleMs = 260,
+  settleMs = 380,
 ): Promise<void> {
   if (signal.aborted) return Promise.resolve();
   return new Promise((resolve) => {
@@ -60,8 +60,8 @@ export function waitForTorchExposure(
         finish();
         return;
       }
-      let remainingFrames = 2;
-      frameCapTimer = window.setTimeout(finish, 180);
+      let remainingFrames = 3;
+      frameCapTimer = window.setTimeout(finish, 240);
       const onFrame = () => {
         if (settled || signal.aborted) {
           finish();
@@ -80,4 +80,12 @@ export function waitForTorchExposure(
     const settleTimer = window.setTimeout(waitForFreshFrames, settleMs);
     signal.addEventListener("abort", finish, { once: true });
   });
+}
+
+export function waitForRetinaFlashExposure(
+  signal: AbortSignal,
+  video?: HTMLVideoElement,
+  settleMs = 240,
+): Promise<void> {
+  return waitForTorchExposure(signal, video, settleMs);
 }

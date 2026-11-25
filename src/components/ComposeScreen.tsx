@@ -54,10 +54,11 @@ function loadLogo(url: string) {
 let logos: Promise<[HTMLImageElement | null, HTMLImageElement | null]> | undefined;
 
 export function ComposeScreen({
-  draft, photos, savedPreview, rollPhotos, highResExport = false, onDraftChange, onAddPhoto, onRemovePhoto, onSwapPhotos, onImportPhoto, onBack, onSavePiece, onContinueToShare,
+  draft, photos, savedPreview, rollPhotos, highResExport = false, authorHandle, onDraftChange, onAddPhoto, onRemovePhoto, onSwapPhotos, onImportPhoto, onBack, onSavePiece, onContinueToShare,
 }: {
   draft: ComposeDraft;
   highResExport?: boolean;
+  authorHandle?: string;
   photos: RollPhotoItem[];
   savedPreview?: string;
   rollPhotos: RollPhotoItem[];
@@ -88,10 +89,23 @@ export function ComposeScreen({
   const usedPhotos = useMemo(() => {
     const sliced = photos.slice(0, selectedLayout.maxPhotos);
     if (!draft.stockOverride) return sliced;
-    return sliced.map((photo) => ({
-      ...photo,
-      recipe: { ...createDefaultRecipe(draft.stockOverride!, false), optics: photo.recipe.optics, opticsIntensity: photo.recipe.opticsIntensity, opticsSeed: photo.recipe.opticsSeed },
-    }));
+    return sliced.map((photo) => {
+      const nextBase = createDefaultRecipe(draft.stockOverride!, Boolean(photo.recipe.dateStamp));
+      return {
+        ...photo,
+        recipe: {
+          ...nextBase,
+          dateStyle: photo.recipe.dateStyle,
+          dateColor: photo.recipe.dateColor,
+          datePosition: photo.recipe.datePosition,
+          crop: photo.recipe.crop,
+          flashFired: photo.recipe.flashFired,
+          optics: photo.recipe.optics,
+          opticsIntensity: photo.recipe.opticsIntensity,
+          opticsSeed: photo.recipe.opticsSeed,
+        },
+      };
+    });
   }, [photos, selectedLayout, draft.stockOverride]);
   const needed = Math.max(0, selectedLayout.minPhotos - usedPhotos.length);
   const title = draft.title.trim() || "Untitled";
@@ -104,6 +118,7 @@ export function ComposeScreen({
     draft.titleFont,
     activePaperTone,
     showCredits,
+    authorHandle ?? "",
     draft.stockOverride ?? "",
     draft.photoOffsets ?? {},
     renderTitle,
@@ -133,6 +148,7 @@ export function ComposeScreen({
           aspect: draft.aspect,
           title: renderTitle,
           subtitle: draft.subtitle,
+          authorHandle,
           titleFont: draft.titleFont,
           paperTone: activePaperTone,
           showCredits,
@@ -174,15 +190,15 @@ export function ComposeScreen({
       renderedDataUrl: preview.url,
       createdAt: new Date().toISOString(),
     };
-    if (share) {
-      onContinueToShare(piece);
-      return;
-    }
     setSaving(true);
     setSaveError(false);
     try {
       await onSavePiece(piece);
       setSaved(true);
+      if (share) {
+        onContinueToShare(piece);
+        return;
+      }
       void triggerSuccessHaptic();
     } catch {
       setSaved(false);

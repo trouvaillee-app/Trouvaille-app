@@ -6,6 +6,7 @@ import type {
   ExportQuality,
   FilmRollSession,
   FilmStockId,
+  FinderStyle,
   LineageRef,
   RecipeValues,
   RollPhotoItem,
@@ -115,13 +116,16 @@ export function createInitialAppState(): AppStorageState {
     savedLooks: [],
     profile: null,
     theme: "system",
+    finderStyle: "glass",
+    histogramEnabled: false,
+    zebraEnabled: false,
     dualPreset: false,
     pinnedStocks: [],
     exportQuality: "standard",
     soundEnabled: true,
     hapticsEnabled: true,
     showFocalTag: true,
-    mirrorCamera: false,
+    mirrorCamera: true,
     preserveCameraSettings: false,
   };
 }
@@ -145,13 +149,16 @@ function loadLegacyAppState(): AppStorageState {
       savedLooks: Array.isArray(parsed.savedLooks) ? parsed.savedLooks : [],
       profile: parsed.profile ?? null,
       theme: parsed.theme ?? "system",
+      finderStyle: parsed.finderStyle ?? "glass",
+      histogramEnabled: Boolean(parsed.histogramEnabled),
+      zebraEnabled: Boolean(parsed.zebraEnabled),
       dualPreset: Boolean(parsed.dualPreset),
       pinnedStocks: Array.isArray(parsed.pinnedStocks) ? parsed.pinnedStocks : [],
       exportQuality: parsed.exportQuality === "high" ? "high" : "standard",
       soundEnabled: parsed.soundEnabled !== false,
       hapticsEnabled: parsed.hapticsEnabled !== false,
       showFocalTag: parsed.showFocalTag !== false,
-      mirrorCamera: Boolean(parsed.mirrorCamera),
+      mirrorCamera: parsed.mirrorCamera !== false,
       preserveCameraSettings: Boolean(parsed.preserveCameraSettings),
       savedCameraPrefs: parsed.savedCameraPrefs,
       cameraDateStamp: parsed.cameraDateStamp,
@@ -161,14 +168,136 @@ function loadLegacyAppState(): AppStorageState {
   }
 }
 
+const ASSET_REF_PREFIX = "__idb_asset__:";
+let dbPromise: Promise<IDBDatabase> | null = null;
+const persistedAssets = new Map<string, string>();
+
 function openLibrary(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open("trouvaille-library", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("library");
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-    request.onblocked = () => reject(new Error("The local library is open in another window."));
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open("trouvaille-library", 2);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains("library")) db.createObjectStore("library");
+      if (!db.objectStoreNames.contains("assets")) db.createObjectStore("assets");
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onclose = () => { dbPromise = null; };
+      db.onversionchange = () => { db.close(); dbPromise = null; };
+      resolve(db);
+    };
+    request.onerror = () => {
+      dbPromise = null;
+      reject(request.error);
+    };
+    request.onblocked = () => {
+      dbPromise = null;
+      reject(new Error("The local library is open in another window."));
+    };
   });
+  return dbPromise;
+}
+
+function isInlineImageData(value: string | undefined): value is string {
+  return typeof value === "string" && value.startsWith("data:image/");
+}
+
+function splitAssetsForStorage(state: AppStorageState): {
+  metadata: AppStorageState;
+  assetsToWrite: Map<string, string>;
+  activeKeys: Set<string>;
+} {
+  const assetsToWrite = new Map<string, string>();
+  const activeKeys = new Set<string>();
+
+  const stageAsset = (key: string, value: string | undefined): string | undefined => {
+    if (!value) return value;
+    if (!value.startsWith("data:image/")) {
+      if (value.startsWith(ASSET_REF_PREFIX)) activeKeys.add(value.slice(ASSET_REF_PREFIX.length));
+      return value;
+    }
+    activeKeys.add(key);
+    if (persistedAssets.get(key) !== value) {
+      assetsToWrite.set(key, value);
+    }
+    return `${ASSET_REF_PREFIX}${key}`;
+  };
+
+  const photos = state.photos.map((photo) => {
+    const originalDataUrl = stageAsset(`photo:${photo.id}`, photo.originalDataUrl) ?? photo.originalDataUrl;
+    const previewDataUrl = stageAsset(`thumb:${photo.id}`, photo.previewDataUrl);
+    return {
+      ...photo,
+      originalDataUrl,
+      ...(previewDataUrl ? { previewDataUrl } : {}),
+    };
+  });
+
+  const posters = state.posters.map((poster) => ({
+    ...poster,
+    renderedDataUrl: stageAsset(`poster:${poster.id}`, poster.renderedDataUrl) ?? poster.renderedDataUrl,
+  }));
+
+  return {
+    metadata: { ...state, photos, posters },
+    assetsToWrite,
+    activeKeys,
+  };
+}
+
+async function hydrateAssetsFromDb(database: IDBDatabase, state: AppStorageState): Promise<AppStorageState> {
+  if (!database.objectStoreNames.contains("assets")) return state;
+  const neededKeys = new Set<string>();
+  const collectRef = (value: string | undefined) => {
+    if (typeof value === "string" && value.startsWith(ASSET_REF_PREFIX)) {
+      neededKeys.add(value.slice(ASSET_REF_PREFIX.length));
+    }
+  };
+  for (const photo of state.photos) {
+    collectRef(photo.originalDataUrl);
+    collectRef(photo.previewDataUrl);
+  }
+  for (const poster of state.posters) {
+    collectRef(poster.renderedDataUrl);
+  }
+  if (neededKeys.size === 0) return state;
+
+  const resolved = new Map<string, string>();
+  await new Promise<void>((resolve, reject) => {
+    const tx = database.transaction("assets", "readonly");
+    const store = tx.objectStore("assets");
+    for (const key of neededKeys) {
+      const req = store.get(key);
+      req.onsuccess = () => {
+        if (typeof req.result === "string") {
+          resolved.set(key, req.result);
+          persistedAssets.set(key, req.result);
+        }
+      };
+    }
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
+
+  const resolveRef = (value: string | undefined): string | undefined => {
+    if (!value || !value.startsWith(ASSET_REF_PREFIX)) return value;
+    const key = value.slice(ASSET_REF_PREFIX.length);
+    return resolved.get(key) ?? "";
+  };
+
+  return {
+    ...state,
+    photos: state.photos.map((photo) => ({
+      ...photo,
+      originalDataUrl: resolveRef(photo.originalDataUrl) ?? photo.originalDataUrl,
+      ...(photo.previewDataUrl ? { previewDataUrl: resolveRef(photo.previewDataUrl) } : {}),
+    })),
+    posters: state.posters.map((poster) => ({
+      ...poster,
+      renderedDataUrl: resolveRef(poster.renderedDataUrl) ?? poster.renderedDataUrl,
+    })),
+  };
 }
 
 export function addStudioRollPhotos(state: AppStorageState): AppStorageState {
@@ -210,22 +339,29 @@ export async function loadAppState(): Promise<AppStorageState> {
   let loaded: AppStorageState | undefined;
   try {
     const database = await openLibrary();
-    try {
-      return await new Promise<AppStorageState>((resolve, reject) => {
-        const transaction = database.transaction("library", "readwrite");
-        const store = transaction.objectStore("library");
-        const request = store.get("current");
-        request.onsuccess = () => {
-          const previous = (request.result as AppStorageState | undefined) ?? loadLegacyAppState();
-          loaded = migrateLegacyStudioPhotos(previous);
-          if (loaded !== previous) store.put(loaded, "current");
-        };
-        transaction.oncomplete = () => resolve(loaded!);
-        transaction.onabort = () => reject(transaction.error);
-      });
-    } finally {
-      database.close();
+    const rawState = await new Promise<AppStorageState>((resolve, reject) => {
+      const transaction = database.transaction("library", "readonly");
+      const store = transaction.objectStore("library");
+      const request = store.get("current");
+      request.onsuccess = () => {
+        const previous = (request.result as AppStorageState | undefined) ?? loadLegacyAppState();
+        loaded = previous;
+      };
+      transaction.oncomplete = () => resolve(loaded!);
+      transaction.onabort = () => reject(transaction.error);
+    });
+    const hydrated = await hydrateAssetsFromDb(database, rawState);
+    const updated = migrateLegacyStudioPhotos({
+      ...hydrated,
+      finderStyle: hydrated.finderStyle ?? "glass",
+      mirrorCamera: hydrated.mirrorCamera !== false,
+    });
+    const needsAssetMigration = updated.photos.some((p) => isInlineImageData(p.originalDataUrl) || isInlineImageData(p.previewDataUrl))
+      || updated.posters.some((p) => isInlineImageData(p.renderedDataUrl));
+    if (updated !== hydrated || needsAssetMigration) {
+      await saveAppState(updated).catch(() => undefined);
     }
+    return updated;
   } catch {
     return loaded ?? migrateLegacyStudioPhotos(loadLegacyAppState());
   }
@@ -237,16 +373,41 @@ export async function saveAppState(state: AppStorageState): Promise<void> {
     return;
   }
   const database = await openLibrary();
-  try {
+  const hasAssetsStore = database.objectStoreNames.contains("assets");
+  if (!hasAssetsStore) {
     await new Promise<void>((resolve, reject) => {
       const transaction = database.transaction("library", "readwrite");
       transaction.oncomplete = () => resolve();
       transaction.onabort = () => reject(transaction.error);
       transaction.objectStore("library").put(state, "current");
     });
-  } finally {
-    database.close();
+    return;
   }
+
+  const { metadata, assetsToWrite, activeKeys } = splitAssetsForStorage(state);
+  const staleKeys: string[] = [];
+  for (const key of persistedAssets.keys()) {
+    if (!activeKeys.has(key)) staleKeys.push(key);
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    const transaction = database.transaction(["library", "assets"], "readwrite");
+    const libraryStore = transaction.objectStore("library");
+    const assetStore = transaction.objectStore("assets");
+    for (const [key, value] of assetsToWrite) {
+      assetStore.put(value, key);
+    }
+    for (const key of staleKeys) {
+      assetStore.delete(key);
+    }
+    libraryStore.put(metadata, "current");
+    transaction.oncomplete = () => {
+      for (const [key, value] of assetsToWrite) persistedAssets.set(key, value);
+      for (const key of staleKeys) persistedAssets.delete(key);
+      resolve();
+    };
+    transaction.onabort = () => reject(transaction.error);
+  });
 }
 
 export function clearLocalCreatorSession(state: AppStorageState): AppStorageState {
@@ -419,10 +580,11 @@ export function captureFrameToActiveRoll(
   state: AppStorageState,
   originalDataUrl: string,
   customRecipe?: Partial<RecipeValues>,
-  caption?: string,
+  captionOrMeta?: string | { caption?: string; previewDataUrl?: string; flashFired?: boolean },
 ): { nextState: AppStorageState; photo: RollPhotoItem; rollCompleted: boolean } {
   const active = getActiveRoll(state);
   const now = new Date().toISOString();
+  const meta = typeof captionOrMeta === "string" ? { caption: captionOrMeta } : (captionOrMeta ?? {});
 
   // If active roll is somehow already full, start a fresh roll of the same stock first
   const workingState =
@@ -431,13 +593,18 @@ export function captureFrameToActiveRoll(
       : state;
 
   const currentRoll = getActiveRoll(workingState);
-  const frameNumber = currentRoll.frameIds.length + 1;
+  const maxExisting = workingState.photos
+    .filter((p) => p.rollId === currentRoll.id)
+    .reduce((max, p) => Math.max(max, p.frameNumber ?? 0), 0);
+  const frameNumber = Math.max(currentRoll.frameIds.length + 1, maxExisting + 1);
   const baseRecipe = createDefaultRecipe(currentRoll.stock, true);
 
   const photo: RollPhotoItem = {
     id: uid("ph"),
     originalDataUrl,
-    caption: caption ?? `Frame ${String(frameNumber).padStart(2, "0")}`,
+    ...(meta.previewDataUrl ? { previewDataUrl: meta.previewDataUrl } : {}),
+    ...(meta.flashFired ? { flashFired: true } : {}),
+    caption: meta.caption ?? `Frame ${String(frameNumber).padStart(2, "0")}`,
     createdAt: now,
     source: "capture",
     rollId: currentRoll.id,
@@ -446,6 +613,7 @@ export function captureFrameToActiveRoll(
       ...baseRecipe,
       ...customRecipe,
       stock: currentRoll.stock,
+      ...(meta.flashFired ? { flashFired: true } : {}),
     },
   };
 
@@ -600,14 +768,16 @@ export function addSavedLook(
   state: AppStorageState,
   name: string,
   recipe: RecipeValues,
+  customLut?: { data: string; name?: string },
 ): AppStorageState {
   const entry: SavedLookPreset = {
     id: uid("look"),
     name: name.trim() || "Custom Look",
     recipe: { ...recipe, optics: recipe.optics ? { ...recipe.optics } : undefined },
+    ...(customLut ? { customLutData: customLut.data, customLutName: customLut.name } : {}),
     createdAt: new Date().toISOString(),
   };
-  return { ...state, savedLooks: [entry, ...(state.savedLooks ?? [])].slice(0, 16) };
+  return { ...state, savedLooks: [entry, ...(state.savedLooks ?? [])].slice(0, 24) };
 }
 
 export function deleteSavedLook(
@@ -626,10 +796,18 @@ export function deleteRollPhotos(
   return {
     ...state,
     photos: state.photos.filter((photo) => !removed.has(photo.id)),
-    rolls: state.rolls.map((roll) => ({
-      ...roll,
-      frameIds: roll.frameIds.filter((id) => !removed.has(id)),
-    })),
+    rolls: state.rolls.map((roll) => {
+      const nextFrameIds = roll.frameIds.filter((id) => !removed.has(id));
+      if (roll.status === "completed" && nextFrameIds.length < roll.frameLimit) {
+        return {
+          ...roll,
+          frameIds: nextFrameIds,
+          status: roll.id === state.activeRollId ? "active" : "parked",
+          completedAt: undefined,
+        };
+      }
+      return { ...roll, frameIds: nextFrameIds };
+    }),
   };
 }
 
@@ -731,4 +909,32 @@ export function setCreatorProfile(
   profile: CreatorProfile | null,
 ): AppStorageState {
   return { ...state, profile };
+}
+
+export function setFinderStylePreference(
+  state: AppStorageState,
+  finderStyle: FinderStyle,
+): AppStorageState {
+  return { ...state, finderStyle };
+}
+
+export function setHistogramPreference(
+  state: AppStorageState,
+  histogramEnabled: boolean,
+): AppStorageState {
+  return { ...state, histogramEnabled };
+}
+
+export function setZebraPreference(
+  state: AppStorageState,
+  zebraEnabled: boolean,
+): AppStorageState {
+  return { ...state, zebraEnabled };
+}
+
+export function setColophonPreference(
+  state: AppStorageState,
+  colophonEnabled: boolean,
+): AppStorageState {
+  return { ...state, colophonEnabled };
 }

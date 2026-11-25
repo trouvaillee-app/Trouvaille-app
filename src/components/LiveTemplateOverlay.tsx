@@ -14,12 +14,22 @@ export function LiveTemplateOverlay({
 }: {
   preset: CameraFrameSpec;
   stock: FilmStockSpec;
-  capturedSlots: RollPhotoItem[];
+  capturedSlots: readonly (RollPhotoItem | undefined)[];
   frameNumber: number;
 }) {
   const id = preset.id;
-  const activeIndex = Math.min(capturedSlots.length, Math.max(0, preset.slots.length - 1));
-  const darkPaper = preset.defaultTone === "obsidian" || id === "polaroid-float" || id === "glass-mount";
+  const firstEmpty = capturedSlots.findIndex((item) => !item);
+  const activeIndex = firstEmpty >= 0
+    ? firstEmpty
+    : Math.min(capturedSlots.length, Math.max(0, preset.slots.length - 1));
+  const darkPaper =
+    preset.defaultTone === "obsidian"
+    || id === "polaroid-float"
+    || id === "glass-mount"
+    || id === "slide-mount"
+    || id === "darkroom-carrier"
+    || id === "cinema-5"
+    || id === "contact-register";
 
   return (
     <div className="live-tpl" data-preset={id} data-tone={darkPaper ? "dark" : "light"} aria-hidden="true">
@@ -33,12 +43,13 @@ export function LiveTemplateOverlay({
           borderRadius: radius,
         };
 
-        if (index < capturedSlots.length) {
+        const captured = capturedSlots[index];
+        if (captured) {
           return (
             <img
               key={`${id}-live-${index}`}
               className="live-tpl-captured-slot"
-              src={capturedSlots[index].originalDataUrl}
+              src={captured.previewDataUrl ?? captured.originalDataUrl}
               alt=""
               style={style}
             />
@@ -82,7 +93,43 @@ export function LiveTemplateOverlay({
         </>
       )}
 
-      {id === "super-8" && <span className="live-tpl-sprocket" />}
+      {(id === "super-8" || id === "sprocket-135" || id === "over-sprocket" || id === "half-sprocket" || id === "cinema-5") && (
+        <span className="live-tpl-sprocket" />
+      )}
+
+      {(id === "sprocket-135" || id === "over-sprocket" || id === "square-120" || id === "darkroom-carrier") && (
+        <>
+          <div className="live-tpl-rebate-top">
+            <span>TROUVAILLE {stock.name.toUpperCase()} {stock.iso}</span>
+            <span>{String(frameNumber).padStart(2, "0")}</span>
+            <span>{id === "square-120" ? "120 · 6×6" : "35MM ·DX"}</span>
+          </div>
+          <div className="live-tpl-rebate-bot">
+            <span>{id === "over-sprocket" ? "OVER-SPROCKET GATE" : "ANALOG GATE"}</span>
+          </div>
+        </>
+      )}
+
+      {id === "slide-mount" && (
+        <div className="live-tpl-rebate-top">
+          <span>EKTACHROME MOUNT</span>
+          <span>{String(frameNumber).padStart(2, "0")}</span>
+          <span>50×50</span>
+        </div>
+      )}
+
+      {id === "instax-mini" && (
+        <div className="live-tpl-lookbook-copy">
+          <strong>{stock.name}</strong>
+          <span>INSTANT FILM</span>
+        </div>
+      )}
+
+      {id === "chroniques" && (
+        <div className="live-tpl-press-band">
+          <span>CHRONIQUES PHOTOGRAPHIQUES</span>
+        </div>
+      )}
 
       {id === "specimen" && (
         <>

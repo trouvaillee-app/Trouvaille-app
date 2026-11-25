@@ -49,7 +49,7 @@ export function FilmCanvas({
   }, [sourceUrl]);
 
   const ratio = fitSource && image
-    ? (!showOriginal ? getFilmCropRatio(recipe.crop?.aspect) : undefined) ?? image.naturalWidth / image.naturalHeight
+    ? getFilmCropRatio(recipe.crop?.aspect) ?? image.naturalWidth / image.naturalHeight
     : undefined;
   const width = ratio && image ? Math.max(1, Math.floor(Math.min(900, image.naturalWidth, image.naturalHeight * ratio))) : targetWidth;
   const height = ratio ? Math.max(1, Math.round(width / ratio)) : targetHeight;

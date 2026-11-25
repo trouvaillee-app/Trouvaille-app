@@ -68,10 +68,19 @@ export const FILM_OPTIC_GROUPS = [
     { id: "gold-streak", name: "Gold Streak", detail: "Warm horizontal anamorphic streak." },
     { id: "star-filter", name: "Star Filter", detail: "4-point diffraction rays on bright lights." },
   ] },
+  { id: "lens", label: "Lenses", options: [
+    { id: "holga", name: "Plastic Lens", detail: "Sharp center with radial peripheral blur & CA." },
+    { id: "prism-lens", name: "Prism", detail: "Multi-facet refractive ghosting & edge split." },
+    { id: "fisheye", name: "Wide 0.6x", detail: "Vintage wide-angle barrel curve & corner falloff." },
+    { id: "dust-specks", name: "Neg Dust", detail: "Sparse micro white film dust & scanner lint." },
+    { id: "flash-gel-warm", name: "Warm Strobe", detail: "Direct xenon hotspot with warm peach skin." },
+    { id: "flash-gel-party", name: "Party Gel", detail: "Amber-crimson strobe with cool teal shadow falloff." },
+    { id: "flash-gel-cyber", name: "Cyber Gel", detail: "Cool electric cyan strobe center & indigo edge." },
+  ] },
 ] as const;
 
 export type ActiveFilmOpticCategory = typeof FILM_OPTIC_GROUPS[number]["id"];
-export type FilmOpticCategory = typeof LEGACY_FILM_OPTIC_GROUPS[number]["id"];
+export type FilmOpticCategory = ActiveFilmOpticCategory | typeof LEGACY_FILM_OPTIC_GROUPS[number]["id"];
 export type CurrentFilmOpticId = typeof FILM_OPTIC_GROUPS[number]["options"][number]["id"];
 export type FilmOpticId = CurrentFilmOpticId | typeof LEGACY_FILM_OPTIC_GROUPS[number]["options"][number]["id"];
 export type FilmOptics = Partial<Record<FilmOpticCategory, FilmOpticId>>;

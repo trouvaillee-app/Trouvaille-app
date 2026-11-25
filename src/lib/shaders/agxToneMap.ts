@@ -1,11 +1,13 @@
 /**
- * AgX Filmic Tone Mapping (Troy Sobotka / Benjamin Wrensch polynomial approximation)
- * Provides smooth, organic highlight desaturation and roll-off without harsh RGB clipping
- * or plastic hue shifts in bright skin tones and specular highlights.
+ * AgX Filmic Tone Mapping (calibrated for SDR camera/image inputs in Engine v3.5).
+ * Preserves luminous whites (~0.985 at SDR 1.0) while rolling off saturated
+ * highlights organically without harsh digital clipping or plastic hue shifts.
  *
  * Shared between WebGL fragment shaders (GLSL) and CPU LUT/fallback renderer (TS)
  * for deterministic parity.
  */
+
+const AGX_WHITE_REF = 0.787075; // agxDefaultContrastApprox((0.0 - (-12.47393)) / 16.5)
 
 export const AGX_GLSL = `
 vec3 srgbToLinear(vec3 c) {
@@ -54,17 +56,19 @@ vec3 agxToneMap(vec3 lin, float punch) {
   val = agxDefaultContrastApprox(val);
   val = agxMatInv * val;
 
-  // Optional AgX Punch look: gentle filmic contrast & highlight chroma preservation
-  float luma = dot(val, vec3(0.2126, 0.7152, 0.0722));
-  vec3 offset = vec3(0.0);
-  vec3 slope = vec3(1.0 + 0.08 * punch);
-  vec3 power = vec3(1.0 + 0.16 * punch);
-  vec3 punched = pow(max(val * slope + offset, vec3(0.0)), power);
-  punched = vec3(luma) + (punched - vec3(luma)) * (1.0 + 0.12 * punch);
+  // Normalize SDR 1.0 white point (~0.787 -> ~0.985) with gentle soft shoulder knee
+  val = val / ${AGX_WHITE_REF.toFixed(6)};
+  vec3 over = max(val - 0.84, vec3(0.0));
+  val = min(val, 0.84) + over / (1.0 + over * 0.55);
 
-  // Blend gently against display-referred linear so SDR footage stays natural
+  float luma = dot(val, vec3(0.2126, 0.7152, 0.0722));
+  vec3 slope = vec3(1.0 + 0.06 * punch);
+  vec3 power = vec3(1.0 + 0.14 * punch);
+  vec3 punched = pow(max(val * slope, vec3(0.0)), power);
+  punched = vec3(luma) + (punched - vec3(luma)) * (1.0 + 0.16 * punch);
+
   vec3 sdr = linearToSrgb(lin);
-  return mix(sdr, clamp(punched, 0.0, 1.0), clamp(0.42 + 0.48 * punch, 0.0, 0.92));
+  return mix(sdr, clamp(punched, 0.0, 1.0), clamp(0.46 + 0.44 * punch, 0.0, 0.92));
 }
 `;
 
@@ -107,7 +111,6 @@ export function agxToneMapRGB(
   const g0 = Math.max(1e-6, lg);
   const b0 = Math.max(1e-6, lb);
 
-  // Column-major mat3 in GLSL -> row-major dot products here
   let xr = 0.842479062253094 * r0 + 0.0784335999999992 * g0 + 0.0792237451477643 * b0;
   let xg = 0.0423282422610123 * r0 + 0.878468636469772 * g0 + 0.0791661274605434 * b0;
   let xb = 0.0423756549057051 * r0 + 0.0784336 * g0 + 0.879142973793104 * b0;
@@ -124,14 +127,22 @@ export function agxToneMapRGB(
   xg = agxContrastPoly((xg - minEv) * invSpan);
   xb = agxContrastPoly((xb - minEv) * invSpan);
 
-  const vr = 1.19687900512017 * xr - 0.0980208811401368 * xg - 0.0990297440797205 * xb;
-  const vg = -0.0528968517574562 * xr + 1.15190312990417 * xg - 0.0989611768448433 * xb;
-  const vb = -0.0529716355144438 * xr - 0.0980434501171241 * xg + 1.15107367264116 * xb;
+  let vr = (1.19687900512017 * xr - 0.0980208811401368 * xg - 0.0990297440797205 * xb) / AGX_WHITE_REF;
+  let vg = (-0.0528968517574562 * xr + 1.15190312990417 * xg - 0.0989611768448433 * xb) / AGX_WHITE_REF;
+  let vb = (-0.0529716355144438 * xr - 0.0980434501171241 * xg + 1.15107367264116 * xb) / AGX_WHITE_REF;
+
+  const shoulder = (v: number) => {
+    const over = Math.max(0, v - 0.84);
+    return Math.min(v, 0.84) + over / (1 + over * 0.55);
+  };
+  vr = shoulder(vr);
+  vg = shoulder(vg);
+  vb = shoulder(vb);
 
   const luma = 0.2126 * vr + 0.7152 * vg + 0.0722 * vb;
-  const slope = 1 + 0.08 * punch;
-  const power = 1 + 0.16 * punch;
-  const satBoost = 1 + 0.12 * punch;
+  const slope = 1 + 0.06 * punch;
+  const power = 1 + 0.14 * punch;
+  const satBoost = 1 + 0.16 * punch;
 
   let pr = Math.pow(Math.max(0, vr * slope), power);
   let pg = Math.pow(Math.max(0, vg * slope), power);
@@ -141,7 +152,7 @@ export function agxToneMapRGB(
   pg = Math.min(1, Math.max(0, luma + (pg - luma) * satBoost));
   pb = Math.min(1, Math.max(0, luma + (pb - luma) * satBoost));
 
-  const mixAmt = Math.min(0.92, Math.max(0, 0.42 + 0.48 * punch));
+  const mixAmt = Math.min(0.92, Math.max(0, 0.46 + 0.44 * punch));
   const sr = linearToSrgbChannel(lr);
   const sg = linearToSrgbChannel(lg);
   const sb = linearToSrgbChannel(lb);
