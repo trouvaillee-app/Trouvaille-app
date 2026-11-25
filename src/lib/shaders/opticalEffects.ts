@@ -124,38 +124,38 @@ vec3 applyGpuLightLeak(vec3 color, vec2 uv, int leakMode, float strength, float 
 
   if (leakMode == 1) {
     // edge-leak: soft amber seep along left gate
-    float edge = smoothstep(0.42, 0.0, wuv.x);
+    float edge = 1.0 - smoothstep(0.0, 0.42, wuv.x);
     float ribbon = smoothstep(0.05, 0.55, fbm3(vec2(wuv.y * 3.1 + s, wuv.x * 2.2)));
     field = edge * edge * (0.55 + 0.65 * ribbon);
   } else if (leakMode == 2) {
     // rose-leak: muted rose/vermilion upper-right emulsion bleed
     float d = length((wuv - vec2(0.88, 0.12)) * vec2(1.15, 0.85));
-    field = smoothstep(0.62, 0.02, d) * (0.65 + 0.55 * warp.x);
+    field = (1.0 - smoothstep(0.02, 0.62, d)) * (0.65 + 0.55 * warp.x);
     deepTint = vec3(0.82, 0.18, 0.34);
     coreTint = vec3(1.0, 0.76, 0.70);
   } else if (leakMode == 3) {
     // cool-edge: subtle coastal cyan/indigo right-edge wash
-    float edge = smoothstep(0.38, 0.0, 1.0 - wuv.x);
+    float edge = 1.0 - smoothstep(0.0, 0.38, 1.0 - wuv.x);
     field = edge * edge * (0.55 + 0.65 * warp.y);
     deepTint = vec3(0.12, 0.42, 0.68);
     coreTint = vec3(0.68, 0.90, 0.96);
   } else if (leakMode == 4) {
     // gate-fog: warm pale fog rising from bottom film gate
-    float edge = smoothstep(0.44, 0.0, 1.0 - wuv.y);
+    float edge = 1.0 - smoothstep(0.0, 0.44, 1.0 - wuv.y);
     field = edge * (0.45 + 0.55 * warp.x) * 0.78;
     deepTint = vec3(0.76, 0.56, 0.40);
     coreTint = vec3(1.0, 0.92, 0.80);
   } else if (leakMode == 5) {
     // window-veil: soft diagonal afternoon sunbeam (Sunlit / Manoel reference)
     float diag = wuv.x * 0.72 + wuv.y * 0.68;
-    float beam = smoothstep(0.68, 0.05, diag) * smoothstep(0.0, 0.35, 1.0 - abs(wuv.x - wuv.y * 1.15));
+    float beam = (1.0 - smoothstep(0.05, 0.68, diag)) * smoothstep(0.0, 0.35, 1.0 - abs(wuv.x - wuv.y * 1.15));
     field = beam * (0.65 + 0.45 * warp.x);
     deepTint = vec3(0.95, 0.62, 0.28);
     coreTint = vec3(1.0, 0.93, 0.76);
   } else if (leakMode == 6) {
     // split-gate: warm left + cool right opposing emulsion bleed
-    float leftF = smoothstep(0.36, 0.0, wuv.x) * (0.6 + 0.5 * warp.x);
-    float rightF = smoothstep(0.34, 0.0, 1.0 - wuv.x) * (0.6 + 0.5 * warp.y);
+    float leftF = (1.0 - smoothstep(0.0, 0.36, wuv.x)) * (0.6 + 0.5 * warp.x);
+    float rightF = (1.0 - smoothstep(0.0, 0.34, 1.0 - wuv.x)) * (0.6 + 0.5 * warp.y);
     vec3 warmE = mix(vec3(0.88, 0.24, 0.12), vec3(1.0, 0.78, 0.52), leftF) * leftF;
     vec3 coolE = mix(vec3(0.10, 0.44, 0.54), vec3(0.58, 0.88, 0.92), rightF) * rightF;
     vec3 leak = (warmE + coolE) * strength * 0.78;
@@ -163,7 +163,7 @@ vec3 applyGpuLightLeak(vec3 color, vec2 uv, int leakMode, float strength, float 
   } else if (leakMode == 7) {
     // frame-seam: organic vertical light-leak slash off-center (Instagram film-burn reference)
     float cx = 0.54 + (warp.y - 0.5) * 0.07;
-    float band = smoothstep(0.20, 0.0, abs(wuv.x - cx));
+    float band = 1.0 - smoothstep(0.0, 0.20, abs(wuv.x - cx));
     float vertical = 0.55 + 0.45 * fbm3(vec2(wuv.y * 4.2 + s, wuv.x * 3.0));
     field = band * band * vertical * 1.15;
     deepTint = vec3(0.94, 0.26, 0.08);
@@ -171,19 +171,19 @@ vec3 applyGpuLightLeak(vec3 color, vec2 uv, int leakMode, float strength, float 
   } else if (leakMode == 8) {
     // leader-flash: bright warm roll-leader exposure sweeping up from lower corner
     float d = length((wuv - vec2(0.68, 1.04)) * vec2(0.9, 1.25));
-    field = smoothstep(0.68, 0.02, d) * (0.7 + 0.45 * warp.y);
+    field = (1.0 - smoothstep(0.02, 0.68, d)) * (0.7 + 0.45 * warp.y);
     deepTint = vec3(0.96, 0.42, 0.10);
     coreTint = vec3(1.0, 0.94, 0.78);
   } else if (leakMode == 9) {
     // film-burn: intense crimson-vermilion right-edge burn with pale overexposed core
-    float edge = smoothstep(0.48, 0.0, 1.0 - wuv.x);
+    float edge = 1.0 - smoothstep(0.0, 0.48, 1.0 - wuv.x);
     float flare = fbm3(vec2(wuv.y * 3.8 + s, wuv.x * 2.5));
     field = edge * edge * (0.62 + 0.68 * flare) * 1.2;
     deepTint = vec3(0.88, 0.14, 0.07);
     coreTint = vec3(1.0, 0.84, 0.56);
   } else {
     // perforation: subtle rhythmic emulsion fogging along right sprocket edge (no sharp boxes)
-    float edge = smoothstep(0.28, 0.0, 1.0 - wuv.x);
+    float edge = 1.0 - smoothstep(0.0, 0.28, 1.0 - wuv.x);
     float rhythm = 0.58 + 0.42 * sin(wuv.y * 34.0 + warp.x * 2.5);
     field = edge * edge * rhythm * (0.65 + 0.45 * warp.y);
     deepTint = vec3(0.86, 0.18, 0.16);
@@ -238,7 +238,7 @@ vec3 computeGpuOpticalFlare(sampler2D bloomTex, vec2 uv, int flareMode, float st
     vec2 g1 = mix(vec2(0.5), inv, 0.55);
     vec2 g2 = mix(vec2(0.5), inv, 0.95);
     vec2 g3 = mix(vec2(0.5), inv, 1.32);
-    float edgeMask = smoothstep(0.75, 0.08, length(uv - 0.5));
+    float edgeMask = 1.0 - smoothstep(0.08, 0.75, length(uv - 0.5));
     vec3 c1 = texture2D(bloomTex, clamp(g1, 0.0, 1.0)).rgb;
     vec3 c2 = texture2D(bloomTex, clamp(g2, 0.0, 1.0)).rgb;
     vec3 c3 = texture2D(bloomTex, clamp(g3, 0.0, 1.0)).rgb;
@@ -306,7 +306,7 @@ vec3 sampleLensBase(
     sampleFrameUv = 0.5 + centered * (1.0 + k * r2 * 2.2) / (1.0 + k * 0.55);
   }
 
-  vec2 uv = frameRect.xy + clamp(sampleFrameUv, 0.0, 1.0) * frameRect.zw;
+  vec2 uv = screenUv + (sampleFrameUv - frameUv) * frameRect.zw;
   vec2 radialDir = centered;
   float edge = smoothstep(0.08, 0.55, r2);
   float caAmt = ca + (lensMode == 1 ? 0.42 * strength : lensMode == 3 ? 0.26 * strength : 0.0);
@@ -346,25 +346,20 @@ vec3 sampleLensBase(
   return c;
 }
 
-vec3 applyGpuFlashAndDust(
+vec3 applyGpuGelAndDust(
   vec3 c,
   vec2 frameUv,
   int lensMode,
   float strength,
-  float flashFired,
   float seed
 ) {
   vec2 centered = frameUv - 0.5;
   float r2 = dot(centered, centered);
 
-  // Authentic direct-flash hotspot + inverse-square cool perimeter falloff
-  float flashAmt = flashFired > 0.5 ? 0.52 : 0.0;
-  int gelMode = 0;
+  // A radial effect is intentional only when the photographer chooses a stylized gel.
   if (lensMode >= 5 && lensMode <= 7 && strength > 0.001) {
-    flashAmt = max(flashAmt, strength * 0.85);
-    gelMode = lensMode - 4;
-  }
-  if (flashAmt > 0.001) {
+    float flashAmt = strength * 0.85;
+    int gelMode = lensMode - 4;
     float centerHot = exp(-r2 * 4.4);
     float edgeCool = smoothstep(0.14, 0.68, r2);
     vec3 hotTint = gelMode == 2
@@ -390,7 +385,7 @@ vec3 applyGpuFlashAndDust(
     if (rnd > 0.965) {
       vec2 jitter = vec2(hash21(cell + 3.1) - 0.5, hash21(cell + 7.7) - 0.5) * 0.55;
       float d = length(local - jitter);
-      float speck = smoothstep(0.085, 0.02, d);
+      float speck = 1.0 - smoothstep(0.02, 0.085, d);
       c = mix(c, vec3(0.96, 0.95, 0.92), speck * 0.72 * strength);
     }
   }

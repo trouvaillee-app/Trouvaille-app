@@ -28,6 +28,8 @@ import {
   VIDEO_VERT,
 } from "./opticalEffects";
 
+import { FLASH_GRADE_GLSL } from "../flashGrade";
+
 export const V3_CUBE_SIZE = 33;
 
 const BASE_GRADE_FRAG = `
@@ -44,9 +46,11 @@ uniform float u_contrast;
 uniform float u_highlights;
 uniform float u_shadows;
 uniform float u_fade;
+uniform float u_flashFired;
 varying vec2 v_uv;
 
 ${AGX_GLSL}
+${FLASH_GRADE_GLSL}
 
 vec3 sampleLut33(vec3 rgb) {
   vec3 pos = clamp(rgb, 0.0, 1.0) * 32.0;
@@ -79,6 +83,7 @@ void main() {
   float shadowMask = pow(1.0 - clamp(lum, 0.0, 1.0), 2.2);
   float highMask = smoothstep(0.32, 1.0, lum);
   lin *= pow(2.0, u_shadows * 0.55 * shadowMask + u_highlights * 0.45 * highMask);
+  if (u_flashFired > 0.5) lin = shapeRecordedFlash(lin);
 
   // 4. AgX Filmic Tone Mapping (natural highlight desaturation & roll-off)
   vec3 mapped = u_useLut > 0.5 ? agxToneMap(lin, u_agxPunch) : linearToSrgb(lin);
@@ -98,6 +103,7 @@ void main() {
     graded = graded + f * pow(1.0 - graded, vec3(2.0));
   }
 
+  if (u_flashFired > 0.5) graded = softenFlashHighlightChroma(graded);
   gl_FragColor = vec4(clamp(graded, 0.0, 1.0), 1.0);
 }
 `;
@@ -124,7 +130,6 @@ uniform int u_flareMode;
 uniform float u_flareStrength;
 uniform int u_lensMode;
 uniform float u_lensStrength;
-uniform float u_flashFired;
 varying vec2 v_uv;
 
 ${GRAIN_GLSL}
@@ -134,10 +139,16 @@ void main() {
   vec2 frameUv = (v_uv - u_frameRect.xy) / max(u_frameRect.zw, vec2(0.001));
   vec2 centered = frameUv - 0.5;
   float r2 = dot(centered, centered);
-  float insideFrame = step(0.0, frameUv.x) * step(frameUv.x, 1.0) * step(0.0, frameUv.y) * step(frameUv.y, 1.0);
+  // Fade frame-relative optics into the surrounding live scene without sampling a repeated edge.
+  vec2 outside = max(abs(centered) - 0.5, 0.0);
+  float frameWeight = 1.0 - smoothstep(0.0, 0.04, max(outside.x, outside.y));
 
   // 1. Base Sample + Optical Lens Attachment (Holga/Prism/Fisheye) + Lateral CA
-  vec3 c = sampleLensBase(u_baseTex, v_uv, frameUv, u_frameRect, u_lensMode, u_lensStrength, u_ca);
+  vec3 c = texture2D(u_baseTex, v_uv).rgb;
+  if (frameWeight > 0.0 && (u_ca > 0.001 || (u_lensMode >= 1 && u_lensMode <= 3 && u_lensStrength > 0.001))) {
+    vec3 lens = sampleLensBase(u_baseTex, v_uv, frameUv, u_frameRect, u_lensMode, u_lensStrength, u_ca);
+    c = mix(c, lens, frameWeight);
+  }
 
   // 2. GPU Halation Pass (red-orange anti-halation scatter around specular highlights)
   if (u_halation > 0.001) {
@@ -161,8 +172,11 @@ void main() {
     c = 1.0 - (1.0 - c) * (1.0 - clamp(flare, 0.0, 0.92));
   }
 
-  // 5. Direct Xenon Flash Physics + Negative Dust Specks
-  c = applyGpuFlashAndDust(c, clamp(frameUv, 0.0, 1.0), u_lensMode, u_lensStrength, u_flashFired, u_seed);
+  // 5. Creative flash gels + negative dust specks
+  if (frameWeight > 0.0) {
+    vec3 gelAndDust = applyGpuGelAndDust(c, clamp(frameUv, 0.0, 1.0), u_lensMode, u_lensStrength, u_seed);
+    c = mix(c, gelAndDust, frameWeight);
+  }
 
   // 6. Animated Organic 3D Film Grain + Color Dye-Cloud Grain
   c = applyOrganicFilmGrain(c, v_uv, u_resolution, u_grain, u_grainSize, u_colorGrain, u_seed);
@@ -170,13 +184,13 @@ void main() {
   // 7. Optical Vignette locked to frameRect
   if (u_vignette > 0.001) {
     float vig = 1.0 - smoothstep(0.18, 0.74, r2) * u_vignette * 0.44;
-    c *= mix(1.0, vig, insideFrame);
+    c *= mix(1.0, vig, frameWeight);
   }
 
   // 8. GPU Organic FBM Emulsion Light Leak locked to frameRect
-  if (u_leakMode > 0 && u_leakStrength > 0.001) {
+  if (u_leakMode > 0 && u_leakStrength > 0.001 && frameWeight > 0.0) {
     vec3 leaked = applyGpuLightLeak(c, clamp(frameUv, 0.0, 1.0), u_leakMode, u_leakStrength, u_seed);
-    c = mix(c, leaked, mix(0.22, 1.0, insideFrame));
+    c = mix(c, leaked, frameWeight);
   }
 
   gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
@@ -386,6 +400,9 @@ function initV3(canvas: HTMLCanvasElement): V3PipelineState | null {
     const bloomA = createFbo(gl, 2, 2);
     const bloomB = createFbo(gl, 2, 2);
     if (!srcTex || !lutTex || !baseFbo || !halA || !halB || !bloomA || !bloomB) return null;
+    // A neutral Original capture still binds the LUT sampler, even when the shader skips it.
+    gl.bindTexture(gl.TEXTURE_2D, lutTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
 
     const state: V3PipelineState = {
       gl,
@@ -420,7 +437,7 @@ export interface V3RenderParams {
   height: number;
   cropX: number;
   cropY: number;
-  frameRect?: [number, number, number, number];
+  frameRect?: [x: number, top: number, width: number, height: number];
   lut?: Uint8Array;
   useLut: boolean;
   agxPunch: number;
@@ -525,6 +542,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_highlights"), params.highlights);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_shadows"), params.shadows);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_fade"), params.fade);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_flashFired"), params.flashFired ? 1 : 0);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
   const needsGlow = params.halation > 0.001 || params.bloom > 0.001 || (params.flareMode > 0 && params.flareStrength > 0.001);
@@ -595,7 +613,8 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.uniform1i(gl.getUniformLocation(state.compProg, "u_halTex"), 1);
   gl.uniform1i(gl.getUniformLocation(state.compProg, "u_bloomTex"), 2);
   gl.uniform2f(gl.getUniformLocation(state.compProg, "u_resolution"), w, h);
-  gl.uniform4f(gl.getUniformLocation(state.compProg, "u_frameRect"), fx, fy, fw, fh);
+  // The caller measures from the canvas top. The framebuffer origin is at the bottom.
+  gl.uniform4f(gl.getUniformLocation(state.compProg, "u_frameRect"), fx, 1 - fy - fh, fw, fh);
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_halation"), params.halation);
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_bloom"), params.bloom);
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_ca"), params.ca);
@@ -611,7 +630,6 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_flareStrength"), params.flareStrength);
   gl.uniform1i(gl.getUniformLocation(state.compProg, "u_lensMode"), params.lensMode ?? 0);
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_lensStrength"), params.lensStrength ?? 0);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_flashFired"), params.flashFired ? 1 : 0);
 
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   return true;

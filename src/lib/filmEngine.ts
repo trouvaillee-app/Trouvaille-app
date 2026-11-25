@@ -6,6 +6,7 @@ import { DEFAULT_OPTICS_INTENSITY, type FilmOptics } from "./filmOptics";
 import { drawFilmOptics, type OpticsFrame } from "./filmOpticsRenderer";
 import { CUBE_SIZE, getPrintLut, getV3PrintLut, samplePrintLut } from "./printLut";
 import { decodeLut33FromBase64 } from "./cubeLutParser";
+import { getFlashExposureGain, getFlashHighlightChroma } from "./flashGrade";
 import { makePrintLightField, finishPrintPixel, PRINT_SHADER } from "./printFinish";
 import { agxToneMapRGB, linearToSrgbChannel, srgbToLinearChannel } from "./shaders/agxToneMap";
 import { applyOrganicFilmGrainCPU } from "./shaders/filmGrain";
@@ -80,7 +81,7 @@ export function computeFilmPixelTransform(
     (recipe.highlights !== undefined && recipe.highlights !== 50) ||
     (recipe.shadows !== undefined && recipe.shadows !== 50);
 
-  if (recipe.engineVersion === 3 && (!linear || hasV3Adjust || recipe.light !== 50 || recipe.color !== 50 || recipe.fade !== 0 || recipe.grain !== 0)) {
+  if (recipe.engineVersion === 3 && (!linear || hasV3Adjust || recipe.flashFired || recipe.light !== 50 || recipe.color !== 50 || recipe.fade !== 0 || recipe.grain !== 0)) {
     // Engine v3 CPU parity: Linearize -> WB/Exposure -> Highlights/Shadows -> AgX -> 33³ LUT -> Contrast/Fade -> Vignette -> Organic Grain
     let lr = srgbToLinearChannel(r / 255);
     let lg = srgbToLinearChannel(g / 255);
@@ -104,6 +105,13 @@ export function computeFilmPixelTransform(
     lr *= hsGain;
     lg *= hsGain;
     lb *= hsGain;
+
+    if (recipe.flashFired) {
+      const gain = getFlashExposureGain(Math.max(lr, lg, lb), lum * hsGain);
+      lr *= gain;
+      lg *= gain;
+      lb *= gain;
+    }
 
     let [sr, sg, sb] = !linear
       ? agxToneMapRGB(lr, lg, lb, effectiveStock.agxPunch ?? 0.32)
@@ -133,6 +141,14 @@ export function computeFilmPixelTransform(
       sr = clamp01(sr + fade * (1 - sr) ** 2);
       sg = clamp01(sg + fade * (1 - sg) ** 2);
       sb = clamp01(sb + fade * (1 - sb) ** 2);
+    }
+
+    if (recipe.flashFired) {
+      const chroma = getFlashHighlightChroma(Math.max(sr, sg, sb));
+      const luma = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+      sr = luma + (sr - luma) * chroma;
+      sg = luma + (sg - luma) * chroma;
+      sb = luma + (sb - luma) * chroma;
     }
 
     const vigStrength = typeof recipe.vignette === "number" ? clamp01(recipe.vignette / 100) : linear ? 0 : (effectiveStock.vignette ?? 0.22);
@@ -660,8 +676,7 @@ export function renderFilmFrameToCanvas(
   const cropHeight = effSrcH * cropY;
   const dateText = !showOriginal && recipe.dateStamp ? options.dateText : undefined;
 
-  const finishFrame = (opticsOverride?: FilmOptics) => {
-    const activeOptics = opticsOverride ?? recipe.optics;
+  const finishFrame = (activeOptics?: FilmOptics) => {
     if (activeOptics && Object.keys(activeOptics).length > 0) {
       const frame = options.opticsFrame ?? { x: 0, y: 0, width: w, height: h };
       drawFilmOptics(ctx, frame, activeOptics, recipe.opticsIntensity, {
@@ -749,9 +764,9 @@ export function renderFilmFrameToCanvas(
 
     if (ok) {
       ctx.drawImage(v3Scratch, 0, 0);
-      // Only run Canvas2D patina (leaks & flares were already physically rendered on GPU!)
-      const remainingOptics: FilmOptics | undefined = recipe.optics?.patina ? { patina: recipe.optics.patina } : undefined;
-      finishFrame(remainingOptics);
+      const patina = recipe.optics?.patina;
+      const flare = flareMode === 0 ? recipe.optics?.flare : undefined;
+      finishFrame(patina || flare ? { patina, flare } : undefined);
       return;
     }
   }
@@ -830,7 +845,7 @@ export function renderFilmFrameToCanvas(
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     ctx.drawImage(scratch, 0, 0);
-    finishFrame();
+    finishFrame(recipe.optics);
     return;
   }
 
@@ -861,7 +876,7 @@ export function renderFilmFrameToCanvas(
     }
     ctx.putImageData(imgData, 0, 0);
   }
-  if (!showOriginal) finishFrame();
+  if (!showOriginal) finishFrame(recipe.optics);
 }
 
 export async function renderRecipePreviewToDataUrl(

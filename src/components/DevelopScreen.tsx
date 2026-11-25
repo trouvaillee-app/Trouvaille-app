@@ -527,7 +527,7 @@ export function DevelopScreen({
             })}
           </div>}
 
-          {filmSection === "Mood" && <FilmMoodPicker stock={recipe.stock} source={photo.originalDataUrl}
+          {filmSection === "Mood" && <FilmMoodPicker stock={recipe.stock} source={photo.originalDataUrl} flashFired={recipe.flashFired}
             selected={recipe.mood}
             original={originalLook}
             layerBadge={getLayerBadge((layer) => layer.kind === "mood")}

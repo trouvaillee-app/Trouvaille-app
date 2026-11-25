@@ -7,18 +7,22 @@ import { FilmCanvas } from "./FilmCanvas";
 
 const choices = [{ id: undefined, name: "Original" }, ...FILM_MOODS];
 
-export function FilmMoodPicker({ stock, selected, original, layerBadge, source = RECIPE_SAMPLE_IMAGE, onSelect }: {
+export function FilmMoodPicker({ stock, selected, original, layerBadge, flashFired, source = RECIPE_SAMPLE_IMAGE, onSelect }: {
   stock: FilmStockId;
   selected?: FilmMoodId;
   original: boolean;
   layerBadge?: number;
+  flashFired?: boolean;
   source?: string;
   onSelect: (id?: FilmMoodId) => void;
 }) {
   const activeMood = useRef<HTMLButtonElement>(null);
   const recipes = useMemo(
-    () => choices.map(({ id }) => createLookRecipe(stock, id ? { kind: "mood", id } : { kind: "original" }, false)),
-    [stock],
+    () => choices.map(({ id }) => ({
+      ...createLookRecipe(stock, id ? { kind: "mood", id } : { kind: "original" }, false),
+      flashFired,
+    })),
+    [stock, flashFired],
   );
 
   useEffect(() => {

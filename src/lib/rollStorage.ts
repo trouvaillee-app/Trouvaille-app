@@ -322,16 +322,26 @@ export function addStudioRollPhotos(state: AppStorageState): AppStorageState {
   return changed ? { ...state, photos: [...photos.values()] } : state;
 }
 
-function migrateLegacyStudioPhotos(state: AppStorageState): AppStorageState {
+function migrateLegacyPhotos(state: AppStorageState): AppStorageState {
   const legacyIds = STUDIO_ROLL_PHOTOS.slice(0, 4).map((photo) => photo.id as string);
   const hasLegacyPhotos = state.photos.some((photo) => legacyIds.includes(photo.id) && !photo.originalDataUrl.startsWith("/studio-roll/"));
-  return hasLegacyPhotos ? addStudioRollPhotos(state) : state;
+  const updated = hasLegacyPhotos ? addStudioRollPhotos(state) : state;
+  let changed = false;
+  const photos = updated.photos.map((photo) => {
+    if (photo.source !== "capture" || !photo.caption?.startsWith("data:image/jpeg;base64,")) return photo;
+    changed = true;
+    return {
+      ...photo,
+      caption: photo.frameNumber === undefined ? "Captured frame" : `Frame ${String(photo.frameNumber).padStart(2, "0")}`,
+    };
+  });
+  return changed ? { ...updated, photos } : updated;
 }
 
 export async function loadAppState(): Promise<AppStorageState> {
   if (typeof indexedDB === "undefined") {
     const previous = loadLegacyAppState();
-    const updated = migrateLegacyStudioPhotos(previous);
+    const updated = migrateLegacyPhotos(previous);
     if (updated !== previous) await saveAppState(updated).catch(() => undefined);
     return updated;
   }
@@ -351,7 +361,7 @@ export async function loadAppState(): Promise<AppStorageState> {
       transaction.onabort = () => reject(transaction.error);
     });
     const hydrated = await hydrateAssetsFromDb(database, rawState);
-    const updated = migrateLegacyStudioPhotos({
+    const updated = migrateLegacyPhotos({
       ...hydrated,
       finderStyle: hydrated.finderStyle ?? "glass",
       mirrorCamera: hydrated.mirrorCamera !== false,
@@ -363,7 +373,7 @@ export async function loadAppState(): Promise<AppStorageState> {
     }
     return updated;
   } catch {
-    return loaded ?? migrateLegacyStudioPhotos(loadLegacyAppState());
+    return loaded ?? migrateLegacyPhotos(loadLegacyAppState());
   }
 }
 
@@ -585,6 +595,7 @@ export function captureFrameToActiveRoll(
   const active = getActiveRoll(state);
   const now = new Date().toISOString();
   const meta = typeof captionOrMeta === "string" ? { caption: captionOrMeta } : (captionOrMeta ?? {});
+  const flashFired = meta.flashFired ?? customRecipe?.flashFired;
 
   // If active roll is somehow already full, start a fresh roll of the same stock first
   const workingState =
@@ -603,7 +614,7 @@ export function captureFrameToActiveRoll(
     id: uid("ph"),
     originalDataUrl,
     ...(meta.previewDataUrl ? { previewDataUrl: meta.previewDataUrl } : {}),
-    ...(meta.flashFired ? { flashFired: true } : {}),
+    ...(flashFired ? { flashFired: true } : {}),
     caption: meta.caption ?? `Frame ${String(frameNumber).padStart(2, "0")}`,
     createdAt: now,
     source: "capture",
@@ -613,7 +624,7 @@ export function captureFrameToActiveRoll(
       ...baseRecipe,
       ...customRecipe,
       stock: currentRoll.stock,
-      ...(meta.flashFired ? { flashFired: true } : {}),
+      flashFired,
     },
   };
 
@@ -684,6 +695,7 @@ export function updatePhotoRecipe(
       if (p.id !== photoId) return p;
       return {
         ...p,
+        previewDataUrl: undefined,
         recipe: { ...recipe },
         parentRecipe: parentRecipe !== undefined ? parentRecipe : p.parentRecipe,
       };
@@ -849,7 +861,11 @@ export function applyRecipeToPhotos(
     ...state,
     photos: state.photos.map((photo) =>
       targets.has(photo.id)
-        ? { ...photo, recipe: { ...template, crop: photo.recipe.crop } }
+        ? {
+            ...photo,
+            previewDataUrl: undefined,
+            recipe: { ...template, crop: photo.recipe.crop, flashFired: photo.flashFired ?? photo.recipe.flashFired },
+          }
         : photo,
     ),
   };

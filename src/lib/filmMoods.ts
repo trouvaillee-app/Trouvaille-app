@@ -40,6 +40,58 @@ export interface FilmMoodSpec {
  */
 export const FILM_MOODS: readonly FilmMoodSpec[] = [
   {
+    id: "after-hours",
+    name: "After Hours",
+    subtitle: "Pearl highlights and deep slate shadows for direct-flash portraits",
+    warmth: -0.015,
+    contrast: 1.14,
+    saturation: 0.91,
+    shadowTint: [-0.022, 0.006, 0.027],
+    highlightTint: [0.023, 0.012, -0.008],
+    agxPunch: 0.30,
+    colorGrain: 0.12,
+    light: 50,
+    color: 49,
+    grain: 12,
+    grainSize: 0.78,
+    fade: 3,
+    temp: 52,
+    tint: 51,
+    userContrast: 52,
+    highlights: 37,
+    shadows: 48,
+    halation: 10,
+    bloom: 8,
+    chromaticAberration: 0,
+    vignette: 9,
+  },
+  {
+    id: "pocket-400",
+    name: "Pocket 400",
+    subtitle: "Warm paper whites, soft olive shadows and fine disposable-camera grain",
+    warmth: 0.045,
+    contrast: 1.07,
+    saturation: 0.92,
+    shadowTint: [-0.008, 0.018, -0.009],
+    highlightTint: [0.045, 0.024, -0.021],
+    agxPunch: 0.24,
+    colorGrain: 0.16,
+    light: 50,
+    color: 51,
+    grain: 18,
+    grainSize: 0.86,
+    fade: 8,
+    temp: 56,
+    tint: 49,
+    userContrast: 50,
+    highlights: 42,
+    shadows: 51,
+    halation: 16,
+    bloom: 13,
+    chromaticAberration: 3,
+    vignette: 13,
+  },
+  {
     id: "amber-room",
     name: "Amber Room",
     subtitle: "Warm 7900K cafe terracotta & moody olive-espresso shadows",
@@ -294,7 +346,7 @@ export function applyFilmMood(stock: FilmStockSpec, id?: FilmMoodId, mix = 1): F
 }
 
 export function createMoodRecipe(stock: FilmStockId, id: FilmMoodId, dateStamp = true): RecipeValues {
-  const mood = getFilmMood(id) ?? FILM_MOODS[0];
+  const mood = getFilmMood(id) ?? MOOD_MAP["amber-room"];
   return {
     stock,
     base: "original",

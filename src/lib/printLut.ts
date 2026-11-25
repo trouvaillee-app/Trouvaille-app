@@ -215,7 +215,15 @@ function applyMoodSpectralCurve(
   const sky = clamp((input[2] - input[0]) / 0.30);
   const redDom = clamp((input[0] - Math.max(input[1], input[2])) / 0.25);
 
-  if (moodId === "amber-room") {
+  if (moodId === "after-hours") {
+    graded[0] -= 0.024 * sh;
+    graded[1] += 0.006 * sh;
+    graded[2] += 0.034 * sh;
+  } else if (moodId === "pocket-400") {
+    graded[0] += 0.018 * redDom * (1 - skin) + 0.026 * hi;
+    graded[1] += 0.010 * hi + 0.010 * sh;
+    graded[2] -= 0.028 * hi;
+  } else if (moodId === "amber-room") {
     // Warm 7900K cafe terracotta + moody olive-brown shadow floor
     graded[0] += 0.048 * hi + 0.030 * redDom - 0.012 * sh;
     graded[1] += 0.020 * hi + 0.010 * sh;
@@ -294,6 +302,7 @@ function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, incl
   const fade = includeExposureFade ? clamp(recipe.fade / 100) * 0.14 : 0;
   const color = (recipe.color - 50) / 50;
   const lut = new Uint8Array(size ** 3 * 4);
+  const moodSkinHold = recipe.mood === "after-hours" || recipe.mood === "pocket-400" ? 0.43 : 0.18;
 
   const profile = recipe.base !== "original" && printProfiles[stock.id];
   const reference = profile
@@ -352,7 +361,7 @@ function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, incl
             ? 0
             : skin *
               (recipe.mood
-                ? 0.18
+                ? moodSkinHold
                 : stock.id === "linen-160" || stock.id === "amber-400"
                   ? 0.42
                   : stock.id === "flash-35" || stock.id === "fxn-400"

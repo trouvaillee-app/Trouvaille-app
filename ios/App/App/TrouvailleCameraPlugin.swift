@@ -190,7 +190,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var pendingPhotoCall: CAPPluginCall?
   private var pendingMaxEdge: CGFloat = 1920
   private var pendingQuality: CGFloat = 0.92
-  private var pendingFlashFired = false
+  private var pendingScreenFlashFired = false
   private var screenFlashView: UIView?
   private weak var flashScreen: UIScreen?
   private var previousBrightness: CGFloat?
@@ -360,7 +360,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let quality = CGFloat(min(1.0, max(0.5, call.getDouble("quality") ?? 0.92)))
 
     sessionQueue.async { [weak self] in
-      guard let self, let photoOutput = self.photoOutput, let device = self.currentDevice else {
+      guard let self, let photoOutput = self.photoOutput else {
         call.reject("CAMERA_UNAVAILABLE")
         return
       }
@@ -372,27 +372,28 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.pendingPhotoCall = call
       self.pendingMaxEdge = maxEdge
       self.pendingQuality = quality
+      self.pendingScreenFlashFired = false
 
       let wantsFlash = flashMode == "on"
       if self.isFrontCamera && wantsFlash {
-        self.pendingFlashFired = true
         DispatchQueue.main.async {
-          self.presentRetinaFlashOverlay {
+          self.presentRetinaFlashOverlay { illuminated in
             self.sessionQueue.async {
-              self.fireNativePhotoOutput(photoOutput: photoOutput, device: device, flashMode: "off")
+              self.pendingScreenFlashFired = illuminated
+              self.fireNativePhotoOutput(photoOutput: photoOutput, flashMode: "off")
             }
           }
         }
         return
       }
 
-      self.pendingFlashFired = wantsFlash && device.hasFlash
-      self.fireNativePhotoOutput(photoOutput: photoOutput, device: device, flashMode: flashMode)
+      self.fireNativePhotoOutput(photoOutput: photoOutput, flashMode: flashMode)
     }
   }
 
-  private func fireNativePhotoOutput(photoOutput: AVCapturePhotoOutput, device: AVCaptureDevice, flashMode: String) {
+  private func fireNativePhotoOutput(photoOutput: AVCapturePhotoOutput, flashMode: String) {
     let settings = AVCapturePhotoSettings()
+    settings.photoQualityPrioritization = photoOutput.maxPhotoQualityPrioritization
     let desired: AVCaptureDevice.FlashMode = flashMode == "on" ? .on : flashMode == "auto" ? .auto : .off
     if photoOutput.supportedFlashModes.contains(desired) {
       settings.flashMode = desired
@@ -467,6 +468,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         return
       }
       session.addOutput(pOut)
+      pOut.maxPhotoQualityPrioritization = .quality
       session.commitConfiguration()
 
       let hasUltraWide = !isFront && (device.deviceType == .builtInTripleCamera || device.deviceType == .builtInDualWideCamera)
@@ -565,6 +567,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.dismissRetinaFlashOverlay()
     }
     guard let call = pendingPhotoCall else { return }
+    let flashFired = pendingScreenFlashFired || photo.resolvedSettings.isFlashEnabled
     pendingPhotoCall = nil
 
     if let error {
@@ -586,7 +589,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       "photoUrl": "trouvaille-cam://photo/\(photoId)",
       "width": Int(normalized.size.width * normalized.scale),
       "height": Int(normalized.size.height * normalized.scale),
-      "flashFired": pendingFlashFired,
+      "flashFired": flashFired,
       "frontCamera": isFrontCamera,
     ])
   }
@@ -605,13 +608,13 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     }
   }
 
-  private func presentRetinaFlashOverlay(completion: @escaping () -> Void) {
+  private func presentRetinaFlashOverlay(completion: @escaping (Bool) -> Void) {
     let window = UIApplication.shared.connectedScenes
       .compactMap { $0 as? UIWindowScene }
       .flatMap { $0.windows }
       .first { $0.isKeyWindow }
     guard let window else {
-      completion()
+      completion(false)
       return
     }
     if let screen = window.windowScene?.screen {
@@ -620,12 +623,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       screen.brightness = 1.0
     }
     let overlay = UIView(frame: window.bounds)
-    overlay.backgroundColor = UIColor(red: 1.0, green: 0.965, blue: 0.91, alpha: 1.0)
+    overlay.backgroundColor = UIColor(red: 1.0, green: 0.98, blue: 0.95, alpha: 1.0)
     overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     window.addSubview(overlay)
     screenFlashView = overlay
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
-      completion()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
+      completion(overlay.window != nil)
     }
   }
 

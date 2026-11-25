@@ -335,7 +335,7 @@ export default function App() {
     const snapshot = latestState.current;
     const roll = getActiveRoll(snapshot);
     if (roll.frameIds.length >= roll.frameLimit) return;
-    const res = captureFrameToActiveRoll(snapshot, originalDataUrl, recipe, previewDataUrl);
+    const res = captureFrameToActiveRoll(snapshot, originalDataUrl, recipe, { previewDataUrl });
     void updateState(() => res.nextState);
     setActivePhotoId(res.photo.id);
     const preset = frameSession.preset && getCameraFramePreset(frameSession.preset);

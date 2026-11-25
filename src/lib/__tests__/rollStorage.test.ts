@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyRecipeToPhotos,
   canRemixRecipe,
   captureFrameToActiveRoll,
   closeRollEarly,
@@ -22,6 +23,39 @@ import { createDefaultRecipe } from "@/lib/filmStocks";
 const sampleFrame = "/studio-low-tide.jpg";
 
 describe("rollStorage & 24-frame roll lifecycle", () => {
+  it("keeps a captured flash and its developed preview with the original photo", () => {
+    const flash = captureFrameToActiveRoll(createInitialAppState(), sampleFrame, { flashFired: true }, {
+      previewDataUrl: "/developed-preview.jpg",
+    });
+    expect(flash.photo).toMatchObject({
+      originalDataUrl: sampleFrame,
+      previewDataUrl: "/developed-preview.jpg",
+      flashFired: true,
+      caption: "Frame 01",
+    });
+    const ambient = captureFrameToActiveRoll(flash.nextState, sampleFrame);
+    const pasted = applyRecipeToPhotos(ambient.nextState, [ambient.photo.id], flash.photo.recipe);
+    expect(pasted.photos.find((photo) => photo.id === ambient.photo.id)?.recipe.flashFired).toBeUndefined();
+    const reverse = applyRecipeToPhotos(pasted, [flash.photo.id], ambient.photo.recipe);
+    expect(reverse.photos.find((photo) => photo.id === flash.photo.id)?.recipe.flashFired).toBe(true);
+  });
+
+  it("restores readable captions on older captures without changing their original photo", async () => {
+    const oldFrame = captureFrameToActiveRoll(createInitialAppState(), sampleFrame, { flashFired: true }, "data:image/jpeg;base64,OLD_THUMBNAIL");
+    const key = "trouvaille_app_state_v2";
+    window.localStorage.setItem(key, JSON.stringify(oldFrame.nextState));
+    try {
+      const state = await loadAppState();
+      expect(state.photos.find((photo) => photo.id === oldFrame.photo.id)).toMatchObject({
+        caption: "Frame 01",
+        originalDataUrl: sampleFrame,
+        recipe: { flashFired: true },
+      });
+    } finally {
+      window.localStorage.removeItem(key);
+    }
+  });
+
   it("replaces only the old demo originals and fills the sample collection on load", async () => {
     const original = createInitialAppState();
     const legacy = captureFrameToActiveRoll(original, "data:image/jpeg;base64,OLD");

@@ -11,7 +11,7 @@ import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe,
 import type { OpticsFrame } from "@/lib/filmOpticsRenderer";
 import { DATE_STAMP_COLORS, formatFilmDateStamp, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
 import { triggerHaptic, triggerSelectionHaptic } from "@/lib/haptics";
-import { fetchNativeCapturedDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, TrouvailleCamera } from "@/lib/nativeCamera";
+import { fetchNativeCapturedImage, fetchNativeFrameBitmap, isNativeIosCameraSupported, TrouvailleCamera } from "@/lib/nativeCamera";
 import { playFilmAdvance, playShutterSound } from "@/lib/soundEffects";
 import { useTranslation } from "@/lib/i18n";
 import { CAMERA_SAMPLE_IMAGE } from "@/lib/samplePhotos";
@@ -155,6 +155,7 @@ export function CaptureScreen({
   const importInput = useRef<HTMLInputElement>(null);
   const cubeInputRef = useRef<HTMLInputElement>(null);
   const firstExposureImgRef = useRef<HTMLImageElement>(null);
+  const firstExposureUsedFlash = useRef(false);
   const nativeFrameRef = useRef<{ bitmap: ImageBitmap | HTMLImageElement; frontCamera: boolean }>(undefined);
   const studioRedrawRef = useRef<() => void>(undefined);
   const selectedStock = useRef<HTMLButtonElement>(null);
@@ -633,15 +634,18 @@ export function CaptureScreen({
       renderFilmFrameToCanvas(canvas, raw, curRecipe, {
         targetWidth,
         targetHeight,
-        opticsFrame: curRecipe.optics ? slot : undefined,
+        opticsFrame: slot,
         seed,
       });
     }
 
-    studioRedrawRef.current = draw;
     const measure = () => {
       bounds = stage.getBoundingClientRect();
       frameRect = getViewfinderFrame(bounds, captureFrame.getBoundingClientRect(), activeSlotRef.current);
+    };
+    studioRedrawRef.current = () => {
+      measure();
+      draw();
     };
     const observer = new ResizeObserver(() => {
       measure();
@@ -889,7 +893,11 @@ export function CaptureScreen({
       const thumbW = 280;
       const thumbH = Math.max(1, Math.round((thumbW * sourceCanvas.height) / sourceCanvas.width));
       const thumb = document.createElement("canvas");
-      renderFilmFrameToCanvas(thumb, sourceCanvas, captureRecipe, { targetWidth: thumbW, targetHeight: thumbH });
+      renderFilmFrameToCanvas(thumb, sourceCanvas, captureRecipe, {
+        targetWidth: thumbW,
+        targetHeight: thumbH,
+        dateText: captureRecipe.dateStamp ? formatFilmDateStamp(new Date().toISOString(), captureRecipe.dateStyle) : undefined,
+      });
       return thumb.toDataURL("image/jpeg", 0.8);
     } catch {
       return undefined;
@@ -897,11 +905,14 @@ export function CaptureScreen({
   };
 
   const commitCapturedCanvas = (photo: HTMLCanvasElement, flashFired: boolean) => {
-    const captureRecipe: RecipeValues = flashFired ? { ...recipe, flashFired: true } : recipe;
+    const usedFlash = flashFired || Boolean(doubleExposure && firstExposure && firstExposureUsedFlash.current);
+    const captureRecipe: RecipeValues = usedFlash ? { ...recipe, flashFired: true } : recipe;
+    const jpegQuality = highResExport ? 0.96 : 0.93;
     playShutterSound();
     if (doubleExposure) {
       if (!firstExposure) {
-        setFirstExposure(photo.toDataURL("image/jpeg", highResExport ? 0.92 : 0.86));
+        firstExposureUsedFlash.current = flashFired;
+        setFirstExposure(photo.toDataURL("image/jpeg", jpegQuality));
         void triggerHaptic("light");
         window.clearTimeout(flashTimer.current);
         setFlash(true);
@@ -920,7 +931,7 @@ export function CaptureScreen({
         bctx.drawImage(photo, 0, 0, blend.width, blend.height);
         setFirstExposure(undefined);
         const preview = makeDevelopedPreview(blend, captureRecipe);
-        const openComp = onCaptureFrame(blend.toDataURL("image/jpeg", highResExport ? 0.94 : 0.88), captureRecipe, preview);
+        const openComp = onCaptureFrame(blend.toDataURL("image/jpeg", jpegQuality), captureRecipe, preview);
         setOpticsSeed((seed) => (seed + 1) >>> 0);
         void triggerHaptic("heavy");
         window.clearTimeout(flashTimer.current);
@@ -940,7 +951,7 @@ export function CaptureScreen({
       return;
     }
     const preview = makeDevelopedPreview(photo, captureRecipe);
-    const openComposition = onCaptureFrame(photo.toDataURL("image/jpeg", highResExport ? 0.94 : 0.88), captureRecipe, preview);
+    const openComposition = onCaptureFrame(photo.toDataURL("image/jpeg", jpegQuality), captureRecipe, preview);
     setOpticsSeed((seed) => (seed + 1) >>> 0);
     void triggerHaptic("heavy");
     window.clearTimeout(flashTimer.current);
@@ -996,14 +1007,11 @@ export function CaptureScreen({
         const res = await TrouvailleCamera.capturePhoto({
           flashMode: flashArmed ? "on" : "off",
           maxEdge: highResExport ? 3200 : 1920,
-          quality: highResExport ? 0.94 : 0.88,
+          quality: 0.97,
         });
         if (exposure.signal.aborted) return;
-        const dataUrl = await fetchNativeCapturedDataUrl(res.photoUrl);
+        const img = await fetchNativeCapturedImage(res.photoUrl, exposure.signal);
         if (exposure.signal.aborted) return;
-        const img = new Image();
-        img.src = dataUrl;
-        await img.decode();
         const crop = getCaptureCrop(
           { width: img.naturalWidth, height: img.naturalHeight },
           stage,

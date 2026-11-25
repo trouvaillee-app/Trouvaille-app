@@ -76,14 +76,16 @@ export async function fetchNativeFrameBitmap(
   }
 }
 
-export async function fetchNativeCapturedDataUrl(photoUrl: string): Promise<string> {
-  const res = await fetch(photoUrl, { cache: "no-store" });
+export async function fetchNativeCapturedImage(photoUrl: string, signal?: AbortSignal): Promise<HTMLImageElement> {
+  const res = await fetch(photoUrl, { cache: "no-store", signal });
   if (!res.ok) throw new Error("Failed to read captured photo");
-  const blob = await res.blob();
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Invalid blob")));
-    reader.onerror = () => reject(reader.error ?? new Error("Read failed"));
-    reader.readAsDataURL(blob);
-  });
+  const url = URL.createObjectURL(await res.blob());
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    return image;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }

@@ -32,6 +32,8 @@ export type FilmStockId =
   | "inst-c";
 
 export type FilmMoodId =
+  | "after-hours"
+  | "pocket-400"
   | "amber-room"
   | "sunset-flash"
   | "hong-kong"

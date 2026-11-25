@@ -86,8 +86,8 @@ describe("Trouvaille Engine v3", () => {
     expect(bSky).toBeGreaterThan(rSky);
   });
 
-  it("provides 8 curated Mood presets inspired by tone-preset references with valid 33^3 LUTs", () => {
-    expect(FILM_MOODS).toHaveLength(8);
+  it("provides curated Mood presets with valid 33^3 LUTs", () => {
+    expect(FILM_MOODS).toHaveLength(10);
     const neutral = [135, 135, 135] as const;
     for (const mood of FILM_MOODS) {
       expect(getFilmMood(mood.id)?.name).toBe(mood.name);
@@ -97,6 +97,26 @@ describe("Trouvaille Engine v3", () => {
       const delta = Math.abs(r - neutral[0]) + Math.abs(g - neutral[1]) + Math.abs(b - neutral[2]);
       expect(delta).toBeGreaterThan(8);
     }
+  });
+
+  it("rolls off a real flash highlight without clipping skin or warming neutral whites", () => {
+    const stock = getFilmStock("aster-400");
+    const original = createLookRecipe(stock.id, { kind: "original" }, false);
+    const flash = { ...original, flashFired: true };
+    const bright = computeFilmPixelTransform(253, 253, 253, 0.5, 0.5, flash, stock);
+    const slightlyDarker = computeFilmPixelTransform(242, 242, 242, 0.5, 0.5, flash, stock);
+    expect(bright[0]).toBeLessThan(253);
+    expect(bright[0] - slightlyDarker[0]).toBeGreaterThan(3);
+    expect(bright[1]).toBe(bright[0]);
+    expect(bright[2]).toBe(bright[0]);
+
+    const skin = computeFilmPixelTransform(247, 198, 161, 0.5, 0.5, flash, stock);
+    const corner = computeFilmPixelTransform(247, 198, 161, 0.05, 0.05, flash, stock);
+    expect(skin).toEqual(corner);
+    expect(skin[0]).toBeLessThan(247);
+    expect(skin[0]).toBeGreaterThan(skin[1]);
+    expect(skin[1]).toBeGreaterThan(skin[2]);
+    expect(computeFilmPixelTransform(247, 198, 161, 0.5, 0.5, flash, stock, 1, true)).toEqual([247, 198, 161]);
   });
 
   it("resolves every retired legacy stock and tone without breaking stored recipes", () => {

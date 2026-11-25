@@ -34,8 +34,9 @@ export function FilmCanvas({
   targetHeight = 720, fitSource = false, className = "", style,
 }: FilmCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [image, setImage] = useState<HTMLImageElement>();
+  const [loadedSource, setLoadedSource] = useState<{ url: string; image: HTMLImageElement }>();
   const [rendered, setRendered] = useState(false);
+  const image = loadedSource?.url === sourceUrl ? loadedSource.image : undefined;
 
   const isThumb = !fitSource && targetWidth <= 300;
 
@@ -43,7 +44,7 @@ export function FilmCanvas({
     setRendered(false);
     const loaded = new Image();
     loaded.crossOrigin = "anonymous";
-    loaded.onload = () => setImage(loaded);
+    loaded.onload = () => setLoadedSource({ url: sourceUrl, image: loaded });
     loaded.src = sourceUrl;
     return () => { loaded.onload = null; };
   }, [sourceUrl]);

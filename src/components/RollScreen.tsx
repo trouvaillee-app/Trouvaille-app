@@ -5,7 +5,6 @@ import { getRecipeLookName } from "@/lib/cameraLooks";
 import { getFilmStock } from "@/lib/filmStocks";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import { useTranslation } from "@/lib/i18n";
-import { RECIPE_SAMPLE_IMAGE } from "@/lib/samplePhotos";
 import { FilmCanvas } from "./FilmCanvas";
 import { GlassSheet } from "./GlassSheet";
 
@@ -96,7 +95,7 @@ export function RollScreen({
 
   const [coverDay, coverFrames] = photoDays[0] ?? [];
   const coverPhoto = coverFrames?.[0];
-  const coverSource = (showPhotos ? coverPhoto?.originalDataUrl : posters[0]?.renderedDataUrl) ?? RECIPE_SAMPLE_IMAGE;
+  const showCover = showPhotos && Boolean(coverPhoto);
   const datedCover = showPhotos && coverDay && coverDay !== "Undated" && coverPhoto ? new Date(coverPhoto.createdAt) : null;
   const count = showPhotos ? photos.length : posters.length;
   const visibleIds = useMemo(
@@ -238,19 +237,17 @@ export function RollScreen({
         </div>
       </div>
 
-      <header className="library-header">
+      <header className="library-header" data-cover={showCover || undefined}>
         {showPhotos && coverPhoto ? (
           <FilmCanvas
             sourceUrl={coverPhoto.originalDataUrl}
             recipe={coverPhoto.recipe}
             createdAt={coverPhoto.createdAt}
             targetWidth={760}
-            targetHeight={640}
+            targetHeight={680}
             className="library-cover-canvas"
           />
-        ) : (
-          <img src={coverSource} alt="" fetchPriority="high" />
-        )}
+        ) : null}
         <div className="library-cover-caption">
           <h1 className="library-title">
             {datedCover ? <>{coverDate.format(datedCover)} <span>{datedCover.getFullYear()}</span></> : showPhotos ? "Roll" : "Pieces"}
@@ -265,11 +262,10 @@ export function RollScreen({
 
       <div className="library-body">
         <div className="library-collection">
-          <div className={`${glass} library-view-pills`} role="tablist" aria-label="Collection">
+          <div className="library-view-pills" role="group" aria-label="Collection">
             <button
               type="button"
-              role="tab"
-              aria-selected={showPhotos}
+              aria-pressed={showPhotos}
               onClick={() => {
                 if (showPhotos) return;
                 setTab("photos");
@@ -282,8 +278,7 @@ export function RollScreen({
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={!showPhotos}
+              aria-pressed={!showPhotos}
               onClick={() => {
                 if (!showPhotos) return;
                 setTab("pieces");
@@ -323,7 +318,7 @@ export function RollScreen({
                         setSelectedIds((ids) => isSelected ? ids.filter((id) => id !== photo.id) : [...ids, photo.id]);
                       }}
                     >
-                      <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={photo.recipe} className="library-tile" targetWidth={250} targetHeight={344} />
+                      <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={photo.recipe} createdAt={photo.createdAt} className="library-tile" targetWidth={250} targetHeight={344} />
                       {!clean && <span className="liquid-glass library-stock">{getRecipeLookName(photo.recipe, false)}</span>}
                       {isSelected && <span className="liquid-glass-light library-selected" aria-hidden="true"><Check size={13} strokeWidth={2.4} />{selectedIndex + 1}</span>}
                     </button>
