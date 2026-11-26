@@ -311,7 +311,7 @@ jobs:
           APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
           APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
           BUILD_NUMBER: ${{ github.event.inputs.build_number || github.run_number }}
-          MARKETING_VERSION: ${{ github.event.inputs.marketing_version || '1.1.0' }}
+          MARKETING_VERSION: ${{ github.event.inputs.marketing_version }}
           WHATS_NEW: ${{ github.event.inputs.whats_new || 'Native iOS camera engine with TrueTone hardware & Retina front flash, 0.5x-5x optical zoom, 16 film stocks + live Film Video mode (18/24/30fps), Lens optics, .cube 3D LUT import, 12 analog templates including Letterbox & Contact 6, Live Histogram/Zebras/Rangefinder, and Liquid Glass Film Passport.' }}
         run: |
           MKT_VER="$MARKETING_VERSION"

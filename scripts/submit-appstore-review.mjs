@@ -177,10 +177,10 @@ async function main() {
                 contactLastName: attrs.contactLastName,
                 contactPhone: attrs.contactPhone,
                 contactEmail: attrs.contactEmail,
-                demoAccountName: attrs.demoAccountName,
-                demoAccountPassword: attrs.demoAccountPassword,
-                demoAccountRequired: attrs.demoAccountRequired,
-                notes: attrs.notes,
+                demoAccountRequired: Boolean(attrs.demoAccountRequired),
+                ...(attrs.demoAccountName ? { demoAccountName: attrs.demoAccountName } : {}),
+                ...(attrs.demoAccountPassword ? { demoAccountPassword: attrs.demoAccountPassword } : {}),
+                ...(attrs.notes ? { notes: attrs.notes } : {}),
               },
               relationships: { appStoreVersion: { data: { type: "appStoreVersions", id: version.id } } },
             },
@@ -202,7 +202,7 @@ async function main() {
   }
 
   const subs = await asc(`/apps/${app.id}/reviewSubmissions?filter[platform]=IOS&limit=10`);
-  let submission = subs.data?.find((s) => s.attributes?.state === "READY_FOR_REVIEW" || s.attributes?.state === "UNRESOLVED_ISSUES");
+  let submission = subs.data?.find((s) => s.attributes?.state === "READY_FOR_REVIEW");
   if (!submission) {
     const createdSub = await asc("/reviewSubmissions", {
       method: "POST",
