@@ -1,0 +1,582 @@
+/**
+ * Trouvaille Engine v3 — Multi-Pass WebGL1 FBO Film Pipeline
+ *
+ * Deterministic physical pass order:
+ *   Pass 1 (Base Grade FBO):
+ *     sRGB -> Linearize -> White Balance (Temp/Tint) -> Exposure -> Highlights/Shadows
+ *     -> AgX Filmic Tone Mapping -> 33³ 3D LUT -> Matte Fade
+ *   Pass 2 (Highlight Extract FBO, 1/4 res):
+ *     Extract specular bloom energy (RGB) & extreme halation energy (A)
+ *   Pass 3 (Halation Blur Ping-Pong, 1/4 res):
+ *     Separable Gaussian H + V (tight-medium radius for anti-halation red-orange scatter)
+ *   Pass 4 (Bloom Blur Ping-Pong, 1/8 res):
+ *     Separable Gaussian H + V (wide radius for Pro-Mist lens diffusion & GPU optical flares)
+ *   Pass 5 (Final Composite -> Canvas):
+ *     Lateral Chromatic Aberration -> Red-Orange Halation -> Soft Lens Bloom
+ *     -> GPU Scene-Reactive Optical Flare -> Organic 3D Animated Film Grain + Color Grain
+ *     -> Optical Vignette -> GPU Organic FBM Light Leak -> Output sRGB
+ */
+
+import type { FilmOpticId } from "../filmOptics";
+import { AGX_GLSL } from "./agxToneMap";
+import { GRAIN_GLSL } from "./filmGrain";
+import {
+  BLUR_PASS_FRAG,
+  FULLSCREEN_VERT,
+  GPU_OPTICS_GLSL,
+  HIGHLIGHT_EXTRACT_FRAG,
+  VIDEO_VERT,
+} from "./opticalEffects";
+
+export const V3_CUBE_SIZE = 33;
+
+const BASE_GRADE_FRAG = `
+precision highp float;
+uniform sampler2D u_tex;
+uniform sampler2D u_cube;
+uniform vec2 u_crop;
+uniform float u_useLut;
+uniform float u_agxPunch;
+uniform float u_exposure;
+uniform float u_temp;
+uniform float u_tint;
+uniform float u_contrast;
+uniform float u_highlights;
+uniform float u_shadows;
+uniform float u_fade;
+varying vec2 v_uv;
+
+${AGX_GLSL}
+
+vec3 sampleLut33(vec3 rgb) {
+  vec3 pos = clamp(rgb, 0.0, 1.0) * 32.0;
+  float z0 = floor(pos.b);
+  float z1 = min(32.0, z0 + 1.0);
+  float fz = pos.b - z0;
+  vec2 uv0 = (vec2(pos.r + 33.0 * z0, pos.g) + 0.5) / vec2(1089.0, 33.0);
+  vec2 uv1 = (vec2(pos.r + 33.0 * z1, pos.g) + 0.5) / vec2(1089.0, 33.0);
+  return mix(texture2D(u_cube, uv0).rgb, texture2D(u_cube, uv1).rgb, fz);
+}
+
+void main() {
+  vec2 uv = (v_uv - 0.5) * u_crop + 0.5;
+  vec3 srgb = texture2D(u_tex, uv).rgb;
+
+  // 1. Linearize sRGB -> linear light
+  vec3 lin = srgbToLinear(srgb);
+
+  // 2. White Balance (Temp/Tint) & Exposure in linear space
+  float expGain = pow(2.0, u_exposure);
+  vec3 wb = vec3(
+    pow(2.0, u_temp * 0.36 + u_tint * 0.12),
+    pow(2.0, -u_tint * 0.20),
+    pow(2.0, -u_temp * 0.38 + u_tint * 0.12)
+  );
+  lin = max(lin * expGain * wb, vec3(0.0));
+
+  // 3. Soft Highlights & Shadows recovery in linear domain
+  float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+  float shadowMask = pow(1.0 - clamp(lum, 0.0, 1.0), 2.2);
+  float highMask = smoothstep(0.32, 1.0, lum);
+  lin *= pow(2.0, u_shadows * 0.55 * shadowMask + u_highlights * 0.45 * highMask);
+
+  // 4. AgX Filmic Tone Mapping (natural highlight desaturation & roll-off)
+  vec3 mapped = u_useLut > 0.5 ? agxToneMap(lin, u_agxPunch) : linearToSrgb(lin);
+
+  // 5. 33^3 Film Stock + Tone 3D LUT
+  vec3 graded = u_useLut > 0.5 ? sampleLut33(mapped) : mapped;
+
+  // 6. Subtle user contrast curve around filmic midpoint (0.48)
+  if (abs(u_contrast) > 0.001) {
+    float cAmt = 1.0 + u_contrast * 0.45;
+    graded = clamp((graded - 0.48) * cAmt + 0.48, 0.0, 1.0);
+  }
+
+  // 7. Matte film toe / fade lift
+  if (u_fade > 0.001) {
+    float f = u_fade * 0.17;
+    graded = graded + f * pow(1.0 - graded, vec3(2.0));
+  }
+
+  gl_FragColor = vec4(clamp(graded, 0.0, 1.0), 1.0);
+}
+`;
+
+const COMPOSITE_FRAG = `
+precision highp float;
+uniform sampler2D u_baseTex;
+uniform sampler2D u_halTex;
+uniform sampler2D u_bloomTex;
+uniform vec2 u_resolution;
+uniform float u_halation;
+uniform float u_bloom;
+uniform float u_ca;
+uniform float u_grain;
+uniform float u_grainSize;
+uniform float u_colorGrain;
+uniform float u_vignette;
+uniform float u_mono;
+uniform float u_seed;
+uniform int u_leakMode;
+uniform float u_leakStrength;
+uniform int u_flareMode;
+uniform float u_flareStrength;
+varying vec2 v_uv;
+
+${GRAIN_GLSL}
+${GPU_OPTICS_GLSL}
+
+void main() {
+  vec2 centered = v_uv - 0.5;
+  float r2 = dot(centered, centered);
+
+  // 1. Lateral Chromatic Aberration (radial RGB fringe at outer lens perimeter)
+  vec3 c;
+  if (u_ca > 0.001) {
+    vec2 shift = centered * r2 * u_ca * 0.014;
+    float r = texture2D(u_baseTex, clamp(v_uv + shift, 0.0, 1.0)).r;
+    float g = texture2D(u_baseTex, v_uv).g;
+    float b = texture2D(u_baseTex, clamp(v_uv - shift, 0.0, 1.0)).b;
+    c = vec3(r, g, b);
+  } else {
+    c = texture2D(u_baseTex, v_uv).rgb;
+  }
+
+  // 2. GPU Halation Pass (red-orange anti-halation scatter around specular highlights)
+  if (u_halation > 0.001) {
+    vec4 halSample = texture2D(u_halTex, v_uv);
+    float baseLum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    // Energy spills primarily outside the pure white highlight core
+    float spill = max(0.0, halSample.a - smoothstep(0.86, 0.99, baseLum) * 0.45);
+    vec3 halTint = u_mono > 0.5 ? vec3(0.75) : vec3(1.0, 0.29, 0.09);
+    c = 1.0 - (1.0 - c) * (1.0 - clamp(halTint * spill * u_halation * 1.15, 0.0, 0.85));
+  }
+
+  // 3. GPU Bloom / Pro-Mist Lens Diffusion Pass (separate wide neutral-warm glow)
+  if (u_bloom > 0.001) {
+    vec3 bloomCol = texture2D(u_bloomTex, v_uv).rgb;
+    vec3 veil = bloomCol * (u_mono > 0.5 ? vec3(1.0) : vec3(1.03, 0.99, 0.94)) * u_bloom * 0.72;
+    c = 1.0 - (1.0 - c) * (1.0 - clamp(veil, 0.0, 0.75));
+  }
+
+  // 4. Scene-Reactive GPU Optical Flare (streaks, diffraction, lens ghost, mist)
+  if (u_flareMode > 0 && u_flareStrength > 0.001) {
+    vec3 flare = computeGpuOpticalFlare(u_bloomTex, v_uv, u_flareMode, u_flareStrength);
+    c = 1.0 - (1.0 - c) * (1.0 - clamp(flare, 0.0, 0.92));
+  }
+
+  // 5. Animated Organic 3D Film Grain + Color Dye-Cloud Grain
+  c = applyOrganicFilmGrain(c, v_uv, u_resolution, u_grain, u_grainSize, u_colorGrain, u_seed);
+
+  // 6. Optical Vignette (natural cos^4 corner falloff)
+  if (u_vignette > 0.001) {
+    float vig = 1.0 - smoothstep(0.16, 0.72, r2) * u_vignette * 0.46;
+    c *= vig;
+  }
+
+  // 7. GPU Organic FBM Emulsion Light Leak (applied after optical chain like back-door bleed)
+  if (u_leakMode > 0 && u_leakStrength > 0.001) {
+    c = applyGpuLightLeak(c, v_uv, u_leakMode, u_leakStrength, u_seed);
+  }
+
+  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+`;
+
+export function mapLeakIdToGpuMode(id?: FilmOpticId): number {
+  switch (id) {
+    case "edge-leak":
+    case "apricot":
+      return 1;
+    case "rose-leak":
+      return 2;
+    case "cool-edge":
+    case "sea-glass":
+      return 3;
+    case "gate-fog":
+      return 4;
+    case "window-veil":
+    case "sunbeam":
+      return 5;
+    case "split-gate":
+    case "teal-burn":
+      return 6;
+    case "frame-seam":
+    case "crimson-band":
+      return 7;
+    case "leader-flash":
+      return 8;
+    case "film-burn":
+    case "red-edge":
+      return 9;
+    case "perforation":
+    case "sprocket-burn":
+      return 10;
+    default:
+      return 0;
+  }
+}
+
+export function mapFlareIdToGpuMode(id?: FilmOpticId): number {
+  switch (id) {
+    case "diffusion":
+    case "soft-bloom":
+      return 1;
+    case "highlight-halo":
+    case "halo":
+      return 2;
+    case "soft-mist":
+      return 3;
+    case "sun-glare":
+      return 4;
+    case "lens-ghost":
+      return 5;
+    case "prism-glass":
+    case "prism":
+      return 6;
+    case "blue-streak":
+    case "anamorphic":
+      return 7;
+    case "gold-streak":
+      return 8;
+    case "star-filter":
+    case "starfall":
+      return 9;
+    case "tungsten-trail":
+    case "night-streak":
+      return 10;
+    default:
+      return 0;
+  }
+}
+
+interface FboTarget {
+  fbo: WebGLFramebuffer;
+  tex: WebGLTexture;
+  w: number;
+  h: number;
+}
+
+interface V3PipelineState {
+  gl: WebGLRenderingContext;
+  quadBuf: WebGLBuffer;
+  srcTex: WebGLTexture;
+  lutTex: WebGLTexture;
+  uploadedLut?: Uint8Array;
+  baseProg: WebGLProgram;
+  extractProg: WebGLProgram;
+  blurProg: WebGLProgram;
+  compProg: WebGLProgram;
+  baseFbo: FboTarget;
+  halA: FboTarget;
+  halB: FboTarget;
+  bloomA: FboTarget;
+  bloomB: FboTarget;
+  maxTexSize: number;
+}
+
+const v3Cache = new WeakMap<HTMLCanvasElement, V3PipelineState>();
+
+function compileProgram(gl: WebGLRenderingContext, vSrc: string, fSrc: string): WebGLProgram | null {
+  const compile = (type: number, src: string) => {
+    const sh = gl.createShader(type);
+    if (!sh) return null;
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      gl.deleteShader(sh);
+      return null;
+    }
+    return sh;
+  };
+  const vs = compile(gl.VERTEX_SHADER, vSrc);
+  const fs = compile(gl.FRAGMENT_SHADER, fSrc);
+  if (!vs || !fs) return null;
+  const prog = gl.createProgram();
+  if (!prog) return null;
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    gl.deleteProgram(prog);
+    return null;
+  }
+  return prog;
+}
+
+function createLinearTex(gl: WebGLRenderingContext): WebGLTexture | null {
+  const tex = gl.createTexture();
+  if (!tex) return null;
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return tex;
+}
+
+function createFbo(gl: WebGLRenderingContext, w: number, h: number): FboTarget | null {
+  const tex = createLinearTex(gl);
+  const fbo = gl.createFramebuffer();
+  if (!tex || !fbo) return null;
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return { fbo, tex, w, h };
+}
+
+function resizeFbo(gl: WebGLRenderingContext, target: FboTarget, w: number, h: number) {
+  if (target.w === w && target.h === h) return;
+  target.w = w;
+  target.h = h;
+  gl.bindTexture(gl.TEXTURE_2D, target.tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+}
+
+function initV3(canvas: HTMLCanvasElement): V3PipelineState | null {
+  const cached = v3Cache.get(canvas);
+  if (cached) return cached;
+  try {
+    const gl = canvas.getContext("webgl", {
+      preserveDrawingBuffer: true,
+      antialias: false,
+      alpha: false,
+    });
+    if (!gl) return null;
+
+    const baseProg = compileProgram(gl, VIDEO_VERT, BASE_GRADE_FRAG);
+    const extractProg = compileProgram(gl, FULLSCREEN_VERT, HIGHLIGHT_EXTRACT_FRAG);
+    const blurProg = compileProgram(gl, FULLSCREEN_VERT, BLUR_PASS_FRAG);
+    const compProg = compileProgram(gl, FULLSCREEN_VERT, COMPOSITE_FRAG);
+    if (!baseProg || !extractProg || !blurProg || !compProg) return null;
+
+    const quadBuf = gl.createBuffer();
+    if (!quadBuf) return null;
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+
+    const srcTex = createLinearTex(gl);
+    const lutTex = createLinearTex(gl);
+    const baseFbo = createFbo(gl, 2, 2);
+    const halA = createFbo(gl, 2, 2);
+    const halB = createFbo(gl, 2, 2);
+    const bloomA = createFbo(gl, 2, 2);
+    const bloomB = createFbo(gl, 2, 2);
+    if (!srcTex || !lutTex || !baseFbo || !halA || !halB || !bloomA || !bloomB) return null;
+
+    const state: V3PipelineState = {
+      gl,
+      quadBuf,
+      srcTex,
+      lutTex,
+      baseProg,
+      extractProg,
+      blurProg,
+      compProg,
+      baseFbo,
+      halA,
+      halB,
+      bloomA,
+      bloomB,
+      maxTexSize: gl.getParameter(gl.MAX_TEXTURE_SIZE) as number,
+    };
+    v3Cache.set(canvas, state);
+    return state;
+  } catch {
+    return null;
+  }
+}
+
+export interface V3RenderParams {
+  source: TexImageSource;
+  width: number;
+  height: number;
+  cropX: number;
+  cropY: number;
+  lut?: Uint8Array;
+  useLut: boolean;
+  agxPunch: number;
+  exposure: number; // EV shift (-1.1..1.1)
+  temp: number; // -1..1
+  tint: number; // -1..1
+  contrast: number; // -1..1
+  highlights: number; // -1..1
+  shadows: number; // -1..1
+  fade: number; // 0..1
+  halation: number; // 0..1
+  bloom: number; // 0..1
+  ca: number; // 0..1
+  grain: number; // 0..1
+  grainSize: number; // ~0.6..2.0
+  colorGrain: number; // 0..0.45
+  vignette: number; // 0..1
+  mono: boolean;
+  seed: number;
+  leakMode: number;
+  leakStrength: number;
+  flareMode: number;
+  flareStrength: number;
+}
+
+function bindQuad(gl: WebGLRenderingContext, prog: WebGLProgram, buf: WebGLBuffer) {
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  const loc = gl.getAttribLocation(prog, "a_pos");
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+}
+
+/**
+ * Executes the 5-stage multi-pass WebGL v3 pipeline on `scratchCanvas`.
+ * Returns true on success; caller falls back to CPU renderer if false.
+ */
+export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3RenderParams): boolean {
+  const state = initV3(scratchCanvas);
+  if (!state || state.gl.isContextLost()) return false;
+
+  const { gl } = state;
+  const { width: w, height: h } = params;
+  if (Math.max(w, h) > state.maxTexSize) return false;
+  if (scratchCanvas.width !== w) scratchCanvas.width = w;
+  if (scratchCanvas.height !== h) scratchCanvas.height = h;
+
+  const halW = Math.max(16, Math.round(w * 0.25));
+  const halH = Math.max(16, Math.round(h * 0.25));
+  const bloomW = Math.max(16, Math.round(w * 0.125));
+  const bloomH = Math.max(16, Math.round(h * 0.125));
+
+  resizeFbo(gl, state.baseFbo, w, h);
+  resizeFbo(gl, state.halA, halW, halH);
+  resizeFbo(gl, state.halB, halW, halH);
+  resizeFbo(gl, state.bloomA, bloomW, bloomH);
+  resizeFbo(gl, state.bloomB, bloomW, bloomH);
+
+  // Upload source image
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, state.srcTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, params.source);
+
+  // Upload 33³ LUT atlas (1089 x 33) when changed
+  if (params.lut && state.uploadedLut !== params.lut) {
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, state.lutTex);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      V3_CUBE_SIZE * V3_CUBE_SIZE,
+      V3_CUBE_SIZE,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      params.lut,
+    );
+    state.uploadedLut = params.lut;
+  }
+
+  // --- PASS 1: Base Color Pipeline (Linear -> WB/Exp -> AgX -> 33³ LUT -> Fade) ---
+  gl.bindFramebuffer(gl.FRAMEBUFFER, state.baseFbo.fbo);
+  gl.viewport(0, 0, w, h);
+  gl.useProgram(state.baseProg);
+  bindQuad(gl, state.baseProg, state.quadBuf);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, state.srcTex);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, state.lutTex);
+  gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_tex"), 0);
+  gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_cube"), 1);
+  gl.uniform2f(gl.getUniformLocation(state.baseProg, "u_crop"), params.cropX, params.cropY);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_useLut"), params.useLut && params.lut ? 1 : 0);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_agxPunch"), params.agxPunch);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_exposure"), params.exposure);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_temp"), params.temp);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_tint"), params.tint);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_contrast"), params.contrast);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_highlights"), params.highlights);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_shadows"), params.shadows);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_fade"), params.fade);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  const needsGlow = params.halation > 0.001 || params.bloom > 0.001 || (params.flareMode > 0 && params.flareStrength > 0.001);
+
+  if (needsGlow) {
+    // --- PASS 2: Highlight Extraction into halA (1/4 res) ---
+    gl.bindFramebuffer(gl.FRAMEBUFFER, state.halA.fbo);
+    gl.viewport(0, 0, halW, halH);
+    gl.useProgram(state.extractProg);
+    bindQuad(gl, state.extractProg, state.quadBuf);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, state.baseFbo.tex);
+    gl.uniform1i(gl.getUniformLocation(state.extractProg, "u_baseTex"), 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    // --- PASS 3: Halation Separable Blur (halA -> halB -> halA) ---
+    gl.useProgram(state.blurProg);
+    bindQuad(gl, state.blurProg, state.quadBuf);
+    gl.uniform1i(gl.getUniformLocation(state.blurProg, "u_tex"), 0);
+    const dirLoc = gl.getUniformLocation(state.blurProg, "u_dir");
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, state.halB.fbo);
+    gl.viewport(0, 0, halW, halH);
+    gl.bindTexture(gl.TEXTURE_2D, state.halA.tex);
+    gl.uniform2f(dirLoc, 1.4 / halW, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, state.halA.fbo);
+    gl.bindTexture(gl.TEXTURE_2D, state.halB.tex);
+    gl.uniform2f(dirLoc, 0, 1.4 / halH);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    // --- PASS 4: Wide Bloom / Pro-Mist Separable Blur (halA -> bloomA -> bloomB -> bloomA) ---
+    gl.bindFramebuffer(gl.FRAMEBUFFER, state.bloomA.fbo);
+    gl.viewport(0, 0, bloomW, bloomH);
+    gl.bindTexture(gl.TEXTURE_2D, state.halA.tex);
+    gl.uniform2f(dirLoc, 2.2 / bloomW, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, state.bloomB.fbo);
+    gl.bindTexture(gl.TEXTURE_2D, state.bloomA.tex);
+    gl.uniform2f(dirLoc, 0, 2.2 / bloomH);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, state.bloomA.fbo);
+    gl.bindTexture(gl.TEXTURE_2D, state.bloomB.tex);
+    gl.uniform2f(dirLoc, 1.8 / bloomW, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  // --- PASS 5: Final Composite -> Screen ---
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, w, h);
+  gl.useProgram(state.compProg);
+  bindQuad(gl, state.compProg, state.quadBuf);
+
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, state.baseFbo.tex);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, state.halA.tex);
+  gl.activeTexture(gl.TEXTURE2);
+  gl.bindTexture(gl.TEXTURE_2D, state.bloomA.tex);
+
+  gl.uniform1i(gl.getUniformLocation(state.compProg, "u_baseTex"), 0);
+  gl.uniform1i(gl.getUniformLocation(state.compProg, "u_halTex"), 1);
+  gl.uniform1i(gl.getUniformLocation(state.compProg, "u_bloomTex"), 2);
+  gl.uniform2f(gl.getUniformLocation(state.compProg, "u_resolution"), w, h);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_halation"), params.halation);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_bloom"), params.bloom);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_ca"), params.ca);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_grain"), params.grain);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_grainSize"), params.grainSize);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_colorGrain"), params.colorGrain);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_vignette"), params.vignette);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_mono"), params.mono ? 1 : 0);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_seed"), params.seed);
+  gl.uniform1i(gl.getUniformLocation(state.compProg, "u_leakMode"), params.leakMode);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_leakStrength"), params.leakStrength);
+  gl.uniform1i(gl.getUniformLocation(state.compProg, "u_flareMode"), params.flareMode);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_flareStrength"), params.flareStrength);
+
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  return true;
+}

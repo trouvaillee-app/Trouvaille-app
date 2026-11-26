@@ -1,0 +1,293 @@
+import type { FilmOptics } from "@/lib/filmOptics";
+
+export type FilmStockId =
+  | "aster-400"
+  | "noir-800"
+  | "dune-200"
+  | "ember-100"
+  | "ash-50"
+  | "moss-250"
+  | "silver-100"
+  | "quartz-64"
+  | "velvet-500"
+  | "linen-160"
+  | "koda-200"
+  | "chrome-400"
+  | "halide-1600"
+  | "jade-800"
+  | "amber-400"
+  | "flash-35"
+  | "mist-200"
+  | "silver-50"
+  | "natsu-400"
+  | "dia-100"
+  | "ccd-200"
+  | "gr-400"
+  | "aero-400"
+  | "sirocco-200";
+
+export type WhiteBalancePreset = "auto" | "tungsten" | "fluorescent" | "daylight" | "cloudy" | "shade";
+
+export interface CameraPreservedSettings {
+  ratio?: "full" | "3:4" | "4:5" | "1:1" | "9:16";
+  guide?: "off" | "grid" | "center";
+  levelEnabled?: boolean;
+  showFocalTag?: boolean;
+  delay?: number;
+  wbPreset?: WhiteBalancePreset;
+  tempOverride?: number;
+  tintOverride?: number;
+  doubleExposure?: boolean;
+}
+
+export type FilmToneId =
+  | "blue-hour"
+  | "late-sun"
+  | "white-light"
+  | "soft-rain"
+  | "rose-dusk"
+  | "smoke"
+  | "neon-mist"
+  | "amber-veil"
+  | "velvet-plum"
+  | "warm-ochre"
+  | "soft-daylight"
+  | "cool-print";
+
+export type DateStampStyle = "classic" | "editorial" | "iso" | "numeric" | "short" | "time";
+export type DateStampColor = "amber" | "red" | "ivory" | "white" | "ink";
+export type DateStampPosition = "bottom-right" | "bottom-left" | "top-right" | "top-left";
+export interface DateStampSettings {
+  dateStamp: boolean;
+  dateStyle?: DateStampStyle;
+  dateColor?: DateStampColor;
+  datePosition?: DateStampPosition;
+}
+export type ExportQuality = "standard" | "high";
+export type CropAspect = "free" | "4:5" | "1:1" | "3:4" | "16:9";
+
+export interface RecipeCrop {
+  aspect?: CropAspect;
+  angle?: number; // -15..15 degrees straighten
+}
+
+export interface FilmStockSpec {
+  id: FilmStockId;
+  name: string;
+  iso: string;
+  subtitle: string;
+  defaultLight: number;
+  defaultColor: number;
+  defaultGrain: number;
+  defaultFade: number;
+  monochrome: boolean;
+  warmth: number;
+  contrast: number;
+  saturation: number;
+  halation: number;
+  grainSize: number;
+  shadowTint: [number, number, number];
+  highlightTint: [number, number, number];
+  /** Engine v3 optical & photochemical profile defaults */
+  bloom?: number; // 0..1 soft lens diffusion (Pro-Mist)
+  chromaticAberration?: number; // 0..1 subtle lateral RGB lens dispersion
+  colorGrain?: number; // 0..1 ratio of chromatic dye-cloud grain (0 for monochrome)
+  agxPunch?: number; // 0..1 AgX highlight roll-off & contrast shaping
+  vignette?: number; // 0..1 optical corner falloff
+}
+
+export interface RecipeValues extends DateStampSettings {
+  stock: FilmStockId;
+  base?: "original";
+  tone?: FilmToneId;
+  optics?: FilmOptics;
+  opticsIntensity?: number; // 0..100 (default 75 when omitted)
+  opticsSeed?: number;
+  halation?: number; // 0..100 optional halation override
+  light: number; // 0..100 (50 neutral)
+  color: number; // 0..100 (50 neutral)
+  grain: number; // 0..100
+  fade: number; // 0..100
+  /** Engine v3 fine-tuning sliders (all 0..100, 50 neutral unless noted) */
+  temp?: number; // 0..100 (50 neutral: <50 cool, >50 warm)
+  tint?: number; // 0..100 (50 neutral: <50 green, >50 magenta)
+  contrast?: number; // 0..100 (50 neutral)
+  highlights?: number; // 0..100 (50 neutral)
+  shadows?: number; // 0..100 (50 neutral)
+  bloom?: number; // 0..100 lens diffusion / Pro-Mist
+  grainSize?: number; // 0..100 (50 = stock default)
+  chromaticAberration?: number; // 0..100 lateral RGB lens fringe
+  vignette?: number; // 0..100 optical corner falloff
+  dualMix?: number; // 0..100 secondary layer blend when dualPreset is active
+  crop?: RecipeCrop;
+  engineVersion: 1 | 2 | 3;
+}
+
+export interface SavedLookPreset {
+  id: string;
+  name: string;
+  recipe: RecipeValues;
+  createdAt: string;
+}
+
+export interface LineageRef {
+  recipeId: string;
+  slug: string;
+  title: string;
+  authorHandle: string;
+  stock: FilmStockId;
+}
+
+export interface SharedRecipeRecord {
+  id: string;
+  slug: string;
+  title: string;
+  authorId: string;
+  authorName: string;
+  authorHandle: string;
+  parentRecipe?: LineageRef;
+  values: RecipeValues;
+  allowRemix: boolean;
+  remixCount: number;
+  createdAt: string;
+}
+
+export interface RollPhotoItem {
+  id: string;
+  originalDataUrl: string;
+  caption?: string;
+  createdAt: string;
+  source: "capture" | "import";
+  rollId?: string;
+  frameNumber?: number;
+  recipe: RecipeValues;
+  parentRecipe?: LineageRef;
+}
+
+export interface FilmRollSession {
+  id: string;
+  stock: FilmStockId;
+  frameLimit: 24;
+  frameIds: string[];
+  status: "active" | "parked" | "completed";
+  createdAt: string;
+  completedAt?: string;
+}
+
+export type CameraFramePreset =
+  | "half-frame"
+  | "square-print"
+  | "instant-paper"
+  | "cinema"
+  | "interlude"
+  | "sequence"
+  | "monograph"
+  | "journal"
+  | "gate"
+  | "folio"
+  | "proof"
+  | "triptych-press"
+  | "exhibition"
+  | "poetry-strip"
+  | "stanza"
+  | "triptych-grid"
+  | "polaroid-float"
+  | "contact-strip"
+  | "monolith"
+  | "viewfinder"
+  | "medium-67"
+  | "super-8"
+  | "specimen"
+  | "lookbook"
+  | "glass-mount"
+  | "letterbox"
+  | "contact-6";
+
+export type TemplateCategory = "all" | "cinema" | "editorial" | "strip" | "archive";
+
+export type ComposeLayout = "poster" | "strip" | "diptych" | "contact" | CameraFramePreset;
+export type PosterAspect = "3:2" | "1:1" | "4:5" | "9:16" | "2.39:1";
+export type PosterTitleFont = "new-york" | "instrument-italic" | "mono";
+export type TemplatePaperTone = "white" | "ivory" | "obsidian" | "sage";
+
+export interface PhotoCropOffset {
+  x: number; // -1..1 horizontal pan
+  y: number; // -1..1 vertical pan
+  zoom: number; // 1..2.2 zoom factor
+}
+
+export interface ComposeDraft {
+  id: string;
+  title: string;
+  subtitle?: string;
+  layout: ComposeLayout;
+  aspect: PosterAspect;
+  titleFont: PosterTitleFont;
+  paperTone?: TemplatePaperTone;
+  showCredits?: boolean;
+  stockOverride?: FilmStockId;
+  photoOffsets?: Record<string, PhotoCropOffset>;
+  photoIds: string[];
+}
+
+export interface ComposedPosterItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  layout: ComposeLayout;
+  aspect: PosterAspect;
+  titleFont: PosterTitleFont;
+  paperTone?: TemplatePaperTone;
+  showCredits?: boolean;
+  stockOverride?: FilmStockId;
+  photoOffsets?: Record<string, PhotoCropOffset>;
+  sampleSources?: RollPhotoItem[];
+  photoIds: string[];
+  stock: FilmStockId;
+  recipe: RecipeValues;
+  parentRecipe?: LineageRef;
+  publishedRecipeId?: string;
+  renderedDataUrl: string;
+  createdAt: string;
+}
+
+export type ScreenId =
+  | "capture"
+  | "roll"
+  | "templates"
+  | "develop"
+  | "compose"
+  | "share"
+  | "recipe"
+  | "profile";
+
+export type ThemePreference = "system" | "dark" | "light";
+
+export interface CreatorProfile {
+  id: string;
+  name: string;
+  handle: string;
+  isSignedIn: boolean;
+  authProvider: "apple" | "google" | "local";
+}
+
+export interface AppStorageState {
+  rolls: FilmRollSession[];
+  activeRollId: string;
+  photos: RollPhotoItem[];
+  posters: ComposedPosterItem[];
+  sharedRecipes: SharedRecipeRecord[];
+  savedLooks?: SavedLookPreset[];
+  profile: CreatorProfile | null;
+  theme: ThemePreference;
+  dualPreset?: boolean;
+  pinnedStocks?: FilmStockId[];
+  exportQuality?: ExportQuality;
+  soundEnabled?: boolean;
+  hapticsEnabled?: boolean;
+  showFocalTag?: boolean;
+  mirrorCamera?: boolean;
+  preserveCameraSettings?: boolean;
+  savedCameraPrefs?: CameraPreservedSettings;
+  cameraDateStamp?: DateStampSettings;
+}

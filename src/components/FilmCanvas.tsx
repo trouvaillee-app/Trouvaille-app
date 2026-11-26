@@ -1,0 +1,122 @@
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import type { RecipeValues } from "@/types";
+import { formatFilmDateStamp, getFilmCropRatio, renderFilmFrameToCanvas } from "@/lib/filmEngine";
+
+interface FilmCanvasProps {
+  sourceUrl: string;
+  recipe: RecipeValues;
+  showOriginal?: boolean;
+  createdAt?: string;
+  targetWidth?: number;
+  targetHeight?: number;
+  fitSource?: boolean;
+  className?: string;
+  style?: CSSProperties;
+}
+
+const MAX_THUMB_CACHE = 96;
+const thumbCache = new Map<string, HTMLCanvasElement>();
+
+function getThumbKey(
+  sourceUrl: string,
+  recipe: RecipeValues,
+  showOriginal: boolean,
+  createdAt: string | undefined,
+  w: number,
+  h: number,
+): string {
+  const srcKey = sourceUrl.length > 96 ? `${sourceUrl.slice(0, 48)}:${sourceUrl.length}:${sourceUrl.slice(-24)}` : sourceUrl;
+  return `${srcKey}|${w}x${h}|${showOriginal ? "orig" : JSON.stringify(recipe)}|${recipe.dateStamp ? createdAt ?? "" : ""}`;
+}
+
+export function FilmCanvas({
+  sourceUrl, recipe, showOriginal = false, createdAt, targetWidth = 540,
+  targetHeight = 720, fitSource = false, className = "", style,
+}: FilmCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [image, setImage] = useState<HTMLImageElement>();
+  const [rendered, setRendered] = useState(false);
+
+  const isThumb = !fitSource && targetWidth <= 300;
+
+  useEffect(() => {
+    setRendered(false);
+    const loaded = new Image();
+    loaded.crossOrigin = "anonymous";
+    loaded.onload = () => setImage(loaded);
+    loaded.src = sourceUrl;
+    return () => { loaded.onload = null; };
+  }, [sourceUrl]);
+
+  const ratio = fitSource && image
+    ? (!showOriginal ? getFilmCropRatio(recipe.crop?.aspect) : undefined) ?? image.naturalWidth / image.naturalHeight
+    : undefined;
+  const width = ratio && image ? Math.max(1, Math.floor(Math.min(900, image.naturalWidth, image.naturalHeight * ratio))) : targetWidth;
+  const height = ratio ? Math.max(1, Math.round(width / ratio)) : targetHeight;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !image) return;
+
+    if (isThumb) {
+      const key = getThumbKey(sourceUrl, recipe, showOriginal, createdAt, width, height);
+      const cached = thumbCache.get(key);
+      if (cached) {
+        thumbCache.delete(key);
+        thumbCache.set(key, cached);
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          if (canvas.width !== width) canvas.width = width;
+          if (canvas.height !== height) canvas.height = height;
+          ctx.drawImage(cached, 0, 0, width, height);
+          setRendered(true);
+          return;
+        }
+      }
+      renderFilmFrameToCanvas(canvas, image, recipe, {
+        showOriginal,
+        targetWidth: width,
+        targetHeight: height,
+        dateText: createdAt ? formatFilmDateStamp(createdAt, recipe.dateStyle) : undefined,
+      });
+      const snapshot = document.createElement("canvas");
+      snapshot.width = width;
+      snapshot.height = height;
+      snapshot.getContext("2d")?.drawImage(canvas, 0, 0);
+      thumbCache.set(key, snapshot);
+      if (thumbCache.size > MAX_THUMB_CACHE) thumbCache.delete(thumbCache.keys().next().value!);
+      setRendered(true);
+      return;
+    }
+
+    renderFilmFrameToCanvas(canvas, image, recipe, {
+      showOriginal,
+      targetWidth: width,
+      targetHeight: height,
+      dateText: createdAt ? formatFilmDateStamp(createdAt, recipe.dateStyle) : undefined,
+    });
+    setRendered(true);
+  }, [image, sourceUrl, recipe, showOriginal, createdAt, width, height, isThumb]);
+
+  const mergedStyle: CSSProperties = rendered
+    ? { ...style }
+    : {
+        backgroundImage: `url("${sourceUrl}")`,
+        backgroundSize: "cover",
+        backgroundPosition: "center",
+        ...style,
+      };
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={width}
+      height={height}
+      className={className}
+      style={mergedStyle}
+      data-wide={fitSource && width > height ? "" : undefined}
+      data-ready={rendered ? "" : undefined}
+      aria-hidden="true"
+    />
+  );
+}

@@ -1,0 +1,7 @@
+* @trouvaillee-app @syntheticae
+/.github/ @trouvaillee-app
+/ios/ @trouvaillee-app
+/scripts/ @trouvaillee-app
+/supabase/ @trouvaillee-app
+/capacitor.config.ts @trouvaillee-app
+/package.json @trouvaillee-app

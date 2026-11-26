@@ -1,0 +1,60 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Dependencies & Build
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor & OS files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+Thumbs.db
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Environment & Secrets (CRITICAL: Never commit .env)
+.env
+.env.*
+!.env.example
+
+# Supabase CLI temporary artifacts
+supabase/.temp
+
+# Capacitor / Mobile builds
+ios/App/Pods/
+ios/App/Podfile.lock
+ios/App/App/public/
+build/
+*.ipa
+*.xcarchive
+*.mobileprovision
+*.p12
+*.p8
+ExportOptions.plist
+xcodebuild-archive.log
+android/
+
+# Local-only internal handoff, audit reports & maintainer runbooks
+docs/internal/
+
+# Additional certificate, signing & environment safeguards
+.env.production*
+*.cer
+*.key
+*.pem
+*.jks
+*.keystore
+AuthKey_*.p8

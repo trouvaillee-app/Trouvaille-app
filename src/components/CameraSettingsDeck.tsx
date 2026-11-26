@@ -1,0 +1,691 @@
+import { useId, useState, type RefCallback } from "react";
+import {
+  BookmarkPlus,
+  CalendarDays,
+  Cloud,
+  Compass,
+  Contrast,
+  Crosshair,
+  Eclipse,
+  Flame,
+  FlipHorizontal2,
+  Gauge,
+  Grid2x2,
+  ImagePlus,
+  Layers2,
+  LayoutTemplate,
+  Minus,
+  Settings2,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  SunDim,
+  Timer,
+  Vibrate,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
+import type {
+  DateStampSettings,
+  FilmStockSpec,
+  RecipeValues,
+  WhiteBalancePreset,
+} from "@/types";
+import { formatFilmDateStamp } from "@/lib/filmEngine";
+import { triggerSelectionHaptic } from "@/lib/haptics";
+import { DateStampControls } from "./DateStampControls";
+
+export type SettingsMode = "wb" | "ev" | "timer" | "guides" | "tune" | "stamp" | "prefs";
+export type SettingsDial = "grain" | "fade" | "halation" | "bloom" | "vignette" | "contrast";
+export type FrameGuide = "off" | "grid" | "center";
+
+export interface WbPresetSpec {
+  id: WhiteBalancePreset;
+  label: string;
+  title: string;
+  kelvin: string;
+  temp?: number;
+  tint?: number;
+}
+
+export const WB_PRESETS: readonly WbPresetSpec[] = [
+  { id: "auto", label: "Auto", title: "AUTO", kelvin: "Auto" },
+  { id: "tungsten", label: "Tungsten", title: "TUNGSTEN · 3200K", kelvin: "3200K", temp: 28, tint: 52 },
+  { id: "fluorescent", label: "Fluor", title: "FLUORESCENT · 4000K", kelvin: "4000K", temp: 38, tint: 58 },
+  { id: "daylight", label: "Daylight", title: "DAYLIGHT · 5500K", kelvin: "5500K", temp: 50, tint: 50 },
+  { id: "cloudy", label: "Cloudy", title: "CLOUDY · 6500K", kelvin: "6500K", temp: 64, tint: 51 },
+  { id: "shade", label: "Shade", title: "SHADE · 7500K", kelvin: "7500K", temp: 76, tint: 53 },
+];
+
+const TIMER_CHOICES = [
+  { seconds: 0, label: "Off" },
+  { seconds: 3, label: "3s" },
+  { seconds: 5, label: "5s" },
+  { seconds: 10, label: "10s" },
+] as const;
+
+const GUIDE_CHOICES: { id: FrameGuide; label: string; Icon: typeof Minus }[] = [
+  { id: "off", label: "Off", Icon: Minus },
+  { id: "grid", label: "3×3", Icon: Grid2x2 },
+  { id: "center", label: "Center", Icon: Crosshair },
+];
+
+interface CameraSettingsDeckProps {
+  focusRef: RefCallback<HTMLElement>;
+  onClose: () => void;
+  stock: FilmStockSpec;
+  recipe: RecipeValues;
+  live: boolean;
+  hasPro: boolean;
+  wbPreset: WhiteBalancePreset;
+  tempOverride?: number;
+  tintOverride?: number;
+  onSelectWbPreset: (preset: WhiteBalancePreset) => void;
+  onChangeTemp: (value?: number) => void;
+  lightOffset: number;
+  onChangeLightOffset: (value: number) => void;
+  delay: number;
+  onChangeDelay: (seconds: number) => void;
+  guide: FrameGuide;
+  onChangeGuide: (guide: FrameGuide) => void;
+  levelEnabled: boolean;
+  onToggleLevel: () => void;
+  showFocalTag: boolean;
+  onToggleFocalTag: (enabled: boolean) => void;
+  dualPreset: boolean;
+  onToggleDualPreset: (enabled: boolean) => void;
+  grainOverride?: number;
+  fadeOverride?: number;
+  halationOverride?: number;
+  bloomOverride?: number;
+  vignetteOverride?: number;
+  contrastOverride?: number;
+  onChangeGrain: (value?: number) => void;
+  onChangeFade: (value?: number) => void;
+  onChangeHalation: (value?: number) => void;
+  onChangeBloom: (value?: number) => void;
+  onChangeVignette: (value?: number) => void;
+  onChangeContrast: (value?: number) => void;
+  stampDate: string;
+  cameraDateStamp: DateStampSettings;
+  onChangeDateStamp: (changes: Partial<DateStampSettings>) => void;
+  mirrorCamera: boolean;
+  onToggleMirror: (enabled: boolean) => void;
+  doubleExposure: boolean;
+  doubleBlend: "screen" | "lighten" | "soft-light";
+  onToggleDoubleExposure: (enabled: boolean) => void;
+  onCycleDoubleBlend: () => void;
+  soundEnabled: boolean;
+  onToggleSound: (enabled: boolean) => void;
+  hapticsEnabled: boolean;
+  onToggleHaptics: (enabled: boolean) => void;
+  highResExport: boolean;
+  onToggleHighResExport: (enabled: boolean) => void;
+  preserveCameraSettings: boolean;
+  onTogglePreserveCameraSettings: (enabled: boolean) => void;
+  onSaveLook: () => void;
+  onImportPhoto: () => void;
+  onOpenTemplates: () => void;
+  onTryStudio: () => void;
+}
+
+function renderWbIcon(id: WhiteBalancePreset) {
+  switch (id) {
+    case "auto":
+      return <Contrast size={17} strokeWidth={1.65} aria-hidden="true" />;
+    case "tungsten":
+      return <Flame size={17} strokeWidth={1.65} aria-hidden="true" />;
+    case "fluorescent":
+      return <SunDim size={17} strokeWidth={1.65} aria-hidden="true" />;
+    case "daylight":
+      return <Sun size={17} strokeWidth={1.65} aria-hidden="true" />;
+    case "cloudy":
+      return <Cloud size={17} strokeWidth={1.65} aria-hidden="true" />;
+    case "shade":
+      return <Eclipse size={17} strokeWidth={1.65} aria-hidden="true" />;
+  }
+}
+
+function formatEv(offset: number): string {
+  const ev = offset / 12;
+  if (Math.abs(ev) < 0.05) return "0.0 EV";
+  return `${ev > 0 ? "+" : ""}${ev.toFixed(1)} EV`;
+}
+
+/**
+ * Elevated Liquid Glass Pro Settings Deck inspired by tactile camera dials.
+ * Keeps every camera adjustment one tap away via a unified floating card and bottom mode rail.
+ */
+export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
+  const {
+    focusRef,
+    onClose,
+    stock,
+    recipe,
+    live,
+    hasPro,
+    wbPreset,
+    tempOverride,
+    onSelectWbPreset,
+    onChangeTemp,
+    lightOffset,
+    onChangeLightOffset,
+    delay,
+    onChangeDelay,
+    guide,
+    onChangeGuide,
+    levelEnabled,
+    onToggleLevel,
+    showFocalTag,
+    onToggleFocalTag,
+    dualPreset,
+    onToggleDualPreset,
+    grainOverride,
+    fadeOverride,
+    halationOverride,
+    bloomOverride,
+    vignetteOverride,
+    contrastOverride,
+    onChangeGrain,
+    onChangeFade,
+    onChangeHalation,
+    onChangeBloom,
+    onChangeVignette,
+    onChangeContrast,
+    stampDate,
+    cameraDateStamp,
+    onChangeDateStamp,
+    mirrorCamera,
+    onToggleMirror,
+    doubleExposure,
+    doubleBlend,
+    onToggleDoubleExposure,
+    onCycleDoubleBlend,
+    soundEnabled,
+    onToggleSound,
+    hapticsEnabled,
+    onToggleHaptics,
+    highResExport,
+    onToggleHighResExport,
+    preserveCameraSettings,
+    onTogglePreserveCameraSettings,
+    onSaveLook,
+    onImportPhoto,
+    onOpenTemplates,
+    onTryStudio,
+  } = props;
+
+  const [mode, setMode] = useState<SettingsMode>("wb");
+  const [dial, setDial] = useState<SettingsDial>("grain");
+  const titleId = useId();
+  const rangeId = useId();
+
+  const tuneDials: {
+    id: SettingsDial;
+    label: string;
+    value: number;
+    defaultValue: number;
+    override?: number;
+    onChange: (v?: number) => void;
+  }[] = [
+    { id: "grain", label: "Grain", value: recipe.grain, defaultValue: stock.defaultGrain, override: grainOverride, onChange: onChangeGrain },
+    { id: "fade", label: "Fade", value: recipe.fade, defaultValue: stock.defaultFade, override: fadeOverride, onChange: onChangeFade },
+    { id: "halation", label: "Halation", value: halationOverride ?? Math.round(stock.halation * 100), defaultValue: Math.round(stock.halation * 100), override: halationOverride, onChange: onChangeHalation },
+    { id: "bloom", label: "Bloom", value: bloomOverride ?? Math.round((stock.bloom ?? 0.14) * 100), defaultValue: Math.round((stock.bloom ?? 0.14) * 100), override: bloomOverride, onChange: onChangeBloom },
+    { id: "vignette", label: "Vignette", value: vignetteOverride ?? Math.round((stock.vignette ?? 0.22) * 100), defaultValue: Math.round((stock.vignette ?? 0.22) * 100), override: vignetteOverride, onChange: onChangeVignette },
+    { id: "contrast", label: "Contrast", value: contrastOverride ?? 50, defaultValue: 50, override: contrastOverride, onChange: onChangeContrast },
+  ];
+
+  const activeDial = tuneDials.find((d) => d.id === dial) ?? tuneDials[0];
+  const anyTuneCustom = tuneDials.some((d) => d.override !== undefined);
+  const currentWb = WB_PRESETS.find((w) => w.id === wbPreset) ?? WB_PRESETS[0];
+  const wbIsCustom = wbPreset !== "auto" || tempOverride !== undefined;
+  const wbDisplay = (() => {
+    if (tempOverride !== undefined && currentWb.temp !== tempOverride) {
+      return `${Math.round(2600 + tempOverride * 58)}K`;
+    }
+    return currentWb.title;
+  })();
+
+  const guidesDisplay = (() => {
+    const parts: string[] = [];
+    if (guide === "grid") parts.push("3×3 GRID");
+    else if (guide === "center") parts.push("CENTER");
+    if (levelEnabled) parts.push("LEVEL");
+    return parts.length > 0 ? parts.join(" · ") : "OFF";
+  })();
+
+  const stampDisplay = cameraDateStamp.dateStamp
+    ? formatFilmDateStamp(stampDate, cameraDateStamp.dateStyle)
+    : "OFF";
+
+  const modeMeta: Record<SettingsMode, { kicker: string; value: string; modified: boolean; resetLabel: string }> = {
+    wb: { kicker: "WHITE BALANCE", value: wbDisplay, modified: wbIsCustom, resetLabel: "Reset white balance to Auto" },
+    ev: { kicker: "EXPOSURE", value: formatEv(lightOffset), modified: lightOffset !== 0, resetLabel: "Reset exposure to 0.0 EV" },
+    timer: { kicker: "SELF TIMER", value: delay ? `${delay} SEC` : "OFF", modified: delay !== 0, resetLabel: "Turn timer off" },
+    guides: { kicker: "COMPOSITION", value: guidesDisplay, modified: guide !== "off" || levelEnabled, resetLabel: "Turn guides and level off" },
+    tune: { kicker: "LOOK FINE-TUNE", value: `${activeDial.label.toUpperCase()} · ${activeDial.value}`, modified: anyTuneCustom, resetLabel: "Reset all look adjustments" },
+    stamp: { kicker: "DATE STAMP", value: stampDisplay, modified: Boolean(cameraDateStamp.dateStamp), resetLabel: "Turn date stamp off" },
+    prefs: { kicker: "CAMERA", value: "PREFERENCES", modified: false, resetLabel: "Save current look" },
+  };
+
+  const activeMeta = modeMeta[mode];
+
+  const handleAutoOrAction = () => {
+    void triggerSelectionHaptic();
+    if (mode === "wb") {
+      onSelectWbPreset("auto");
+    } else if (mode === "ev") {
+      onChangeLightOffset(0);
+    } else if (mode === "timer") {
+      onChangeDelay(0);
+    } else if (mode === "guides") {
+      onChangeGuide("off");
+      if (levelEnabled) onToggleLevel();
+    } else if (mode === "tune") {
+      onChangeGrain(undefined);
+      onChangeFade(undefined);
+      onChangeHalation(undefined);
+      onChangeBloom(undefined);
+      onChangeVignette(undefined);
+      onChangeContrast(undefined);
+    } else if (mode === "stamp") {
+      onChangeDateStamp({ dateStamp: false });
+    } else {
+      onSaveLook();
+    }
+  };
+
+  const railTabs: { id: SettingsMode; label: string; Icon: typeof Sun; dot: boolean }[] = [
+    { id: "wb", label: "WB", Icon: Contrast, dot: wbIsCustom },
+    { id: "ev", label: "EV", Icon: Sun, dot: lightOffset !== 0 },
+    { id: "timer", label: "Timer", Icon: Timer, dot: delay > 0 },
+    { id: "guides", label: "Guides", Icon: Grid2x2, dot: guide !== "off" || levelEnabled },
+    { id: "tune", label: "Tune", Icon: SlidersHorizontal, dot: anyTuneCustom },
+    { id: "stamp", label: "Stamp", Icon: CalendarDays, dot: Boolean(cameraDateStamp.dateStamp) },
+    { id: "prefs", label: "Prefs", Icon: Settings2, dot: mirrorCamera || doubleExposure || preserveCameraSettings },
+  ];
+
+  return (
+    <section
+      ref={focusRef}
+      tabIndex={-1}
+      className="capture-dock-panel settings-deck liquid-glass"
+      aria-labelledby={titleId}
+    >
+      <div className="settings-deck-head">
+        <button
+          type="button"
+          className="settings-deck-circle"
+          aria-label="Close settings"
+          onClick={onClose}
+        >
+          <X size={16} strokeWidth={1.9} aria-hidden="true" />
+        </button>
+
+        <div className="settings-deck-title">
+          <h2 id={titleId} className="settings-deck-kicker">{activeMeta.kicker}</h2>
+          <p className="settings-deck-value">{activeMeta.value}</p>
+        </div>
+
+        <button
+          type="button"
+          className="settings-deck-circle"
+          data-active={activeMeta.modified || undefined}
+          aria-label={activeMeta.resetLabel}
+          title={activeMeta.resetLabel}
+          onClick={handleAutoOrAction}
+        >
+          {mode === "prefs"
+            ? <BookmarkPlus size={15} strokeWidth={1.8} aria-hidden="true" />
+            : <span className="settings-deck-auto" aria-hidden="true">A</span>}
+        </button>
+      </div>
+
+      <div className="settings-deck-body">
+        {mode === "wb" && (
+          <>
+            <div className="settings-option-row" role="group" aria-label="White balance presets">
+              {WB_PRESETS.map((item) => {
+                const pressed = wbPreset === item.id && (item.id !== "auto" || tempOverride === undefined);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={pressed}
+                    aria-label={`${item.label} ${item.kelvin}`}
+                    onClick={() => {
+                      onSelectWbPreset(item.id);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <span className="settings-option-icon">{renderWbIcon(item.id)}</span>
+                    <small>{item.label}</small>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="settings-fine-slider">
+              <div className="settings-fine-labels" aria-hidden="true">
+                <span>Cool</span>
+                <label htmlFor={rangeId}>Kelvin Shift</label>
+                <span>Warm</span>
+              </div>
+              <div className="develop-ticks">
+                <input
+                  id={rangeId}
+                  className="develop-range"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={tempOverride ?? currentWb.temp ?? 50}
+                  aria-label="Fine white balance temperature"
+                  onChange={(e) => onChangeTemp(Number(e.target.value))}
+                />
+              </div>
+            </div>
+          </>
+        )}
+
+        {mode === "ev" && (
+          <div className="settings-fine-slider">
+            <div className="settings-fine-labels" aria-hidden="true">
+              <span>-2.0</span>
+              <span>-1.0</span>
+              <label htmlFor={rangeId}>0.0</label>
+              <span>+1.0</span>
+              <span>+2.0</span>
+            </div>
+            <div className="develop-ticks">
+              <input
+                id={rangeId}
+                className="develop-range"
+                type="range"
+                min={-24}
+                max={24}
+                step={1}
+                value={lightOffset}
+                aria-label="Exposure compensation"
+                aria-valuetext={formatEv(lightOffset)}
+                onChange={(e) => onChangeLightOffset(Number(e.target.value))}
+              />
+            </div>
+          </div>
+        )}
+
+        {mode === "timer" && (
+          <div className="settings-option-row settings-option-row-4" role="group" aria-label="Self timer duration">
+            {TIMER_CHOICES.map(({ seconds, label }) => (
+              <button
+                key={seconds}
+                type="button"
+                aria-pressed={delay === seconds}
+                onClick={() => {
+                  onChangeDelay(seconds);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <span className="settings-option-value">{label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {mode === "guides" && (
+          <>
+            <div className="settings-option-row settings-option-row-3" role="group" aria-label="Framing guide overlay">
+              {GUIDE_CHOICES.map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={guide === id}
+                  onClick={() => {
+                    onChangeGuide(id);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <span className="settings-option-icon"><Icon size={17} strokeWidth={1.65} aria-hidden="true" /></span>
+                  <small>{label}</small>
+                </button>
+              ))}
+            </div>
+            <div className="settings-prefs-grid">
+              <button
+                type="button"
+                className="capture-tile"
+                aria-pressed={levelEnabled}
+                onClick={() => {
+                  onToggleLevel();
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <Compass size={15} strokeWidth={1.65} aria-hidden="true" />
+                <span>Level</span>
+                <small>{levelEnabled ? "On" : "Off"}</small>
+              </button>
+              <button
+                type="button"
+                className="capture-tile"
+                aria-pressed={showFocalTag}
+                onClick={() => {
+                  onToggleFocalTag(!showFocalTag);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <Gauge size={15} strokeWidth={1.65} aria-hidden="true" />
+                <span>Focal (mm)</span>
+                <small>{showFocalTag ? "On" : "Off"}</small>
+              </button>
+            </div>
+          </>
+        )}
+
+        {mode === "tune" && (
+          <>
+            <div className="capture-dial-tabs" role="group" aria-label="Fine tune parameter">
+              {tuneDials.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-pressed={dial === item.id}
+                  data-tuned={item.override !== undefined ? "" : undefined}
+                  onClick={() => {
+                    setDial(item.id);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <div className="settings-fine-slider">
+              <div className="settings-fine-labels">
+                <label htmlFor={rangeId}>{activeDial.label}</label>
+                {activeDial.override !== undefined && (
+                  <button
+                    type="button"
+                    className="capture-dial-reset"
+                    onClick={() => {
+                      activeDial.onChange(undefined);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    Reset
+                  </button>
+                )}
+                <output htmlFor={rangeId}>{activeDial.value}</output>
+              </div>
+              <div className="develop-ticks">
+                <input
+                  id={rangeId}
+                  className="develop-range"
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={activeDial.value}
+                  onChange={(e) => activeDial.onChange(Number(e.target.value))}
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              className="capture-tile capture-tile-wide mt-2"
+              aria-pressed={dualPreset}
+              onClick={() => {
+                onToggleDualPreset(!dualPreset);
+                void triggerSelectionHaptic();
+              }}
+            >
+              <Layers2 size={15} strokeWidth={1.65} aria-hidden="true" />
+              <span>Dual Preset {!hasPro && <em className="capture-moat-badge">PRO</em>}</span>
+              <small>{dualPreset ? "On" : "Off"}</small>
+            </button>
+          </>
+        )}
+
+        {mode === "stamp" && (
+          <DateStampControls date={stampDate} settings={cameraDateStamp} onChange={onChangeDateStamp} />
+        )}
+
+        {mode === "prefs" && (
+          <>
+            <div className="settings-prefs-grid">
+              <button
+                type="button"
+                className="capture-tile"
+                aria-pressed={mirrorCamera}
+                onClick={() => {
+                  onToggleMirror(!mirrorCamera);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <FlipHorizontal2 size={15} strokeWidth={1.65} aria-hidden="true" />
+                <span>Mirror Front</span>
+                <small>{mirrorCamera ? "On" : "Off"}</small>
+              </button>
+              <button
+                type="button"
+                className="capture-tile"
+                aria-pressed={doubleExposure}
+                onClick={() => {
+                  onToggleDoubleExposure(!doubleExposure);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <Layers2 size={15} strokeWidth={1.65} aria-hidden="true" />
+                <span>Double Exp.</span>
+                <small>{doubleExposure ? "On" : "Off"}</small>
+              </button>
+              {doubleExposure && (
+                <button
+                  type="button"
+                  className="capture-tile capture-tile-wide"
+                  onClick={() => {
+                    onCycleDoubleBlend();
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <Sparkles size={15} strokeWidth={1.65} aria-hidden="true" />
+                  <span>Double Exposure Blend</span>
+                  <small>{doubleBlend === "soft-light" ? "Soft Light" : doubleBlend === "lighten" ? "Lighten" : "Screen"}</small>
+                </button>
+              )}
+              <button
+                type="button"
+                className="capture-tile"
+                aria-pressed={soundEnabled}
+                onClick={() => {
+                  onToggleSound(!soundEnabled);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                {soundEnabled ? <Volume2 size={15} strokeWidth={1.65} aria-hidden="true" /> : <VolumeX size={15} strokeWidth={1.65} aria-hidden="true" />}
+                <span>Shutter Sound</span>
+                <small>{soundEnabled ? "On" : "Off"}</small>
+              </button>
+              <button
+                type="button"
+                className="capture-tile"
+                aria-pressed={hapticsEnabled}
+                onClick={() => {
+                  onToggleHaptics(!hapticsEnabled);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <Vibrate size={15} strokeWidth={1.65} aria-hidden="true" />
+                <span>Haptics</span>
+                <small>{hapticsEnabled ? "On" : "Off"}</small>
+              </button>
+              <button
+                type="button"
+                className="capture-tile"
+                aria-pressed={highResExport}
+                onClick={() => {
+                  onToggleHighResExport(!highResExport);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <Sparkles size={15} strokeWidth={1.65} aria-hidden="true" />
+                <span>High-Res {!hasPro && <em className="capture-moat-badge">PRO</em>}</span>
+                <small>{highResExport ? "On" : "Std"}</small>
+              </button>
+              <button
+                type="button"
+                className="capture-tile"
+                aria-pressed={preserveCameraSettings}
+                onClick={() => {
+                  onTogglePreserveCameraSettings(!preserveCameraSettings);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <BookmarkPlus size={15} strokeWidth={1.65} aria-hidden="true" />
+                <span>Preserve</span>
+                <small>{preserveCameraSettings ? "On" : "Off"}</small>
+              </button>
+            </div>
+            <div className="settings-quick-row" role="group" aria-label="Quick actions">
+              <button type="button" onClick={onSaveLook}>
+                <BookmarkPlus size={15} strokeWidth={1.7} aria-hidden="true" />
+                <span>Save Look</span>
+              </button>
+              <button type="button" onClick={onImportPhoto}>
+                <ImagePlus size={15} strokeWidth={1.7} aria-hidden="true" />
+                <span>Import</span>
+              </button>
+              {live ? (
+                <button type="button" onClick={onOpenTemplates}>
+                  <LayoutTemplate size={15} strokeWidth={1.7} aria-hidden="true" />
+                  <span>Templates</span>
+                </button>
+              ) : (
+                <button type="button" onClick={onTryStudio}>
+                  <SlidersHorizontal size={15} strokeWidth={1.7} aria-hidden="true" />
+                  <span>Develop</span>
+                </button>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+
+      <nav className="settings-mode-rail" aria-label="Settings categories">
+        {railTabs.map(({ id, label, Icon, dot }) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={mode === id}
+            data-modified={dot || undefined}
+            onClick={() => {
+              setMode(id);
+              void triggerSelectionHaptic();
+            }}
+          >
+            <Icon size={14} strokeWidth={1.7} aria-hidden="true" />
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
+    </section>
+  );
+}
