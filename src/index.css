@@ -225,16 +225,13 @@
 }
 
 @keyframes shutter-flash {
-  0% {
-    opacity: 0.85;
-  }
-  100% {
-    opacity: 0;
-  }
+  0% { opacity: 0; }
+  10% { opacity: 0.88; }
+  100% { opacity: 0; }
 }
 
 .animate-shutter-flash {
-  animation: shutter-flash 0.36s ease-out forwards;
+  animation: shutter-flash 0.22s ease-out forwards;
 }
 
 @keyframes thumb-develop {
@@ -1418,9 +1415,10 @@ button:disabled { cursor: default; }
   background: rgba(255, 255, 255, 0.16);
   box-shadow: inset 0 0 0 1.25px rgba(255, 255, 255, 0.45);
 }
-.capture-shutter { display: grid; place-items: center; width: 68px; aspect-ratio: 1; border: 1.5px solid #f6f5f2; border-radius: 50%; background: #15151391; }
+.capture-shutter { display: grid; place-items: center; width: 72px; aspect-ratio: 1; border: 1.5px solid #f6f5f2; border-radius: 50%; background: #15151391; }
 .capture-shutter > span { width: calc(100% - 8px); aspect-ratio: 1; border-radius: 50%; background: #f6f5f2; transition: scale 180ms var(--spring); }
 .capture-shutter:active > span { scale: .86; }
+.capture-shutter.is-recording { color: #ff6b57; border-color: #ff6b57; background: rgba(255, 107, 87, 0.14); }
 .capture-shutter:disabled { opacity: .5; }
 .capture-review {
   position: fixed;
@@ -3398,4 +3396,100 @@ button:disabled { cursor: default; }
   border-radius: 14px;
   background: color-mix(in srgb, currentColor 10%, transparent);
   font: 500 13px/1.2 ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+/* === Liquid Glass Video Cadence HUD & Clip Preview === */
+.capture-video-trigger[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+.video-hud-bar {
+  position: absolute;
+  z-index: 12;
+  top: calc(var(--top-inset) + 58px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  max-width: calc(100% - 28px);
+  --glass-base: rgba(16, 18, 22, 0.54);
+  --glass-blur: 20px;
+}
+.video-hud-cadence {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.video-hud-cadence button,
+.video-hud-mic {
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 600 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  color: rgba(255, 253, 248, 0.66);
+}
+.video-hud-cadence button[aria-pressed="true"],
+.video-hud-mic[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+.video-hud-rec {
+  padding-inline: 8px;
+  font: 650 11px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  color: #ff6b57;
+  font-variant-numeric: tabular-nums;
+}
+.video-clip-card {
+  position: absolute;
+  z-index: 14;
+  left: 50%;
+  bottom: calc(var(--bottom-inset) + 170px);
+  transform: translateX(-50%);
+  width: min(264px, calc(100% - 32px));
+  padding: 8px;
+  border-radius: 18px;
+  --glass-base: rgba(16, 18, 22, 0.66);
+  --glass-blur: 22px;
+  animation: capture-panel-enter 180ms var(--spring) both;
+}
+.video-clip-card video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  border-radius: 12px;
+  background: #0a0a0c;
+  object-fit: cover;
+}
+.video-clip-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 2px 2px;
+  color: rgba(255, 255, 255, 0.84);
+  font-size: 11px;
+  font-weight: 600;
+}
+.video-clip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.video-clip-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
 }

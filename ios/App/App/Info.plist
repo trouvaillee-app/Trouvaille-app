@@ -38,6 +38,8 @@
 	<false/>
 	<key>NSCameraUsageDescription</key>
 	<string>Trouvaille uses the camera to capture photographs with live film stock previews.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Trouvaille records optional ambient audio when capturing film video clips.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Trouvaille accesses your photo library so you can import photographs to develop and compose.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

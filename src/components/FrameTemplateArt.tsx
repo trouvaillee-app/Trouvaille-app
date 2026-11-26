@@ -52,6 +52,7 @@ export function FrameTemplateArt({
       )}
       {preset.id === "slide-mount" && <span className="tpl-art-slide-mount" />}
       {preset.id === "darkroom-carrier" && <span className="tpl-art-darkroom" />}
+      {preset.id === "contact-6" && <span className="tpl-art-darkroom" style={{ inset: "11% 6.75% auto", height: "1px", border: 0, background: "rgba(38,33,27,0.16)" }} />}
       {preset.id === "polaroid-float" && <span className="tpl-art-polaroid" />}
       {preset.id === "glass-mount" && <span className="tpl-art-glass-slab" />}
 

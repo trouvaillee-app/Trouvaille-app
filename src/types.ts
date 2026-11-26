@@ -240,7 +240,9 @@ export type CameraFramePreset =
   | "instax-mini"
   | "contact-register"
   | "chroniques"
-  | "cinema-5";
+  | "cinema-5"
+  | "letterbox"
+  | "contact-6";
 
 export type TemplateCategory = "all" | "film" | "cinema" | "editorial" | "strip" | "archive";
 

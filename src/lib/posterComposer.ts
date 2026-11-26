@@ -870,6 +870,74 @@ async function drawFramePreset(
     drawCreditMark(ctx, W / 2, H - 26, creditsText, "rgba(244,240,232,0.58)", logoDark);
     return;
   }
+
+  if (preset.id === "letterbox") {
+    ctx.fillStyle = paper ? getPaperColor(resolvedTone) : "#0c0d0f";
+    ctx.fillRect(0, 0, W, H);
+    paintPaperMicroTexture(ctx, W, H, !paper);
+    const slot = preset.slots[0];
+    const x = Math.round(W * slot.x);
+    const y = Math.round(H * slot.y);
+    const w = Math.round(W * slot.w);
+    const h = Math.round(H * slot.h);
+    const tile = await renderDevelopedTile(photos[0], w, h, env);
+    drawRecessedPhoto(ctx, tile, x, y, w, h, 3, !paper);
+    const fg = paper ? "#26211b" : "rgba(244,240,232,0.88)";
+    const mu = paper ? "#6a6255" : "rgba(244,240,232,0.56)";
+    if (options.title.trim()) {
+      ctx.fillStyle = fg;
+      ctx.font = getTitleFontCss(options.titleFont, 26);
+      ctx.textAlign = "left";
+      ctx.fillText(options.title.trim(), x, y + h + 22, w * 0.68);
+    }
+    ctx.fillStyle = mu;
+    ctx.font = '600 13px ui-monospace, "SF Mono", Menlo, monospace';
+    ctx.textAlign = "right";
+    ctx.fillText((options.subtitle?.trim() || "2.39:1 WIDE FRAME").toUpperCase(), x + w, y + h + 20);
+    drawCreditMark(ctx, W / 2, H - 14, creditsText, mu, paper ? logoLight : logoDark);
+    return;
+  }
+
+  if (preset.id === "contact-6") {
+    const bg = getPaperColor(resolvedTone);
+    const isDark = bg === "#121213";
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+    paintPaperMicroTexture(ctx, W, H, isDark);
+    const fg = isDark ? "#f4efe6" : "#221f19";
+    const mu = isDark ? "rgba(244,239,230,0.56)" : "#786e60";
+
+    ctx.save();
+    ctx.fillStyle = fg;
+    ctx.font = getTitleFontCss(options.titleFont, 46);
+    ctx.textAlign = "left";
+    ctx.fillText(options.title.trim() || "Contact Proof", Math.round(W * 0.0675), 118, W * 0.58);
+    ctx.fillStyle = mu;
+    ctx.font = '500 15px ui-monospace, "SF Mono", Menlo, monospace';
+    ctx.textAlign = "right";
+    ctx.fillText((options.subtitle?.trim() || "CONTACT PROOF · 06").toUpperCase(), Math.round(W * 0.9325), 114);
+    ctx.fillStyle = isDark ? "rgba(244,239,230,0.16)" : "rgba(34,31,25,0.16)";
+    ctx.fillRect(Math.round(W * 0.0675), 146, Math.round(W * 0.865), 1);
+    ctx.restore();
+
+    for (const [idx, slot] of preset.slots.entries()) {
+      const sx = Math.round(W * slot.x);
+      const sy = Math.round(H * slot.y);
+      const sw = Math.round(W * slot.w);
+      const sh = Math.round(H * slot.h);
+      const p = photos[idx] ?? photos[photos.length - 1];
+      const tile = await renderDevelopedTile(p, sw, sh, env);
+      drawRecessedPhoto(ctx, tile, sx, sy, sw, sh, 2, isDark);
+      ctx.save();
+      ctx.fillStyle = mu;
+      ctx.font = '500 13px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.textAlign = "left";
+      ctx.fillText(`${String(p.frameNumber ?? idx + 1).padStart(2, "0")}A`, sx, sy - 8);
+      ctx.restore();
+    }
+    drawCreditMark(ctx, W / 2, H - 56, creditsText, mu, isDark ? logoDark : logoLight);
+    return;
+  }
   if (preset.captionAt !== undefined) {
     for (const [index, slot] of preset.slots.entries()) {
       const width = Math.round(W * slot.w);

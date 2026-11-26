@@ -68,7 +68,7 @@ export function LiveTemplateOverlay({
                   <span className="live-tpl-vf-reticle" />
                 </span>
               )}
-              {id === "cinema" && <span className="live-tpl-cinema-tag">2.39:1</span>}
+              {(id === "cinema" || id === "letterbox") && <span className="live-tpl-cinema-tag">2.39:1</span>}
             </div>
           );
         }

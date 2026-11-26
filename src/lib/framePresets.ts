@@ -555,6 +555,41 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
       { x: 0.135, y: 0.76, w: 0.73, h: 0.155 },
     ],
   },
+  {
+    id: "letterbox",
+    name: "Letterbox",
+    title: "",
+    subtitle: "WIDE FRAME",
+    description: "A quiet widescreen frame with a slim archival edge and cinema spacing.",
+    category: "cinema",
+    count: 1,
+    aspect: "2.39:1",
+    photoRatio: 2.39,
+    defaultTone: "obsidian",
+    previewBg: "#0f1012",
+    slots: [{ x: 0.045, y: 0.08, w: 0.91, h: 0.84 }],
+  },
+  {
+    id: "contact-6",
+    name: "Contact 6",
+    title: "",
+    subtitle: "CONTACT PROOF",
+    description: "Six small exposures arranged 3 across on warm ivory cotton stock.",
+    category: "archive",
+    count: 6,
+    aspect: "4:5",
+    photoRatio: 0.82,
+    defaultTone: "ivory",
+    previewBg: "#efeae0",
+    slots: [
+      { x: 0.0675, y: 0.21, w: 0.275, h: 0.268 },
+      { x: 0.3625, y: 0.21, w: 0.275, h: 0.268 },
+      { x: 0.6575, y: 0.21, w: 0.275, h: 0.268 },
+      { x: 0.0675, y: 0.515, w: 0.275, h: 0.268 },
+      { x: 0.3625, y: 0.515, w: 0.275, h: 0.268 },
+      { x: 0.6575, y: 0.515, w: 0.275, h: 0.268 },
+    ],
+  },
 ] as const;
 
 /**
@@ -740,6 +775,8 @@ const presetSamples: Partial<Record<CameraFramePreset, readonly (typeof STUDIO_R
   "contact-register": [STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[4], STUDIO_ROLL_PHOTOS[5], STUDIO_ROLL_PHOTOS[9], STUDIO_ROLL_PHOTOS[10]],
   chroniques: [STUDIO_ROLL_PHOTOS[6]],
   "cinema-5": [STUDIO_ROLL_PHOTOS[4], STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[1], STUDIO_ROLL_PHOTOS[10], STUDIO_ROLL_PHOTOS[8]],
+  letterbox: [STUDIO_ROLL_PHOTOS[2]],
+  "contact-6": [STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[5], STUDIO_ROLL_PHOTOS[7], STUDIO_ROLL_PHOTOS[9], STUDIO_ROLL_PHOTOS[11]],
 };
 const samplePath = (file: string) => `/studio-roll/${file}.jpg`;
 
