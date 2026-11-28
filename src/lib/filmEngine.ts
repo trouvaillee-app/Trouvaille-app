@@ -10,6 +10,7 @@ import { getFlashExposureGain, getFlashHighlightChroma } from "./flashGrade";
 import { makePrintLightField, finishPrintPixel, PRINT_SHADER } from "./printFinish";
 import { agxToneMapRGB, linearToSrgbChannel, srgbToLinearChannel } from "./shaders/agxToneMap";
 import { applyOrganicFilmGrainCPU } from "./shaders/filmGrain";
+import { getFilmGL, type FilmGLContext } from "./shaders/glContext";
 import { mapFlareIdToGpuMode, mapLeakIdToGpuMode, mapLensIdToGpuMode, renderV3WebGL } from "./shaders/v3Pipeline";
 
 const neutralStock: FilmStockSpec = {
@@ -415,7 +416,7 @@ void main() {
 `;
 
 interface WebGLRendererState {
-  gl: WebGLRenderingContext;
+  gl: FilmGLContext;
   program: WebGLProgram;
   texture: WebGLTexture;
   cubeTexture: WebGLTexture;
@@ -433,7 +434,7 @@ function initWebGL(canvas: HTMLCanvasElement): WebGLRendererState | null {
   const cached = glCache.get(canvas);
   if (cached) return cached;
   try {
-    const gl = canvas.getContext("webgl", {
+    const gl = getFilmGL(canvas, {
       preserveDrawingBuffer: true,
       antialias: false,
       alpha: false,

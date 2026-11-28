@@ -48,12 +48,12 @@ vec3 applyOrganicFilmGrain(
 ) {
   if (intensity <= 0.001) return color;
   float scale = max(0.55, grainSize);
-  // Keep physical grain size consistent across viewport & full-res export
-  float refEdge = min(max(resolution.x, resolution.y), 1600.0);
-  vec2 p = uv * (resolution / max(1.0, max(resolution.x, resolution.y))) * (refEdge * 0.56 / scale);
+  // Normalize grain density to the short edge so preview and full-res export match identically
+  float shortEdge = max(1.0, min(resolution.x, resolution.y));
+  vec2 p = (uv * resolution / shortEdge) * (900.0 / scale);
 
   float z = mod(seed, 997.0) * 0.37;
-  float halide = hash33(vec3(floor(p * 1.45), z)).x * 2.0 - 1.0;
+  float halide = valueNoise3D(vec3(p * 1.9, z + 5.0));
   float fine = valueNoise3D(vec3(p, z));
   float coarse = valueNoise3D(vec3(p * 0.48 + vec2(17.3, 9.1), z + 11.7));
   float lumaGrain = halide * 0.46 + fine * 0.34 + coarse * 0.20;
@@ -80,7 +80,41 @@ vec3 applyOrganicFilmGrain(
 function hash1(x: number, y: number, z: number): number {
   let n = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453123;
   n -= Math.floor(n);
-  return n * 2 - 1;
+  return n;
+}
+
+function valueNoise3DCPU(x: number, y: number, z: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const iz = Math.floor(z);
+  let fx = x - ix;
+  let fy = y - iy;
+  let fz = z - iz;
+  fx = fx * fx * (3 - 2 * fx);
+  fy = fy * fy * (3 - 2 * fy);
+  fz = fz * fz * (3 - 2 * fz);
+
+  const n000 = hash1(ix, iy, iz);
+  const n100 = hash1(ix + 1, iy, iz);
+  const n010 = hash1(ix, iy + 1, iz);
+  const n110 = hash1(ix + 1, iy + 1, iz);
+  const n001 = hash1(ix, iy, iz + 1);
+  const n101 = hash1(ix + 1, iy, iz + 1);
+  const n011 = hash1(ix, iy + 1, iz + 1);
+  const n111 = hash1(ix + 1, iy + 1, iz + 1);
+
+  const nx00 = n000 + (n100 - n000) * fx;
+  const nx10 = n010 + (n110 - n010) * fx;
+  const nx01 = n001 + (n101 - n001) * fx;
+  const nx11 = n011 + (n111 - n011) * fx;
+
+  const nxy0 = nx00 + (nx10 - nx00) * fy;
+  const nxy1 = nx01 + (nx11 - nx01) * fy;
+  return (nxy0 + (nxy1 - nxy0) * fz) * 2 - 1;
+}
+
+export function grainCellsAcrossShortEdge(grainSize: number): number {
+  return 900 / Math.max(0.55, grainSize);
 }
 
 /**
@@ -98,16 +132,16 @@ export function applyOrganicFilmGrainCPU(
   seed: number,
 ): void {
   if (intensity <= 0.001) return;
-  const scale = Math.max(0.55, grainSize);
-  const maxEdge = Math.max(1, Math.max(width, height));
-  const refEdge = Math.min(maxEdge, 1600);
-  const px = Math.floor(u * (width / maxEdge) * (refEdge * 0.56 / scale));
-  const py = Math.floor(v * (height / maxEdge) * (refEdge * 0.56 / scale));
+  const shortEdge = Math.max(1, Math.min(width, height));
+  const cells = grainCellsAcrossShortEdge(grainSize);
+  const px = (u * width / shortEdge) * cells;
+  const py = (v * height / shortEdge) * cells;
   const z = (seed % 997) * 0.37;
 
-  const fine = hash1(px, py, z);
-  const coarse = hash1(Math.floor(px * 0.48 + 17.3), Math.floor(py * 0.48 + 9.1), z + 11.7);
-  const lumaGrain = fine * 0.72 + coarse * 0.28;
+  const halide = valueNoise3DCPU(px * 1.9, py * 1.9, z + 5.0);
+  const fine = valueNoise3DCPU(px, py, z);
+  const coarse = valueNoise3DCPU(px * 0.48 + 17.3, py * 0.48 + 9.1, z + 11.7);
+  const lumaGrain = halide * 0.46 + fine * 0.34 + coarse * 0.20;
 
   const luma = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
   const t = Math.min(1, Math.max(0, (luma - 0.18) / (0.94 - 0.18)));
@@ -119,9 +153,9 @@ export function applyOrganicFilmGrainCPU(
 
   if (colorGrainRatio > 0.001) {
     const ratio = Math.min(0.45, colorGrainRatio);
-    const cr = hash1(Math.floor(px * 0.78 + 31.7), Math.floor(py * 0.78 + 5.4), z + 3.1);
-    const cg = hash1(Math.floor(px * 0.78 + 12.2), Math.floor(py * 0.78 + 41.9), z + 7.3);
-    const cb = hash1(Math.floor(px * 0.78 + 53.1), Math.floor(py * 0.78 + 22.8), z + 13.9);
+    const cr = valueNoise3DCPU(px * 0.78 + 31.7, py * 0.78 + 5.4, z + 3.1);
+    const cg = valueNoise3DCPU(px * 0.78 + 12.2, py * 0.78 + 41.9, z + 7.3);
+    const cb = valueNoise3DCPU(px * 0.78 + 53.1, py * 0.78 + 22.8, z + 13.9);
     rgb[0] = Math.min(255, Math.max(0, rgb[0] + (lumaGrain * (1 - ratio) + cr * ratio) * amp));
     rgb[1] = Math.min(255, Math.max(0, rgb[1] + (lumaGrain * (1 - ratio) + cg * ratio) * amp));
     rgb[2] = Math.min(255, Math.max(0, rgb[2] + (lumaGrain * (1 - ratio) + cb * ratio) * amp));

@@ -1,7 +1,7 @@
-const shoulderStart = 0.48;
-const shoulderStrength = 0.68;
-const midtoneLift = 0.09;
-const highlightChromaReduction = 0.18;
+const shoulderStart = 0.62;
+const shoulderStrength = 0.50;
+const midtoneLift = 0.06;
+const highlightChromaReduction = 0.08;
 
 function smoothstep(low: number, high: number, value: number): number {
   const t = Math.max(0, Math.min(1, (value - low) / (high - low)));

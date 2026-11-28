@@ -20,6 +20,7 @@
 import type { FilmOpticId } from "../filmOptics";
 import { AGX_GLSL } from "./agxToneMap";
 import { GRAIN_GLSL } from "./filmGrain";
+import { getFilmGL, isWebGL2Context, type FilmGLContext } from "./glContext";
 import {
   BLUR_PASS_FRAG,
   FULLSCREEN_VERT,
@@ -52,14 +53,44 @@ varying vec2 v_uv;
 ${AGX_GLSL}
 ${FLASH_GRADE_GLSL}
 
+vec3 fetchLut33(float r, float g, float b) {
+  vec2 uv = (vec2(r + 33.0 * b, g) + 0.5) / vec2(1089.0, 33.0);
+  return texture2D(u_cube, uv).rgb;
+}
+
 vec3 sampleLut33(vec3 rgb) {
   vec3 pos = clamp(rgb, 0.0, 1.0) * 32.0;
-  float z0 = floor(pos.b);
-  float z1 = min(32.0, z0 + 1.0);
-  float fz = pos.b - z0;
-  vec2 uv0 = (vec2(pos.r + 33.0 * z0, pos.g) + 0.5) / vec2(1089.0, 33.0);
-  vec2 uv1 = (vec2(pos.r + 33.0 * z1, pos.g) + 0.5) / vec2(1089.0, 33.0);
-  return mix(texture2D(u_cube, uv0).rgb, texture2D(u_cube, uv1).rgb, fz);
+  vec3 i0 = min(floor(pos), vec3(31.0));
+  vec3 f = pos - i0;
+  vec3 c000 = fetchLut33(i0.r, i0.g, i0.b);
+  vec3 c111 = fetchLut33(i0.r + 1.0, i0.g + 1.0, i0.b + 1.0);
+  if (f.r >= f.g) {
+    if (f.g >= f.b) {
+      vec3 c100 = fetchLut33(i0.r + 1.0, i0.g, i0.b);
+      vec3 c110 = fetchLut33(i0.r + 1.0, i0.g + 1.0, i0.b);
+      return (1.0 - f.r) * c000 + (f.r - f.g) * c100 + (f.g - f.b) * c110 + f.b * c111;
+    } else if (f.r >= f.b) {
+      vec3 c100 = fetchLut33(i0.r + 1.0, i0.g, i0.b);
+      vec3 c101 = fetchLut33(i0.r + 1.0, i0.g, i0.b + 1.0);
+      return (1.0 - f.r) * c000 + (f.r - f.b) * c100 + (f.b - f.g) * c101 + f.g * c111;
+    } else {
+      vec3 c001 = fetchLut33(i0.r, i0.g, i0.b + 1.0);
+      vec3 c101 = fetchLut33(i0.r + 1.0, i0.g, i0.b + 1.0);
+      return (1.0 - f.b) * c000 + (f.b - f.r) * c001 + (f.r - f.g) * c101 + f.g * c111;
+    }
+  } else if (f.b > f.g) {
+    vec3 c001 = fetchLut33(i0.r, i0.g, i0.b + 1.0);
+    vec3 c011 = fetchLut33(i0.r, i0.g + 1.0, i0.b + 1.0);
+    return (1.0 - f.b) * c000 + (f.b - f.g) * c001 + (f.g - f.r) * c011 + f.r * c111;
+  } else if (f.b > f.r) {
+    vec3 c010 = fetchLut33(i0.r, i0.g + 1.0, i0.b);
+    vec3 c011 = fetchLut33(i0.r, i0.g + 1.0, i0.b + 1.0);
+    return (1.0 - f.g) * c000 + (f.g - f.b) * c010 + (f.b - f.r) * c011 + f.r * c111;
+  } else {
+    vec3 c010 = fetchLut33(i0.r, i0.g + 1.0, i0.b);
+    vec3 c110 = fetchLut33(i0.r + 1.0, i0.g + 1.0, i0.b);
+    return (1.0 - f.g) * c000 + (f.g - f.r) * c010 + (f.r - f.b) * c110 + f.b * c111;
+  }
 }
 
 void main() {
@@ -130,10 +161,17 @@ uniform int u_flareMode;
 uniform float u_flareStrength;
 uniform int u_lensMode;
 uniform float u_lensStrength;
+uniform float u_flashFired;
 varying vec2 v_uv;
 
 ${GRAIN_GLSL}
 ${GPU_OPTICS_GLSL}
+
+float ditherHash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
 
 void main() {
   vec2 frameUv = (v_uv - u_frameRect.xy) / max(u_frameRect.zw, vec2(0.001));
@@ -178,6 +216,12 @@ void main() {
     c = mix(c, gelAndDust, frameWeight);
   }
 
+  // 5b. Radial direct-flash falloff before film grain
+  if (u_flashFired > 0.5) {
+    float flashFalloff = 1.0 - 0.16 * smoothstep(0.18, 0.95, r2);
+    c *= mix(1.0, flashFalloff, frameWeight);
+  }
+
   // 6. Animated Organic 3D Film Grain + Color Dye-Cloud Grain
   c = applyOrganicFilmGrain(c, v_uv, u_resolution, u_grain, u_grainSize, u_colorGrain, u_seed);
 
@@ -193,9 +237,32 @@ void main() {
     c = mix(c, leaked, frameWeight);
   }
 
+  // 9. Triangular-PDF dithering to eliminate 8-bit banding in skies & gradients
+  float dither = (ditherHash12(gl_FragCoord.xy + u_seed) - ditherHash12(gl_FragCoord.xy + vec2(17.3, 41.1) + u_seed)) / 255.0;
+  c += dither;
+
   gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }
 `;
+
+function ditherHash12CPU(x: number, y: number): number {
+  const fract = (v: number) => v - Math.floor(v);
+  let px = fract(x * 0.1031);
+  let py = fract(y * 0.1031);
+  let pz = fract(x * 0.1031);
+  const d = px * (py + 33.33) + py * (pz + 33.33) + pz * (px + 33.33);
+  px += d;
+  py += d;
+  pz += d;
+  return fract((px + py) * pz);
+}
+
+/**
+ * Pure TypeScript twin of the GPU triangular-PDF dither in [-1/255, +1/255].
+ */
+export function triangularDither(x: number, y: number, seed: number): number {
+  return (ditherHash12CPU(x + seed, y + seed) - ditherHash12CPU(x + 17.3 + seed, y + 41.1 + seed)) / 255;
+}
 
 export function mapLeakIdToGpuMode(id?: FilmOpticId): number {
   switch (id) {
@@ -290,10 +357,12 @@ interface FboTarget {
   tex: WebGLTexture;
   w: number;
   h: number;
+  halfFloat: boolean;
 }
 
 interface V3PipelineState {
-  gl: WebGLRenderingContext;
+  gl: FilmGLContext;
+  useHalfFloat: boolean;
   quadBuf: WebGLBuffer;
   srcTex: WebGLTexture;
   lutTex: WebGLTexture;
@@ -312,7 +381,7 @@ interface V3PipelineState {
 
 const v3Cache = new WeakMap<HTMLCanvasElement, V3PipelineState>();
 
-function compileProgram(gl: WebGLRenderingContext, vSrc: string, fSrc: string): WebGLProgram | null {
+function compileProgram(gl: FilmGLContext, vSrc: string, fSrc: string): WebGLProgram | null {
   const compile = (type: number, src: string) => {
     const sh = gl.createShader(type);
     if (!sh) return null;
@@ -339,7 +408,7 @@ function compileProgram(gl: WebGLRenderingContext, vSrc: string, fSrc: string): 
   return prog;
 }
 
-function createLinearTex(gl: WebGLRenderingContext): WebGLTexture | null {
+function createLinearTex(gl: FilmGLContext): WebGLTexture | null {
   const tex = gl.createTexture();
   if (!tex) return null;
   gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -350,31 +419,57 @@ function createLinearTex(gl: WebGLRenderingContext): WebGLTexture | null {
   return tex;
 }
 
-function createFbo(gl: WebGLRenderingContext, w: number, h: number): FboTarget | null {
+function allocateFboTexture(gl: FilmGLContext, tex: WebGLTexture, w: number, h: number, halfFloat: boolean): void {
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  if (halfFloat && isWebGL2Context(gl)) {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  } else {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  }
+}
+
+function createFbo(gl: FilmGLContext, w: number, h: number, halfFloat: boolean): FboTarget | null {
   const tex = createLinearTex(gl);
   const fbo = gl.createFramebuffer();
   if (!tex || !fbo) return null;
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  allocateFboTexture(gl, tex, w, h, halfFloat);
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  let actualHalfFloat = halfFloat;
+  if (halfFloat && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    actualHalfFloat = false;
+    allocateFboTexture(gl, tex, w, h, false);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  }
+  const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  return { fbo, tex, w, h };
+  if (!ok) return null;
+  return { fbo, tex, w, h, halfFloat: actualHalfFloat };
 }
 
-function resizeFbo(gl: WebGLRenderingContext, target: FboTarget, w: number, h: number) {
-  if (target.w === w && target.h === h) return;
+function resizeFbo(state: V3PipelineState, target: FboTarget, w: number, h: number): void {
+  if (target.w === w && target.h === h && target.halfFloat === state.useHalfFloat) return;
+  const { gl } = state;
   target.w = w;
   target.h = h;
-  gl.bindTexture(gl.TEXTURE_2D, target.tex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  allocateFboTexture(gl, target.tex, w, h, state.useHalfFloat);
+  if (state.useHalfFloat && !target.halfFloat) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (!ok) {
+      state.useHalfFloat = false;
+      allocateFboTexture(gl, target.tex, w, h, false);
+    }
+  }
+  target.halfFloat = state.useHalfFloat;
 }
 
 function initV3(canvas: HTMLCanvasElement): V3PipelineState | null {
   const cached = v3Cache.get(canvas);
   if (cached) return cached;
   try {
-    const gl = canvas.getContext("webgl", {
+    const gl = getFilmGL(canvas, {
       preserveDrawingBuffer: true,
       antialias: false,
       alpha: false,
@@ -392,20 +487,26 @@ function initV3(canvas: HTMLCanvasElement): V3PipelineState | null {
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
 
+    const wantsHalfFloat = isWebGL2Context(gl) && Boolean(gl.getExtension("EXT_color_buffer_float"));
+
     const srcTex = createLinearTex(gl);
     const lutTex = createLinearTex(gl);
-    const baseFbo = createFbo(gl, 2, 2);
-    const halA = createFbo(gl, 2, 2);
-    const halB = createFbo(gl, 2, 2);
-    const bloomA = createFbo(gl, 2, 2);
-    const bloomB = createFbo(gl, 2, 2);
+    const baseFbo = createFbo(gl, 2, 2, wantsHalfFloat);
+    const useHalfFloat = Boolean(baseFbo?.halfFloat);
+    const halA = createFbo(gl, 2, 2, useHalfFloat);
+    const halB = createFbo(gl, 2, 2, useHalfFloat);
+    const bloomA = createFbo(gl, 2, 2, useHalfFloat);
+    const bloomB = createFbo(gl, 2, 2, useHalfFloat);
     if (!srcTex || !lutTex || !baseFbo || !halA || !halB || !bloomA || !bloomB) return null;
+    const allHalfFloat =
+      baseFbo.halfFloat && halA.halfFloat && halB.halfFloat && bloomA.halfFloat && bloomB.halfFloat;
     // A neutral Original capture still binds the LUT sampler, even when the shader skips it.
     gl.bindTexture(gl.TEXTURE_2D, lutTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
 
     const state: V3PipelineState = {
       gl,
+      useHalfFloat: allHalfFloat,
       quadBuf,
       srcTex,
       lutTex,
@@ -466,7 +567,7 @@ export interface V3RenderParams {
   flashFired?: boolean;
 }
 
-function bindQuad(gl: WebGLRenderingContext, prog: WebGLProgram, buf: WebGLBuffer) {
+function bindQuad(gl: FilmGLContext, prog: WebGLProgram, buf: WebGLBuffer) {
   gl.bindBuffer(gl.ARRAY_BUFFER, buf);
   const loc = gl.getAttribLocation(prog, "a_pos");
   gl.enableVertexAttribArray(loc);
@@ -492,11 +593,11 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   const bloomW = Math.max(16, Math.round(w * 0.125));
   const bloomH = Math.max(16, Math.round(h * 0.125));
 
-  resizeFbo(gl, state.baseFbo, w, h);
-  resizeFbo(gl, state.halA, halW, halH);
-  resizeFbo(gl, state.halB, halW, halH);
-  resizeFbo(gl, state.bloomA, bloomW, bloomH);
-  resizeFbo(gl, state.bloomB, bloomW, bloomH);
+  resizeFbo(state, state.baseFbo, w, h);
+  resizeFbo(state, state.halA, halW, halH);
+  resizeFbo(state, state.halB, halW, halH);
+  resizeFbo(state, state.bloomA, bloomW, bloomH);
+  resizeFbo(state, state.bloomB, bloomW, bloomH);
 
   // Upload source image
   gl.activeTexture(gl.TEXTURE0);
@@ -630,6 +731,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_flareStrength"), params.flareStrength);
   gl.uniform1i(gl.getUniformLocation(state.compProg, "u_lensMode"), params.lensMode ?? 0);
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_lensStrength"), params.lensStrength ?? 0);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_flashFired"), params.flashFired ? 1 : 0);
 
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   return true;

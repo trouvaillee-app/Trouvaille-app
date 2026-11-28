@@ -268,27 +268,52 @@ function applyMoodSpectralCurve(
 
 function sampleCubeAtSize(lut: Uint8Array, size: number, r: number, g: number, b: number, out: number[]) {
   const last = size - 1;
-  const x = (r * last) / 255;
-  const y = (g * last) / 255;
-  const z = (b * last) / 255;
+  const x = (Math.max(0, Math.min(255, r)) * last) / 255;
+  const y = (Math.max(0, Math.min(255, g)) * last) / 255;
+  const z = (Math.max(0, Math.min(255, b)) * last) / 255;
   const ix = Math.min(last - 1, Math.floor(x));
   const iy = Math.min(last - 1, Math.floor(y));
   const iz = Math.min(last - 1, Math.floor(z));
   const fx = x - ix;
   const fy = y - iy;
   const fz = z - iz;
-  const p = ((iy * size + iz) * size + ix) * 4;
-  const row = size * size * 4;
-  const slice = size * 4;
+
+  const p000 = ((iy * size + iz) * size + ix) * 4;
+  const sX = 4;
+  const sY = size * size * 4;
+  const sZ = size * 4;
+
   for (let c = 0; c < 3; c++) {
-    const a = p + c;
-    const near =
-      (lut[a] * (1 - fx) + lut[a + 4] * fx) * (1 - fy) +
-      (lut[a + row] * (1 - fx) + lut[a + row + 4] * fx) * fy;
-    const far =
-      (lut[a + slice] * (1 - fx) + lut[a + slice + 4] * fx) * (1 - fy) +
-      (lut[a + slice + row] * (1 - fx) + lut[a + slice + row + 4] * fx) * fy;
-    out[c] = near + (far - near) * fz;
+    const a = p000 + c;
+    const c000 = lut[a];
+    const c111 = lut[a + sX + sY + sZ];
+    if (fx >= fy) {
+      if (fy >= fz) {
+        const c100 = lut[a + sX];
+        const c110 = lut[a + sX + sY];
+        out[c] = (1 - fx) * c000 + (fx - fy) * c100 + (fy - fz) * c110 + fz * c111;
+      } else if (fx >= fz) {
+        const c100 = lut[a + sX];
+        const c101 = lut[a + sX + sZ];
+        out[c] = (1 - fx) * c000 + (fx - fz) * c100 + (fz - fy) * c101 + fy * c111;
+      } else {
+        const c001 = lut[a + sZ];
+        const c101 = lut[a + sX + sZ];
+        out[c] = (1 - fz) * c000 + (fz - fx) * c001 + (fx - fy) * c101 + fy * c111;
+      }
+    } else if (fz > fy) {
+      const c001 = lut[a + sZ];
+      const c011 = lut[a + sY + sZ];
+      out[c] = (1 - fz) * c000 + (fz - fy) * c001 + (fy - fx) * c011 + fx * c111;
+    } else if (fz > fx) {
+      const c010 = lut[a + sY];
+      const c011 = lut[a + sY + sZ];
+      out[c] = (1 - fy) * c000 + (fy - fz) * c010 + (fz - fx) * c011 + fx * c111;
+    } else {
+      const c010 = lut[a + sY];
+      const c110 = lut[a + sX + sY];
+      out[c] = (1 - fy) * c000 + (fy - fx) * c010 + (fx - fz) * c110 + fz * c111;
+    }
   }
 }
 
