@@ -196,6 +196,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var photoOutput: AVCapturePhotoOutput?
   private var currentDevice: AVCaptureDevice?
   private var isFrontCamera = false
+  private var wantsRawCapture = false
+  private var rawPixelFormat: OSType?
   private var baseWideZoomFactor: CGFloat = 1.0
   private var uiZoomFactor: CGFloat = 1.0
   private var lastEncodedTime: CFTimeInterval = 0
@@ -206,6 +208,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var pendingCropRect: CGRect?
   private var pendingMirror = false
   private var pendingRotation = 0
+  private var pendingWasRawCapture = false
   private var pendingScreenFlashFired = false
   private var pendingLockedFlashExposure = false
   private var screenFlashView: UIView?
@@ -249,6 +252,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
   @objc func start(_ call: CAPPluginCall) {
     let facing = call.getString("facing") ?? "environment"
+    let captureProfile = call.getString("captureProfile") ?? "natural"
+    let wantsRaw = captureProfile == "raw"
     let status = AVCaptureDevice.authorizationStatus(for: .video)
     if status == .denied || status == .restricted {
       call.reject("CAMERA_DENIED")
@@ -256,7 +261,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     }
     let proceed = {
       self.sessionQueue.async {
-        self.configureAndStartSession(facing: facing, call: call)
+        self.configureAndStartSession(facing: facing, wantsRaw: wantsRaw, call: call)
       }
     }
     if status == .notDetermined {
@@ -547,11 +552,25 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   }
 
   private func fireNativePhotoOutput(photoOutput: AVCapturePhotoOutput, flashMode: String) {
-    let settings = AVCapturePhotoSettings()
-    settings.photoQualityPrioritization = .balanced
+    let settings: AVCapturePhotoSettings
+    let isRaw: Bool
+    if wantsRawCapture,
+       let fmt = rawPixelFormat,
+       photoOutput.availableRawPhotoPixelFormatTypes.contains(fmt) {
+      settings = AVCapturePhotoSettings(rawPixelFormatType: fmt)
+      isRaw = true
+      if AVCapturePhotoOutput.isAppleProRAWPixelFormat(fmt) {
+        settings.photoQualityPrioritization = .balanced
+      }
+    } else {
+      settings = AVCapturePhotoSettings()
+      isRaw = false
+      settings.photoQualityPrioritization = .balanced
+    }
+    pendingWasRawCapture = isRaw
     if #available(iOS 16.0, *) {
       settings.maxPhotoDimensions = photoOutput.maxPhotoDimensions
-    } else {
+    } else if !isRaw {
       settings.isHighResolutionPhotoEnabled = true
     }
     let desired: AVCaptureDevice.FlashMode = flashMode == "on" ? .on : flashMode == "auto" ? .auto : .off
@@ -560,7 +579,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     } else if photoOutput.supportedFlashModes.contains(.off) {
       settings.flashMode = .off
     }
-    if !isFrontCamera && (desired == .on || desired == .auto) && photoOutput.isAutoRedEyeReductionSupported {
+    if !isRaw && !isFrontCamera && (desired == .on || desired == .auto) && photoOutput.isAutoRedEyeReductionSupported {
       settings.isAutoRedEyeReductionEnabled = true
     }
     if let conn = photoOutput.connection(with: .video) {
@@ -577,7 +596,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     photoOutput.capturePhoto(with: settings, delegate: self)
   }
 
-  private func configureAndStartSession(facing: String, call: CAPPluginCall) {
+  private func configureAndStartSession(facing: String, wantsRaw: Bool, call: CAPPluginCall) {
     captureSession?.stopRunning()
     CameraFrameBufferStore.shared.resetFrames()
 
@@ -631,6 +650,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       }
       session.addOutput(pOut)
       pOut.maxPhotoQualityPrioritization = .balanced
+      if wantsRaw && pOut.isAppleProRAWSupported {
+        pOut.isAppleProRAWEnabled = true
+      }
       var photoPortraitW = 0
       var photoPortraitH = 0
       if #available(iOS 16.0, *) {
@@ -703,7 +725,13 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         photoPortraitW = portraitW
         photoPortraitH = portraitH
       }
-      let rawAvailable = !pOut.availableRawPhotoPixelFormatTypes.isEmpty
+      let availableRaw = pOut.availableRawPhotoPixelFormatTypes
+      let proRawFmt = availableRaw.first { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }
+      let bayerFmt = availableRaw.first { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
+      let chosenRawFmt = wantsRaw ? (proRawFmt ?? bayerFmt) : nil
+      self.wantsRawCapture = wantsRaw && chosenRawFmt != nil
+      self.rawPixelFormat = chosenRawFmt
+      let rawAvailable = pOut.isAppleProRAWSupported || proRawFmt != nil || bayerFmt != nil
 
       call.resolve([
         "ultraWideAvailable": hasUltraWide,
@@ -787,10 +815,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let rotation = pendingRotation
     let maxEdge = pendingMaxEdge
     let quality = pendingQuality
+    let wasRaw = pendingWasRawCapture || photo.isRawPhoto
     pendingPhotoCall = nil
     pendingCropRect = nil
     pendingMirror = false
     pendingRotation = 0
+    pendingWasRawCapture = false
 
     if let error {
       call.reject(error.localizedDescription)
@@ -803,7 +833,26 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
     processingQueue.async { [weak self] in
       guard let self else { return }
-      guard var img = CIImage(data: rawData, options: [.applyOrientationProperty: true]) else {
+      let decodedImg: CIImage?
+      if wasRaw {
+        if let rawFilter = CIRAWFilter(imageData: rawData, identifierHint: "com.adobe.raw-image") {
+          rawFilter.boostAmount = 0.3
+          rawFilter.sharpnessAmount = 0.15
+          rawFilter.luminanceNoiseReductionAmount = 0.35
+          rawFilter.colorNoiseReductionAmount = 0.6
+          rawFilter.isLensCorrectionEnabled = true
+          rawFilter.extendedDynamicRangeAmount = 0.0
+          if rawFilter.isLocalToneMapSupported {
+            rawFilter.localToneMapAmount = 0.0
+          }
+          decodedImg = rawFilter.outputImage
+        } else {
+          decodedImg = CIImage(data: rawData, options: [.applyOrientationProperty: true])
+        }
+      } else {
+        decodedImg = CIImage(data: rawData, options: [.applyOrientationProperty: true])
+      }
+      guard var img = decodedImg else {
         call.reject("Couldn’t decode captured photo.")
         return
       }

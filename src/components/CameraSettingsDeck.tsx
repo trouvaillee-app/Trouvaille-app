@@ -134,6 +134,10 @@ interface CameraSettingsDeckProps {
   onToggleHighResExport: (enabled: boolean) => void;
   preserveCameraSettings: boolean;
   onTogglePreserveCameraSettings: (enabled: boolean) => void;
+  usingNativeIos?: boolean;
+  captureProfile?: "natural" | "raw";
+  rawAvailable?: boolean;
+  onToggleCaptureProfile?: (profile: "natural" | "raw") => void;
   onSaveLook: () => void;
   onImportPhoto: () => void;
   onOpenTemplates: () => void;
@@ -228,6 +232,10 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     onToggleHighResExport,
     preserveCameraSettings,
     onTogglePreserveCameraSettings,
+    usingNativeIos = false,
+    captureProfile = "natural",
+    rawAvailable = false,
+    onToggleCaptureProfile,
     onSaveLook,
     onImportPhoto,
     onOpenTemplates,
@@ -720,6 +728,21 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                 <span>Preserve</span>
                 <small>{preserveCameraSettings ? "On" : "Off"}</small>
               </button>
+              {usingNativeIos && onToggleCaptureProfile && (
+                <button
+                  type="button"
+                  className="capture-tile capture-tile-wide"
+                  aria-pressed={captureProfile === "raw"}
+                  onClick={() => {
+                    onToggleCaptureProfile(captureProfile === "raw" ? "natural" : "raw");
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <Scan size={15} strokeWidth={1.65} aria-hidden="true" />
+                  <span>Capture Pipeline</span>
+                  <small>{captureProfile === "raw" ? "RAW Natural" : rawAvailable ? "Natural" : "Natural (no RAW)"}</small>
+                </button>
+              )}
             </div>
             <div className="settings-quick-row" role="group" aria-label="Quick actions">
               <button type="button" onClick={onSaveLook}>

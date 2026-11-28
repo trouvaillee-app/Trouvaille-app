@@ -227,6 +227,10 @@ export function CaptureScreen({
   const [doubleBlend, setDoubleBlend] = useState<"screen" | "lighten" | "soft-light">("screen");
   const [doubleOpacity, setDoubleOpacity] = useState<number>(0.65);
   const [firstExposure, setFirstExposure] = useState<string>();
+  const [captureProfile, setCaptureProfile] = useState<"natural" | "raw">(() => initialPrefs?.captureProfile ?? "natural");
+  const [rawAvailable, setRawAvailable] = useState(false);
+  const [cameraNotice, setCameraNotice] = useState("");
+  const cameraNoticeTimer = useRef<number>(undefined);
   const [lookSavedNotice, setLookSavedNotice] = useState(false);
   const [videoMode, setVideoMode] = useState(false);
   const [videoFps, setVideoFps] = useState<VideoCadenceFps>(24);
@@ -384,12 +388,13 @@ export function CaptureScreen({
       tempOverride,
       tintOverride,
       doubleExposure,
+      captureProfile,
     };
     const serialized = JSON.stringify(nextPrefs);
     if (serialized === lastSavedPrefsJson.current) return;
     lastSavedPrefsJson.current = serialized;
     onChangeSavedCameraPrefs(nextPrefs);
-  }, [preserveCameraSettings, ratio, guide, levelEnabled, showFocalTag, delay, wbPreset, tempOverride, tintOverride, doubleExposure, onChangeSavedCameraPrefs]);
+  }, [preserveCameraSettings, ratio, guide, levelEnabled, showFocalTag, delay, wbPreset, tempOverride, tintOverride, doubleExposure, captureProfile, onChangeSavedCameraPrefs]);
 
   useEffect(() => {
     if (!firstExposure) {
@@ -416,7 +421,7 @@ export function CaptureScreen({
 
     async function connectNative() {
       try {
-        const res = await TrouvailleCamera.start({ facing });
+        const res = await TrouvailleCamera.start({ facing, captureProfile });
         if (cancelled) {
           void TrouvailleCamera.stop().catch(() => undefined);
           return;
@@ -427,6 +432,14 @@ export function CaptureScreen({
           width: res.photoWidth || res.width || 3024,
           height: res.photoHeight || res.height || 4032,
         };
+        const hasRaw = Boolean(res.rawAvailable);
+        setRawAvailable(hasRaw);
+        if (captureProfile === "raw" && !hasRaw) {
+          setCaptureProfile("natural");
+          setCameraNotice("RAW unavailable on this lens — using Natural");
+          window.clearTimeout(cameraNoticeTimer.current);
+          cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 2600);
+        }
         setUltraWideAvailable(res.ultraWideAvailable);
         setMaxHardwareZoom(Math.max(1, res.maxZoom || MAX_CAMERA_ZOOM));
         setHasTorch(res.hasTorch);
@@ -546,7 +559,7 @@ export function CaptureScreen({
       stream?.getTracks().forEach((track) => track.stop());
       if (video) video.srcObject = null;
     };
-  }, [wantsCamera, attempt, facing, onCameraConnected, usingNative]);
+  }, [wantsCamera, attempt, facing, captureProfile, onCameraConnected, usingNative]);
 
   useEffect(() => {
     if (!live || !usingNative) return;
@@ -1680,6 +1693,7 @@ export function CaptureScreen({
           </div>
         )}
         {videoNotice && <p className="capture-hud-toast liquid-glass" role="status">{videoNotice}</p>}
+        {cameraNotice && <p className="capture-hud-toast liquid-glass" role="status">{cameraNotice}</p>}
         {lookSavedNotice && <p className="capture-hud-toast liquid-glass" role="status">Saved to your looks</p>}
         {remaining > 0 && <output className="capture-countdown" aria-label="Shutter countdown">{remaining}</output>}
         {panel && <button type="button" className="capture-dismiss-panel" aria-label="Close camera panel" onClick={closePanel} />}
@@ -1804,6 +1818,18 @@ export function CaptureScreen({
               onToggleHighResExport={onToggleHighResExport}
               preserveCameraSettings={preserveCameraSettings}
               onTogglePreserveCameraSettings={onTogglePreserveCameraSettings}
+              usingNativeIos={usingNative}
+              captureProfile={captureProfile}
+              rawAvailable={rawAvailable}
+              onToggleCaptureProfile={(nextProfile) => {
+                if (nextProfile === "raw" && !rawAvailable) {
+                  setCameraNotice("RAW unavailable on this lens — using Natural");
+                  window.clearTimeout(cameraNoticeTimer.current);
+                  cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 2600);
+                  return;
+                }
+                setCaptureProfile(nextProfile);
+              }}
               onSaveLook={() => {
                 const label = getRecipeLookName(recipe, false);
                 onSaveLook(label, recipe);

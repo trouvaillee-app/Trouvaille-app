@@ -57,6 +57,7 @@ export interface CameraPreservedSettings {
   doubleExposure?: boolean;
   histogramEnabled?: boolean;
   zebraEnabled?: boolean;
+  captureProfile?: "natural" | "raw";
 }
 
 export type FilmToneId =
