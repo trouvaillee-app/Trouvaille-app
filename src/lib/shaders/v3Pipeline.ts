@@ -51,6 +51,7 @@ uniform float u_fade;
 uniform float u_flashFired;
 uniform float u_hasMask;
 uniform float u_flashFalloffEV;
+uniform float u_vibrance;
 varying vec2 v_uv;
 
 ${AGX_GLSL}
@@ -130,7 +131,7 @@ void main() {
   lin *= pow(2.0, u_shadows * 0.55 * shadowMask + u_highlights * 0.45 * highMask);
   if (u_flashFired > 0.5) {
     if (u_hasMask > 0.5) {
-      lin *= mix(1.0, exp2(-u_flashFalloffEV), 1.0 - mask) * (1.0 + 0.08 * mask);
+      lin *= mix(1.0, exp2(-u_flashFalloffEV), 1.0 - mask);
     }
     lin = shapeRecordedFlash(lin);
   }
@@ -151,6 +152,14 @@ void main() {
       vec3 preserved = clamp(mapped * (gLum / mLum), 0.0, 1.0);
       graded = mix(graded, preserved, 0.35 * skinW);
     }
+  }
+
+  // 5c. Per-photo adaptive vibrance (lifts muted colors while protecting already-saturated hues & skin)
+  if (u_vibrance > 0.001) {
+    float l = dot(graded, vec3(0.2126, 0.7152, 0.0722));
+    float ch = max(graded.r, max(graded.g, graded.b)) - min(graded.r, min(graded.g, graded.b));
+    float amt = u_vibrance * (1.0 - smoothstep(0.0, 0.5, ch)) * (1.0 - 0.6 * skinHueWeight(graded));
+    graded = clamp(vec3(l) + (graded - vec3(l)) * (1.0 + amt), 0.0, 1.0);
   }
 
   // 6. Subtle user contrast curve around filmic midpoint (0.48)
@@ -195,6 +204,7 @@ uniform int u_lensMode;
 uniform float u_lensStrength;
 uniform float u_flashFired;
 uniform float u_skinFinish;
+uniform float u_detail;
 varying vec2 v_uv;
 
 ${GRAIN_GLSL}
@@ -223,6 +233,19 @@ void main() {
     c = mix(c, lens, frameWeight);
   }
 
+  // 1a. Edge-aware micro-detail / crispness (attenuated on skin)
+  if (u_detail > 0.001) {
+    vec2 px = 1.0 / max(u_resolution, vec2(1.0));
+    vec3 blur4 = (
+      texture2D(u_baseTex, clamp(v_uv + vec2(px.x, 0.0), 0.0, 1.0)).rgb +
+      texture2D(u_baseTex, clamp(v_uv - vec2(px.x, 0.0), 0.0, 1.0)).rgb +
+      texture2D(u_baseTex, clamp(v_uv + vec2(0.0, px.y), 0.0, 1.0)).rgb +
+      texture2D(u_baseTex, clamp(v_uv - vec2(0.0, px.y), 0.0, 1.0)).rgb
+    ) * 0.25;
+    vec3 delta = clamp(c - blur4, -0.08, 0.08);
+    c = clamp(c + delta * u_detail * 1.6 * (1.0 - 0.7 * skinW), 0.0, 1.0);
+  }
+
   // 1b. Edge-preserving subject skin finish
   if (u_skinFinish > 0.001 && skinW > 0.001) {
     vec3 blurred = texture2D(u_skinBlurTex, v_uv).rgb;
@@ -248,7 +271,7 @@ void main() {
 
   // 4. Scene-Reactive GPU Optical Flare
   if (u_flareMode > 0 && u_flareStrength > 0.001) {
-    vec3 flare = computeGpuOpticalFlare(u_bloomTex, v_uv, u_flareMode, u_flareStrength);
+    vec3 flare = computeGpuOpticalFlare(u_bloomTex, v_uv, u_flareMode, u_flareStrength, u_seed, u_resolution);
     c = 1.0 - (1.0 - c) * (1.0 - clamp(flare, 0.0, 0.92));
   }
 
@@ -300,6 +323,24 @@ function ditherHash12CPU(x: number, y: number): number {
 }
 
 /**
+ * Pure TypeScript twin of GLSL skinHueWeight(vec3 rgb).
+ */
+export function skinHueWeightCPU(r: number, g: number, b: number): number {
+  const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+  const ss = (e0: number, e1: number, x: number) => {
+    const t = clamp01((x - e0) / (e1 - e0));
+    return t * t * (3 - 2 * t);
+  };
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const midWindow = ss(0.14, 0.30, lum) * (1 - ss(0.72, 0.90, lum));
+  const orderMask = (r >= g ? 1 : 0) * (g >= b ? 1 : 0);
+  const rbSpread = clamp01((r - b) * 3.2);
+  const gbSpread = clamp01((g - b) * 4.2);
+  const rgWindow = clamp01(1 - Math.abs((r - g) - 0.11) * 4.0);
+  return orderMask * rbSpread * gbSpread * rgWindow * midWindow;
+}
+
+/**
  * Pure TypeScript twin of the GPU triangular-PDF dither in [-1/255, +1/255].
  */
 export function triangularDither(x: number, y: number, seed: number): number {
@@ -335,6 +376,14 @@ export function mapLeakIdToGpuMode(id?: FilmOpticId): number {
     case "perforation":
     case "sprocket-burn":
       return 10;
+    case "rainbow-leak":
+      return 11;
+    case "green-fog":
+      return 12;
+    case "violet-burn":
+      return 13;
+    case "double-strip":
+      return 14;
     default:
       return 0;
   }
@@ -368,6 +417,10 @@ export function mapFlareIdToGpuMode(id?: FilmOpticId): number {
     case "tungsten-trail":
     case "night-streak":
       return 10;
+    case "rainbow-ring":
+      return 11;
+    case "bokeh-orbs":
+      return 12;
     default:
       return 0;
   }
@@ -434,6 +487,7 @@ function compileProgram(gl: FilmGLContext, vSrc: string, fSrc: string): WebGLPro
     gl.shaderSource(sh, src);
     gl.compileShader(sh);
     if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      console.error("[v3Pipeline] Shader compile error:", gl.getShaderInfoLog(sh));
       gl.deleteShader(sh);
       return null;
     }
@@ -448,6 +502,7 @@ function compileProgram(gl: FilmGLContext, vSrc: string, fSrc: string): WebGLPro
   gl.attachShader(prog, fs);
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    console.error("[v3Pipeline] Program link error:", gl.getProgramInfoLog(prog));
     gl.deleteProgram(prog);
     return null;
   }
@@ -623,6 +678,8 @@ export interface V3RenderParams {
   subjectMask?: TexImageSource;
   flashFalloffEV?: number;
   skinFinish?: number; // 0..1
+  vibrance?: number; // 0..0.35
+  detail?: number; // 0..0.5
 }
 
 function bindQuad(gl: FilmGLContext, prog: WebGLProgram, buf: WebGLBuffer) {
@@ -721,6 +778,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_flashFired"), params.flashFired ? 1 : 0);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_hasMask"), hasMask ? 1 : 0);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_flashFalloffEV"), params.flashFalloffEV ?? 0.6);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_vibrance"), params.vibrance ?? 0);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
   const needsGlow = params.halation > 0.001 || params.bloom > 0.001 || (params.flareMode > 0 && params.flareStrength > 0.001);
@@ -840,6 +898,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_lensStrength"), params.lensStrength ?? 0);
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_flashFired"), params.flashFired ? 1 : 0);
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_skinFinish"), skinFinish);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_detail"), params.detail ?? 0);
 
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   return true;

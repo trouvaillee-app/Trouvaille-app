@@ -11,7 +11,7 @@ import { makePrintLightField, finishPrintPixel, PRINT_SHADER } from "./printFini
 import { agxToneMapRGB, linearToSrgbChannel, srgbToLinearChannel } from "./shaders/agxToneMap";
 import { applyOrganicFilmGrainCPU } from "./shaders/filmGrain";
 import { getFilmGL, type FilmGLContext } from "./shaders/glContext";
-import { mapFlareIdToGpuMode, mapLeakIdToGpuMode, mapLensIdToGpuMode, renderV3WebGL } from "./shaders/v3Pipeline";
+import { mapFlareIdToGpuMode, mapLeakIdToGpuMode, mapLensIdToGpuMode, renderV3WebGL, skinHueWeightCPU } from "./shaders/v3Pipeline";
 
 const neutralStock: FilmStockSpec = {
   ...getFilmStock("aster-400"),
@@ -84,15 +84,17 @@ export function computeFilmPixelTransform(
     (recipe.tint !== undefined && recipe.tint !== 50) ||
     (recipe.contrast !== undefined && recipe.contrast !== 50) ||
     (recipe.highlights !== undefined && recipe.highlights !== 50) ||
-    (recipe.shadows !== undefined && recipe.shadows !== 50);
+    (recipe.shadows !== undefined && recipe.shadows !== 50) ||
+    Boolean(recipe.autoTone);
 
   if (recipe.engineVersion === 3 && (!linear || hasV3Adjust || recipe.flashFired || recipe.light !== 50 || recipe.color !== 50 || recipe.fade !== 0 || recipe.grain !== 0)) {
-    // Engine v3 CPU parity: Linearize -> WB/Exposure -> Highlights/Shadows -> AgX -> 33³ LUT -> Contrast/Fade -> Vignette -> Organic Grain
+    // Engine v3 CPU parity: Linearize -> WB/Exposure -> Highlights/Shadows -> AgX -> 33³ LUT -> Vibrance -> Contrast/Fade -> Vignette -> Organic Grain
     let lr = srgbToLinearChannel(r / 255);
     let lg = srgbToLinearChannel(g / 255);
     let lb = srgbToLinearChannel(b / 255);
 
-    const exposure = (recipe.light - 50) / 46;
+    const at = recipe.autoTone;
+    const exposure = (recipe.light - 50) / 46 + (at?.ev ?? 0);
     const temp = ((recipe.temp ?? 50) - 50) / 50;
     const tint = ((recipe.tint ?? 50) - 50) / 50;
     const expGain = 2 ** exposure;
@@ -104,8 +106,8 @@ export function computeFilmPixelTransform(
     const shadowMask = (1 - clamp01(lum)) ** 2.2;
     const hiT = clamp01((lum - 0.32) / 0.68);
     const highMask = hiT * hiT * (3 - 2 * hiT);
-    const shadows = ((recipe.shadows ?? 50) - 50) / 50;
-    const highlights = ((recipe.highlights ?? 50) - 50) / 50;
+    const shadows = ((recipe.shadows ?? 50) - 50) / 50 + (at?.shadows ?? 0);
+    const highlights = ((recipe.highlights ?? 50) - 50) / 50 + (at?.highlights ?? 0);
     const hsGain = 2 ** (shadows * 0.55 * shadowMask + highlights * 0.45 * highMask);
     lr *= hsGain;
     lg *= hsGain;
@@ -132,6 +134,18 @@ export function computeFilmPixelTransform(
     sr = out[0] / 255;
     sg = out[1] / 255;
     sb = out[2] / 255;
+
+    const vib = at?.vibrance ?? 0;
+    if (vib > 0.001) {
+      const l = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+      const ch = Math.max(sr, sg, sb) - Math.min(sr, sg, sb);
+      const st = clamp01(ch / 0.5);
+      const smoothCh = st * st * (3 - 2 * st);
+      const amt = vib * (1 - smoothCh) * (1 - 0.6 * skinHueWeightCPU(sr, sg, sb));
+      sr = clamp01(l + (sr - l) * (1 + amt));
+      sg = clamp01(l + (sg - l) * (1 + amt));
+      sb = clamp01(l + (sb - l) * (1 + amt));
+    }
 
     const userContrast = ((recipe.contrast ?? 50) - 50) / 50;
     if (Math.abs(userContrast) > 0.001) {
@@ -632,6 +646,7 @@ export function renderFilmFrameToCanvas(
     hasV3Sliders ||
     hasCustomLut ||
     Boolean(recipe.flashFired) ||
+    Boolean(recipe.autoTone) ||
     Boolean(options.subjectMask) ||
     Boolean(recipe.optics?.leak || recipe.optics?.flare || recipe.optics?.lens);
   const needsFilmProcessing = !showOriginal && (!linear || adjusted);
@@ -805,6 +820,7 @@ export function renderFilmFrameToCanvas(
     const vigVal = typeof recipe.vignette === "number" ? clamp01(recipe.vignette / 100) : linear ? 0 : (stockSpec.vignette ?? 0.22);
     const grainSizeVal = recipe.grainSize !== undefined ? 0.55 + (recipe.grainSize / 100) * 1.35 : stockSpec.grainSize;
 
+    const at = recipe.autoTone;
     const ok = renderV3WebGL(v3Scratch, {
       source: textureSource as TexImageSource,
       width: w,
@@ -815,12 +831,12 @@ export function renderFilmFrameToCanvas(
       lut: lut33,
       useLut: !linear,
       agxPunch: linear ? 0 : (stockSpec.agxPunch ?? 0.34),
-      exposure: (recipe.light - 50) / 46,
+      exposure: (recipe.light - 50) / 46 + (at?.ev ?? 0),
       temp: ((recipe.temp ?? 50) - 50) / 50,
       tint: ((recipe.tint ?? 50) - 50) / 50,
       contrast: ((recipe.contrast ?? 50) - 50) / 50,
-      highlights: ((recipe.highlights ?? 50) - 50) / 50,
-      shadows: ((recipe.shadows ?? 50) - 50) / 50,
+      highlights: ((recipe.highlights ?? 50) - 50) / 50 + (at?.highlights ?? 0),
+      shadows: ((recipe.shadows ?? 50) - 50) / 50 + (at?.shadows ?? 0),
       fade: clamp01(recipe.fade / 100),
       halation: halationVal,
       bloom: bloomVal,
@@ -841,6 +857,8 @@ export function renderFilmFrameToCanvas(
       subjectMask: maskSource,
       flashFalloffEV: stockSpec.id === "flash-35" ? 0.9 : 0.6,
       skinFinish: clamp01((recipe.skinFinish ?? 0) / 100),
+      vibrance: at?.vibrance ?? 0,
+      detail: at?.detail ?? 0,
     });
 
     if (ok) {

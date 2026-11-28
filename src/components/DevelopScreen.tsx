@@ -191,6 +191,7 @@ export function DevelopScreen({
     datePosition: recipe.datePosition,
     crop: recipe.crop,
     flashFired: recipe.flashFired,
+    autoTone: recipe.autoTone,
     opticsSeed: recipe.opticsSeed ?? getOpticsSeed(photo.id),
   });
 

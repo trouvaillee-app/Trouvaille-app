@@ -67,7 +67,7 @@ describe("cameraLooks & dual presets", () => {
     expect(recipe.base).toBe("original");
     expect(recipe.tone).toBe("neon-mist");
     expect(recipe.optics).toEqual({ flare: "anamorphic" });
-    expect(getRecipeLookName(recipe)).toBe("Jade Night + Anamorphic");
+    expect(getRecipeLookName(recipe)).toBe("Jade + Anamorphic");
   });
 
   it("toggles active layer off on second tap and resets cleanly on Original", () => {
@@ -96,12 +96,12 @@ describe("cameraLooks & dual presets", () => {
     expect(extractLookLayersFromRecipe(recipe)).toEqual(dual);
   });
 
-  it("handles Mood presets with single exclusivity, built-in optics bundling, and dual layering", () => {
+  it("handles Mood presets with single exclusivity and dual layering", () => {
     const seaGlow = createLayeredLookRecipe("aster-400", [{ kind: "mood", id: "sea-glow" }], true);
     expect(seaGlow.base).toBe("original");
     expect(seaGlow.mood).toBe("sea-glow");
-    expect(seaGlow.optics).toEqual({ leak: "apricot" });
-    expect(getRecipeLookName(seaGlow)).toBe("Sea Glow");
+    expect(seaGlow.optics).toBeUndefined();
+    expect(getRecipeLookName(seaGlow)).toBe("Coastal Air");
     expect(extractLookLayersFromRecipe(seaGlow)).toEqual([{ kind: "mood", id: "sea-glow" }]);
 
     const layered = createLayeredLookRecipe("aster-400", [
@@ -110,7 +110,7 @@ describe("cameraLooks & dual presets", () => {
     ], true, 72);
     expect(layered.mood).toBe("amber-room");
     expect(layered.optics).toEqual({ flare: "halo" });
-    expect(getRecipeLookName(layered)).toBe("Amber Room + Halo");
+    expect(getRecipeLookName(layered)).toBe("Tungsten Café + Halo");
     expect(extractLookLayersFromRecipe(layered)).toEqual([
       { kind: "mood", id: "amber-room" },
       { kind: "optic", category: "flare", id: "halo" },
@@ -120,8 +120,8 @@ describe("cameraLooks & dual presets", () => {
   it("recognizes all new stocks, tones, optics, and editorial frames", () => {
     expect(getFilmStock("velvet-500").name).toBe("Velvet");
     expect(getFilmStock("linen-160").name).toBe("Linen");
-    expect(getFilmTone("neon-mist")?.name).toBe("Jade Night");
-    expect(getFilmTone("amber-veil")?.name).toBe("Sunlit");
+    expect(getFilmTone("neon-mist")?.name).toBe("Jade");
+    expect(getFilmTone("amber-veil")?.name).toBe("Citrus");
     expect(parseFilmOptics({ leak: "sunbeam", flare: "anamorphic", patina: "soft-bloom" })).toEqual({
       leak: "sunbeam",
       flare: "anamorphic",
@@ -133,7 +133,7 @@ describe("cameraLooks & dual presets", () => {
     expect(getFilmStock("koda-200").name).toBe("Solstice");
     expect(getFilmStock("chrome-400").name).toBe("Solitude");
     expect(getFilmStock("halide-1600").name).toBe("Nocturne");
-    expect(getFilmTone("velvet-plum")?.name).toBe("Dusk Plum");
+    expect(getFilmTone("velvet-plum")?.name).toBe("Plum");
     expect(getFilmTone("warm-ochre")?.name).toBe("Terracotta");
     expect(parseFilmOptics({ flare: "chroma-shift", patina: "vignette-burn" })).toEqual({
       flare: "chroma-shift",

@@ -45,7 +45,8 @@ describe("adaptive optics", () => {
   });
 
   it("curates active optics groups and keeps existing saved legacy recipe IDs readable", () => {
-    expect(FILM_OPTIC_GROUPS.map(({ options }) => options.length)).toEqual([8, 8, 7]);
+    expect(FILM_OPTIC_GROUPS.map(({ options }) => options.length)).toEqual([8, 8]);
+    expect(parseFilmOptics({ lens: "holga" })).toEqual({ lens: "holga" });
     expect(parseFilmOptics({ patina: "fiber-paper" })).toEqual({ patina: "fiber-paper" });
     expect(parseFilmOptics({ leak: "sunbeam", flare: "anamorphic", patina: "soft-bloom" }))
       .toEqual({ leak: "sunbeam", flare: "anamorphic", patina: "soft-bloom" });

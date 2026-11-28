@@ -29,7 +29,13 @@ export type FilmStockId =
   | "cobalt-200"
   | "classic-400"
   | "fxn-400"
-  | "inst-c";
+  | "inst-c"
+  | "velvia-50"
+  | "pro-400h"
+  | "superia-200"
+  | "classic-neg"
+  | "indigo-800"
+  | "tung-800";
 
 export type FilmMoodId =
   | "after-hours"
@@ -41,7 +47,9 @@ export type FilmMoodId =
   | "matte-35"
   | "sea-glow"
   | "sunlit-halo"
-  | "rainlight";
+  | "rainlight"
+  | "bleach-bypass"
+  | "y2k-digicam";
 
 export type WhiteBalancePreset = "auto" | "tungsten" | "fluorescent" | "daylight" | "cloudy" | "shade";
 
@@ -71,6 +79,8 @@ export type FilmToneId =
   | "amber-veil"
   | "velvet-plum"
   | "warm-ochre"
+  | "azure"
+  | "cyanotype"
   | "soft-daylight"
   | "cool-print";
 
@@ -89,6 +99,14 @@ export type CropAspect = "free" | "4:5" | "1:1" | "3:4" | "16:9";
 export interface RecipeCrop {
   aspect?: CropAspect;
   angle?: number; // -15..15 degrees straighten
+}
+
+export interface AutoTone {
+  ev: number;
+  highlights: number;
+  shadows: number;
+  vibrance: number;
+  detail: number;
 }
 
 export interface FilmStockSpec {
@@ -142,6 +160,7 @@ export interface RecipeValues extends DateStampSettings {
   dualMix?: number; // 0..100 secondary layer blend when dualPreset is active
   skinFinish?: number; // 0..100 subtle edge-preserving skin smoothing when subject mask is present
   flashFired?: boolean;
+  autoTone?: AutoTone;
   customLutData?: string; // base64 33^3 RGBA LUT bytes imported from .cube
   customLutName?: string;
   crop?: RecipeCrop;
@@ -184,6 +203,7 @@ export interface RollPhotoItem {
   originalDataUrl: string;
   previewDataUrl?: string;
   flashFired?: boolean;
+  autoTone?: AutoTone;
   captureRotation?: 0 | 90 | 180 | 270;
   subjectMaskDataUrl?: string;
   caption?: string;

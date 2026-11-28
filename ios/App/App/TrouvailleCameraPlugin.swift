@@ -711,12 +711,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       settings = AVCapturePhotoSettings(rawPixelFormatType: fmt)
       isRaw = true
       if AVCapturePhotoOutput.isAppleProRAWPixelFormat(fmt) {
-        settings.photoQualityPrioritization = .balanced
+        settings.photoQualityPrioritization = .quality
       }
     } else {
       settings = AVCapturePhotoSettings()
       isRaw = false
-      settings.photoQualityPrioritization = .balanced
+      settings.photoQualityPrioritization = .quality
     }
     pendingWasRawCapture = isRaw
     if #available(iOS 16.0, *) {
@@ -800,7 +800,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         return
       }
       session.addOutput(pOut)
-      pOut.maxPhotoQualityPrioritization = .balanced
+      pOut.maxPhotoQualityPrioritization = .quality
       if wantsRaw && pOut.isAppleProRAWSupported {
         pOut.isAppleProRAWEnabled = true
       }

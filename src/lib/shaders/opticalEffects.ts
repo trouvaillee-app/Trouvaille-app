@@ -104,6 +104,34 @@ float fbm3(vec2 p) {
   return v;
 }
 
+vec3 hsv2rgb(vec3 c) {
+  vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+  return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+}
+
+vec2 flareSource(float seed) {
+  float sx = mix(0.22, 0.78, step(0.5, fract(seed * 0.137)));
+  float sy = 0.14 + 0.08 * fract(seed * 0.071);
+  return vec2(sx, sy);
+}
+
+vec3 proceduralGhostDisc(vec2 uv, vec2 pos, vec2 aspect, float rad, vec3 tint) {
+  float gd = length((uv - pos) * aspect);
+  float body = 1.0 - smoothstep(rad * 0.45, rad, gd);
+  float rim = exp(-pow((gd - rad * 0.84) / max(rad * 0.18, 0.004), 2.0));
+  return tint * (body * 0.10 + rim * 0.06);
+}
+
+vec3 proceduralGhostChain(vec2 uv, vec2 src, vec2 aspect) {
+  vec2 inv = vec2(1.0) - src;
+  vec3 g = vec3(0.0);
+  g += proceduralGhostDisc(uv, mix(src, inv, 0.35), aspect, 0.026, vec3(0.48, 0.88, 1.0));
+  g += proceduralGhostDisc(uv, mix(src, inv, 0.70), aspect, 0.044, vec3(1.0, 0.76, 0.54));
+  g += proceduralGhostDisc(uv, mix(src, inv, 1.05), aspect, 0.034, vec3(0.54, 0.94, 0.72));
+  g += proceduralGhostDisc(uv, mix(src, inv, 1.40), aspect, 0.058, vec3(0.58, 0.84, 1.0));
+  return g;
+}
+
 /**
  * Physical film emulsion light leak:
  * Domain-warped FBM density field where red penetrates deepest through film backing,
@@ -134,11 +162,11 @@ vec3 applyGpuLightLeak(vec3 color, vec2 uv, int leakMode, float strength, float 
     deepTint = vec3(0.82, 0.18, 0.34);
     coreTint = vec3(1.0, 0.76, 0.70);
   } else if (leakMode == 3) {
-    // cool-edge: subtle coastal cyan/indigo right-edge wash
-    float edge = 1.0 - smoothstep(0.0, 0.38, 1.0 - wuv.x);
-    field = edge * edge * (0.55 + 0.65 * warp.y);
-    deepTint = vec3(0.12, 0.42, 0.68);
-    coreTint = vec3(0.68, 0.90, 0.96);
+    // cool-edge: deep coastal cobalt right-edge wash
+    float edge = 1.0 - smoothstep(0.0, 0.44, 1.0 - wuv.x);
+    field = edge * edge * (0.62 + 0.65 * warp.y);
+    deepTint = vec3(0.06, 0.22, 0.78);
+    coreTint = vec3(0.62, 0.82, 1.0);
   } else if (leakMode == 4) {
     // gate-fog: warm pale fog rising from bottom film gate
     float edge = 1.0 - smoothstep(0.0, 0.44, 1.0 - wuv.y);
@@ -181,13 +209,41 @@ vec3 applyGpuLightLeak(vec3 color, vec2 uv, int leakMode, float strength, float 
     field = edge * edge * (0.62 + 0.68 * flare) * 1.2;
     deepTint = vec3(0.88, 0.14, 0.07);
     coreTint = vec3(1.0, 0.84, 0.56);
-  } else {
+  } else if (leakMode == 10) {
     // perforation: subtle rhythmic emulsion fogging along right sprocket edge (no sharp boxes)
     float edge = 1.0 - smoothstep(0.0, 0.28, 1.0 - wuv.x);
     float rhythm = 0.58 + 0.42 * sin(wuv.y * 34.0 + warp.x * 2.5);
     field = edge * edge * rhythm * (0.65 + 0.45 * warp.y);
     deepTint = vec3(0.86, 0.18, 0.16);
     coreTint = vec3(1.0, 0.74, 0.44);
+  } else if (leakMode == 11) {
+    // rainbow-leak: diagonal spectral emulsion rainbow band
+    float t = dot(wuv, normalize(vec2(0.8, 0.6)));
+    float band = exp(-pow((t - 0.28) / 0.22, 2.0)) * (0.58 + 0.52 * fbm3(wuv * 3.4 + vec2(s, -s)));
+    vec3 rainbow = hsv2rgb(vec3(fract(t * 1.6 + s * 0.1), 0.75, 1.0));
+    vec3 leak = clamp(rainbow * band * strength * 0.95, 0.0, 0.92);
+    return 1.0 - (1.0 - color) * (1.0 - leak);
+  } else if (leakMode == 12) {
+    // green-fog: bottom-left radial emerald emulsion fog
+    float d = length((wuv - vec2(0.14, 0.92)) * vec2(1.05, 0.90));
+    field = (1.0 - smoothstep(0.02, 0.68, d)) * (0.65 + 0.55 * warp.x);
+    deepTint = vec3(0.10, 0.52, 0.30);
+    coreTint = vec3(0.72, 0.96, 0.80);
+  } else if (leakMode == 13) {
+    // violet-burn: electric ultraviolet left-edge burn
+    float edge = 1.0 - smoothstep(0.0, 0.48, wuv.x);
+    float flare = fbm3(vec2(wuv.y * 3.8 + s, wuv.x * 2.5));
+    field = edge * edge * (0.62 + 0.68 * flare) * 1.2;
+    deepTint = vec3(0.42, 0.10, 0.78);
+    coreTint = vec3(0.96, 0.78, 1.0);
+  } else if (leakMode == 14) {
+    // double-strip: warm top + cool bottom opposing horizontal strips
+    float topF = (1.0 - smoothstep(0.0, 0.14, abs(wuv.y - 0.12))) * (0.60 + 0.50 * warp.x);
+    float botF = (1.0 - smoothstep(0.0, 0.14, abs(wuv.y - 0.88))) * (0.60 + 0.50 * warp.y);
+    vec3 warmS = mix(vec3(0.96, 0.48, 0.12), vec3(1.0, 0.90, 0.68), topF) * topF;
+    vec3 coolS = mix(vec3(0.14, 0.56, 0.86), vec3(0.72, 0.94, 1.0), botF) * botF;
+    vec3 leak = clamp((warmS + coolS) * strength * 0.92, 0.0, 0.92);
+    return 1.0 - (1.0 - color) * (1.0 - leak);
   }
 
   // Emulsion spectral response: red responds first, green second, blue at peak core
@@ -208,13 +264,16 @@ vec3 applyGpuLightLeak(vec3 color, vec2 uv, int leakMode, float strength, float 
  * Scene-driven GPU Optical Flares computed from the downsampled highlight texture (u_bloomTex).
  * Zero fixed-coordinate ellipses: streaks, diffraction, ghosts, and mist follow real bright lights.
  */
-vec3 computeGpuOpticalFlare(sampler2D bloomTex, vec2 uv, int flareMode, float strength) {
+vec3 computeGpuOpticalFlare(sampler2D bloomTex, vec2 uv, int flareMode, float strength, float seed, vec2 res) {
   if (flareMode <= 0 || strength <= 0.001) return vec3(0.0);
   vec4 b = texture2D(bloomTex, uv);
+  vec2 aspect = vec2(res.x / max(res.y, 1.0), 1.0);
+  vec2 src = flareSource(seed);
+  float d = length((uv - src) * aspect);
 
   if (flareMode == 1) {
     // diffusion (Pro-Mist 1/4): creamy neutral-warm veiling glow around highlights
-    return b.rgb * vec3(1.02, 0.99, 0.94) * strength * 0.72;
+    return b.rgb * vec3(1.02, 0.99, 0.94) * strength * 0.90;
   } else if (flareMode == 2) {
     // highlight-halo (Cinema Halation boost): deep red-amber specular fringe
     return vec3(1.0, 0.28, 0.09) * (b.a * 1.15 + dot(b.rgb, vec3(0.33)) * 0.35) * strength * 0.85;
@@ -228,12 +287,15 @@ vec3 computeGpuOpticalFlare(sampler2D bloomTex, vec2 uv, int flareMode, float st
     ) * 0.25;
     return mix(b.rgb, wide, 0.6) * vec3(1.0, 0.98, 0.95) * strength * 0.92;
   } else if (flareMode == 4) {
-    // sun-glare: warm backlit veil + gentle opposing lens ghost
+    // sun-glare (Sun Flare): procedural warm sun burst + 4-disc ghost chain + scene veil
+    vec3 sunBurst = (exp(-d * d * 28.0) * 1.10 + exp(-d * 6.0) * 0.25) * vec3(1.0, 0.92, 0.78);
+    vec3 ghosts = proceduralGhostChain(uv, src, aspect);
     vec2 ghostUv = vec2(1.0) - uv;
-    vec3 ghost = texture2D(bloomTex, mix(uv, ghostUv, 0.65)).rgb * vec3(1.0, 0.82, 0.56);
-    return (b.rgb * vec3(1.05, 0.88, 0.66) * 0.85 + ghost * 0.28) * strength;
+    vec3 sceneGhost = texture2D(bloomTex, mix(uv, ghostUv, 0.65)).rgb * vec3(1.0, 0.82, 0.56);
+    vec3 sceneVeil = b.rgb * vec3(1.05, 0.88, 0.66) * 0.65 + sceneGhost * 0.24;
+    return (sunBurst + ghosts + sceneVeil) * strength;
   } else if (flareMode == 5 || flareMode == 6) {
-    // lens-ghost (5) & prism-glass (6): real mirrored optical ghost reflections across lens center
+    // lens-ghost (5) & prism-glass (6): real mirrored optical ghost reflections + subtle procedural chain
     vec2 inv = vec2(1.0) - uv;
     vec2 g1 = mix(vec2(0.5), inv, 0.55);
     vec2 g2 = mix(vec2(0.5), inv, 0.95);
@@ -251,7 +313,9 @@ vec3 computeGpuOpticalFlare(sampler2D bloomTex, vec2 uv, int flareMode, float st
       );
       return (c1 * vec3(0.72, 0.88, 1.0) * 0.42 + prism * 0.55 + c3 * vec3(1.0, 0.72, 0.58) * 0.28 + b.rgb * 0.25) * edgeMask * strength;
     }
-    return (c1 * vec3(0.96, 0.82, 0.62) * 0.40 + c2 * vec3(0.68, 0.86, 0.80) * 0.36 + c3 * vec3(0.96, 0.68, 0.52) * 0.24 + b.rgb * 0.25) * edgeMask * strength;
+    vec3 sceneGhosts = (c1 * vec3(0.96, 0.82, 0.62) * 0.40 + c2 * vec3(0.68, 0.86, 0.80) * 0.36 + c3 * vec3(0.96, 0.68, 0.52) * 0.24 + b.rgb * 0.25) * edgeMask;
+    vec3 procGhosts = proceduralGhostChain(uv, src, aspect) * 0.55;
+    return (sceneGhosts + procGhosts) * strength;
   } else if (flareMode == 7 || flareMode == 8 || flareMode == 10) {
     // blue-streak (7), gold-streak (8), tungsten-trail (10): true multi-tap horizontal/angled anamorphic streak
     vec2 axis = flareMode == 10 ? vec2(0.96, -0.26) : vec2(1.0, 0.0);
@@ -269,7 +333,7 @@ vec3 computeGpuOpticalFlare(sampler2D bloomTex, vec2 uv, int flareMode, float st
         ? vec3(1.0, 0.76, 0.44)
         : vec3(1.0, 0.54, 0.28);
     return (streak * tint + b.rgb * tint * 0.22) * strength;
-  } else {
+  } else if (flareMode == 9) {
     // star-filter (9): 4-point cross diffraction rays from bright highlights
     vec3 rays = vec3(0.0);
     vec2 d1 = vec2(0.707, 0.707);
@@ -281,7 +345,37 @@ vec3 computeGpuOpticalFlare(sampler2D bloomTex, vec2 uv, int flareMode, float st
       rays += texture2D(bloomTex, clamp(uv + d2 * fi * 0.022, 0.0, 1.0)).rgb * w;
     }
     return (rays * 0.075 * vec3(1.0, 0.92, 0.78) + b.rgb * 0.22) * strength;
+  } else if (flareMode == 11) {
+    // rainbow-ring (11): prismatic spectral halo ring around flare source
+    float ring = exp(-pow((d - 0.22) / 0.025, 2.0));
+    float hue = clamp((d - 0.22) / 0.06 + 0.5, 0.0, 1.0);
+    vec3 spectral = hsv2rgb(vec3(hue * 0.85, 0.85, 1.0));
+    vec3 core = exp(-d * d * 24.0) * vec3(1.0, 0.94, 0.84) * 0.42;
+    return (spectral * ring * 0.85 + core + b.rgb * 0.22) * strength;
+  } else if (flareMode == 12) {
+    // bokeh-orbs (12): 7 soft multi-color floating bokeh discs biased to upper frame
+    vec3 orbs = vec3(0.0);
+    for (int i = 0; i < 7; i++) {
+      float fi = float(i);
+      float rx = hash21(vec2(fi * 1.7 + 0.3, seed * 0.13 + 1.1));
+      float ry = hash21(vec2(fi * 2.9 + 5.1, seed * 0.19 + 3.7));
+      float rr = hash21(vec2(fi * 4.3 + 2.7, seed * 0.23 + 7.3));
+      vec2 pos = vec2(0.08 + rx * 0.84, 0.08 + ry * 0.54);
+      float rad = 0.04 + rr * 0.06;
+      float od = length((uv - pos) * aspect);
+      float fill = 1.0 - smoothstep(rad * 0.72, rad, od);
+      float rim = exp(-pow((od - rad * 0.88) / (rad * 0.16), 2.0));
+      float disc = fill * 0.65 + rim * 0.55;
+      float p = mod(fi, 4.0);
+      vec3 col = vec3(0.42, 0.86, 1.0);
+      if (p > 0.5 && p < 1.5) col = vec3(1.0, 0.46, 0.82);
+      else if (p >= 1.5 && p < 2.5) col = vec3(1.0, 0.76, 0.36);
+      else if (p >= 2.5) col = vec3(0.68, 0.50, 1.0);
+      orbs += col * disc * 0.18;
+    }
+    return (orbs + b.rgb * 0.20) * strength;
   }
+  return vec3(0.0);
 }
 
 /**

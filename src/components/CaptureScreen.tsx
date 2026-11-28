@@ -3,7 +3,8 @@ import { Aperture, ArrowUpRight, Download, Film, ImagePlus, Images, LayoutTempla
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import type { CameraFramePreset, CameraPreservedSettings, DateStampSettings, FilmRollSession, FilmStockId, FinderStyle, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, WhiteBalancePreset } from "@/types";
+import type { AutoTone, CameraFramePreset, CameraPreservedSettings, DateStampSettings, FilmRollSession, FilmStockId, FinderStyle, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, WhiteBalancePreset } from "@/types";
+import { analyzeAutoTone } from "@/lib/autoTone";
 import { VIDEO_CADENCES, type VideoCadenceFps } from "@/lib/videoPresets";
 import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, clampCameraZoom, formatZoomFactor, getCaptureCrop } from "@/lib/captureFraming";
 import { canUseCameraTorch, setCameraTorch, waitForRetinaFlashExposure, waitForTorchExposure } from "@/lib/cameraFlash";
@@ -12,7 +13,7 @@ import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks
 import { DEFAULT_OPTICS_INTENSITY, NEW_OPTICS_INTENSITY, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
 import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe, getRecipeLookName, selectOpticLayer, updateLookLayers, type CameraLook, type CameraLookLayer } from "@/lib/cameraLooks";
 import type { OpticsFrame } from "@/lib/filmOpticsRenderer";
-import { bakeNativePreviewLook, DATE_STAMP_COLORS, formatFilmDateStamp, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
+import { bakeNativePreviewLook, DATE_STAMP_COLORS, formatFilmDateStamp, loadSubjectMaskImage, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
 import { triggerHaptic, triggerSelectionHaptic } from "@/lib/haptics";
 import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, TrouvailleCamera } from "@/lib/nativeCamera";
 import { playFilmAdvance, playShutterSound } from "@/lib/soundEffects";
@@ -95,7 +96,7 @@ interface CaptureScreenProps {
 
 type CameraStatus = "studio" | "starting" | "live" | "denied" | "unavailable";
 type CapturePanel = "film" | "frame" | "settings";
-const presetCategories = [{ id: "film", label: "Film" }, { id: "mood", label: "Mood" }, { id: "tone", label: "Tones" }, { id: "leak", label: "Leaks" }, { id: "flare", label: "Flare" }, { id: "lens", label: "Lens" }, { id: "saved", label: "Saved" }] as const;
+const presetCategories = [{ id: "film", label: "Film" }, { id: "mood", label: "Mood" }, { id: "tone", label: "Tones" }, { id: "leak", label: "Leaks" }, { id: "flare", label: "Flare" }, { id: "saved", label: "Saved" }] as const;
 const defaultDateStamp: DateStampSettings = { dateStamp: true };
 const frameCategories: { id: TemplateCategory; label: string }[] = [{ id: "all", label: "All" }, { id: "film", label: "Film" }, { id: "cinema", label: "Cinema" }, { id: "editorial", label: "Editorial" }, { id: "strip", label: "Strip" }, { id: "archive", label: "Archive" }];
 const frameRatios = { "3:4": 3 / 4, "4:5": 4 / 5, "1:1": 1, "9:16": 9 / 16 };
@@ -274,7 +275,7 @@ export function CaptureScreen({
   const hasStockLook = looks.some((item) => item.kind === "stock");
   const activeMoodId = looks.find((item) => item.kind === "mood")?.id;
   const activeToneId = looks.find((item) => item.kind === "tone")?.id;
-  const activeOpticCat: ActiveFilmOpticCategory = presetCategory === "flare" ? "flare" : presetCategory === "lens" ? "lens" : "leak";
+  const activeOpticCat: ActiveFilmOpticCategory = presetCategory === "flare" ? "flare" : "leak";
   const getActiveOpticId = (category: ActiveFilmOpticCategory) =>
     looks.find(
       (item): item is Extract<CameraLookLayer, { kind: "optic" }> =>
@@ -1076,15 +1077,21 @@ export function CaptureScreen({
     flashFired,
     rotation,
     maskDataUrl,
+    autoTone,
   }: {
     dataUrl: string;
     image: HTMLCanvasElement | HTMLImageElement;
     flashFired: boolean;
     rotation?: 0 | 90 | 180 | 270;
     maskDataUrl?: string;
+    autoTone?: AutoTone;
   }) => {
     const usedFlash = flashFired || Boolean(doubleExposure && firstExposure && firstExposureUsedFlash.current);
-    const captureRecipe: RecipeValues = usedFlash ? { ...recipe, flashFired: true } : recipe;
+    const captureRecipe: RecipeValues = {
+      ...recipe,
+      ...(usedFlash ? { flashFired: true } : {}),
+      ...(autoTone && !doubleExposure ? { autoTone } : {}),
+    };
     const jpegQuality = highResExport ? 0.96 : 0.93;
     playShutterSound();
     if (doubleExposure) {
@@ -1174,10 +1181,12 @@ export function CaptureScreen({
     ctx.drawImage(video, crop.x, crop.y, crop.width, crop.height, 0, 0, photo.width, photo.height);
     ctx.restore();
     const jpegQuality = highResExport ? 0.96 : 0.93;
+    const autoTone = analyzeAutoTone(photo, undefined, { flashFired, frontCamera });
     commitCaptured({
       dataUrl: photo.toDataURL("image/jpeg", jpegQuality),
       image: photo,
       flashFired,
+      autoTone,
     });
   };
 
@@ -1225,12 +1234,19 @@ export function CaptureScreen({
         decoded.src = dataUrl;
         await decoded.decode();
         if (exposure.signal.aborted) return;
+        const maskImg = maskDataUrl ? await loadSubjectMaskImage(maskDataUrl) : undefined;
+        if (exposure.signal.aborted) return;
+        const autoTone = analyzeAutoTone(decoded, maskImg, {
+          flashFired: res.flashFired,
+          frontCamera: res.frontCamera,
+        });
         commitCaptured({
           dataUrl,
           image: decoded,
           flashFired: res.flashFired,
           rotation: res.rotation,
           maskDataUrl,
+          autoTone,
         });
       } catch {
         // Ignore cancelled or transient capture errors.
@@ -2016,9 +2032,7 @@ export function CaptureScreen({
                             ? Boolean(getActiveOpticId("leak"))
                             : id === "flare"
                               ? Boolean(getActiveOpticId("flare"))
-                              : id === "lens"
-                                ? Boolean(getActiveOpticId("lens"))
-                                : Boolean(customLut);
+                              : Boolean(customLut);
                     return (
                       <button
                         key={id}

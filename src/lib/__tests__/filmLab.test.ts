@@ -34,7 +34,7 @@ const COLORCHECKER_PATCHES: readonly [number, number, number][] = [
   [52, 52, 52],    // 24 black
 ];
 
-const CAST_STOCKS = new Set(["sunset-400", "cobalt-200", "jade-800", "inst-c", "aero-400"]);
+const CAST_STOCKS = new Set(["sunset-400", "cobalt-200", "indigo-800", "tung-800", "jade-800", "inst-c", "aero-400"]);
 
 function displayLuma(rgb: readonly number[]): number {
   return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];

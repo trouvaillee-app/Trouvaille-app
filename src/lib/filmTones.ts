@@ -16,48 +16,58 @@ interface FilmTone {
 export const FILM_TONES: readonly FilmTone[] = [
   {
     id: "blue-hour", name: "Deep Blue",
-    warmth: -.16, contrast: 1.05, saturation: .82, halation: .6,
-    shadow: [-.08, .044, .075], highlight: [-.028, .012, .047],
+    warmth: -.10, contrast: 1.02, saturation: .94, halation: .8,
+    shadow: [-.040, -.006, .070], highlight: [-.016, .006, .026],
   },
   {
-    id: "amber-veil", name: "Sunlit",
-    warmth: .095, contrast: .96, saturation: .95, halation: 1.32,
-    shadow: [.024, .016, -.032], highlight: [.098, .052, -.068],
+    id: "azure", name: "Azure",
+    warmth: -.04, contrast: 1.0, saturation: 1.02, halation: .9,
+    shadow: [-.014, .004, .024], highlight: [-.006, .006, .016],
+  },
+  {
+    id: "cyanotype", name: "Cyanotype",
+    warmth: -.08, contrast: 1.04, saturation: .72, halation: .7,
+    shadow: [-.030, -.010, .060], highlight: [-.010, .004, .016],
+  },
+  {
+    id: "soft-rain", name: "Mint",
+    warmth: -.03, contrast: .98, saturation: .86, halation: .8,
+    shadow: [-.020, .030, .020], highlight: [-.006, .016, .008],
+  },
+  {
+    id: "neon-mist", name: "Jade",
+    warmth: -.04, contrast: 1.02, saturation: .96, halation: 1.15,
+    shadow: [-.050, .044, .020], highlight: [.006, .012, -.006],
+  },
+  {
+    id: "amber-veil", name: "Citrus",
+    warmth: .0, contrast: 1.0, saturation: 1.04, halation: 1.0,
+    shadow: [-.006, .012, .004], highlight: [.010, .022, -.010],
   },
   {
     id: "white-light", name: "Porcelain",
-    warmth: -.12, contrast: 1.16, saturation: .78, halation: .42,
-    shadow: [-.023, -.016, .002], highlight: [-.004, .013, .042],
+    warmth: -.02, contrast: 1.0, saturation: .78, halation: .7,
+    shadow: [-.004, .0, .006], highlight: [-.004, .002, .010],
   },
   {
-    id: "soft-rain", name: "After Rain",
-    warmth: -.115, contrast: .86, saturation: .71, halation: .5,
-    shadow: [-.01, .039, .064], highlight: [-.024, .018, .04],
+    id: "rose-dusk", name: "Rose",
+    warmth: .0, contrast: 1.0, saturation: .96, halation: 1.08,
+    shadow: [.024, -.020, .024], highlight: [.024, -.004, .014],
   },
   {
-    id: "rose-dusk", name: "Rose Haze",
-    warmth: .01, contrast: .975, saturation: .92, halation: 1.14,
-    shadow: [.031, -.03, .035], highlight: [.091, -.008, .035],
+    id: "velvet-plum", name: "Plum",
+    warmth: -.01, contrast: 1.02, saturation: .94, halation: 1.06,
+    shadow: [.030, -.030, .050], highlight: [.012, .0, .014],
   },
   {
     id: "smoke", name: "Cinder",
-    warmth: -.07, contrast: 1.1, saturation: .49, halation: .45,
-    shadow: [-.022, -.009, .003], highlight: [.012, .009, .004],
-  },
-  {
-    id: "neon-mist", name: "Jade Night",
-    warmth: -.065, contrast: 1.08, saturation: .94, halation: 1.28,
-    shadow: [-.078, .056, .048], highlight: [.082, .036, -.044],
-  },
-  {
-    id: "velvet-plum", name: "Dusk Plum",
-    warmth: -.02, contrast: 1.03, saturation: .88, halation: 1.12,
-    shadow: [.038, -.036, .058], highlight: [.074, .038, -.018],
+    warmth: -.02, contrast: 1.10, saturation: .45, halation: .7,
+    shadow: [-.006, -.002, .004], highlight: [.0, .0, .0],
   },
   {
     id: "warm-ochre", name: "Terracotta",
-    warmth: .11, contrast: 1.01, saturation: .91, halation: 1.16,
-    shadow: [.014, .024, -.028], highlight: [.094, .028, -.054],
+    warmth: .08, contrast: 1.02, saturation: .96, halation: 1.12,
+    shadow: [.010, .008, -.016], highlight: [.034, .012, -.030],
   },
 ];
 

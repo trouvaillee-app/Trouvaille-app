@@ -100,6 +100,7 @@ export function ComposeScreen({
           datePosition: photo.recipe.datePosition,
           crop: photo.recipe.crop,
           flashFired: photo.recipe.flashFired,
+          autoTone: photo.autoTone ?? photo.recipe.autoTone,
           optics: photo.recipe.optics,
           opticsIntensity: photo.recipe.opticsIntensity,
           opticsSeed: photo.recipe.opticsSeed,

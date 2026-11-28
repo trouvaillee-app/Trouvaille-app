@@ -1,6 +1,6 @@
 import type { FilmMoodId, FilmStockSpec, FilmToneId, RecipeValues } from "@/types";
 import tableBase64 from "../assets/print-tables.b64?raw";
-import { evaluateFilmLab, getFilmLabParams } from "./filmLab";
+import { evaluateFilmLab, getFilmLabParams, getMoodLabParams, getToneLabParams } from "./filmLab";
 
 // DAEDAL's display-referred 17³ CC0 color tables (resampled smoothly to 33³ for Engine v3).
 // See docs/camera-rendering-plan.md for sources and license.
@@ -330,12 +330,27 @@ function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, incl
   const lut = new Uint8Array(size ** 3 * 4);
   const moodSkinHold = recipe.mood === "after-hours" || recipe.mood === "pocket-400" ? 0.43 : 0.18;
 
-  const labParams =
-    size === V3_LUT_SIZE && !original && recipe.base !== "original"
+  const stockLab =
+    size === V3_LUT_SIZE && recipe.base !== "original"
       ? getFilmLabParams(stock.id)
       : undefined;
+  const moodLab =
+    size === V3_LUT_SIZE && recipe.mood
+      ? getMoodLabParams(recipe.mood)
+      : undefined;
+  const toneLab =
+    size === V3_LUT_SIZE && recipe.tone
+      ? getToneLabParams(recipe.tone)
+      : undefined;
+  const useLab =
+    size === V3_LUT_SIZE &&
+    (Boolean(stockLab) || recipe.base === "original") &&
+    (!recipe.mood || Boolean(moodLab)) &&
+    (!recipe.tone || Boolean(toneLab)) &&
+    Boolean(stockLab || moodLab || toneLab);
+  const dualMix = recipe.dualMix !== undefined ? clamp(recipe.dualMix / 100) : 1;
 
-  const profile = !labParams && recipe.base !== "original" && printProfiles[stock.id];
+  const profile = !useLab && recipe.base !== "original" && printProfiles[stock.id];
   const reference = profile
     ? tables.subarray(profile[0] * sourceTableBytes, (profile[0] + 1) * sourceTableBytes)
     : undefined;
@@ -348,32 +363,38 @@ function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, incl
         const inputLum = input[0] * 0.2126 + input[1] * 0.7152 + input[2] * 0.0722;
         const at = ((g * size + b) * size + r) * 4;
 
-        if (labParams) {
-          const lab = evaluateFilmLab(labParams, input);
+        if (useLab) {
+          let lab: [number, number, number] = [input[0], input[1], input[2]];
+          if (stockLab) {
+            lab = evaluateFilmLab(stockLab, lab);
+          }
+          if (moodLab) {
+            if (stockLab) {
+              const moodOut = evaluateFilmLab(moodLab, lab, { gradeOnly: true });
+              lab = [
+                mixVal(lab[0], moodOut[0], dualMix),
+                mixVal(lab[1], moodOut[1], dualMix),
+                mixVal(lab[2], moodOut[2], dualMix),
+              ];
+            } else {
+              lab = evaluateFilmLab(moodLab, lab);
+            }
+          }
+          if (toneLab) {
+            if (stockLab || moodLab) {
+              const toneOut = evaluateFilmLab(toneLab, lab, { gradeOnly: true });
+              lab = [
+                mixVal(lab[0], toneOut[0], dualMix),
+                mixVal(lab[1], toneOut[1], dualMix),
+                mixVal(lab[2], toneOut[2], dualMix),
+              ];
+            } else {
+              lab = evaluateFilmLab(toneLab, lab);
+            }
+          }
           const labLum = lab[0] * 0.2126 + lab[1] * 0.7152 + lab[2] * 0.0722;
-          const isSkinHue = input[0] > input[1] && input[1] > input[2];
-          const midWindow = clamp((inputLum - 0.14) / 0.16) * clamp((0.88 - inputLum) / 0.16);
-          const skinRatio = isSkinHue
-            ? clamp((input[0] - input[2]) * 3.2) * clamp((input[1] - input[2]) * 4.5) * clamp(1 - Math.abs(input[0] - input[1] - 0.11) * 4.2)
-            : 0;
-          const skin = skinRatio * midWindow;
-          const skinHold = stock.monochrome ? 0 : recipe.mood ? skin * moodSkinHold : 0;
-
-          const gradedRgb = [
-            lab[0] + (lab[0] - labLum) * color * 0.48,
-            lab[1] + (lab[1] - labLum) * color * 0.48,
-            lab[2] + (lab[2] - labLum) * color * 0.48,
-          ];
-          if (recipe.mood) {
-            applyMoodSpectralCurve(recipe.mood, gradedRgb, input, inputLum, skin);
-          }
-          if (recipe.tone) {
-            applyToneSpectralCurve(recipe.tone, gradedRgb, input, inputLum);
-          }
           for (let c = 0; c < 3; c++) {
-            const graded = gradedRgb[c];
-            const skinChannel = labLum + (input[c] - inputLum) * (1 + color * 0.48);
-            lut[at + c] = Math.round(255 * clamp(graded + (skinChannel - graded) * skinHold));
+            lut[at + c] = Math.round(255 * clamp(lab[c] + (lab[c] - labLum) * color * 0.48));
           }
           lut[at + 3] = 255;
           continue;

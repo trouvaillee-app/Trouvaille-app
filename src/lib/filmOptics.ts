@@ -9,6 +9,10 @@ export const LEGACY_FILM_OPTIC_GROUPS = [
     { id: "sprocket-burn", name: "Sprocket Burn" },
     { id: "gate-fog", name: "Gate Fog" },
     { id: "leader-flash", name: "Leader Flash" },
+    { id: "window-veil", name: "Window Veil" },
+    { id: "split-gate", name: "Split Gate" },
+    { id: "frame-seam", name: "Frame Seam" },
+    { id: "perforation", name: "Perforation" },
   ] },
   { id: "flare", label: "Flare", options: [
     { id: "halo", name: "Halo" },
@@ -19,6 +23,8 @@ export const LEGACY_FILM_OPTIC_GROUPS = [
     { id: "night-streak", name: "Night Trail" },
     { id: "soft-mist", name: "Soft Mist" },
     { id: "tungsten-trail", name: "Tungsten Trail" },
+    { id: "prism-glass", name: "Prism Glass" },
+    { id: "gold-streak", name: "Gold Streak" },
   ] },
   { id: "patina", label: "Patina", options: [
     { id: "fine-dust", name: "Fine Dust" },
@@ -40,42 +46,42 @@ export const LEGACY_FILM_OPTIC_GROUPS = [
     { id: "film-scuffs", name: "Film Scuffs" },
     { id: "scan-lines", name: "Scan Lines" },
   ] },
+  { id: "lens", label: "Lenses", options: [
+    { id: "holga", name: "Plastic Lens" },
+    { id: "prism-lens", name: "Prism" },
+    { id: "fisheye", name: "Wide 0.6x" },
+    { id: "dust-specks", name: "Neg Dust" },
+    { id: "flash-gel-warm", name: "Warm Strobe" },
+    { id: "flash-gel-party", name: "Party Gel" },
+    { id: "flash-gel-cyber", name: "Cyber Gel" },
+  ] },
 ] as const;
 
 /**
  * Active curated optics groups exposed in Camera & Develop UI.
- * Patina & retired optics live in LEGACY_FILM_OPTIC_GROUPS
+ * Patina, Lenses & retired optics live in LEGACY_FILM_OPTIC_GROUPS
  * so previously saved photos remain readable.
  */
 export const FILM_OPTIC_GROUPS = [
   { id: "leak", label: "Leaks", options: [
-    { id: "edge-leak", name: "Edge Leak", detail: "Soft amber seep along one edge." },
-    { id: "rose-leak", name: "Rose Leak", detail: "Muted rose bleed in the upper corner." },
-    { id: "cool-edge", name: "Cool Edge", detail: "Subtle coastal blue wash at the edge." },
-    { id: "window-veil", name: "Window Veil", detail: "Warm diagonal afternoon light." },
-    { id: "split-gate", name: "Split Gate", detail: "Warm and cool bleed from opposite edges." },
-    { id: "frame-seam", name: "Frame Seam", detail: "Organic vertical light-leak slash." },
+    { id: "edge-leak", name: "Amber Edge", detail: "Soft amber seep along one edge." },
     { id: "film-burn", name: "Film Burn", detail: "Crimson edge burn with a pale core." },
-    { id: "perforation", name: "Perforation", detail: "Subtle rhythmic bleed along the film gate." },
+    { id: "cool-edge", name: "Blue Edge", detail: "Deep coastal cobalt wash along the edge." },
+    { id: "rose-leak", name: "Rose Leak", detail: "Muted rose bleed in the upper corner." },
+    { id: "rainbow-leak", name: "Rainbow", detail: "Prismatic diagonal spectral emulsion leak." },
+    { id: "green-fog", name: "Emerald Fog", detail: "Organic emerald light fog rising from the lower corner." },
+    { id: "violet-burn", name: "Violet Burn", detail: "Electric ultraviolet left-edge film burn." },
+    { id: "double-strip", name: "Twin Strip", detail: "Opposing warm amber and cool cyan gate strips." },
   ] },
   { id: "flare", label: "Flare", options: [
-    { id: "diffusion", name: "Diffusion", detail: "Creamy Pro-Mist glow around highlights." },
+    { id: "diffusion", name: "Pro Mist", detail: "Creamy Pro-Mist glow around highlights." },
     { id: "highlight-halo", name: "Halation", detail: "Warm red-amber fringe around bright edges." },
-    { id: "sun-glare", name: "Sun Glare", detail: "Warm glare around a dominant light source." },
+    { id: "sun-glare", name: "Sun Flare", detail: "Radiant sun burst with optical lens ghosts." },
     { id: "lens-ghost", name: "Lens Ghost", detail: "Optical reflections opposite strong lights." },
-    { id: "prism-glass", name: "Prism Glass", detail: "Spectral reflections from bright highlights." },
-    { id: "blue-streak", name: "Blue Streak", detail: "Cool horizontal anamorphic streak." },
-    { id: "gold-streak", name: "Gold Streak", detail: "Warm horizontal anamorphic streak." },
+    { id: "rainbow-ring", name: "Rainbow Ring", detail: "Prismatic chromatic halo ring around a light source." },
+    { id: "bokeh-orbs", name: "Bokeh Orbs", detail: "Soft floating multi-color optical bokeh discs." },
+    { id: "blue-streak", name: "Anamorphic", detail: "Cool horizontal anamorphic streak." },
     { id: "star-filter", name: "Star Filter", detail: "4-point diffraction rays on bright lights." },
-  ] },
-  { id: "lens", label: "Lenses", options: [
-    { id: "holga", name: "Plastic Lens", detail: "Sharp center with radial peripheral blur & CA." },
-    { id: "prism-lens", name: "Prism", detail: "Multi-facet refractive ghosting & edge split." },
-    { id: "fisheye", name: "Wide 0.6x", detail: "Vintage wide-angle barrel curve & corner falloff." },
-    { id: "dust-specks", name: "Neg Dust", detail: "Sparse micro white film dust & scanner lint." },
-    { id: "flash-gel-warm", name: "Warm Strobe", detail: "Direct xenon hotspot with warm peach skin." },
-    { id: "flash-gel-party", name: "Party Gel", detail: "Amber-crimson strobe with cool teal shadow falloff." },
-    { id: "flash-gel-cyber", name: "Cyber Gel", detail: "Cool electric cyan strobe center & indigo edge." },
   ] },
 ] as const;
 

@@ -609,6 +609,7 @@ export function captureFrameToActiveRoll(
   const now = new Date().toISOString();
   const meta = typeof captionOrMeta === "string" ? { caption: captionOrMeta } : (captionOrMeta ?? {});
   const flashFired = meta.flashFired ?? customRecipe?.flashFired;
+  const autoTone = customRecipe?.autoTone;
 
   // If active roll is somehow already full, start a fresh roll of the same stock first
   const workingState =
@@ -628,6 +629,7 @@ export function captureFrameToActiveRoll(
     originalDataUrl,
     ...(meta.previewDataUrl ? { previewDataUrl: meta.previewDataUrl } : {}),
     ...(flashFired ? { flashFired: true } : {}),
+    ...(autoTone ? { autoTone } : {}),
     ...(meta.captureRotation ? { captureRotation: meta.captureRotation } : {}),
     ...(meta.subjectMaskDataUrl ? { subjectMaskDataUrl: meta.subjectMaskDataUrl } : {}),
     caption: meta.caption ?? `Frame ${String(frameNumber).padStart(2, "0")}`,
@@ -800,7 +802,12 @@ export function addSavedLook(
   const entry: SavedLookPreset = {
     id: uid("look"),
     name: name.trim() || "Custom Look",
-    recipe: { ...recipe, optics: recipe.optics ? { ...recipe.optics } : undefined },
+    recipe: {
+      ...recipe,
+      optics: recipe.optics ? { ...recipe.optics } : undefined,
+      flashFired: undefined,
+      autoTone: undefined,
+    },
     ...(customLut ? { customLutData: customLut.data, customLutName: customLut.name } : {}),
     createdAt: new Date().toISOString(),
   };
@@ -871,6 +878,7 @@ export function applyRecipeToPhotos(
     ...recipe,
     optics: recipe.optics ? { ...recipe.optics } : undefined,
     crop: undefined, // Keep each photo's own crop/straighten untouched during batch paste
+    autoTone: undefined,
   };
   return {
     ...state,
@@ -879,7 +887,12 @@ export function applyRecipeToPhotos(
         ? {
             ...photo,
             previewDataUrl: undefined,
-            recipe: { ...template, crop: photo.recipe.crop, flashFired: photo.flashFired ?? photo.recipe.flashFired },
+            recipe: {
+              ...template,
+              crop: photo.recipe.crop,
+              flashFired: photo.flashFired ?? photo.recipe.flashFired,
+              autoTone: photo.autoTone ?? photo.recipe.autoTone,
+            },
           }
         : photo,
     ),

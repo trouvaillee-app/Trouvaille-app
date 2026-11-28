@@ -37,8 +37,8 @@ describe("Trouvaille Engine v3", () => {
     expect(out[0]).toBeLessThanOrEqual(255);
   });
 
-  it("curates 16 active stocks with authentic Dazz Cam looks and refined fine grain", () => {
-    expect(FILM_STOCKS).toHaveLength(16);
+  it("curates 22 active stocks with authentic Dazz Cam & Fuji-inspired looks and refined fine grain", () => {
+    expect(FILM_STOCKS).toHaveLength(22);
     const retiredIds = ["linen-160", "natsu-400", "amber-400", "moss-250", "sirocco-200"] as const;
     for (const id of retiredIds) {
       expect(FILM_STOCKS.some((s) => s.id === id)).toBe(false);
@@ -87,7 +87,7 @@ describe("Trouvaille Engine v3", () => {
   });
 
   it("provides curated Mood presets with valid 33^3 LUTs", () => {
-    expect(FILM_MOODS).toHaveLength(10);
+    expect(FILM_MOODS).toHaveLength(12);
     const neutral = [135, 135, 135] as const;
     for (const mood of FILM_MOODS) {
       expect(getFilmMood(mood.id)?.name).toBe(mood.name);
@@ -125,7 +125,7 @@ describe("Trouvaille Engine v3", () => {
       expect(FILM_STOCKS.some((s) => s.id === legacy.id)).toBe(false);
       expect(getFilmStock(legacy.id).id).toBe(legacy.id);
     }
-    expect(FILM_TONES).toHaveLength(9);
+    expect(FILM_TONES).toHaveLength(11);
     expect(LEGACY_FILM_TONES).toHaveLength(3);
     for (const legacyTone of LEGACY_FILM_TONES) {
       expect(FILM_TONES.some((t) => t.id === legacyTone.id)).toBe(false);
@@ -148,8 +148,10 @@ describe("Trouvaille Engine v3", () => {
   it("maps light leaks, optical flares, and analog lenses to GPU shader modes", () => {
     expect(mapLeakIdToGpuMode("edge-leak")).toBe(1);
     expect(mapLeakIdToGpuMode("frame-seam")).toBe(7);
+    expect(mapLeakIdToGpuMode("rainbow-leak")).toBe(11);
     expect(mapFlareIdToGpuMode("blue-streak")).toBe(7);
     expect(mapFlareIdToGpuMode("star-filter")).toBe(9);
+    expect(mapFlareIdToGpuMode("bokeh-orbs")).toBe(12);
     expect(mapLensIdToGpuMode("holga")).toBe(1);
     expect(mapLensIdToGpuMode("prism-lens")).toBe(2);
     expect(mapLensIdToGpuMode("fisheye")).toBe(3);

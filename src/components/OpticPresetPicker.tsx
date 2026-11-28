@@ -7,8 +7,7 @@ import { FilmCanvas } from "./FilmCanvas";
 
 const sampleSources: Record<ActiveFilmOpticCategory, string> = {
   leak: RECIPE_SAMPLE_IMAGE,
-  flare: "/studio-roll/rain-bus.jpg",
-  lens: "/studio-roll/lit-window.jpg",
+  flare: "/studio-roll/lit-window.jpg",
 };
 
 export function OpticPresetPicker({

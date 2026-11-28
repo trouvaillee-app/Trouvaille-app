@@ -37,6 +37,13 @@ const leaks: Record<string, Leak[]> = {
   "leader-flash": [{ edge: "bottom", tint: [235, 112, 32], core: [255, 239, 200], reach: .39, strength: .98, center: .63, spread: .48, slant: -.16 }],
   "film-burn": [{ edge: "right", tint: [205, 39, 22], core: [255, 221, 151], reach: .46, strength: 1, center: .40, spread: .70, breaks: .58, dye: .27 }],
   "perforation": [{ edge: "right", tint: [189, 36, 41], core: [255, 175, 99], reach: .25, strength: .93, center: .51, spread: .60, breaks: 6.4 }],
+  "rainbow-leak": [{ edge: "left", tint: [88, 178, 245], core: [255, 198, 134], reach: .42, strength: .88, center: .36, spread: .52, slant: .28, dye: .22 }],
+  "green-fog": [{ edge: "bottom", tint: [26, 133, 76], core: [184, 245, 204], reach: .42, strength: .84, center: .22, spread: .54 }],
+  "violet-burn": [{ edge: "left", tint: [108, 26, 199], core: [245, 199, 255], reach: .46, strength: .96, center: .46, spread: .68, breaks: .52, dye: .28 }],
+  "double-strip": [
+    { edge: "top", tint: [245, 122, 31], core: [255, 230, 173], reach: .22, strength: .86, center: .50, spread: .75 },
+    { edge: "bottom", tint: [36, 143, 219], core: [184, 240, 255], reach: .22, strength: .86, center: .50, spread: .75 },
+  ],
 };
 
 interface Flare {
@@ -61,6 +68,8 @@ const flares: Record<string, Flare> = {
   "gold-streak": { tint: [255, 185, 105], radius: .044, gain: .96, streak: [.41, .019, 0], ghost: "ring" },
   "star-filter": { tint: [255, 232, 195], radius: .028, gain: .85, star: true },
   "tungsten-trail": { tint: [255, 132, 69], radius: .053, gain: .91, streak: [.35, .026, -.12], glare: .17 },
+  "rainbow-ring": { tint: [180, 224, 255], radius: .048, gain: .96, ghost: "prism", glare: .32 },
+  "bokeh-orbs": { tint: [192, 212, 255], radius: .062, gain: .92, ghost: "ring" },
 };
 
 interface Patina {
