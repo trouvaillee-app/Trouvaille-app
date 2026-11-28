@@ -83,4 +83,35 @@ describe("camera framing", () => {
       }
     }
   });
+
+  it("normalizes 12MP (3024x4032) crop rectangles cleanly for rear and mirrored front sensors", () => {
+    const sensor12MP = { width: 3024, height: 4032 };
+    const stage = { width: 390, height: 844 };
+    const offCenterSlot = { x: 24, y: 160, width: 240, height: 320 };
+
+    const rear = getCaptureCrop(sensor12MP, stage, offCenterSlot, 1, false);
+    const front = getCaptureCrop(sensor12MP, stage, offCenterSlot, 1, true);
+
+    const rearNorm = {
+      x: rear.x / sensor12MP.width,
+      y: rear.y / sensor12MP.height,
+      width: rear.width / sensor12MP.width,
+      height: rear.height / sensor12MP.height,
+    };
+    const frontNorm = {
+      x: front.x / sensor12MP.width,
+      y: front.y / sensor12MP.height,
+      width: front.width / sensor12MP.width,
+      height: front.height / sensor12MP.height,
+    };
+
+    expect(rearNorm.x).toBeGreaterThanOrEqual(0);
+    expect(rearNorm.y).toBeGreaterThanOrEqual(0);
+    expect(rearNorm.x + rearNorm.width).toBeLessThanOrEqual(1);
+    expect(rearNorm.y + rearNorm.height).toBeLessThanOrEqual(1);
+    expect(frontNorm.x).toBeCloseTo(1 - rearNorm.x - rearNorm.width, 6);
+    expect(frontNorm.y).toBeCloseTo(rearNorm.y, 6);
+    expect(frontNorm.width).toBeCloseTo(rearNorm.width, 6);
+    expect(frontNorm.height).toBeCloseTo(rearNorm.height, 6);
+  });
 });

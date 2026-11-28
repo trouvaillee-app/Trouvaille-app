@@ -904,7 +904,7 @@ export async function renderRecipePreviewToDataUrl(
   });
 }
 
-export const STANDARD_PHOTO_EXPORT_EDGE = 1920;
+export const STANDARD_PHOTO_EXPORT_EDGE = 2560;
 
 export async function renderPhotoForExport(
   photo: { originalDataUrl: string; recipe: RecipeValues; createdAt: string },

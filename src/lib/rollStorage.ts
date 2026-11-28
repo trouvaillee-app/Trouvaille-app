@@ -227,10 +227,12 @@ function splitAssetsForStorage(state: AppStorageState): {
   const photos = state.photos.map((photo) => {
     const originalDataUrl = stageAsset(`photo:${photo.id}`, photo.originalDataUrl) ?? photo.originalDataUrl;
     const previewDataUrl = stageAsset(`thumb:${photo.id}`, photo.previewDataUrl);
+    const subjectMaskDataUrl = stageAsset(`mask:${photo.id}`, photo.subjectMaskDataUrl);
     return {
       ...photo,
       originalDataUrl,
       ...(previewDataUrl ? { previewDataUrl } : {}),
+      ...(subjectMaskDataUrl ? { subjectMaskDataUrl } : {}),
     };
   });
 
@@ -257,6 +259,7 @@ async function hydrateAssetsFromDb(database: IDBDatabase, state: AppStorageState
   for (const photo of state.photos) {
     collectRef(photo.originalDataUrl);
     collectRef(photo.previewDataUrl);
+    collectRef(photo.subjectMaskDataUrl);
   }
   for (const poster of state.posters) {
     collectRef(poster.renderedDataUrl);
@@ -292,6 +295,7 @@ async function hydrateAssetsFromDb(database: IDBDatabase, state: AppStorageState
       ...photo,
       originalDataUrl: resolveRef(photo.originalDataUrl) ?? photo.originalDataUrl,
       ...(photo.previewDataUrl ? { previewDataUrl: resolveRef(photo.previewDataUrl) } : {}),
+      ...(photo.subjectMaskDataUrl ? { subjectMaskDataUrl: resolveRef(photo.subjectMaskDataUrl) } : {}),
     })),
     posters: state.posters.map((poster) => ({
       ...poster,
@@ -366,8 +370,9 @@ export async function loadAppState(): Promise<AppStorageState> {
       finderStyle: hydrated.finderStyle ?? "glass",
       mirrorCamera: hydrated.mirrorCamera !== false,
     });
-    const needsAssetMigration = updated.photos.some((p) => isInlineImageData(p.originalDataUrl) || isInlineImageData(p.previewDataUrl))
-      || updated.posters.some((p) => isInlineImageData(p.renderedDataUrl));
+    const needsAssetMigration = updated.photos.some(
+      (p) => isInlineImageData(p.originalDataUrl) || isInlineImageData(p.previewDataUrl) || isInlineImageData(p.subjectMaskDataUrl),
+    ) || updated.posters.some((p) => isInlineImageData(p.renderedDataUrl));
     if (updated !== hydrated || needsAssetMigration) {
       await saveAppState(updated).catch(() => undefined);
     }
@@ -590,7 +595,15 @@ export function captureFrameToActiveRoll(
   state: AppStorageState,
   originalDataUrl: string,
   customRecipe?: Partial<RecipeValues>,
-  captionOrMeta?: string | { caption?: string; previewDataUrl?: string; flashFired?: boolean },
+  captionOrMeta?:
+    | string
+    | {
+        caption?: string;
+        previewDataUrl?: string;
+        flashFired?: boolean;
+        captureRotation?: 0 | 90 | 180 | 270;
+        subjectMaskDataUrl?: string;
+      },
 ): { nextState: AppStorageState; photo: RollPhotoItem; rollCompleted: boolean } {
   const active = getActiveRoll(state);
   const now = new Date().toISOString();
@@ -615,6 +628,8 @@ export function captureFrameToActiveRoll(
     originalDataUrl,
     ...(meta.previewDataUrl ? { previewDataUrl: meta.previewDataUrl } : {}),
     ...(flashFired ? { flashFired: true } : {}),
+    ...(meta.captureRotation ? { captureRotation: meta.captureRotation } : {}),
+    ...(meta.subjectMaskDataUrl ? { subjectMaskDataUrl: meta.subjectMaskDataUrl } : {}),
     caption: meta.caption ?? `Frame ${String(frameNumber).padStart(2, "0")}`,
     createdAt: now,
     source: "capture",

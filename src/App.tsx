@@ -331,11 +331,20 @@ export default function App() {
     setScreen(tab);
   };
 
-  const handleCaptureFrame = (originalDataUrl: string, recipe: RecipeValues, previewDataUrl?: string) => {
+  const handleCaptureFrame = (
+    originalDataUrl: string,
+    recipe: RecipeValues,
+    previewDataUrl?: string,
+    meta?: { rotation?: 0 | 90 | 180 | 270; maskDataUrl?: string },
+  ) => {
     const snapshot = latestState.current;
     const roll = getActiveRoll(snapshot);
     if (roll.frameIds.length >= roll.frameLimit) return;
-    const res = captureFrameToActiveRoll(snapshot, originalDataUrl, recipe, { previewDataUrl });
+    const res = captureFrameToActiveRoll(snapshot, originalDataUrl, recipe, {
+      previewDataUrl,
+      captureRotation: meta?.rotation,
+      subjectMaskDataUrl: meta?.maskDataUrl,
+    });
     void updateState(() => res.nextState);
     setActivePhotoId(res.photo.id);
     const preset = frameSession.preset && getCameraFramePreset(frameSession.preset);

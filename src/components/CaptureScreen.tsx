@@ -14,7 +14,7 @@ import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe,
 import type { OpticsFrame } from "@/lib/filmOpticsRenderer";
 import { DATE_STAMP_COLORS, formatFilmDateStamp, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
 import { triggerHaptic, triggerSelectionHaptic } from "@/lib/haptics";
-import { fetchNativeCapturedImage, fetchNativeFrameBitmap, isNativeIosCameraSupported, TrouvailleCamera } from "@/lib/nativeCamera";
+import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, TrouvailleCamera } from "@/lib/nativeCamera";
 import { playFilmAdvance, playShutterSound } from "@/lib/soundEffects";
 import { useTranslation } from "@/lib/i18n";
 import { CAMERA_SAMPLE_IMAGE } from "@/lib/samplePhotos";
@@ -36,7 +36,12 @@ interface CaptureScreenProps {
   lastPhoto?: RollPhotoItem;
   resumeCamera: boolean;
   onCameraConnected: (connected: boolean) => void;
-  onCaptureFrame: (url: string, recipe: RecipeValues, previewDataUrl?: string) => (() => void) | void;
+  onCaptureFrame: (
+    url: string,
+    recipe: RecipeValues,
+    previewDataUrl?: string,
+    meta?: { rotation?: 0 | 90 | 180 | 270; maskDataUrl?: string },
+  ) => (() => void) | void;
   framePreset?: CameraFramePreset;
   capturedForPreset: number;
   capturedSlotPhotos: readonly (RollPhotoItem | undefined)[];
@@ -160,6 +165,11 @@ export function CaptureScreen({
   const firstExposureImgRef = useRef<HTMLImageElement>(null);
   const firstExposureUsedFlash = useRef(false);
   const nativeFrameRef = useRef<{ bitmap: ImageBitmap | HTMLImageElement; frontCamera: boolean }>(undefined);
+  const nativePhotoSizeRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+  const previewCapRef = useRef(1200);
+  const renderEmaRef = useRef(16);
+  const slowFramesRef = useRef(0);
+  const fastFramesRef = useRef(0);
   const studioRedrawRef = useRef<() => void>(undefined);
   const selectedStock = useRef<HTMLButtonElement>(null);
   const restorePanelFocus = useRef<CapturePanel>(undefined);
@@ -413,6 +423,10 @@ export function CaptureScreen({
         }
         setFrontCamera(res.frontCamera);
         if (res.width && res.height) setVideoRatio(res.width / res.height);
+        nativePhotoSizeRef.current = {
+          width: res.photoWidth || res.width || 3024,
+          height: res.photoHeight || res.height || 4032,
+        };
         setUltraWideAvailable(res.ultraWideAvailable);
         setMaxHardwareZoom(Math.max(1, res.maxZoom || MAX_CAMERA_ZOOM));
         setHasTorch(res.hasTorch);
@@ -622,8 +636,8 @@ export function CaptureScreen({
           : { width: source.width, height: source.height };
       if (!sourceSize.width || !sourceSize.height || (source instanceof HTMLVideoElement && source.readyState < 2)) return;
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const targetWidth = Math.min(760, Math.round(bounds.width * dpr));
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      const targetWidth = Math.min(previewCapRef.current, Math.round(bounds.width * dpr));
       const targetHeight = Math.max(1, Math.round(targetWidth * bounds.height / bounds.width));
       const stageRect = { x: 0, y: 0, width: bounds.width, height: bounds.height };
       const crop = getCaptureCrop(sourceSize, bounds, stageRect, curZoom);
@@ -655,12 +669,32 @@ export function CaptureScreen({
       }
       rawViewfinder.current = { canvas: raw, frame: slot };
       const seed = live && curRecipe.engineVersion >= 2 ? Math.floor(performance.now() / 100) : undefined;
+      const renderStart = performance.now();
       renderFilmFrameToCanvas(canvas, raw, curRecipe, {
         targetWidth,
         targetHeight,
         opticsFrame: slot,
         seed,
       });
+      if (live) {
+        const dt = performance.now() - renderStart;
+        renderEmaRef.current = renderEmaRef.current * 0.85 + dt * 0.15;
+        if (renderEmaRef.current > 30) {
+          slowFramesRef.current += 1;
+          fastFramesRef.current = 0;
+          if (slowFramesRef.current >= 20) {
+            previewCapRef.current = 900;
+            slowFramesRef.current = 0;
+          }
+        } else if (renderEmaRef.current < 18) {
+          fastFramesRef.current += 1;
+          slowFramesRef.current = 0;
+          if (fastFramesRef.current >= 90) {
+            previewCapRef.current = 1200;
+            fastFramesRef.current = 0;
+          }
+        }
+      }
     }
 
     const measure = () => {
@@ -922,12 +956,15 @@ export function CaptureScreen({
     selectLook({ kind: "stock" }, { keepIfSameStock: switchingStock });
   };
 
-  const makeDevelopedPreview = (sourceCanvas: HTMLCanvasElement, captureRecipe: RecipeValues): string | undefined => {
+  const makeDevelopedPreview = (sourceImage: HTMLCanvasElement | HTMLImageElement, captureRecipe: RecipeValues): string | undefined => {
     try {
+      const srcW = sourceImage instanceof HTMLImageElement ? sourceImage.naturalWidth : sourceImage.width;
+      const srcH = sourceImage instanceof HTMLImageElement ? sourceImage.naturalHeight : sourceImage.height;
+      if (!srcW || !srcH) return undefined;
       const thumbW = 280;
-      const thumbH = Math.max(1, Math.round((thumbW * sourceCanvas.height) / sourceCanvas.width));
+      const thumbH = Math.max(1, Math.round((thumbW * srcH) / srcW));
       const thumb = document.createElement("canvas");
-      renderFilmFrameToCanvas(thumb, sourceCanvas, captureRecipe, {
+      renderFilmFrameToCanvas(thumb, sourceImage, captureRecipe, {
         targetWidth: thumbW,
         targetHeight: thumbH,
         dateText: captureRecipe.dateStamp ? formatFilmDateStamp(new Date().toISOString(), captureRecipe.dateStyle) : undefined,
@@ -938,7 +975,19 @@ export function CaptureScreen({
     }
   };
 
-  const commitCapturedCanvas = (photo: HTMLCanvasElement, flashFired: boolean) => {
+  const commitCaptured = ({
+    dataUrl,
+    image,
+    flashFired,
+    rotation,
+    maskDataUrl,
+  }: {
+    dataUrl: string;
+    image: HTMLCanvasElement | HTMLImageElement;
+    flashFired: boolean;
+    rotation?: 0 | 90 | 180 | 270;
+    maskDataUrl?: string;
+  }) => {
     const usedFlash = flashFired || Boolean(doubleExposure && firstExposure && firstExposureUsedFlash.current);
     const captureRecipe: RecipeValues = usedFlash ? { ...recipe, flashFired: true } : recipe;
     const jpegQuality = highResExport ? 0.96 : 0.93;
@@ -946,7 +995,7 @@ export function CaptureScreen({
     if (doubleExposure) {
       if (!firstExposure) {
         firstExposureUsedFlash.current = flashFired;
-        setFirstExposure(photo.toDataURL("image/jpeg", jpegQuality));
+        setFirstExposure(dataUrl);
         void triggerHaptic("light");
         window.clearTimeout(flashTimer.current);
         setFlash(true);
@@ -954,18 +1003,23 @@ export function CaptureScreen({
         return;
       }
       const finalizeDouble = (baseImg: HTMLImageElement) => {
+        const w = image instanceof HTMLImageElement ? image.naturalWidth : image.width;
+        const h = image instanceof HTMLImageElement ? image.naturalHeight : image.height;
         const blend = document.createElement("canvas");
-        blend.width = photo.width;
-        blend.height = photo.height;
+        blend.width = Math.max(1, w);
+        blend.height = Math.max(1, h);
         const bctx = blend.getContext("2d");
         if (!bctx) return;
         bctx.drawImage(baseImg, 0, 0, blend.width, blend.height);
         bctx.globalCompositeOperation = doubleBlend;
         bctx.globalAlpha = doubleOpacity;
-        bctx.drawImage(photo, 0, 0, blend.width, blend.height);
+        bctx.drawImage(image, 0, 0, blend.width, blend.height);
         setFirstExposure(undefined);
         const preview = makeDevelopedPreview(blend, captureRecipe);
-        const openComp = onCaptureFrame(blend.toDataURL("image/jpeg", jpegQuality), captureRecipe, preview);
+        const openComp = onCaptureFrame(blend.toDataURL("image/jpeg", jpegQuality), captureRecipe, preview, {
+          rotation,
+          maskDataUrl,
+        });
         setOpticsSeed((seed) => (seed + 1) >>> 0);
         void triggerHaptic("heavy");
         window.clearTimeout(flashTimer.current);
@@ -984,8 +1038,8 @@ export function CaptureScreen({
       }
       return;
     }
-    const preview = makeDevelopedPreview(photo, captureRecipe);
-    const openComposition = onCaptureFrame(photo.toDataURL("image/jpeg", jpegQuality), captureRecipe, preview);
+    const preview = makeDevelopedPreview(image, captureRecipe);
+    const openComposition = onCaptureFrame(dataUrl, captureRecipe, preview, { rotation, maskDataUrl });
     setOpticsSeed((seed) => (seed + 1) >>> 0);
     void triggerHaptic("heavy");
     window.clearTimeout(flashTimer.current);
@@ -1012,8 +1066,8 @@ export function CaptureScreen({
     );
     const photo = document.createElement("canvas");
     photo.width = highResExport
-      ? Math.min(3200, Math.max(1, Math.floor(crop.width)))
-      : Math.min(1920, Math.max(960, Math.floor(crop.width)));
+      ? Math.min(4032, Math.max(1, Math.floor(crop.width)))
+      : Math.min(2560, Math.max(960, Math.floor(crop.width)));
     photo.height = Math.max(1, Math.round((photo.width * crop.height) / crop.width));
     const ctx = photo.getContext("2d");
     if (!ctx) return;
@@ -1024,7 +1078,12 @@ export function CaptureScreen({
     }
     ctx.drawImage(video, crop.x, crop.y, crop.width, crop.height, 0, 0, photo.width, photo.height);
     ctx.restore();
-    commitCapturedCanvas(photo, flashFired);
+    const jpegQuality = highResExport ? 0.96 : 0.93;
+    commitCaptured({
+      dataUrl: photo.toDataURL("image/jpeg", jpegQuality),
+      image: photo,
+      flashFired,
+    });
   };
 
   const fireShutter = async () => {
@@ -1038,34 +1097,46 @@ export function CaptureScreen({
       torchExposure.current = exposure;
       setLighting(true);
       try {
-        const res = await TrouvailleCamera.capturePhoto({
-          flashMode: flashArmed ? "on" : "off",
-          maxEdge: highResExport ? 3200 : 1920,
-          quality: 0.97,
-        });
-        if (exposure.signal.aborted) return;
-        const img = await fetchNativeCapturedImage(res.photoUrl, exposure.signal);
-        if (exposure.signal.aborted) return;
-        const crop = getCaptureCrop(
-          { width: img.naturalWidth, height: img.naturalHeight },
+        const photoDims = nativePhotoSizeRef.current.width && nativePhotoSizeRef.current.height
+          ? nativePhotoSizeRef.current
+          : { width: 3024, height: 4032 };
+        const cropPx = getCaptureCrop(
+          photoDims,
           stage,
           getViewfinderFrame(stage, frame, activeSlot),
           residualZoom,
           mirrorPreview,
         );
-        const photo = document.createElement("canvas");
-        photo.width = Math.max(1, Math.floor(crop.width));
-        photo.height = Math.max(1, Math.floor(crop.height));
-        const ctx = photo.getContext("2d");
-        if (!ctx) return;
-        ctx.save();
-        if (mirrorCapture) {
-          ctx.translate(photo.width, 0);
-          ctx.scale(-1, 1);
-        }
-        ctx.drawImage(img, crop.x, crop.y, crop.width, crop.height, 0, 0, photo.width, photo.height);
-        ctx.restore();
-        commitCapturedCanvas(photo, res.flashFired);
+        const normalizedCrop = {
+          x: Math.max(0, Math.min(1, cropPx.x / photoDims.width)),
+          y: Math.max(0, Math.min(1, cropPx.y / photoDims.height)),
+          width: Math.max(0.01, Math.min(1, cropPx.width / photoDims.width)),
+          height: Math.max(0.01, Math.min(1, cropPx.height / photoDims.height)),
+        };
+        const res = await TrouvailleCamera.capturePhoto({
+          flashMode: flashArmed ? "on" : "off",
+          maxEdge: highResExport ? 4032 : 2560,
+          quality: 0.92,
+          crop: normalizedCrop,
+          mirror: mirrorCapture,
+        });
+        if (exposure.signal.aborted) return;
+        const [dataUrl, maskDataUrl] = await Promise.all([
+          fetchNativeAsDataUrl(res.photoUrl, exposure.signal),
+          res.maskUrl ? fetchNativeAsDataUrl(res.maskUrl, exposure.signal).catch(() => undefined) : Promise.resolve(undefined),
+        ]);
+        if (exposure.signal.aborted) return;
+        const decoded = new Image();
+        decoded.src = dataUrl;
+        await decoded.decode();
+        if (exposure.signal.aborted) return;
+        commitCaptured({
+          dataUrl,
+          image: decoded,
+          flashFired: res.flashFired,
+          rotation: res.rotation,
+          maskDataUrl,
+        });
       } catch {
         // Ignore cancelled or transient capture errors.
       } finally {

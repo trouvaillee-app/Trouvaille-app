@@ -182,6 +182,8 @@ export interface RollPhotoItem {
   originalDataUrl: string;
   previewDataUrl?: string;
   flashFired?: boolean;
+  captureRotation?: 0 | 90 | 180 | 270;
+  subjectMaskDataUrl?: string;
   caption?: string;
   createdAt: string;
   source: "capture" | "import";

@@ -1553,17 +1553,72 @@ async function drawFramePreset(
   drawCreditMark(ctx, W / 2, cinema ? H - 46 : H - top * .44, creditsText, paper ? "#4c463e" : "#f3ebdb");
 }
 
+async function rotateDataUrlCCW(dataUrl: string, degreesCCW: 90 | 270, quality = 0.95): Promise<string> {
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  await new Promise<void>((resolve, reject) => {
+    img.onload = () => resolve();
+    img.onerror = () => reject(new Error("Image rotation failed"));
+    img.src = dataUrl;
+  });
+  const w = img.naturalWidth || img.width;
+  const h = img.naturalHeight || img.height;
+  const out = document.createElement("canvas");
+  out.width = h;
+  out.height = w;
+  const ctx = out.getContext("2d");
+  if (!ctx) return dataUrl;
+  ctx.translate(out.width / 2, out.height / 2);
+  ctx.rotate((-degreesCCW * Math.PI) / 180);
+  ctx.drawImage(img, -w / 2, -h / 2, w, h);
+  return out.toDataURL("image/jpeg", quality);
+}
+
+function rotateCanvasCCW(source: HTMLCanvasElement, degreesCCW: 90 | 270): HTMLCanvasElement {
+  const out = document.createElement("canvas");
+  out.width = source.height;
+  out.height = source.width;
+  const ctx = out.getContext("2d");
+  if (!ctx) return source;
+  ctx.translate(out.width / 2, out.height / 2);
+  ctx.rotate((-degreesCCW * Math.PI) / 180);
+  ctx.drawImage(source, -source.width / 2, -source.height / 2);
+  return out;
+}
+
 export async function renderComposedPieceToDataUrl(
   options: ComposeRenderOptions,
 ): Promise<string> {
   const scale = options.highRes ? 2 : 1;
   const env: RenderEnv = { scale, photoOffsets: options.photoOffsets };
-  const { layout, aspect, title, titleFont, photos, logoDark, logoLight } = options;
+  const { layout, aspect, title, titleFont, logoDark, logoLight } = options;
   const framePreset = getCameraFramePreset(layout);
-  const primary = photos[0];
+  let photos = options.photos;
+  let primary = photos[0];
   if (!primary) return "";
   if ((layout === "diptych" && photos.length < 2) || (layout === "strip" && photos.length < 3)) return "";
   if (framePreset && photos.length < framePreset.count) return "";
+
+  const landscapeRot: 90 | 270 | 0 =
+    framePreset?.count === 1 && (primary.captureRotation === 90 || primary.captureRotation === 270)
+      ? primary.captureRotation
+      : 0;
+  if (landscapeRot !== 0) {
+    const inverseRot: 90 | 270 = landscapeRot === 90 ? 270 : 90;
+    const rotatedOriginal = await rotateDataUrlCCW(primary.originalDataUrl, inverseRot, 0.95).catch(
+      () => primary.originalDataUrl,
+    );
+    const rotatedMask = primary.subjectMaskDataUrl
+      ? await rotateDataUrlCCW(primary.subjectMaskDataUrl, inverseRot, 0.9).catch(() => primary.subjectMaskDataUrl)
+      : undefined;
+    primary = {
+      ...primary,
+      originalDataUrl: rotatedOriginal,
+      ...(rotatedMask ? { subjectMaskDataUrl: rotatedMask } : {}),
+    };
+    photos = [primary, ...photos.slice(1)];
+  }
+  const activeOptions: ComposeRenderOptions = landscapeRot !== 0 ? { ...options, photos } : options;
 
   const W = 1080;
   const H = Math.round(W / getPosterRatio(framePreset?.id === "cinema" ? "2.39:1" : aspect));
@@ -1590,7 +1645,7 @@ export async function renderComposedPieceToDataUrl(
   const titleFontCss = getTitleFontCss(titleFont, layout === "diptych" ? 64 : 84);
 
   if (framePreset) {
-    await drawFramePreset(ctx, framePreset, options, creditsText, env);
+    await drawFramePreset(ctx, framePreset, activeOptions, creditsText, env);
   } else if (layout === "poster") {
     ctx.fillStyle = "#f1eee6";
     ctx.fillRect(0, 0, W, H);
@@ -1733,5 +1788,6 @@ export async function renderComposedPieceToDataUrl(
     );
   }
 
-  return canvas.toDataURL("image/jpeg", options.highRes ? 0.95 : 0.92);
+  const finalCanvas = landscapeRot !== 0 ? rotateCanvasCCW(canvas, landscapeRot) : canvas;
+  return finalCanvas.toDataURL("image/jpeg", options.highRes ? 0.95 : 0.92);
 }

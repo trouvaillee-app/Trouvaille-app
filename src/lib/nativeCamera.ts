@@ -8,6 +8,16 @@ export interface NativeCameraStartResult {
   frontCamera: boolean;
   width: number;
   height: number;
+  photoWidth?: number;
+  photoHeight?: number;
+  rawAvailable?: boolean;
+}
+
+export interface NativeNormalizedCrop {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 export interface NativeCameraCaptureResult {
@@ -16,10 +26,13 @@ export interface NativeCameraCaptureResult {
   height: number;
   flashFired: boolean;
   frontCamera: boolean;
+  rotation?: 0 | 90 | 180 | 270;
+  maskUrl?: string;
+  faceCount?: number;
 }
 
 export interface TrouvailleCameraPluginInterface {
-  start(options: { facing: "environment" | "user" }): Promise<NativeCameraStartResult>;
+  start(options: { facing: "environment" | "user"; captureProfile?: "natural" | "raw" }): Promise<NativeCameraStartResult>;
   stop(): Promise<void>;
   setZoom(options: { zoom: number }): Promise<{ zoom: number }>;
   setFocusPoint(options: { x: number; y: number; lock?: boolean }): Promise<{ focused: boolean }>;
@@ -28,6 +41,8 @@ export interface TrouvailleCameraPluginInterface {
     flashMode: "off" | "on" | "auto";
     maxEdge: number;
     quality: number;
+    crop?: NativeNormalizedCrop;
+    mirror?: boolean;
   }): Promise<NativeCameraCaptureResult>;
   addListener(
     eventName: "cameraInterrupted",
@@ -74,6 +89,21 @@ export async function fetchNativeFrameBitmap(
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
+}
+
+export async function fetchNativeAsDataUrl(url: string, signal?: AbortSignal): Promise<string> {
+  const res = await fetch(url, { cache: "no-store", signal });
+  if (!res.ok) throw new Error("Failed to read captured asset");
+  const blob = await res.blob();
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result);
+      else reject(new Error("Failed to encode captured asset"));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("Failed to encode captured asset"));
+    reader.readAsDataURL(blob);
+  });
 }
 
 export async function fetchNativeCapturedImage(photoUrl: string, signal?: AbortSignal): Promise<HTMLImageElement> {

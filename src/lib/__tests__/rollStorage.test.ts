@@ -252,4 +252,26 @@ describe("rollStorage & 24-frame roll lifecycle", () => {
       window.localStorage.removeItem(key);
     }
   });
+
+  it("persists captureRotation and subjectMaskDataUrl on captured roll frames", async () => {
+    const state0 = createInitialAppState();
+    const maskUrl = "data:image/jpeg;base64,/9j/4AAQSkZJRg==";
+    const { nextState, photo } = captureFrameToActiveRoll(state0, sampleFrame, undefined, {
+      captureRotation: 90,
+      subjectMaskDataUrl: maskUrl,
+    });
+    expect(photo.captureRotation).toBe(90);
+    expect(photo.subjectMaskDataUrl).toBe(maskUrl);
+
+    const key = "trouvaille_app_state_v2";
+    await saveAppState(nextState);
+    try {
+      const loaded = await loadAppState();
+      const restored = loaded.photos.find((p) => p.id === photo.id);
+      expect(restored?.captureRotation).toBe(90);
+      expect(restored?.subjectMaskDataUrl).toBe(maskUrl);
+    } finally {
+      window.localStorage.removeItem(key);
+    }
+  });
 });
