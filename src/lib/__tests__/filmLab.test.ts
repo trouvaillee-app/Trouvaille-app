@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+import { FILM_STOCKS } from "@/lib/filmStocks";
+import {
+  evaluateFilmLab,
+  getFilmLabParams,
+  oklabToOklch,
+  srgbToOklab,
+} from "@/lib/filmLab";
+
+const COLORCHECKER_PATCHES: readonly [number, number, number][] = [
+  [115, 82, 68],   // 1 dark skin
+  [194, 150, 130], // 2 light skin
+  [98, 122, 157],  // 3 blue sky
+  [87, 108, 67],   // 4 foliage
+  [133, 128, 177], // 5 blue flower
+  [103, 189, 170], // 6 bluish green
+  [214, 126, 44],  // 7 orange
+  [80, 91, 166],   // 8 purplish blue
+  [193, 90, 99],   // 9 moderate red
+  [94, 60, 108],   // 10 purple
+  [157, 188, 64],  // 11 yellow green
+  [224, 163, 46],  // 12 orange yellow
+  [56, 61, 150],   // 13 blue
+  [70, 148, 73],   // 14 green
+  [175, 54, 60],   // 15 red
+  [231, 199, 31],  // 16 yellow
+  [187, 86, 149],  // 17 magenta
+  [8, 133, 161],   // 18 cyan
+  [243, 243, 242], // 19 white
+  [200, 200, 200], // 20 N8
+  [160, 160, 160], // 21 N6.5
+  [122, 122, 121], // 22 N5
+  [85, 85, 85],    // 23 N3.5
+  [52, 52, 52],    // 24 black
+];
+
+const CAST_STOCKS = new Set(["sunset-400", "cobalt-200", "jade-800", "inst-c", "aero-400"]);
+
+function displayLuma(rgb: readonly number[]): number {
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}
+
+describe("Trouvaille Film Lab (16 active stocks)", () => {
+  it("defines Film Lab parameters for every active stock", () => {
+    for (const stock of FILM_STOCKS) {
+      expect(getFilmLabParams(stock.id), `Missing FilmLabParams for ${stock.id}`).toBeDefined();
+    }
+  });
+
+  it("maintains monotonic and smooth neutral tone ramps (0..255) for every stock", () => {
+    for (const stock of FILM_STOCKS) {
+      const params = getFilmLabParams(stock.id)!;
+      const lumas: number[] = [];
+      for (let i = 0; i <= 255; i++) {
+        const v = i / 255;
+        const out = evaluateFilmLab(params, [v, v, v]);
+        lumas.push(displayLuma(out));
+      }
+      for (let i = 1; i < lumas.length; i++) {
+        expect(lumas[i], `${stock.id} non-monotonic at ${i}`).toBeGreaterThanOrEqual(lumas[i - 1] - 1e-6);
+      }
+      for (let i = 1; i < lumas.length - 1; i++) {
+        const d2 = Math.abs(lumas[i + 1] - 2 * lumas[i] + lumas[i - 1]);
+        expect(d2, `${stock.id} kink at ${i}`).toBeLessThan(0.04);
+      }
+    }
+  });
+
+  it("keeps N5 mid-gray luminance within +-10% and chroma clean", () => {
+    const n5 = COLORCHECKER_PATCHES[21].map((c) => c / 255);
+    const inLum = displayLuma(n5);
+    for (const stock of FILM_STOCKS) {
+      const params = getFilmLabParams(stock.id)!;
+      const out = evaluateFilmLab(params, n5);
+      const outLum = displayLuma(out);
+      expect(Math.abs(outLum - inLum) / inLum, `${stock.id} N5 lum ${outLum.toFixed(3)} vs ${inLum.toFixed(3)}`).toBeLessThanOrEqual(0.10);
+
+      const [L, a, b] = srgbToOklab(out[0], out[1], out[2]);
+      const [, C] = oklabToOklch(L, a, b);
+      const maxChroma = CAST_STOCKS.has(stock.id) ? 0.07 : 0.03;
+      expect(C, `${stock.id} N5 OKLab chroma ${C.toFixed(4)}`).toBeLessThan(maxChroma);
+    }
+  });
+
+  it("protects light-skin hue [35°, 75°] and chroma ratio [0.8, 1.3] across color stocks", () => {
+    const skinIn = COLORCHECKER_PATCHES[1].map((c) => c / 255);
+    const [inL, inA, inB] = srgbToOklab(skinIn[0], skinIn[1], skinIn[2]);
+    const [, inC] = oklabToOklch(inL, inA, inB);
+
+    for (const stock of FILM_STOCKS) {
+      if (stock.monochrome || stock.id === "aero-400") continue;
+      const params = getFilmLabParams(stock.id)!;
+      const out = evaluateFilmLab(params, skinIn);
+      const [L, a, b] = srgbToOklab(out[0], out[1], out[2]);
+      const [, C, h] = oklabToOklch(L, a, b);
+      expect(h, `${stock.id} skin hue ${h.toFixed(1)}°`).toBeGreaterThanOrEqual(35);
+      expect(h, `${stock.id} skin hue ${h.toFixed(1)}°`).toBeLessThanOrEqual(75);
+      const ratio = C / inC;
+      expect(ratio, `${stock.id} skin chroma ratio ${ratio.toFixed(3)}`).toBeGreaterThanOrEqual(0.8);
+      expect(ratio, `${stock.id} skin chroma ratio ${ratio.toFixed(3)}`).toBeLessThanOrEqual(1.3);
+    }
+  });
+
+  it("keeps monochrome stocks strictly achromatic across all 24 patches", () => {
+    for (const stock of FILM_STOCKS.filter((s) => s.monochrome)) {
+      const params = getFilmLabParams(stock.id)!;
+      for (const patch of COLORCHECKER_PATCHES) {
+        const out = evaluateFilmLab(params, patch.map((c) => c / 255));
+        const [L, a, b] = srgbToOklab(out[0], out[1], out[2]);
+        const [, C] = oklabToOklch(L, a, b);
+        expect(C, `${stock.id} patch chroma`).toBeLessThan(0.01);
+      }
+    }
+  });
+
+  it("keeps every pair of active color stocks clearly distinct (mean OKLab dE*100 >= 3.0)", () => {
+    const colorStocks = FILM_STOCKS.filter((s) => !s.monochrome);
+    const evaluated = colorStocks.map((stock) => {
+      const params = getFilmLabParams(stock.id)!;
+      return {
+        id: stock.id,
+        labs: COLORCHECKER_PATCHES.map((p) => {
+          const out = evaluateFilmLab(params, p.map((c) => c / 255));
+          return srgbToOklab(out[0], out[1], out[2]);
+        }),
+      };
+    });
+
+    const closePairs: string[] = [];
+    for (let i = 0; i < evaluated.length; i++) {
+      for (let j = i + 1; j < evaluated.length; j++) {
+        let sum = 0;
+        for (let k = 0; k < COLORCHECKER_PATCHES.length; k++) {
+          const a = evaluated[i].labs[k];
+          const b = evaluated[j].labs[k];
+          sum += Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * 100;
+        }
+        const meanDelta = sum / COLORCHECKER_PATCHES.length;
+        if (meanDelta < 3.0) {
+          closePairs.push(`${evaluated[i].id} vs ${evaluated[j].id}: ${meanDelta.toFixed(2)}`);
+        }
+      }
+    }
+    expect(closePairs, `Too similar stock pairs:\n${closePairs.join("\n")}`).toEqual([]);
+  });
+});

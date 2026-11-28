@@ -1,5 +1,6 @@
 import type { FilmMoodId, FilmStockSpec, FilmToneId, RecipeValues } from "@/types";
 import tableBase64 from "../assets/print-tables.b64?raw";
+import { evaluateFilmLab, getFilmLabParams } from "./filmLab";
 
 // DAEDAL's display-referred 17³ CC0 color tables (resampled smoothly to 33³ for Engine v3).
 // See docs/camera-rendering-plan.md for sources and license.
@@ -329,7 +330,12 @@ function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, incl
   const lut = new Uint8Array(size ** 3 * 4);
   const moodSkinHold = recipe.mood === "after-hours" || recipe.mood === "pocket-400" ? 0.43 : 0.18;
 
-  const profile = recipe.base !== "original" && printProfiles[stock.id];
+  const labParams =
+    size === V3_LUT_SIZE && !original && recipe.base !== "original"
+      ? getFilmLabParams(stock.id)
+      : undefined;
+
+  const profile = !labParams && recipe.base !== "original" && printProfiles[stock.id];
   const reference = profile
     ? tables.subarray(profile[0] * sourceTableBytes, (profile[0] + 1) * sourceTableBytes)
     : undefined;
@@ -338,6 +344,41 @@ function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, incl
   for (let b = 0; b <= last; b++) {
     for (let g = 0; g <= last; g++) {
       for (let r = 0; r <= last; r++) {
+        const input = [r / last, g / last, b / last];
+        const inputLum = input[0] * 0.2126 + input[1] * 0.7152 + input[2] * 0.0722;
+        const at = ((g * size + b) * size + r) * 4;
+
+        if (labParams) {
+          const lab = evaluateFilmLab(labParams, input);
+          const labLum = lab[0] * 0.2126 + lab[1] * 0.7152 + lab[2] * 0.0722;
+          const isSkinHue = input[0] > input[1] && input[1] > input[2];
+          const midWindow = clamp((inputLum - 0.14) / 0.16) * clamp((0.88 - inputLum) / 0.16);
+          const skinRatio = isSkinHue
+            ? clamp((input[0] - input[2]) * 3.2) * clamp((input[1] - input[2]) * 4.5) * clamp(1 - Math.abs(input[0] - input[1] - 0.11) * 4.2)
+            : 0;
+          const skin = skinRatio * midWindow;
+          const skinHold = stock.monochrome ? 0 : recipe.mood ? skin * moodSkinHold : 0;
+
+          const gradedRgb = [
+            lab[0] + (lab[0] - labLum) * color * 0.48,
+            lab[1] + (lab[1] - labLum) * color * 0.48,
+            lab[2] + (lab[2] - labLum) * color * 0.48,
+          ];
+          if (recipe.mood) {
+            applyMoodSpectralCurve(recipe.mood, gradedRgb, input, inputLum, skin);
+          }
+          if (recipe.tone) {
+            applyToneSpectralCurve(recipe.tone, gradedRgb, input, inputLum);
+          }
+          for (let c = 0; c < 3; c++) {
+            const graded = gradedRgb[c];
+            const skinChannel = labLum + (input[c] - inputLum) * (1 + color * 0.48);
+            lut[at + c] = Math.round(255 * clamp(graded + (skinChannel - graded) * skinHold));
+          }
+          lut[at + 3] = 255;
+          continue;
+        }
+
         const red = axis[r] * gains[0];
         const green = axis[g] * gains[1];
         const blue = axis[b] * gains[2];
@@ -394,8 +435,6 @@ function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, incl
                     : stock.id === "aero-400" || stock.id === "sirocco-200"
                       ? 0.12
                       : 0.22);
-        const input = [r / last, g / last, b / last];
-        const inputLum = input[0] * 0.2126 + input[1] * 0.7152 + input[2] * 0.0722;
         const stockSat = original ? 1 : stock.saturation;
         const saturation =
           (1 + (stockSat - 1) * (1 - 0.35 * skin)) *
@@ -403,7 +442,6 @@ function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, incl
           (1 - (original ? 0 : 0.16 * clamp((print - 0.80) / 0.20)));
         const sw = (1 - clamp(density)) ** 2 * (0.16 + 0.84 * clamp(density * 4));
         const hw = clamp(density) ** 1.6 * clamp((1 - density) * 3.5);
-        const at = ((g * size + b) * size + r) * 4;
 
         const gradedRgb = [0, 0, 0];
         for (let c = 0; c < 3; c++) {
