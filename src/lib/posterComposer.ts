@@ -5,7 +5,7 @@ import type {
   PosterTitleFont,
   RollPhotoItem,
 } from "@/types";
-import { formatFilmDateStamp, renderFilmFrameToCanvas } from "./filmEngine";
+import { formatFilmDateStamp, loadSubjectMaskImage, renderFilmFrameToCanvas } from "./filmEngine";
 import { getFilmStock } from "./filmStocks";
 import { getRecipeLookName } from "./cameraLooks";
 import { getCameraFramePreset, getPosterRatio } from "./framePresets";
@@ -73,7 +73,7 @@ async function renderDevelopedTile(
   const targetW = Math.max(1, Math.round(width * s));
   const targetH = Math.max(1, Math.round(height * s));
   const offset = env.photoOffsets?.[photo.id];
-  const cacheKey = `${photo.id}|${targetW}x${targetH}|${JSON.stringify(offset ?? null)}|${JSON.stringify(photo.recipe)}`;
+  const cacheKey = `${photo.id}|${photo.subjectMaskDataUrl ? "m1" : "m0"}|${targetW}x${targetH}|${JSON.stringify(offset ?? null)}|${JSON.stringify(photo.recipe)}`;
   const hit = tileCache.get(cacheKey);
   if (hit) {
     tileCache.delete(cacheKey);
@@ -84,8 +84,12 @@ async function renderDevelopedTile(
   const canvas = document.createElement("canvas");
   canvas.width = targetW;
   canvas.height = targetH;
-  const img = await loadImage(photo.originalDataUrl);
+  const [img, loadedMask] = await Promise.all([
+    loadImage(photo.originalDataUrl),
+    loadSubjectMaskImage(photo.subjectMaskDataUrl),
+  ]);
   let source: HTMLImageElement | HTMLCanvasElement = img;
+  let maskSource: HTMLImageElement | HTMLCanvasElement | undefined = loadedMask;
   if (offset && (offset.x !== 0 || offset.y !== 0 || offset.zoom > 1.01)) {
     const srcW = img.naturalWidth || width;
     const srcH = img.naturalHeight || height;
@@ -108,11 +112,32 @@ async function renderDevelopedTile(
       cctx.drawImage(img, sx, sy, cropW, cropH, 0, 0, cropped.width, cropped.height);
       source = cropped;
     }
+    if (loadedMask && loadedMask.naturalWidth > 0 && loadedMask.naturalHeight > 0) {
+      const mCropped = document.createElement("canvas");
+      mCropped.width = Math.max(32, Math.round(canvas.width * 0.25));
+      mCropped.height = Math.max(32, Math.round(canvas.height * 0.25));
+      const mctx = mCropped.getContext("2d");
+      if (mctx) {
+        mctx.drawImage(
+          loadedMask,
+          (sx / srcW) * loadedMask.naturalWidth,
+          (sy / srcH) * loadedMask.naturalHeight,
+          (cropW / srcW) * loadedMask.naturalWidth,
+          (cropH / srcH) * loadedMask.naturalHeight,
+          0,
+          0,
+          mCropped.width,
+          mCropped.height,
+        );
+        maskSource = mCropped;
+      }
+    }
   }
   renderFilmFrameToCanvas(canvas, source, photo.recipe, {
     targetWidth: canvas.width,
     targetHeight: canvas.height,
     dateText: formatFilmDateStamp(photo.createdAt, photo.recipe.dateStyle),
+    subjectMask: maskSource,
   });
   tileCache.set(cacheKey, canvas);
   if (tileCache.size > TILE_CACHE_MAX) {

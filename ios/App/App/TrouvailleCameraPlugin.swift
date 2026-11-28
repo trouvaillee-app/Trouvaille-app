@@ -4,6 +4,7 @@ import CoreImage
 import CoreMotion
 import ImageIO
 import UIKit
+import Vision
 import WebKit
 
 private final class CameraFrameBufferStore {
@@ -174,6 +175,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "setFocusPoint", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setExposureBias", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "capturePhoto", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "segmentImage", returnType: CAPPluginReturnPromise),
   ]
 
   private let sessionQueue = DispatchQueue(label: "com.syntheticae.trouvaille.camera")
@@ -828,6 +830,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         img = img.transformed(by: CGAffineTransform(rotationAngle: CGFloat(rotation) * .pi / 180.0))
       }
       img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+      let preScaleImg = img
 
       let longest = max(img.extent.width, img.extent.height)
       if maxEdge > 0 && longest > maxEdge {
@@ -845,6 +848,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         }
       }
 
+      let outW = Int(round(img.extent.width))
+      let outH = Int(round(img.extent.height))
       let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
       guard let jpeg = self.ciContext.jpegRepresentation(
         of: img,
@@ -855,14 +860,126 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         return
       }
       let photoId = CameraFrameBufferStore.shared.storePhoto(data: jpeg)
-      call.resolve([
+      var payload: [String: Any] = [
         "photoUrl": "trouvaille-cam://photo/\(photoId)",
-        "width": Int(round(img.extent.width)),
-        "height": Int(round(img.extent.height)),
+        "width": outW,
+        "height": outH,
         "flashFired": flashFired,
         "frontCamera": frontCam,
         "rotation": rotation,
-      ])
+      ]
+      if let seg = self.generateSubjectMask(for: preScaleImg, outputWidth: outW, outputHeight: outH) {
+        let maskId = CameraFrameBufferStore.shared.storePhoto(data: seg.jpeg)
+        payload["maskUrl"] = "trouvaille-cam://photo/\(maskId)"
+        payload["faceCount"] = seg.faceCount
+      }
+      call.resolve(payload)
+    }
+  }
+
+  @objc func segmentImage(_ call: CAPPluginCall) {
+    let rawInput = call.getString("base64Jpeg") ?? ""
+    if rawInput.isEmpty {
+      call.resolve(["faceCount": 0])
+      return
+    }
+    processingQueue.async { [weak self] in
+      guard let self else {
+        call.resolve(["faceCount": 0])
+        return
+      }
+      let base64Payload: String
+      if let commaIdx = rawInput.firstIndex(of: ",") {
+        base64Payload = String(rawInput[rawInput.index(after: commaIdx)...])
+      } else {
+        base64Payload = rawInput
+      }
+      guard let data = Data(base64Encoded: base64Payload, options: .ignoreUnknownCharacters),
+            let img = CIImage(data: data, options: [.applyOrientationProperty: true]) else {
+        call.resolve(["faceCount": 0])
+        return
+      }
+      let normalized = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+      let outW = max(64, Int(round(normalized.extent.width)))
+      let outH = max(64, Int(round(normalized.extent.height)))
+      if let seg = self.generateSubjectMask(for: normalized, outputWidth: outW, outputHeight: outH) {
+        call.resolve([
+          "maskBase64": "data:image/jpeg;base64,\(seg.jpeg.base64EncodedString())",
+          "faceCount": seg.faceCount,
+        ])
+      } else {
+        call.resolve(["faceCount": 0])
+      }
+    }
+  }
+
+  private func generateSubjectMask(for img: CIImage, outputWidth: Int, outputHeight: Int) -> (jpeg: Data, faceCount: Int)? {
+    do {
+      let srcW = img.extent.width
+      let srcH = img.extent.height
+      guard srcW > 16, srcH > 16 else { return nil }
+      let maxDim = max(srcW, srcH)
+      let segInput: CIImage
+      if maxDim > 768 {
+        let s = 768.0 / maxDim
+        let scaled = img.transformed(by: CGAffineTransform(scaleX: s, y: s))
+        segInput = scaled.transformed(by: CGAffineTransform(translationX: -scaled.extent.minX, y: -scaled.extent.minY))
+      } else {
+        segInput = img
+      }
+
+      let segReq = VNGeneratePersonSegmentationRequest()
+      segReq.qualityLevel = .balanced
+      segReq.outputPixelFormat = kCVPixelFormatType_OneComponent8
+      let faceReq = VNDetectFaceRectanglesRequest()
+      let handler = VNImageRequestHandler(ciImage: segInput, options: [:])
+      try handler.perform([segReq, faceReq])
+
+      let faceCount = faceReq.results?.count ?? 0
+      guard let maskBuffer = segReq.results?.first?.pixelBuffer else { return nil }
+      var maskCI = CIImage(cvPixelBuffer: maskBuffer)
+
+      // Check average coverage using CIAreaAverage so empty scenes skip mask storage
+      var avgCoverage: Double = 0
+      if let avgFilter = CIFilter(name: "CIAreaAverage") {
+        avgFilter.setValue(maskCI, forKey: kCIInputImageKey)
+        avgFilter.setValue(CIVector(cgRect: maskCI.extent), forKey: kCIInputExtentKey)
+        if let avgImg = avgFilter.outputImage {
+          var pixel = [UInt8](repeating: 0, count: 4)
+          let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+          ciContext.render(
+            avgImg,
+            toBitmap: &pixel,
+            rowBytes: 4,
+            bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+            format: .RGBA8,
+            colorSpace: colorSpace
+          )
+          avgCoverage = Double(pixel[0]) / 255.0
+        }
+      }
+      if avgCoverage < 0.01 && faceCount == 0 {
+        return nil
+      }
+
+      let targetW = CGFloat(max(32, outputWidth / 4))
+      let targetH = CGFloat(max(32, outputHeight / 4))
+      let sx = targetW / max(1.0, maskCI.extent.width)
+      let sy = targetH / max(1.0, maskCI.extent.height)
+      maskCI = maskCI.transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+      maskCI = maskCI.transformed(by: CGAffineTransform(translationX: -maskCI.extent.minX, y: -maskCI.extent.minY))
+
+      let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+      guard let jpeg = ciContext.jpegRepresentation(
+        of: maskCI,
+        colorSpace: colorSpace,
+        options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.85]
+      ) else {
+        return nil
+      }
+      return (jpeg, faceCount)
+    } catch {
+      return nil
     }
   }
 

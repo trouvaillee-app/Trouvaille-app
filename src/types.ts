@@ -139,6 +139,7 @@ export interface RecipeValues extends DateStampSettings {
   chromaticAberration?: number; // 0..100 lateral RGB lens fringe
   vignette?: number; // 0..100 optical corner falloff
   dualMix?: number; // 0..100 secondary layer blend when dualPreset is active
+  skinFinish?: number; // 0..100 subtle edge-preserving skin smoothing when subject mask is present
   flashFired?: boolean;
   customLutData?: string; // base64 33^3 RGBA LUT bytes imported from .cube
   customLutName?: string;

@@ -42,6 +42,7 @@ const tools = [
   { id: "grainSize", label: "Size", fullLabel: "Grain Size", Icon: CircleDot },
   { id: "chromaticAberration", label: "Optics", fullLabel: "Chromatic Aberration", Icon: Aperture },
   { id: "vignette", label: "Vignette", fullLabel: "Vignette", Icon: CircleDot },
+  { id: "skinFinish", label: "Skin", fullLabel: "Skin Finish", Icon: Sparkles },
   { id: "dualMix", label: "Mix", fullLabel: "Dual Mix", Icon: Layers2 },
 ] as const;
 
@@ -150,6 +151,7 @@ export function DevelopScreen({
         case "bloom": return moodSpec.bloom;
         case "chromaticAberration": return moodSpec.chromaticAberration;
         case "vignette": return moodSpec.vignette;
+        case "skinFinish": return 0;
         case "dualMix": return 100;
         default: return 50;
       }
@@ -163,6 +165,7 @@ export function DevelopScreen({
       case "bloom": return Math.round((stockSpec.bloom ?? 0.14) * 100);
       case "chromaticAberration": return Math.round((stockSpec.chromaticAberration ?? 0.10) * 100);
       case "vignette": return Math.round((stockSpec.vignette ?? 0.22) * 100);
+      case "skinFinish": return 0;
       case "dualMix": return 100;
       default: return 50;
     }
@@ -178,7 +181,7 @@ export function DevelopScreen({
   const hasDateStamp = Boolean(recipe.dateStamp);
   const isV3Tool = tool === "temp" || tool === "tint" || tool === "contrast" || tool === "highlights"
     || tool === "shadows" || tool === "bloom" || tool === "grainSize"
-    || tool === "chromaticAberration" || tool === "vignette" || tool === "dualMix";
+    || tool === "chromaticAberration" || tool === "vignette" || tool === "skinFinish" || tool === "dualMix";
 
   const withPreservedMetadata = (nextRecipe: RecipeValues): RecipeValues => ({
     ...nextRecipe,
@@ -276,6 +279,7 @@ export function DevelopScreen({
         <img className="develop-backdrop" src={photo.originalDataUrl} alt="" />
         <FilmCanvas
           sourceUrl={photo.originalDataUrl}
+          subjectMaskUrl={photo.subjectMaskDataUrl}
           createdAt={photo.createdAt}
           recipe={recipe}
           showOriginal={original}
@@ -415,7 +419,13 @@ export function DevelopScreen({
               />
             </div>
             <div className="develop-tools" role="group" aria-label="Film adjustments">
-              {tools.filter(({ id }) => id !== "dualMix" || (dualPreset && activeLayers.length > 1)).map(({ id, label: shortLabel, fullLabel, Icon }) => (
+              {tools
+                .filter(({ id }) => {
+                  if (id === "dualMix") return dualPreset && activeLayers.length > 1;
+                  if (id === "skinFinish") return Boolean(photo.subjectMaskDataUrl);
+                  return true;
+                })
+                .map(({ id, label: shortLabel, fullLabel, Icon }) => (
                 <button
                   key={id}
                   type="button"

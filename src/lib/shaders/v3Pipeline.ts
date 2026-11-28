@@ -37,6 +37,7 @@ const BASE_GRADE_FRAG = `
 precision highp float;
 uniform sampler2D u_tex;
 uniform sampler2D u_cube;
+uniform sampler2D u_mask;
 uniform vec2 u_crop;
 uniform float u_useLut;
 uniform float u_agxPunch;
@@ -48,10 +49,22 @@ uniform float u_highlights;
 uniform float u_shadows;
 uniform float u_fade;
 uniform float u_flashFired;
+uniform float u_hasMask;
+uniform float u_flashFalloffEV;
 varying vec2 v_uv;
 
 ${AGX_GLSL}
 ${FLASH_GRADE_GLSL}
+
+float skinHueWeight(vec3 rgb) {
+  float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+  float midWindow = smoothstep(0.14, 0.30, lum) * (1.0 - smoothstep(0.72, 0.90, lum));
+  float orderMask = step(rgb.g, rgb.r) * step(rgb.b, rgb.g);
+  float rbSpread = clamp((rgb.r - rgb.b) * 3.2, 0.0, 1.0);
+  float gbSpread = clamp((rgb.g - rgb.b) * 4.2, 0.0, 1.0);
+  float rgWindow = clamp(1.0 - abs((rgb.r - rgb.g) - 0.11) * 4.0, 0.0, 1.0);
+  return orderMask * rbSpread * gbSpread * rgWindow * midWindow;
+}
 
 vec3 fetchLut33(float r, float g, float b) {
   vec2 uv = (vec2(r + 33.0 * b, g) + 0.5) / vec2(1089.0, 33.0);
@@ -96,6 +109,7 @@ vec3 sampleLut33(vec3 rgb) {
 void main() {
   vec2 uv = (v_uv - 0.5) * u_crop + 0.5;
   vec3 srgb = texture2D(u_tex, uv).rgb;
+  float mask = u_hasMask > 0.5 ? texture2D(u_mask, uv).r : 0.0;
 
   // 1. Linearize sRGB -> linear light
   vec3 lin = srgbToLinear(srgb);
@@ -114,13 +128,30 @@ void main() {
   float shadowMask = pow(1.0 - clamp(lum, 0.0, 1.0), 2.2);
   float highMask = smoothstep(0.32, 1.0, lum);
   lin *= pow(2.0, u_shadows * 0.55 * shadowMask + u_highlights * 0.45 * highMask);
-  if (u_flashFired > 0.5) lin = shapeRecordedFlash(lin);
+  if (u_flashFired > 0.5) {
+    if (u_hasMask > 0.5) {
+      lin *= mix(1.0, exp2(-u_flashFalloffEV), 1.0 - mask) * (1.0 + 0.08 * mask);
+    }
+    lin = shapeRecordedFlash(lin);
+  }
 
   // 4. AgX Filmic Tone Mapping (natural highlight desaturation & roll-off)
   vec3 mapped = u_useLut > 0.5 ? agxToneMap(lin, u_agxPunch) : linearToSrgb(lin);
 
   // 5. 33^3 Film Stock + Tone 3D LUT
   vec3 graded = u_useLut > 0.5 ? sampleLut33(mapped) : mapped;
+
+  // 5b. Subject-aware skin protection (mask x skin hue)
+  float skinW = 0.0;
+  if (u_hasMask > 0.5) {
+    skinW = mask * skinHueWeight(mapped);
+    if (skinW > 0.001) {
+      float gLum = dot(graded, vec3(0.2126, 0.7152, 0.0722));
+      float mLum = max(dot(mapped, vec3(0.2126, 0.7152, 0.0722)), 0.001);
+      vec3 preserved = clamp(mapped * (gLum / mLum), 0.0, 1.0);
+      graded = mix(graded, preserved, 0.35 * skinW);
+    }
+  }
 
   // 6. Subtle user contrast curve around filmic midpoint (0.48)
   if (abs(u_contrast) > 0.001) {
@@ -135,7 +166,7 @@ void main() {
   }
 
   if (u_flashFired > 0.5) graded = softenFlashHighlightChroma(graded);
-  gl_FragColor = vec4(clamp(graded, 0.0, 1.0), 1.0);
+  gl_FragColor = vec4(clamp(graded, 0.0, 1.0), clamp(skinW, 0.0, 1.0));
 }
 `;
 
@@ -144,6 +175,7 @@ precision highp float;
 uniform sampler2D u_baseTex;
 uniform sampler2D u_halTex;
 uniform sampler2D u_bloomTex;
+uniform sampler2D u_skinBlurTex;
 uniform vec2 u_resolution;
 uniform vec4 u_frameRect;
 uniform float u_halation;
@@ -162,6 +194,7 @@ uniform float u_flareStrength;
 uniform int u_lensMode;
 uniform float u_lensStrength;
 uniform float u_flashFired;
+uniform float u_skinFinish;
 varying vec2 v_uv;
 
 ${GRAIN_GLSL}
@@ -182,10 +215,19 @@ void main() {
   float frameWeight = 1.0 - smoothstep(0.0, 0.04, max(outside.x, outside.y));
 
   // 1. Base Sample + Optical Lens Attachment (Holga/Prism/Fisheye) + Lateral CA
-  vec3 c = texture2D(u_baseTex, v_uv).rgb;
+  vec4 baseSample = texture2D(u_baseTex, v_uv);
+  vec3 c = baseSample.rgb;
+  float skinW = baseSample.a;
   if (frameWeight > 0.0 && (u_ca > 0.001 || (u_lensMode >= 1 && u_lensMode <= 3 && u_lensStrength > 0.001))) {
     vec3 lens = sampleLensBase(u_baseTex, v_uv, frameUv, u_frameRect, u_lensMode, u_lensStrength, u_ca);
     c = mix(c, lens, frameWeight);
+  }
+
+  // 1b. Edge-preserving subject skin finish
+  if (u_skinFinish > 0.001 && skinW > 0.001) {
+    vec3 blurred = texture2D(u_skinBlurTex, v_uv).rgb;
+    float edgePreserve = 1.0 - clamp(length(c - blurred) * 6.0, 0.0, 1.0);
+    c = mix(c, blurred, 0.5 * u_skinFinish * skinW * edgePreserve);
   }
 
   // 2. GPU Halation Pass (red-orange anti-halation scatter around specular highlights)
@@ -366,7 +408,9 @@ interface V3PipelineState {
   quadBuf: WebGLBuffer;
   srcTex: WebGLTexture;
   lutTex: WebGLTexture;
+  maskTex: WebGLTexture;
   uploadedLut?: Uint8Array;
+  uploadedMask?: TexImageSource | null;
   baseProg: WebGLProgram;
   extractProg: WebGLProgram;
   blurProg: WebGLProgram;
@@ -376,6 +420,8 @@ interface V3PipelineState {
   halB: FboTarget;
   bloomA: FboTarget;
   bloomB: FboTarget;
+  skinA: FboTarget;
+  skinB: FboTarget;
   maxTexSize: number;
 }
 
@@ -491,18 +537,23 @@ function initV3(canvas: HTMLCanvasElement): V3PipelineState | null {
 
     const srcTex = createLinearTex(gl);
     const lutTex = createLinearTex(gl);
+    const maskTex = createLinearTex(gl);
     const baseFbo = createFbo(gl, 2, 2, wantsHalfFloat);
     const useHalfFloat = Boolean(baseFbo?.halfFloat);
     const halA = createFbo(gl, 2, 2, useHalfFloat);
     const halB = createFbo(gl, 2, 2, useHalfFloat);
     const bloomA = createFbo(gl, 2, 2, useHalfFloat);
     const bloomB = createFbo(gl, 2, 2, useHalfFloat);
-    if (!srcTex || !lutTex || !baseFbo || !halA || !halB || !bloomA || !bloomB) return null;
+    const skinA = createFbo(gl, 2, 2, useHalfFloat);
+    const skinB = createFbo(gl, 2, 2, useHalfFloat);
+    if (!srcTex || !lutTex || !maskTex || !baseFbo || !halA || !halB || !bloomA || !bloomB || !skinA || !skinB) return null;
     const allHalfFloat =
-      baseFbo.halfFloat && halA.halfFloat && halB.halfFloat && bloomA.halfFloat && bloomB.halfFloat;
-    // A neutral Original capture still binds the LUT sampler, even when the shader skips it.
+      baseFbo.halfFloat && halA.halfFloat && halB.halfFloat && bloomA.halfFloat && bloomB.halfFloat && skinA.halfFloat && skinB.halfFloat;
+    // A neutral Original capture still binds the LUT & mask samplers, even when the shader skips them.
     gl.bindTexture(gl.TEXTURE_2D, lutTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    gl.bindTexture(gl.TEXTURE_2D, maskTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
 
     const state: V3PipelineState = {
       gl,
@@ -510,6 +561,8 @@ function initV3(canvas: HTMLCanvasElement): V3PipelineState | null {
       quadBuf,
       srcTex,
       lutTex,
+      maskTex,
+      uploadedMask: null,
       baseProg,
       extractProg,
       blurProg,
@@ -519,6 +572,8 @@ function initV3(canvas: HTMLCanvasElement): V3PipelineState | null {
       halB,
       bloomA,
       bloomB,
+      skinA,
+      skinB,
       maxTexSize: gl.getParameter(gl.MAX_TEXTURE_SIZE) as number,
     };
     v3Cache.set(canvas, state);
@@ -565,6 +620,9 @@ export interface V3RenderParams {
   lensMode?: number;
   lensStrength?: number;
   flashFired?: boolean;
+  subjectMask?: TexImageSource;
+  flashFalloffEV?: number;
+  skinFinish?: number; // 0..1
 }
 
 function bindQuad(gl: FilmGLContext, prog: WebGLProgram, buf: WebGLBuffer) {
@@ -622,7 +680,21 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
     state.uploadedLut = params.lut;
   }
 
-  // --- PASS 1: Base Color Pipeline (Linear -> WB/Exp -> AgX -> 33³ LUT -> Fade) ---
+  // Upload Vision subject mask (or bind 1x1 black fallback when absent)
+  const hasMask = Boolean(params.subjectMask);
+  if (params.subjectMask && state.uploadedMask !== params.subjectMask) {
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, state.maskTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, params.subjectMask);
+    state.uploadedMask = params.subjectMask;
+  } else if (!params.subjectMask && state.uploadedMask !== null) {
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, state.maskTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    state.uploadedMask = null;
+  }
+
+  // --- PASS 1: Base Color Pipeline (Linear -> WB/Exp -> Subject Flash -> AgX -> 33³ LUT -> Skin Protect -> Fade) ---
   gl.bindFramebuffer(gl.FRAMEBUFFER, state.baseFbo.fbo);
   gl.viewport(0, 0, w, h);
   gl.useProgram(state.baseProg);
@@ -631,8 +703,11 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.bindTexture(gl.TEXTURE_2D, state.srcTex);
   gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, state.lutTex);
+  gl.activeTexture(gl.TEXTURE2);
+  gl.bindTexture(gl.TEXTURE_2D, state.maskTex);
   gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_tex"), 0);
   gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_cube"), 1);
+  gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_mask"), 2);
   gl.uniform2f(gl.getUniformLocation(state.baseProg, "u_crop"), params.cropX, params.cropY);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_useLut"), params.useLut && params.lut ? 1 : 0);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_agxPunch"), params.agxPunch);
@@ -644,6 +719,8 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_shadows"), params.shadows);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_fade"), params.fade);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_flashFired"), params.flashFired ? 1 : 0);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_hasMask"), hasMask ? 1 : 0);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_flashFalloffEV"), params.flashFalloffEV ?? 0.6);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
   const needsGlow = params.halation > 0.001 || params.bloom > 0.001 || (params.flareMode > 0 && params.flareStrength > 0.001);
@@ -696,6 +773,33 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
+  // --- PASS 4b: Half-res edge-preserving skin finish blur (only when mask + skinFinish active) ---
+  const skinFinish = hasMask ? Math.max(0, Math.min(1, params.skinFinish ?? 0)) : 0;
+  if (skinFinish > 0.001) {
+    const skinW = Math.max(16, Math.round(w * 0.5));
+    const skinH = Math.max(16, Math.round(h * 0.5));
+    resizeFbo(state, state.skinA, skinW, skinH);
+    resizeFbo(state, state.skinB, skinW, skinH);
+
+    gl.useProgram(state.blurProg);
+    bindQuad(gl, state.blurProg, state.quadBuf);
+    gl.uniform1i(gl.getUniformLocation(state.blurProg, "u_tex"), 0);
+    const dirLoc = gl.getUniformLocation(state.blurProg, "u_dir");
+    const skinStep = Math.max(1.0, Math.min(2.6, Math.max(skinW, skinH) / 520));
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, state.skinB.fbo);
+    gl.viewport(0, 0, skinW, skinH);
+    gl.bindTexture(gl.TEXTURE_2D, state.baseFbo.tex);
+    gl.uniform2f(dirLoc, skinStep / skinW, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, state.skinA.fbo);
+    gl.bindTexture(gl.TEXTURE_2D, state.skinB.tex);
+    gl.uniform2f(dirLoc, 0, skinStep / skinH);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
   // --- PASS 5: Final Composite -> Screen ---
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.viewport(0, 0, w, h);
@@ -708,11 +812,14 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.bindTexture(gl.TEXTURE_2D, state.halA.tex);
   gl.activeTexture(gl.TEXTURE2);
   gl.bindTexture(gl.TEXTURE_2D, state.bloomA.tex);
+  gl.activeTexture(gl.TEXTURE3);
+  gl.bindTexture(gl.TEXTURE_2D, skinFinish > 0.001 ? state.skinA.tex : state.baseFbo.tex);
 
   const [fx, fy, fw, fh] = params.frameRect ?? [0, 0, 1, 1];
   gl.uniform1i(gl.getUniformLocation(state.compProg, "u_baseTex"), 0);
   gl.uniform1i(gl.getUniformLocation(state.compProg, "u_halTex"), 1);
   gl.uniform1i(gl.getUniformLocation(state.compProg, "u_bloomTex"), 2);
+  gl.uniform1i(gl.getUniformLocation(state.compProg, "u_skinBlurTex"), 3);
   gl.uniform2f(gl.getUniformLocation(state.compProg, "u_resolution"), w, h);
   // The caller measures from the canvas top. The framebuffer origin is at the bottom.
   gl.uniform4f(gl.getUniformLocation(state.compProg, "u_frameRect"), fx, 1 - fy - fh, fw, fh);
@@ -732,6 +839,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.uniform1i(gl.getUniformLocation(state.compProg, "u_lensMode"), params.lensMode ?? 0);
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_lensStrength"), params.lensStrength ?? 0);
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_flashFired"), params.flashFired ? 1 : 0);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_skinFinish"), skinFinish);
 
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   return true;

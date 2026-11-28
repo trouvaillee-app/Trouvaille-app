@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { RecipeValues } from "@/types";
-import { formatFilmDateStamp, getFilmCropRatio, renderFilmFrameToCanvas } from "@/lib/filmEngine";
+import { formatFilmDateStamp, getFilmCropRatio, loadSubjectMaskImage, renderFilmFrameToCanvas } from "@/lib/filmEngine";
 
 interface FilmCanvasProps {
   sourceUrl: string;
+  subjectMaskUrl?: string;
   recipe: RecipeValues;
   showOriginal?: boolean;
   createdAt?: string;
@@ -19,6 +20,7 @@ const thumbCache = new Map<string, HTMLCanvasElement>();
 
 function getThumbKey(
   sourceUrl: string,
+  subjectMaskUrl: string | undefined,
   recipe: RecipeValues,
   showOriginal: boolean,
   createdAt: string | undefined,
@@ -26,17 +28,19 @@ function getThumbKey(
   h: number,
 ): string {
   const srcKey = sourceUrl.length > 96 ? `${sourceUrl.slice(0, 48)}:${sourceUrl.length}:${sourceUrl.slice(-24)}` : sourceUrl;
-  return `${srcKey}|${w}x${h}|${showOriginal ? "orig" : JSON.stringify(recipe)}|${recipe.dateStamp ? createdAt ?? "" : ""}`;
+  return `${srcKey}|${subjectMaskUrl ? "m1" : "m0"}|${w}x${h}|${showOriginal ? "orig" : JSON.stringify(recipe)}|${recipe.dateStamp ? createdAt ?? "" : ""}`;
 }
 
 export function FilmCanvas({
-  sourceUrl, recipe, showOriginal = false, createdAt, targetWidth = 540,
+  sourceUrl, subjectMaskUrl, recipe, showOriginal = false, createdAt, targetWidth = 540,
   targetHeight = 720, fitSource = false, className = "", style,
 }: FilmCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [loadedSource, setLoadedSource] = useState<{ url: string; image: HTMLImageElement }>();
+  const [loadedMask, setLoadedMask] = useState<{ url: string; image: HTMLImageElement }>();
   const [rendered, setRendered] = useState(false);
   const image = loadedSource?.url === sourceUrl ? loadedSource.image : undefined;
+  const maskImage = subjectMaskUrl && loadedMask?.url === subjectMaskUrl ? loadedMask.image : undefined;
 
   const isThumb = !fitSource && targetWidth <= 300;
 
@@ -49,6 +53,18 @@ export function FilmCanvas({
     return () => { loaded.onload = null; };
   }, [sourceUrl]);
 
+  useEffect(() => {
+    if (!subjectMaskUrl) {
+      setLoadedMask(undefined);
+      return;
+    }
+    let cancelled = false;
+    void loadSubjectMaskImage(subjectMaskUrl).then((img) => {
+      if (!cancelled && img) setLoadedMask({ url: subjectMaskUrl, image: img });
+    });
+    return () => { cancelled = true; };
+  }, [subjectMaskUrl]);
+
   const ratio = fitSource && image
     ? getFilmCropRatio(recipe.crop?.aspect) ?? image.naturalWidth / image.naturalHeight
     : undefined;
@@ -60,7 +76,7 @@ export function FilmCanvas({
     if (!canvas || !image) return;
 
     if (isThumb) {
-      const key = getThumbKey(sourceUrl, recipe, showOriginal, createdAt, width, height);
+      const key = getThumbKey(sourceUrl, subjectMaskUrl, recipe, showOriginal, createdAt, width, height);
       const cached = thumbCache.get(key);
       if (cached) {
         thumbCache.delete(key);
@@ -78,6 +94,7 @@ export function FilmCanvas({
         showOriginal,
         targetWidth: width,
         targetHeight: height,
+        subjectMask: maskImage,
         dateText: createdAt ? formatFilmDateStamp(createdAt, recipe.dateStyle) : undefined,
       });
       const snapshot = document.createElement("canvas");
@@ -94,10 +111,11 @@ export function FilmCanvas({
       showOriginal,
       targetWidth: width,
       targetHeight: height,
+      subjectMask: maskImage,
       dateText: createdAt ? formatFilmDateStamp(createdAt, recipe.dateStyle) : undefined,
     });
     setRendered(true);
-  }, [image, sourceUrl, recipe, showOriginal, createdAt, width, height, isThumb]);
+  }, [image, maskImage, sourceUrl, subjectMaskUrl, recipe, showOriginal, createdAt, width, height, isThumb]);
 
   const mergedStyle: CSSProperties = rendered
     ? { ...style }

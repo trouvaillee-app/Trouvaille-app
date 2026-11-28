@@ -44,6 +44,7 @@ export interface TrouvailleCameraPluginInterface {
     crop?: NativeNormalizedCrop;
     mirror?: boolean;
   }): Promise<NativeCameraCaptureResult>;
+  segmentImage(options: { base64Jpeg: string }): Promise<{ maskBase64?: string; faceCount: number }>;
   addListener(
     eventName: "cameraInterrupted",
     listenerFunc: (info: { interrupted: boolean }) => void,

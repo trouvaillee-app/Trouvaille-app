@@ -241,6 +241,7 @@ export function RollScreen({
         {showPhotos && coverPhoto ? (
           <FilmCanvas
             sourceUrl={coverPhoto.originalDataUrl}
+            subjectMaskUrl={coverPhoto.subjectMaskDataUrl}
             recipe={coverPhoto.recipe}
             createdAt={coverPhoto.createdAt}
             targetWidth={760}
@@ -318,7 +319,7 @@ export function RollScreen({
                         setSelectedIds((ids) => isSelected ? ids.filter((id) => id !== photo.id) : [...ids, photo.id]);
                       }}
                     >
-                      <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={photo.recipe} createdAt={photo.createdAt} className="library-tile" targetWidth={250} targetHeight={344} />
+                      <FilmCanvas sourceUrl={photo.originalDataUrl} subjectMaskUrl={photo.subjectMaskDataUrl} recipe={photo.recipe} createdAt={photo.createdAt} className="library-tile" targetWidth={250} targetHeight={344} />
                       {!clean && <span className="liquid-glass library-stock">{getRecipeLookName(photo.recipe, false)}</span>}
                       {isSelected && <span className="liquid-glass-light library-selected" aria-hidden="true"><Check size={13} strokeWidth={2.4} />{selectedIndex + 1}</span>}
                     </button>

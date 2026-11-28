@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
+import { isNativeIosCameraSupported, TrouvailleCamera } from "@/lib/nativeCamera";
 import type {
   AppStorageState,
   CameraFramePreset,
@@ -369,6 +370,21 @@ export default function App() {
     }
   };
 
+  const segmentImportedPhotoBestEffort = (photoId: string, dataUrl: string) => {
+    if (!isNativeIosCameraSupported() || !dataUrl.startsWith("data:image/")) return;
+    void TrouvailleCamera.segmentImage({ base64Jpeg: dataUrl })
+      .then((res) => {
+        if (!res.maskBase64) return;
+        void updateState((prev) => ({
+          ...prev,
+          photos: prev.photos.map((p) =>
+            p.id === photoId ? { ...p, subjectMaskDataUrl: res.maskBase64 } : p,
+          ),
+        }));
+      })
+      .catch(() => undefined);
+  };
+
   const handleImportPhoto = (
     originalDataUrl: string,
     stock: FilmStockId = activeRoll.stock,
@@ -376,6 +392,7 @@ export default function App() {
   ) => {
     const res = importPhotoToRoll(latestState.current, originalDataUrl, stock, recipe);
     void updateState(() => res.nextState);
+    segmentImportedPhotoBestEffort(res.photo.id, originalDataUrl);
     setActivePhotoId(res.photo.id);
     setDevelopFrom(previousTab);
     setScreen("develop");
@@ -624,9 +641,14 @@ export default function App() {
           onImportPhotos={(urls, openSingle) => {
             if (openSingle && urls.length === 1) handleImportPhoto(urls[0], activeRoll.stock);
             else if (urls.length) {
-              return updateState((current) => urls.reduceRight(
-                (next, url) => importPhotoToRoll(next, url, activeRoll.stock).nextState, current,
-              ), true);
+              const imported: { id: string; url: string }[] = [];
+              const promise = updateState((current) => urls.reduceRight((next, url) => {
+                const res = importPhotoToRoll(next, url, activeRoll.stock);
+                imported.push({ id: res.photo.id, url });
+                return res.nextState;
+              }, current), true);
+              for (const item of imported) segmentImportedPhotoBestEffort(item.id, item.url);
+              return promise;
             }
           }}
           onLoadSamplePhotos={() => void updateState(addStudioRollPhotos)}

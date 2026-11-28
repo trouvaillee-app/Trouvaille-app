@@ -54,6 +54,10 @@ function filmicCurve(x: number, contrast: number): number {
  * Pure pixel-level film transform shared conceptually with the WebGL fragment shader.
  * When showOriginal is true, returns unmodified [r, g, b].
  */
+/**
+ * CPU pixel parity transform (Engine v1/v2/v3).
+ * Note: CPU parity ignores GPU-only `subjectMask` (Vision subject falloff & skin finish run in WebGL v3).
+ */
 export function computeFilmPixelTransform(
   r: number,
   g: number,
@@ -428,7 +432,38 @@ interface WebGLRendererState {
 let filmScratch: HTMLCanvasElement | undefined;
 let v3Scratch: HTMLCanvasElement | undefined;
 let printInput: HTMLCanvasElement | undefined;
+let maskInput: HTMLCanvasElement | undefined;
 const glCache = new WeakMap<HTMLCanvasElement, WebGLRendererState>();
+
+const MASK_CACHE_MAX = 32;
+const subjectMaskCache = new Map<string, HTMLImageElement>();
+
+export async function loadSubjectMaskImage(url: string | undefined): Promise<HTMLImageElement | undefined> {
+  if (!url) return undefined;
+  const cached = subjectMaskCache.get(url);
+  if (cached) {
+    subjectMaskCache.delete(url);
+    subjectMaskCache.set(url, cached);
+    return cached;
+  }
+  try {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error("Mask decode failed"));
+      img.src = url;
+    });
+    subjectMaskCache.set(url, img);
+    if (subjectMaskCache.size > MASK_CACHE_MAX) {
+      const oldest = subjectMaskCache.keys().next().value;
+      if (oldest) subjectMaskCache.delete(oldest);
+    }
+    return img;
+  } catch {
+    return undefined;
+  }
+}
 
 function initWebGL(canvas: HTMLCanvasElement): WebGLRendererState | null {
   const cached = glCache.get(canvas);
@@ -518,6 +553,7 @@ export interface RenderFilmOptions {
   opticsFrame?: OpticsFrame;
   originalResolution?: boolean;
   maxEdge?: number;
+  subjectMask?: TexImageSource;
 }
 
 function drawDiegeticDateStamp(
@@ -585,7 +621,8 @@ export function renderFilmFrameToCanvas(
     (recipe.shadows !== undefined && recipe.shadows !== 50) ||
     (recipe.bloom !== undefined && recipe.bloom > 0) ||
     (recipe.chromaticAberration !== undefined && recipe.chromaticAberration > 0) ||
-    (recipe.vignette !== undefined && recipe.vignette > 0);
+    (recipe.vignette !== undefined && recipe.vignette > 0) ||
+    (recipe.skinFinish !== undefined && recipe.skinFinish > 0);
   const adjusted =
     recipe.light !== 50 ||
     recipe.color !== 50 ||
@@ -595,6 +632,7 @@ export function renderFilmFrameToCanvas(
     hasV3Sliders ||
     hasCustomLut ||
     Boolean(recipe.flashFired) ||
+    Boolean(options.subjectMask) ||
     Boolean(recipe.optics?.leak || recipe.optics?.flare || recipe.optics?.lens);
   const needsFilmProcessing = !showOriginal && (!linear || adjusted);
   const toneMix = recipe.dualMix !== undefined ? clamp01(recipe.dualMix / 100) : 1;
@@ -624,6 +662,7 @@ export function renderFilmFrameToCanvas(
   const cropAspect = !showOriginal ? recipe.crop?.aspect : undefined;
   const cropAngle = !showOriginal ? (recipe.crop?.angle ?? 0) : 0;
   let effectiveSource: FilmSourceImage = source;
+  let effectiveMask: TexImageSource | undefined = options.subjectMask;
   let effSrcW = srcW;
   let effSrcH = srcH;
 
@@ -657,6 +696,22 @@ export function renderFilmFrameToCanvas(
       effectiveSource = prep;
       effSrcW = baseW;
       effSrcH = baseH;
+      if (effectiveMask && effectiveMask instanceof HTMLImageElement) {
+        const mPrep = canvas.ownerDocument.createElement("canvas");
+        const mW = Math.max(32, Math.round(baseW * 0.25));
+        const mH = Math.max(32, Math.round(baseH * 0.25));
+        mPrep.width = mW;
+        mPrep.height = mH;
+        const mctx = mPrep.getContext("2d");
+        if (mctx) {
+          mctx.save();
+          mctx.translate(mW / 2, mH / 2);
+          mctx.rotate(rad);
+          mctx.drawImage(effectiveMask, -(drawW * mW) / (2 * baseW), -(drawH * mH) / (2 * baseH), (drawW * mW) / baseW, (drawH * mH) / baseH);
+          mctx.restore();
+          effectiveMask = mPrep;
+        }
+      }
     }
   }
 
@@ -697,6 +752,7 @@ export function renderFilmFrameToCanvas(
   if (recipe.engineVersion === 3 && needsFilmProcessing) {
     v3Scratch ??= canvas.ownerDocument.createElement("canvas");
     let textureSource: FilmSourceImage = effectiveSource;
+    let maskSource: TexImageSource | undefined = effectiveMask;
     const downsample = cropWidth > w * 1.01;
     if (downsample) {
       printInput ??= canvas.ownerDocument.createElement("canvas");
@@ -706,6 +762,27 @@ export function renderFilmFrameToCanvas(
       inputCtx.clearRect(0, 0, w, h);
       inputCtx.drawImage(effectiveSource, (effSrcW - cropWidth) / 2, (effSrcH - cropHeight) / 2, cropWidth, cropHeight, 0, 0, w, h);
       textureSource = printInput;
+      if (effectiveMask && (effectiveMask instanceof HTMLImageElement || effectiveMask instanceof HTMLCanvasElement)) {
+        const mw = effectiveMask instanceof HTMLImageElement ? effectiveMask.naturalWidth : effectiveMask.width;
+        const mh = effectiveMask instanceof HTMLImageElement ? effectiveMask.naturalHeight : effectiveMask.height;
+        if (mw > 0 && mh > 0) {
+          maskInput ??= canvas.ownerDocument.createElement("canvas");
+          const outMW = Math.max(32, Math.round(w * 0.25));
+          const outMH = Math.max(32, Math.round(h * 0.25));
+          if (maskInput.width !== outMW) maskInput.width = outMW;
+          if (maskInput.height !== outMH) maskInput.height = outMH;
+          const mctx = maskInput.getContext("2d");
+          if (mctx) {
+            const msx = ((effSrcW - cropWidth) / 2 / effSrcW) * mw;
+            const msy = ((effSrcH - cropHeight) / 2 / effSrcH) * mh;
+            const msw = (cropWidth / effSrcW) * mw;
+            const msh = (cropHeight / effSrcH) * mh;
+            mctx.clearRect(0, 0, outMW, outMH);
+            mctx.drawImage(effectiveMask, msx, msy, msw, msh, 0, 0, outMW, outMH);
+            maskSource = maskInput;
+          }
+        }
+      }
     }
 
     const customLut = recipe.customLutData ? decodeLut33FromBase64(recipe.customLutData) : undefined;
@@ -761,6 +838,9 @@ export function renderFilmFrameToCanvas(
       lensMode,
       lensStrength: lensMode > 0 ? opticsAlpha : 0,
       flashFired: Boolean(recipe.flashFired),
+      subjectMask: maskSource,
+      flashFalloffEV: stockSpec.id === "flash-35" ? 0.9 : 0.6,
+      skinFinish: clamp01((recipe.skinFinish ?? 0) / 100),
     });
 
     if (ok) {
@@ -908,17 +988,21 @@ export async function renderRecipePreviewToDataUrl(
 export const STANDARD_PHOTO_EXPORT_EDGE = 2560;
 
 export async function renderPhotoForExport(
-  photo: { originalDataUrl: string; recipe: RecipeValues; createdAt: string },
+  photo: { originalDataUrl: string; subjectMaskDataUrl?: string; recipe: RecipeValues; createdAt: string },
   quality: "standard" | "high",
 ) {
   const image = new Image();
   image.src = photo.originalDataUrl;
-  await image.decode();
+  const [, subjectMask] = await Promise.all([
+    image.decode(),
+    loadSubjectMaskImage(photo.subjectMaskDataUrl),
+  ]);
   const canvas = document.createElement("canvas");
   renderFilmFrameToCanvas(canvas, image, photo.recipe, {
     originalResolution: true,
     maxEdge: quality === "standard" ? STANDARD_PHOTO_EXPORT_EDGE : undefined,
     dateText: formatFilmDateStamp(photo.createdAt, photo.recipe.dateStyle),
+    subjectMask,
   });
   const jpeg = canvas.toDataURL("image/jpeg", 0.95);
   if (!jpeg.startsWith("data:image/jpeg;base64,")) throw new Error("This image is too large to export on this device.");
