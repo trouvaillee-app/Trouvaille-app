@@ -1,0 +1,61 @@
+name: iOS Swift Compile Check
+
+on:
+  push:
+    branches:
+      - 'feat/**'
+    paths:
+      - 'ios/**'
+      - 'src/**'
+      - '.github/workflows/ios-compile.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ios-compile-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  compile-ios:
+    name: Build iOS Debug (No Signing)
+    runs-on: xcode-27
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci || npm install --legacy-peer-deps
+
+      - name: Build Web Bundle
+        run: npm run build
+
+      - name: Synchronize Capacitor iOS Platform
+        run: npx cap sync ios
+
+      - name: Resolve Swift Package Dependencies
+        run: xcodebuild -resolvePackageDependencies -project ios/App/App.xcodeproj
+
+      - name: Build iOS Project (No Signing)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build.log || {
+              grep -E -C3 "error:" build.log || tail -n 100 build.log
+              exit 1
+            }
