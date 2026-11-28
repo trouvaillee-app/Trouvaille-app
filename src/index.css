@@ -425,6 +425,17 @@ button:disabled { cursor: default; }
 .stock-list button > span:last-child { font-size: 12px; color: #f6f5f2bc; }
 
 .capture-screen, .capture-stage { position: relative; height: 100%; overflow: hidden; background: #131417; }
+html.native-preview-active,
+html.native-preview-active body,
+html.native-preview-active #root,
+html.native-preview-active .app-shell,
+html.native-preview-active .screen-dark-locked.capture-screen,
+html.native-preview-active .capture-stage {
+  background: transparent !important;
+}
+html.native-preview-active .capture-preview {
+  visibility: hidden;
+}
 .capture-photo, .capture-preview, .capture-shade { position: absolute; inset: 0; width: 100%; height: 100%; }
 .capture-photo { object-fit: cover; }
 .capture-shade { pointer-events: none; opacity: 0; transition: opacity 160ms ease; }

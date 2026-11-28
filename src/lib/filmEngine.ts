@@ -1008,3 +1008,110 @@ export async function renderPhotoForExport(
   if (!jpeg.startsWith("data:image/jpeg;base64,")) throw new Error("This image is too large to export on this device.");
   return jpeg;
 }
+
+export function bakeNativePreviewLook(recipe: RecipeValues): {
+  key: string;
+  cubeBase64: string;
+  vignette: number;
+} {
+  const hasCustomLut = Boolean(recipe.customLutData);
+  const linear = recipe.base === "original" && !recipe.tone && !recipe.mood && !hasCustomLut;
+  const toneMix = recipe.dualMix !== undefined ? clamp01(recipe.dualMix / 100) : 1;
+  const baseStock = recipe.base === "original" ? neutralStock : getFilmStock(recipe.stock);
+  const stockSpec = applyFilmTone(
+    applyFilmMood(baseStock, recipe.mood, toneMix),
+    recipe.tone,
+    toneMix,
+  );
+  const vignette =
+    typeof recipe.vignette === "number"
+      ? clamp01(recipe.vignette / 100)
+      : linear
+        ? 0
+        : (stockSpec.vignette ?? 0.22);
+
+  const customLutTag = recipe.customLutData
+    ? `${recipe.customLutData.length}:${recipe.customLutData.slice(0, 32)}`
+    : "";
+  const key = [
+    recipe.stock,
+    recipe.base ?? "stock",
+    recipe.mood ?? "",
+    recipe.tone ?? "",
+    recipe.color,
+    recipe.dualMix ?? 100,
+    recipe.light,
+    recipe.temp ?? 50,
+    recipe.tint ?? 50,
+    recipe.contrast ?? 50,
+    recipe.fade,
+    customLutTag,
+    vignette.toFixed(4),
+  ].join("|");
+
+  const customLut = recipe.customLutData ? decodeLut33FromBase64(recipe.customLutData) : undefined;
+  const lut33 = customLut ?? (!linear ? getV3PrintLut(recipe, stockSpec) : undefined);
+
+  const exposure = (recipe.light - 50) / 46;
+  const temp = ((recipe.temp ?? 50) - 50) / 50;
+  const tint = ((recipe.tint ?? 50) - 50) / 50;
+  const expGain = 2 ** exposure;
+  const rGain = expGain * 2 ** (temp * 0.36 + tint * 0.12);
+  const gGain = expGain * 2 ** (-tint * 0.20);
+  const bGain = expGain * 2 ** (-temp * 0.38 + tint * 0.12);
+  const punch = stockSpec.agxPunch ?? 0.34;
+  const userContrast = ((recipe.contrast ?? 50) - 50) / 50;
+  const hasContrast = Math.abs(userContrast) > 0.001;
+  const cAmt = 1 + userContrast * 0.45;
+  const fade = clamp01(recipe.fade / 100) * 0.17;
+  const hasFade = fade > 0.001;
+
+  const size = 33;
+  const last = size - 1;
+  const cube = new Uint8Array(size ** 3 * 4);
+  const sampled = [0, 0, 0];
+
+  for (let b = 0; b <= last; b++) {
+    const lb0 = srgbToLinearChannel(b / last) * bGain;
+    for (let g = 0; g <= last; g++) {
+      const lg0 = srgbToLinearChannel(g / last) * gGain;
+      for (let r = 0; r <= last; r++) {
+        const lr0 = srgbToLinearChannel(r / last) * rGain;
+        let [sr, sg, sb] = !linear
+          ? agxToneMapRGB(lr0, lg0, lb0, punch)
+          : [linearToSrgbChannel(lr0), linearToSrgbChannel(lg0), linearToSrgbChannel(lb0)];
+
+        if (!linear && lut33) {
+          samplePrintLut(lut33, sr * 255, sg * 255, sb * 255, sampled);
+          sr = sampled[0] / 255;
+          sg = sampled[1] / 255;
+          sb = sampled[2] / 255;
+        }
+
+        if (hasContrast) {
+          sr = clamp01((sr - 0.48) * cAmt + 0.48);
+          sg = clamp01((sg - 0.48) * cAmt + 0.48);
+          sb = clamp01((sb - 0.48) * cAmt + 0.48);
+        }
+
+        if (hasFade) {
+          sr = clamp01(sr + fade * (1 - sr) ** 2);
+          sg = clamp01(sg + fade * (1 - sg) ** 2);
+          sb = clamp01(sb + fade * (1 - sb) ** 2);
+        }
+
+        const at = ((g * size + b) * size + r) * 4;
+        cube[at] = clamp255(sr * 255);
+        cube[at + 1] = clamp255(sg * 255);
+        cube[at + 2] = clamp255(sb * 255);
+        cube[at + 3] = 255;
+      }
+    }
+  }
+
+  let bin = "";
+  for (let i = 0; i < cube.length; i += 4096) {
+    bin += String.fromCharCode(...cube.subarray(i, Math.min(cube.length, i + 4096)));
+  }
+  return { key, cubeBase64: btoa(bin), vignette };
+}

@@ -12,7 +12,7 @@ import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks
 import { DEFAULT_OPTICS_INTENSITY, NEW_OPTICS_INTENSITY, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
 import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe, getRecipeLookName, selectOpticLayer, updateLookLayers, type CameraLook, type CameraLookLayer } from "@/lib/cameraLooks";
 import type { OpticsFrame } from "@/lib/filmOpticsRenderer";
-import { DATE_STAMP_COLORS, formatFilmDateStamp, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
+import { bakeNativePreviewLook, DATE_STAMP_COLORS, formatFilmDateStamp, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
 import { triggerHaptic, triggerSelectionHaptic } from "@/lib/haptics";
 import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, TrouvailleCamera } from "@/lib/nativeCamera";
 import { playFilmAdvance, playShutterSound } from "@/lib/soundEffects";
@@ -229,6 +229,8 @@ export function CaptureScreen({
   const [firstExposure, setFirstExposure] = useState<string>();
   const [captureProfile, setCaptureProfile] = useState<"natural" | "raw">(() => initialPrefs?.captureProfile ?? "natural");
   const [rawAvailable, setRawAvailable] = useState(false);
+  const [nativePreviewEnabled, setNativePreviewEnabled] = useState(false);
+  const lastNativeLookKeyRef = useRef<string | undefined>(undefined);
   const [cameraNotice, setCameraNotice] = useState("");
   const cameraNoticeTimer = useRef<number>(undefined);
   const [lookSavedNotice, setLookSavedNotice] = useState(false);
@@ -260,6 +262,9 @@ export function CaptureScreen({
   const [lighting, setLighting] = useState(false);
   const [importError, setImportError] = useState(false);
   const live = camera === "live";
+  const nativePreviewActive = usingNative && live && nativePreviewEnabled && !videoMode && !(doubleExposure && Boolean(firstExposure));
+  const nativePreviewActiveRef = useRef(nativePreviewActive);
+  nativePreviewActiveRef.current = nativePreviewActive;
   const studio = camera === "studio" || camera === "unavailable" || camera === "denied";
   const mirrorPreview = live && frontCamera;
   const mirrorCapture = mirrorPreview && mirrorCamera;
@@ -735,6 +740,10 @@ export function CaptureScreen({
     } else if (usingNative) {
       const pollNative = async () => {
         while (!disposed) {
+          if (nativePreviewActiveRef.current) {
+            await new Promise((r) => window.setTimeout(r, 150));
+            continue;
+          }
           if (document.hidden) {
             await new Promise((r) => window.setTimeout(r, 120));
             continue;
@@ -804,6 +813,79 @@ export function CaptureScreen({
   useEffect(() => {
     studioRedrawRef.current?.();
   }, [studio, recipe, effectiveZoom, mirrorPreview, activeSlot, doubleExposure, doubleBlend, doubleOpacity]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("native-preview-active", nativePreviewActive);
+    return () => {
+      document.documentElement.classList.remove("native-preview-active");
+    };
+  }, [nativePreviewActive]);
+
+  useEffect(() => {
+    if (!usingNative) return;
+    if (!nativePreviewActive) {
+      lastNativeLookKeyRef.current = undefined;
+      void TrouvailleCamera.setNativePreview({ enabled: false }).catch(() => undefined);
+      return;
+    }
+    lastNativeLookKeyRef.current = undefined;
+    return () => {
+      lastNativeLookKeyRef.current = undefined;
+      void TrouvailleCamera.setNativePreview({ enabled: false }).catch(() => undefined);
+    };
+  }, [nativePreviewActive, usingNative]);
+
+  useEffect(() => {
+    if (!nativePreviewActive) return;
+    const stage = stageRef.current;
+    if (!stage) return;
+    let cancelled = false;
+    const syncRect = () => {
+      const rect = stage.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      void TrouvailleCamera.setNativePreview({
+        enabled: true,
+        x: rect.left,
+        y: rect.top,
+        width: rect.width,
+        height: rect.height,
+        mirror: mirrorPreview,
+        zoom: residualZoom,
+      }).catch(() => {
+        if (cancelled) return;
+        setNativePreviewEnabled(false);
+        setCameraNotice("Native viewfinder unavailable — using standard");
+        window.clearTimeout(cameraNoticeTimer.current);
+        cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 2600);
+      });
+    };
+    syncRect();
+    const ro = new ResizeObserver(syncRect);
+    ro.observe(stage);
+    return () => {
+      cancelled = true;
+      ro.disconnect();
+    };
+  }, [nativePreviewActive, mirrorPreview, residualZoom, camera, facing]);
+
+  useEffect(() => {
+    if (!nativePreviewActive) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      const baked = bakeNativePreviewLook(recipe);
+      if (baked.key === lastNativeLookKeyRef.current) return;
+      lastNativeLookKeyRef.current = baked.key;
+      void TrouvailleCamera.setNativePreviewLook({
+        cubeBase64: baked.cubeBase64,
+        vignette: baked.vignette,
+      }).catch(() => undefined);
+    }, 80);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [nativePreviewActive, recipe]);
 
   const snapshotLookScene = () => {
     const scene = rawViewfinder.current;
@@ -1510,8 +1592,8 @@ export function CaptureScreen({
           onResize={(event) => updateVideoRatio(event.currentTarget)} />
         {retinaFlash && <div className="capture-retina-flash" aria-hidden="true" />}
         <canvas ref={viewfinder} className="capture-preview" aria-label={live ? "Live viewfinder" : "Studio preview"} />
-        <CaptureZebraOverlay sourceCanvasRef={viewfinder} active={zebraEnabled && !panel} />
-        <CaptureHistogram sourceCanvasRef={viewfinder} active={histogramEnabled && !panel} />
+        <CaptureZebraOverlay sourceCanvasRef={viewfinder} active={zebraEnabled && !panel && !nativePreviewActive} />
+        <CaptureHistogram sourceCanvasRef={viewfinder} active={histogramEnabled && !panel && !nativePreviewActive} />
         <div className="capture-frame-space" data-full={fullFrame || undefined}>
           <div className="capture-frame-wrap" style={{ "--frame-ratio": captureRatio } as CSSProperties}>
             {showFocalTag && !fullFrame && !preset && (
@@ -1830,6 +1912,8 @@ export function CaptureScreen({
                 }
                 setCaptureProfile(nextProfile);
               }}
+              nativePreview={nativePreviewEnabled}
+              onToggleNativePreview={setNativePreviewEnabled}
               onSaveLook={() => {
                 const label = getRecipeLookName(recipe, false);
                 onSaveLook(label, recipe);

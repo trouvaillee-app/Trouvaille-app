@@ -3,9 +3,15 @@ import Capacitor
 import CoreImage
 import CoreMotion
 import ImageIO
+import Metal
 import UIKit
 import Vision
 import WebKit
+
+final class MetalPreviewView: UIView {
+  override class var layerClass: AnyClass { CAMetalLayer.self }
+  var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
+}
 
 private final class CameraFrameBufferStore {
   static let shared = CameraFrameBufferStore()
@@ -176,6 +182,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "setExposureBias", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "capturePhoto", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "segmentImage", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "setNativePreview", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "setNativePreviewLook", returnType: CAPPluginReturnPromise),
   ]
 
   private let sessionQueue = DispatchQueue(label: "com.syntheticae.trouvaille.camera")
@@ -190,6 +198,17 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private let gravityLock = NSLock()
   private var latestGravity = CMAcceleration(x: 0, y: -1, z: 0)
   private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+  private lazy var metalDevice: MTLDevice? = MTLCreateSystemDefaultDevice()
+  private lazy var metalQueue: MTLCommandQueue? = metalDevice?.makeCommandQueue()
+  private lazy var metalCIContext: CIContext? = metalDevice.map { CIContext(mtlDevice: $0) }
+  private var nativePreviewView: MetalPreviewView?
+  private let previewLock = NSLock()
+  private var previewLayer: CAMetalLayer?
+  private var previewPixelSize: CGSize = .zero
+  private var previewMirror = false
+  private var previewZoom: CGFloat = 1.0
+  private var previewCube: Data?
+  private var previewVignette: Double = 0.0
   private var captureSession: AVCaptureSession?
   private var videoInput: AVCaptureDeviceInput?
   private var videoOutput: AVCaptureVideoDataOutput?
@@ -291,6 +310,138 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.photoOutput = nil
       self.currentDevice = nil
       CameraFrameBufferStore.shared.resetFrames()
+      DispatchQueue.main.async {
+        self.teardownNativePreview()
+      }
+      call.resolve()
+    }
+  }
+
+  private func teardownNativePreview() {
+    previewLock.lock()
+    previewLayer = nil
+    previewPixelSize = .zero
+    previewLock.unlock()
+
+    nativePreviewView?.removeFromSuperview()
+    nativePreviewView = nil
+
+    if let webView = bridge?.webView {
+      let darkBg = UIColor(red: 11.0 / 255.0, green: 11.0 / 255.0, blue: 12.0 / 255.0, alpha: 1.0)
+      webView.isOpaque = true
+      webView.backgroundColor = darkBg
+      webView.scrollView.backgroundColor = darkBg
+    }
+  }
+
+  @objc func setNativePreview(_ call: CAPPluginCall) {
+    let enabled = call.getBool("enabled") ?? false
+    let x = CGFloat(call.getDouble("x") ?? 0)
+    let y = CGFloat(call.getDouble("y") ?? 0)
+    let width = CGFloat(call.getDouble("width") ?? 0)
+    let height = CGFloat(call.getDouble("height") ?? 0)
+    let mirror = call.getBool("mirror") ?? false
+    let zoom = CGFloat(max(1.0, call.getDouble("zoom") ?? 1.0))
+
+    DispatchQueue.main.async { [weak self] in
+      guard let self else {
+        call.resolve(["active": false])
+        return
+      }
+      if !enabled {
+        self.teardownNativePreview()
+        call.resolve(["active": false])
+        return
+      }
+      guard let device = self.metalDevice,
+            self.metalQueue != nil,
+            self.metalCIContext != nil,
+            let webView = self.bridge?.webView,
+            let host = webView.superview else {
+        call.reject("NATIVE_PREVIEW_UNAVAILABLE")
+        return
+      }
+      let view: MetalPreviewView
+      if let existing = self.nativePreviewView {
+        view = existing
+        if view.superview !== host {
+          view.removeFromSuperview()
+          host.insertSubview(view, belowSubview: webView)
+        }
+      } else {
+        let v = MetalPreviewView(frame: .zero)
+        v.isUserInteractionEnabled = false
+        v.backgroundColor = .black
+        v.metalLayer.device = device
+        v.metalLayer.pixelFormat = .bgra8Unorm
+        v.metalLayer.framebufferOnly = false
+        v.metalLayer.contentsScale = UIScreen.main.scale
+        host.insertSubview(v, belowSubview: webView)
+        self.nativePreviewView = v
+        view = v
+      }
+
+      let targetRect = CGRect(x: x, y: y, width: max(1, width), height: max(1, height))
+      let frameInHost = webView.convert(targetRect, to: host)
+      let scale = webView.window?.screen.scale ?? UIScreen.main.scale
+      view.frame = frameInHost
+      view.metalLayer.contentsScale = scale
+      let pixelSize = CGSize(
+        width: max(1, round(frameInHost.width * scale)),
+        height: max(1, round(frameInHost.height * scale))
+      )
+      view.metalLayer.drawableSize = pixelSize
+
+      webView.isOpaque = false
+      webView.backgroundColor = .clear
+      webView.scrollView.backgroundColor = .clear
+
+      self.previewLock.lock()
+      self.previewLayer = view.metalLayer
+      self.previewPixelSize = pixelSize
+      self.previewMirror = mirror
+      self.previewZoom = zoom
+      self.previewLock.unlock()
+
+      call.resolve(["active": true])
+    }
+  }
+
+  @objc func setNativePreviewLook(_ call: CAPPluginCall) {
+    let cubeBase64 = call.getString("cubeBase64") ?? ""
+    let vignette = max(0.0, min(1.0, call.getDouble("vignette") ?? 0.0))
+    processingQueue.async { [weak self] in
+      guard let self else {
+        call.resolve()
+        return
+      }
+      guard let raw = Data(base64Encoded: cubeBase64), raw.count == 33 * 33 * 33 * 4 else {
+        call.reject("BAD_CUBE")
+        return
+      }
+      let size = 33
+      var floats = [Float](repeating: 0, count: size * size * size * 4)
+      raw.withUnsafeBytes { buf in
+        guard let src = buf.bindMemory(to: UInt8.self).baseAddress else { return }
+        let inv255: Float = 1.0 / 255.0
+        for b in 0..<size {
+          for g in 0..<size {
+            for r in 0..<size {
+              let srcIdx = ((g * size + b) * size + r) * 4
+              let dstIdx = ((b * size + g) * size + r) * 4
+              floats[dstIdx] = Float(src[srcIdx]) * inv255
+              floats[dstIdx + 1] = Float(src[srcIdx + 1]) * inv255
+              floats[dstIdx + 2] = Float(src[srcIdx + 2]) * inv255
+              floats[dstIdx + 3] = 1.0
+            }
+          }
+        }
+      }
+      let cubeData = floats.withUnsafeBufferPointer { Data(buffer: $0) }
+      self.previewLock.lock()
+      self.previewCube = cubeData
+      self.previewVignette = vignette
+      self.previewLock.unlock()
       call.resolve()
     }
   }
@@ -771,6 +922,77 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   }
 
   func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+    previewLock.lock()
+    let layer = previewLayer
+    let pixelSize = previewPixelSize
+    let mirror = previewMirror
+    let zoom = previewZoom
+    let cubeData = previewCube
+    let vignette = previewVignette
+    previewLock.unlock()
+
+    if let layer, pixelSize.width > 1, pixelSize.height > 1 {
+      guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer),
+            let metalQueue = self.metalQueue,
+            let metalCIContext = self.metalCIContext else { return }
+      let W = pixelSize.width
+      let H = pixelSize.height
+      let targetBounds = CGRect(x: 0, y: 0, width: W, height: H)
+
+      var img = CIImage(cvPixelBuffer: pixelBuffer)
+      let iw = img.extent.width
+      let ih = img.extent.height
+      guard iw > 1, ih > 1 else { return }
+
+      if img.extent.origin != .zero {
+        img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+      }
+      let s = max(W / iw, H / ih) * max(1.0, zoom)
+      let scaledW = iw * s
+      let scaledH = ih * s
+      let tx = (W - scaledW) * 0.5
+      let ty = (H - scaledH) * 0.5
+      img = img.transformed(by: CGAffineTransform(scaleX: s, y: s).concatenating(CGAffineTransform(translationX: tx, y: ty)))
+      img = img.cropped(to: targetBounds)
+
+      if mirror {
+        img = img.transformed(by: CGAffineTransform(scaleX: -1, y: 1).translatedBy(x: -W, y: 0))
+      }
+
+      let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+      if let cubeData, let cubeFilter = CIFilter(name: "CIColorCubeWithColorSpace") {
+        cubeFilter.setValue(img, forKey: kCIInputImageKey)
+        cubeFilter.setValue(33, forKey: "inputCubeDimension")
+        cubeFilter.setValue(cubeData, forKey: "inputCubeData")
+        cubeFilter.setValue(colorSpace, forKey: "inputColorSpace")
+        if let out = cubeFilter.outputImage {
+          img = out
+        }
+      }
+
+      if vignette > 0.001, let vigFilter = CIFilter(name: "CIVignette") {
+        vigFilter.setValue(img, forKey: kCIInputImageKey)
+        vigFilter.setValue(vignette * 0.9, forKey: kCIInputIntensityKey)
+        vigFilter.setValue(1.6, forKey: kCIInputRadiusKey)
+        if let out = vigFilter.outputImage {
+          img = out.cropped(to: targetBounds)
+        }
+      }
+
+      guard let drawable = layer.nextDrawable(),
+            let cb = metalQueue.makeCommandBuffer() else { return }
+      metalCIContext.render(
+        img,
+        to: drawable.texture,
+        commandBuffer: cb,
+        bounds: targetBounds,
+        colorSpace: colorSpace
+      )
+      cb.present(drawable)
+      cb.commit()
+      return
+    }
+
     let now = CACurrentMediaTime()
     if now - lastEncodedTime < (1.0 / 30.0) { return }
     guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
