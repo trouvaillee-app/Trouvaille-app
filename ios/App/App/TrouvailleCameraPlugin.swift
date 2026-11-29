@@ -603,6 +603,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
       let wantsFlash = flashMode == "on"
       if self.isFrontCamera && wantsFlash {
+        if photoOutput.supportedFlashModes.contains(.on) {
+          self.pendingScreenFlashFired = false
+          self.fireNativePhotoOutput(photoOutput: photoOutput, flashMode: "on")
+          return
+        }
         let overlayColor = self.computeTrueToneFlashColor()
         DispatchQueue.main.async {
           self.presentRetinaFlashOverlay(color: overlayColor) { illuminated in
@@ -648,7 +653,10 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       g = 0.95 + (0.98 - 0.95) * t
       b = 0.88 + (1.00 - 0.88) * t
     }
-    return UIColor(red: r, green: g, blue: b, alpha: 1.0)
+    let rb = r + (1.0 - r) * 0.6
+    let gb = g + (1.0 - g) * 0.6
+    let bb = b + (1.0 - b) * 0.6
+    return UIColor(red: rb, green: gb, blue: bb, alpha: 1.0)
   }
 
   private func waitForFrontFlashExposureAndFire(
@@ -659,8 +667,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     guard pendingPhotoCall != nil else { return }
     let elapsed = CACurrentMediaTime() - startedAt
     let isAdjusting = currentDevice?.isAdjustingExposure ?? false
-    let nextSettled = (elapsed >= 0.20 && !isAdjusting) ? (settledCount + 1) : 0
-    if (elapsed >= 0.20 && nextSettled >= 2) || elapsed >= 0.80 {
+    let nextSettled = (elapsed >= 0.35 && !isAdjusting) ? (settledCount + 1) : 0
+    if (elapsed >= 0.35 && nextSettled >= 2) || elapsed >= 1.0 {
       if let device = currentDevice {
         do {
           try device.lockForConfiguration()
@@ -831,9 +839,6 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         if pOut.isResponsiveCaptureSupported {
           pOut.isResponsiveCaptureEnabled = true
         }
-        if pOut.isFastCapturePrioritizationSupported {
-          pOut.isFastCapturePrioritizationEnabled = true
-        }
       }
       session.commitConfiguration()
 
@@ -850,9 +855,6 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       }
       if device.isExposureModeSupported(.continuousAutoExposure) {
         device.exposureMode = .continuousAutoExposure
-      }
-      if device.activeFormat.isGlobalToneMappingSupported {
-        device.isGlobalToneMappingEnabled = true
       }
       device.unlockForConfiguration()
 
@@ -1094,11 +1096,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           img = img.cropped(to: rect)
         }
       }
-      if mirror {
-        img = img.transformed(by: CGAffineTransform(scaleX: -1, y: 1))
-      }
       if rotation != 0 {
         img = img.transformed(by: CGAffineTransform(rotationAngle: CGFloat(rotation) * .pi / 180.0))
+      }
+      if mirror {
+        img = img.transformed(by: CGAffineTransform(scaleX: -1, y: 1))
       }
       img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
       let preScaleImg = img
@@ -1272,8 +1274,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     overlay.backgroundColor = color
     overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     window.addSubview(overlay)
+    CATransaction.flush()
     screenFlashView = overlay
-    completion(overlay.window != nil)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+      completion(overlay.window != nil)
+    }
   }
 
   private func dismissRetinaFlashOverlay() {

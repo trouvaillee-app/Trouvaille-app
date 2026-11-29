@@ -22,7 +22,7 @@ export function computeAutoTone(
 ): AutoTone {
   const totalPixels = w * h;
   if (totalPixels <= 0) {
-    return { ev: 0, highlights: 0, shadows: 0, vibrance: 0, detail: opts.frontCamera ? 0.32 : 0.18 };
+    return { ev: 0, highlights: 0, shadows: 0, vibrance: 0, detail: opts.frontCamera ? 0.08 : 0.10 };
   }
 
   let useMask = false;
@@ -85,12 +85,19 @@ export function computeAutoTone(
   const satMean = wSum > 0 ? satSum / wSum : 0.18;
 
   const p5Target = totalPixels * 0.05;
+  const p99Target = totalPixels * 0.99;
   let acc = 0;
   let p5 = 0;
+  let p5Found = false;
+  let p99 = 1;
   for (let b = 0; b < 256; b++) {
     acc += hist[b];
-    if (acc >= p5Target) {
+    if (!p5Found && acc >= p5Target) {
       p5 = b / 255;
+      p5Found = true;
+    }
+    if (acc >= p99Target) {
+      p99 = (b + 1) / 255;
       break;
     }
   }
@@ -102,19 +109,23 @@ export function computeAutoTone(
 
   if (opts.flashFired) {
     const target = useMask ? 0.24 : 0.18;
-    ev = clamp(Math.log2(target / Math.max(key, 1e-4)), -1.6, 0.35);
+    ev = clamp(Math.log2(target / Math.max(key, 1e-4)), -0.4, 0.35);
     highlights = -clamp(clip * 6, 0, 0.6);
     shadows = 0;
     vibrance = clamp(0.12 + Math.max(0, 0.22 - satMean) * 0.8, 0.12, 0.32);
   } else {
     const target = 0.17;
     ev = clamp(Math.log2(target / Math.max(key, 1e-4)) * 0.5, -0.6, 0.6);
+    if (ev > 0) {
+      const cap = Math.log2(0.95 / Math.max(p99, 1e-4));
+      ev = Math.max(0, Math.min(ev, cap));
+    }
     highlights = -clamp((clip - 0.01) * 5, 0, 0.45);
     shadows = p5 < 0.004 ? clamp((0.004 - p5) * 60, 0, 0.3) : 0;
     vibrance = clamp((0.18 - satMean) * 0.8, 0, 0.15);
   }
 
-  const detail = opts.frontCamera ? 0.32 : 0.18;
+  const detail = opts.frontCamera ? 0.08 : 0.10;
 
   return {
     ev: round3(ev),

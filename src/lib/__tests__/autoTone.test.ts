@@ -26,10 +26,11 @@ describe("computeAutoTone", () => {
       }
     }
     const tone = computeAutoTone(rgba, w, h, { flashFired: true, frontCamera: false });
-    expect(tone.ev).toBeLessThan(-0.3);
+    expect(tone.ev).toBeGreaterThanOrEqual(-0.4);
+    expect(tone.ev).toBeLessThan(-0.2);
     expect(tone.vibrance).toBeGreaterThanOrEqual(0.12);
     expect(tone.shadows).toBe(0);
-    expect(tone.detail).toBe(0.18);
+    expect(tone.detail).toBe(0.10);
   });
 
   it("leaves well-exposed ambient mid-grey near neutral EV", () => {
@@ -61,11 +62,30 @@ describe("computeAutoTone", () => {
     expect(tone.highlights).toBeLessThan(0);
   });
 
-  it("applies stronger micro-detail sharpening for front camera shots", () => {
+  it("caps ambient positive EV by p99 so bright patches do not clip past 1.0", () => {
+    const w = 64;
+    const h = 64;
+    // 90% dark pixels, 10% bright sky/window pixels (~0.87 linear)
+    const rgba = makeSolidBuffer(w, h, 30, 30, 30);
+    const brightRows = Math.ceil(h * 0.1);
+    for (let y = 0; y < brightRows; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        rgba[idx] = 240;
+        rgba[idx + 1] = 240;
+        rgba[idx + 2] = 240;
+      }
+    }
+    const tone = computeAutoTone(rgba, w, h, { flashFired: false, frontCamera: false });
+    const p99Linear = ((240 / 255 + 0.055) / 1.055) ** 2.4;
+    expect(p99Linear * 2 ** tone.ev).toBeLessThanOrEqual(1);
+  });
+
+  it("applies gentle micro-detail sharpening with softer front camera tuning", () => {
     const rgba = makeSolidBuffer(64, 64, 128, 120, 112);
     const front = computeAutoTone(rgba, 64, 64, { flashFired: false, frontCamera: true });
     const rear = computeAutoTone(rgba, 64, 64, { flashFired: false, frontCamera: false });
-    expect(front.detail).toBe(0.32);
-    expect(rear.detail).toBe(0.18);
+    expect(front.detail).toBe(0.08);
+    expect(rear.detail).toBe(0.10);
   });
 });

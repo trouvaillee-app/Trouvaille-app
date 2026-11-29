@@ -1173,6 +1173,8 @@ export function CaptureScreen({
     photo.height = Math.max(1, Math.round((photo.width * crop.height) / crop.width));
     const ctx = photo.getContext("2d");
     if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     ctx.save();
     if (mirrorCapture) {
       ctx.translate(photo.width, 0);
@@ -1219,8 +1221,8 @@ export function CaptureScreen({
         };
         const res = await TrouvailleCamera.capturePhoto({
           flashMode: flashArmed ? "on" : "off",
-          maxEdge: highResExport ? 4032 : 2560,
-          quality: 0.92,
+          maxEdge: highResExport ? 0 : 3072,
+          quality: highResExport ? 0.96 : 0.95,
           crop: normalizedCrop,
           mirror: mirrorCapture,
         });

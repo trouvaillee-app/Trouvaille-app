@@ -33,6 +33,18 @@ import { FLASH_GRADE_GLSL } from "../flashGrade";
 
 export const V3_CUBE_SIZE = 33;
 
+const SKIN_HUE_GLSL = `
+float skinHueWeight(vec3 rgb) {
+  float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+  float midWindow = smoothstep(0.14, 0.30, lum) * (1.0 - smoothstep(0.72, 0.90, lum));
+  float orderMask = step(rgb.g, rgb.r) * step(rgb.b, rgb.g);
+  float rbSpread = clamp((rgb.r - rgb.b) * 3.2, 0.0, 1.0);
+  float gbSpread = clamp((rgb.g - rgb.b) * 4.2, 0.0, 1.0);
+  float rgWindow = clamp(1.0 - abs((rgb.r - rgb.g) - 0.11) * 4.0, 0.0, 1.0);
+  return orderMask * rbSpread * gbSpread * rgWindow * midWindow;
+}
+`;
+
 const BASE_GRADE_FRAG = `
 precision highp float;
 uniform sampler2D u_tex;
@@ -41,6 +53,7 @@ uniform sampler2D u_mask;
 uniform vec2 u_crop;
 uniform float u_useLut;
 uniform float u_agxPunch;
+uniform float u_whitePoint;
 uniform float u_exposure;
 uniform float u_temp;
 uniform float u_tint;
@@ -56,16 +69,7 @@ varying vec2 v_uv;
 
 ${AGX_GLSL}
 ${FLASH_GRADE_GLSL}
-
-float skinHueWeight(vec3 rgb) {
-  float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-  float midWindow = smoothstep(0.14, 0.30, lum) * (1.0 - smoothstep(0.72, 0.90, lum));
-  float orderMask = step(rgb.g, rgb.r) * step(rgb.b, rgb.g);
-  float rbSpread = clamp((rgb.r - rgb.b) * 3.2, 0.0, 1.0);
-  float gbSpread = clamp((rgb.g - rgb.b) * 4.2, 0.0, 1.0);
-  float rgWindow = clamp(1.0 - abs((rgb.r - rgb.g) - 0.11) * 4.0, 0.0, 1.0);
-  return orderMask * rbSpread * gbSpread * rgWindow * midWindow;
-}
+${SKIN_HUE_GLSL}
 
 vec3 fetchLut33(float r, float g, float b) {
   vec2 uv = (vec2(r + 33.0 * b, g) + 0.5) / vec2(1089.0, 33.0);
@@ -137,7 +141,7 @@ void main() {
   }
 
   // 4. AgX Filmic Tone Mapping (natural highlight desaturation & roll-off)
-  vec3 mapped = u_useLut > 0.5 ? agxToneMap(lin, u_agxPunch) : linearToSrgb(lin);
+  vec3 mapped = u_useLut > 0.5 ? agxToneMap(lin, u_agxPunch, u_whitePoint) : linearToSrgb(lin);
 
   // 5. 33^3 Film Stock + Tone 3D LUT
   vec3 graded = u_useLut > 0.5 ? sampleLut33(mapped) : mapped;
@@ -209,6 +213,7 @@ varying vec2 v_uv;
 
 ${GRAIN_GLSL}
 ${GPU_OPTICS_GLSL}
+${SKIN_HUE_GLSL}
 
 float ditherHash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -242,8 +247,11 @@ void main() {
       texture2D(u_baseTex, clamp(v_uv + vec2(0.0, px.y), 0.0, 1.0)).rgb +
       texture2D(u_baseTex, clamp(v_uv - vec2(0.0, px.y), 0.0, 1.0)).rgb
     ) * 0.25;
-    vec3 delta = clamp(c - blur4, -0.08, 0.08);
-    c = clamp(c + delta * u_detail * 1.6 * (1.0 - 0.7 * skinW), 0.0, 1.0);
+    vec3 d = c - blur4;
+    d = sign(d) * max(abs(d) - 0.012, 0.0);
+    vec3 delta = clamp(d, -0.08, 0.08);
+    float skinA = max(skinW, skinHueWeight(c));
+    c = clamp(c + delta * u_detail * 1.6 * (1.0 - 0.7 * skinA), 0.0, 1.0);
   }
 
   // 1b. Edge-preserving subject skin finish
@@ -283,7 +291,7 @@ void main() {
 
   // 5b. Radial direct-flash falloff before film grain
   if (u_flashFired > 0.5) {
-    float flashFalloff = 1.0 - 0.16 * smoothstep(0.18, 0.95, r2);
+    float flashFalloff = 1.0 - 0.06 * smoothstep(0.18, 0.95, r2);
     c *= mix(1.0, flashFalloff, frameWeight);
   }
 
@@ -652,6 +660,7 @@ export interface V3RenderParams {
   lut?: Uint8Array;
   useLut: boolean;
   agxPunch: number;
+  whitePoint?: number;
   exposure: number; // EV shift (-1.1..1.1)
   temp: number; // -1..1
   tint: number; // -1..1
@@ -768,6 +777,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.uniform2f(gl.getUniformLocation(state.baseProg, "u_crop"), params.cropX, params.cropY);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_useLut"), params.useLut && params.lut ? 1 : 0);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_agxPunch"), params.agxPunch);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_whitePoint"), params.whitePoint ?? 1);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_exposure"), params.exposure);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_temp"), params.temp);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_tint"), params.tint);
@@ -777,7 +787,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_fade"), params.fade);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_flashFired"), params.flashFired ? 1 : 0);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_hasMask"), hasMask ? 1 : 0);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_flashFalloffEV"), params.flashFalloffEV ?? 0.6);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_flashFalloffEV"), params.flashFalloffEV ?? 0.25);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_vibrance"), params.vibrance ?? 0);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 

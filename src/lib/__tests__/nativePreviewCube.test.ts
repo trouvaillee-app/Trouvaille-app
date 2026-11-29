@@ -81,4 +81,48 @@ describe("bakeNativePreviewLook", () => {
       }
     }
   });
+
+  it("applies highlights/shadows in the preview cube and matches CPU within +-4", () => {
+    const stock = getFilmStock("aster-400");
+    const base = {
+      ...createDefaultRecipe("aster-400", false),
+      engineVersion: 3 as const,
+      grain: 0,
+      vignette: 0,
+    };
+    const neutral = bakeNativePreviewLook({ ...base, highlights: 50 });
+    const pulled = bakeNativePreviewLook({ ...base, highlights: 20, shadows: 65 });
+    expect(pulled.key).not.toBe(neutral.key);
+
+    const bNeutral = decodeBase64Bytes(neutral.cubeBase64);
+    const bPulled = decodeBase64Bytes(pulled.cubeBase64);
+    let diffCount = 0;
+    for (let i = 0; i < bPulled.length; i += 4) {
+      if (Math.abs(bPulled[i] - bNeutral[i]) >= 2) diffCount++;
+    }
+    expect(diffCount).toBeGreaterThan(200);
+
+    const pulledRecipe = { ...base, highlights: 20, shadows: 65 };
+    for (const b of [0, 8, 16, 24, 32]) {
+      for (const g of [0, 8, 16, 24, 32]) {
+        for (const r of [0, 8, 16, 24, 32]) {
+          const at = ((g * 33 + b) * 33 + r) * 4;
+          const [cr, cg, cb] = computeFilmPixelTransform(
+            (r * 255) / 32,
+            (g * 255) / 32,
+            (b * 255) / 32,
+            0.5,
+            0.5,
+            pulledRecipe,
+            stock,
+            1,
+            false,
+          );
+          expect(Math.abs(bPulled[at] - cr)).toBeLessThanOrEqual(4);
+          expect(Math.abs(bPulled[at + 1] - cg)).toBeLessThanOrEqual(4);
+          expect(Math.abs(bPulled[at + 2] - cb)).toBeLessThanOrEqual(4);
+        }
+      }
+    }
+  });
 });

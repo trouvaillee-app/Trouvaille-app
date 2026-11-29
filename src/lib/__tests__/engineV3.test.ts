@@ -22,6 +22,14 @@ describe("Trouvaille Engine v3", () => {
     expect(wr).toBeGreaterThan(0.92);
     expect(wg).toBeGreaterThan(0.92);
     expect(wb).toBeGreaterThan(0.92);
+
+    // Highlight shoulder rolls off smoothly above 0.8 when whitePoint > 1
+    const [s1] = agxToneMapRGB(0.9, 0.9, 0.9, 0.3, 2);
+    const [s2] = agxToneMapRGB(1.4, 1.4, 1.4, 0.3, 2);
+    const [s3] = agxToneMapRGB(2.0, 2.0, 2.0, 0.3, 2);
+    expect(s1).toBeLessThan(s2);
+    expect(s2).toBeLessThan(s3);
+    expect(s3).toBeCloseTo(1, 3);
   });
 
   it("builds cached 33^3 LUTs for Engine v3 stocks", () => {

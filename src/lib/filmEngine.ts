@@ -120,8 +120,9 @@ export function computeFilmPixelTransform(
       lb *= gain;
     }
 
+    const whitePoint = Math.max(1, 2 ** Math.max(0, exposure));
     let [sr, sg, sb] = !linear
-      ? agxToneMapRGB(lr, lg, lb, effectiveStock.agxPunch ?? 0.32)
+      ? agxToneMapRGB(lr, lg, lb, effectiveStock.agxPunch ?? 0.32, whitePoint)
       : [linearToSrgbChannel(lr), linearToSrgbChannel(lg), linearToSrgbChannel(lb)];
 
     const out = [sr * 255, sg * 255, sb * 255];
@@ -774,6 +775,8 @@ export function renderFilmFrameToCanvas(
       if (printInput.width !== w) printInput.width = w;
       if (printInput.height !== h) printInput.height = h;
       const inputCtx = printInput.getContext("2d", { willReadFrequently: true })!;
+      inputCtx.imageSmoothingEnabled = true;
+      inputCtx.imageSmoothingQuality = "high";
       inputCtx.clearRect(0, 0, w, h);
       inputCtx.drawImage(effectiveSource, (effSrcW - cropWidth) / 2, (effSrcH - cropHeight) / 2, cropWidth, cropHeight, 0, 0, w, h);
       textureSource = printInput;
@@ -821,6 +824,8 @@ export function renderFilmFrameToCanvas(
     const grainSizeVal = recipe.grainSize !== undefined ? 0.55 + (recipe.grainSize / 100) * 1.35 : stockSpec.grainSize;
 
     const at = recipe.autoTone;
+    const exposureEV = (recipe.light - 50) / 46 + (at?.ev ?? 0);
+    const whitePoint = Math.max(1, 2 ** Math.max(0, exposureEV));
     const ok = renderV3WebGL(v3Scratch, {
       source: textureSource as TexImageSource,
       width: w,
@@ -831,7 +836,8 @@ export function renderFilmFrameToCanvas(
       lut: lut33,
       useLut: !linear,
       agxPunch: linear ? 0 : (stockSpec.agxPunch ?? 0.34),
-      exposure: (recipe.light - 50) / 46 + (at?.ev ?? 0),
+      whitePoint,
+      exposure: exposureEV,
       temp: ((recipe.temp ?? 50) - 50) / 50,
       tint: ((recipe.tint ?? 50) - 50) / 50,
       contrast: ((recipe.contrast ?? 50) - 50) / 50,
@@ -855,7 +861,7 @@ export function renderFilmFrameToCanvas(
       lensStrength: lensMode > 0 ? opticsAlpha : 0,
       flashFired: Boolean(recipe.flashFired),
       subjectMask: maskSource,
-      flashFalloffEV: stockSpec.id === "flash-35" ? 0.9 : 0.6,
+      flashFalloffEV: stockSpec.id === "flash-35" ? 0.35 : 0.25,
       skinFinish: clamp01((recipe.skinFinish ?? 0) / 100),
       vibrance: at?.vibrance ?? 0,
       detail: at?.detail ?? 0,
@@ -899,6 +905,8 @@ export function renderFilmFrameToCanvas(
       if (printInput.width !== w) printInput.width = w;
       if (printInput.height !== h) printInput.height = h;
       const inputCtx = printInput.getContext("2d", { willReadFrequently: true })!;
+      inputCtx.imageSmoothingEnabled = true;
+      inputCtx.imageSmoothingQuality = "high";
       inputCtx.clearRect(0, 0, w, h);
       inputCtx.drawImage(effectiveSource, (effSrcW - cropWidth) / 2, (effSrcH - cropHeight) / 2, cropWidth, cropHeight, 0, 0, w, h);
       textureSource = printInput;
@@ -1062,6 +1070,8 @@ export function bakeNativePreviewLook(recipe: RecipeValues): {
     recipe.temp ?? 50,
     recipe.tint ?? 50,
     recipe.contrast ?? 50,
+    recipe.highlights ?? 50,
+    recipe.shadows ?? 50,
     recipe.fade,
     customLutTag,
     vignette.toFixed(4),
@@ -1071,12 +1081,16 @@ export function bakeNativePreviewLook(recipe: RecipeValues): {
   const lut33 = customLut ?? (!linear ? getV3PrintLut(recipe, stockSpec) : undefined);
 
   const exposure = (recipe.light - 50) / 46;
+  const whitePoint = Math.max(1, 2 ** Math.max(0, exposure));
   const temp = ((recipe.temp ?? 50) - 50) / 50;
   const tint = ((recipe.tint ?? 50) - 50) / 50;
   const expGain = 2 ** exposure;
   const rGain = expGain * 2 ** (temp * 0.36 + tint * 0.12);
   const gGain = expGain * 2 ** (-tint * 0.20);
   const bGain = expGain * 2 ** (-temp * 0.38 + tint * 0.12);
+  const shadows = ((recipe.shadows ?? 50) - 50) / 50;
+  const highlights = ((recipe.highlights ?? 50) - 50) / 50;
+  const hasHS = Math.abs(shadows) > 0.001 || Math.abs(highlights) > 0.001;
   const punch = stockSpec.agxPunch ?? 0.34;
   const userContrast = ((recipe.contrast ?? 50) - 50) / 50;
   const hasContrast = Math.abs(userContrast) > 0.001;
@@ -1094,10 +1108,22 @@ export function bakeNativePreviewLook(recipe: RecipeValues): {
     for (let g = 0; g <= last; g++) {
       const lg0 = srgbToLinearChannel(g / last) * gGain;
       for (let r = 0; r <= last; r++) {
-        const lr0 = srgbToLinearChannel(r / last) * rGain;
+        let lr = srgbToLinearChannel(r / last) * rGain;
+        let lg = lg0;
+        let lb = lb0;
+        if (hasHS) {
+          const lum = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+          const shadowMask = (1 - clamp01(lum)) ** 2.2;
+          const hiT = clamp01((lum - 0.32) / 0.68);
+          const highMask = hiT * hiT * (3 - 2 * hiT);
+          const hsGain = 2 ** (shadows * 0.55 * shadowMask + highlights * 0.45 * highMask);
+          lr *= hsGain;
+          lg *= hsGain;
+          lb *= hsGain;
+        }
         let [sr, sg, sb] = !linear
-          ? agxToneMapRGB(lr0, lg0, lb0, punch)
-          : [linearToSrgbChannel(lr0), linearToSrgbChannel(lg0), linearToSrgbChannel(lb0)];
+          ? agxToneMapRGB(lr, lg, lb, punch, whitePoint)
+          : [linearToSrgbChannel(lr), linearToSrgbChannel(lg), linearToSrgbChannel(lb)];
 
         if (!linear && lut33) {
           samplePrintLut(lut33, sr * 255, sg * 255, sb * 255, sampled);

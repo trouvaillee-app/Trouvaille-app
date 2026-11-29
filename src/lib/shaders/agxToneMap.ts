@@ -29,9 +29,17 @@ vec3 linearToSrgb(vec3 c) {
   return clamp(mix(low, high, step(vec3(0.0031308), clamped)), 0.0, 1.0);
 }
 
-vec3 agxToneMap(vec3 lin, float punch) {
+vec3 agxToneMap(vec3 lin, float punch, float whitePoint) {
   vec3 v = max(lin, vec3(0.0));
   float m = max(v.r, max(v.g, v.b));
+  if (whitePoint > 1.0001 && m > 0.8) {
+    float t = 0.8;
+    float s = (m - t) / (1.0 - t);
+    float w = (whitePoint - t) / (1.0 - t);
+    float y = t + (1.0 - t) * s * (1.0 + s / (w * w)) / (1.0 + s);
+    v *= y / m;
+    m = y;
+  }
   if (m > 1.0) {
     v /= m;
     float l0 = dot(v, vec3(0.2126, 0.7152, 0.0722));
@@ -66,12 +74,24 @@ export function agxToneMapRGB(
   lg: number,
   lb: number,
   punch = 0.35,
+  whitePoint = 1,
 ): [number, number, number] {
   let r = Math.max(0, lr);
   let g = Math.max(0, lg);
   let b = Math.max(0, lb);
 
-  const m = Math.max(r, g, b);
+  let m = Math.max(r, g, b);
+  if (whitePoint > 1.0001 && m > 0.8) {
+    const t = 0.8;
+    const s = (m - t) / (1 - t);
+    const w = (whitePoint - t) / (1 - t);
+    const y = t + (1 - t) * s * (1 + s / (w * w)) / (1 + s);
+    const scale = y / m;
+    r *= scale;
+    g *= scale;
+    b *= scale;
+    m = y;
+  }
   if (m > 1) {
     const inv = 1 / m;
     r *= inv;
