@@ -176,15 +176,15 @@ export function computeFilmPixelTransform(
       const dx = u - 0.5;
       const dy = v - 0.5;
       const r2 = dx * dx + dy * dy;
-      const vt = clamp01((r2 - 0.16) / (0.72 - 0.16));
-      const vig = 1 - vt * vt * (3 - 2 * vt) * vigStrength * 0.46;
+      const vt = clamp01((r2 - 0.10) / (0.80 - 0.10));
+      const vig = 1 - vt * vt * (3 - 2 * vt) * vigStrength * 0.70;
       sr *= vig;
       sg *= vig;
       sb *= vig;
     }
 
     const rgbTuple: [number, number, number] = [sr * 255, sg * 255, sb * 255];
-    const grainSizeScale = recipe.grainSize !== undefined ? 0.6 + (recipe.grainSize / 100) * 1.2 : effectiveStock.grainSize;
+    const grainSizeScale = recipe.grainSize !== undefined ? 0.55 + (recipe.grainSize / 100) * 1.35 : effectiveStock.grainSize;
     applyOrganicFilmGrainCPU(
       rgbTuple,
       u,

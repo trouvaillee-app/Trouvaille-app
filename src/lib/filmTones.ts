@@ -92,7 +92,7 @@ const EXISTING_LEGACY_TONES: readonly FilmTone[] = [
 const ALL_FILM_TONES: readonly FilmTone[] = [...CURRENT_TONES, ...EXISTING_LEGACY_TONES];
 
 /** Curated, ordered list shown in the pickers; the rest stay resolvable (legacy). */
-const ACTIVE_TONE_IDS: FilmToneId[] = ["blue-hour", "cyanotype", "soft-rain", "neon-mist", "rose-dusk", "velvet-plum", "warm-ochre"];
+const ACTIVE_TONE_IDS: FilmToneId[] = ["azure", "cyanotype", "soft-rain", "rose-dusk", "velvet-plum", "amber-veil"];
 
 export const FILM_TONES: readonly FilmTone[] = ACTIVE_TONE_IDS.map((id) => ALL_FILM_TONES.find((t) => t.id === id)!);
 export const LEGACY_FILM_TONES: readonly FilmTone[] = ALL_FILM_TONES.filter((t) => !ACTIVE_TONE_IDS.includes(t.id));

@@ -300,7 +300,7 @@ void main() {
 
   // 7. Optical Vignette locked to frameRect
   if (u_vignette > 0.001) {
-    float vig = 1.0 - smoothstep(0.18, 0.74, r2) * u_vignette * 0.44;
+    float vig = 1.0 - smoothstep(0.10, 0.80, r2) * u_vignette * 0.70;
     c *= mix(1.0, vig, frameWeight);
   }
 

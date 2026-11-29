@@ -63,21 +63,32 @@ describe("anti-dull look quality gates", () => {
     for (const e of entries) {
       const m = metrics.get(`${e.kind}:${e.id}`)!;
       const tag = `${e.kind}:${e.id}`;
+      const isInstant = e.kind === "stock" && e.id === "inst-c";
       if (!e.mono) {
-        if (m.chromaRatio < 1.08) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} < 1.08 (dull)`);
-        if (m.chromaRatio > 1.85) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} > 1.85 (garish)`);
+        if (isInstant) {
+          if (m.chromaRatio < 0.85 || m.chromaRatio > 1.05) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} outside 0.85..1.05`);
+        } else {
+          if (m.chromaRatio < 1.08) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} < 1.08 (dull)`);
+          if (m.chromaRatio > 1.85) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} > 1.85 (garish)`);
+        }
         if (m.chromaP90Ratio > 2.2) failures.push(`${tag} p90 chroma ${m.chromaP90Ratio.toFixed(2)} > 2.2 (neon)`);
       }
-      if (m.lSpread < 1.0) failures.push(`${tag} contrast spread ${m.lSpread.toFixed(2)} < 1.0 (flat)`);
-      if (m.lift0 > 14) failures.push(`${tag} black lift ${m.lift0.toFixed(1)} > 14/255 (milky)`);
-      if (m.white255 < 240) failures.push(`${tag} white ${m.white255.toFixed(1)} < 240 (grey highlights)`);
+      if (isInstant) {
+        if (m.lSpread < 0.8 || m.lSpread > 0.95) failures.push(`${tag} contrast spread ${m.lSpread.toFixed(2)} outside 0.8..0.95`);
+        if (m.lift0 < 20 || m.lift0 > 34) failures.push(`${tag} black lift ${m.lift0.toFixed(1)} outside 20..34`);
+        if (m.white255 < 232) failures.push(`${tag} white ${m.white255.toFixed(1)} < 232`);
+      } else {
+        if (m.lSpread < 1.0) failures.push(`${tag} contrast spread ${m.lSpread.toFixed(2)} < 1.0 (flat)`);
+        if (m.lift0 > 14) failures.push(`${tag} black lift ${m.lift0.toFixed(1)} > 14/255 (milky)`);
+        if (m.white255 < 240) failures.push(`${tag} white ${m.white255.toFixed(1)} < 240 (grey highlights)`);
+      }
       if (m.mid128 < 112 || m.mid128 > 156) failures.push(`${tag} mid-gray ${m.mid128.toFixed(1)} outside 112..156`);
       if (m.darkShare > 0.30) failures.push(`${tag} crushed shadows (${(m.darkShare * 100).toFixed(0)}% of pixels < L0.18)`);
     }
     expect(failures).toEqual([]);
   });
 
-  it("keeps stocks, moods and tones pairwise distinct", () => {
+  it("keeps stocks, moods and tones pairwise distinct (within-kind and cross-kind)", () => {
     const minDe: Record<Entry["kind"], number> = { stock: 3.0, mood: 3.0, tone: 2.6 };
     const failures: string[] = [];
     for (const kind of ["stock", "mood", "tone"] as const) {
@@ -87,6 +98,25 @@ describe("anti-dull look quality gates", () => {
           const de = sigDistance(sigs.get(`${kind}:${list[i].id}`)!, sigs.get(`${kind}:${list[j].id}`)!);
           if (de < minDe[kind]) failures.push(`${kind} ${list[i].id} ~ ${list[j].id} dE ${de.toFixed(2)} < ${minDe[kind]}`);
         }
+      }
+    }
+    const stocks = entries.filter((e) => e.kind === "stock");
+    const moods = entries.filter((e) => e.kind === "mood");
+    const tones = entries.filter((e) => e.kind === "tone");
+    for (const m of moods) {
+      for (const s of stocks) {
+        const de = sigDistance(sigs.get(`mood:${m.id}`)!, sigs.get(`stock:${s.id}`)!);
+        if (de < 3.0) failures.push(`mood:${m.id} ~ stock:${s.id} dE ${de.toFixed(2)} < 3.0`);
+      }
+    }
+    for (const t of tones) {
+      for (const s of stocks) {
+        const de = sigDistance(sigs.get(`tone:${t.id}`)!, sigs.get(`stock:${s.id}`)!);
+        if (de < 2.6) failures.push(`tone:${t.id} ~ stock:${s.id} dE ${de.toFixed(2)} < 2.6`);
+      }
+      for (const m of moods) {
+        const de = sigDistance(sigs.get(`tone:${t.id}`)!, sigs.get(`mood:${m.id}`)!);
+        if (de < 2.6) failures.push(`tone:${t.id} ~ mood:${m.id} dE ${de.toFixed(2)} < 2.6`);
       }
     }
     expect(failures).toEqual([]);

@@ -48,7 +48,7 @@ const CURRENT_MOOD_SPECS: readonly FilmMoodSpec[] = [
     shadowTint: [-0.020, -0.004, 0.036],
     highlightTint: [0.004, 0.006, 0.008],
     agxPunch: 0.40,
-    colorGrain: 0.14,
+    colorGrain: 0.10,
     light: 50,
     color: 50,
     grain: 40,
@@ -100,7 +100,7 @@ const CURRENT_MOOD_SPECS: readonly FilmMoodSpec[] = [
     shadowTint: [0.006, 0.010, -0.020],
     highlightTint: [0.040, 0.018, -0.040],
     agxPunch: 0.36,
-    colorGrain: 0.20,
+    colorGrain: 0.12,
     light: 48,
     color: 50,
     grain: 42,
@@ -126,7 +126,7 @@ const CURRENT_MOOD_SPECS: readonly FilmMoodSpec[] = [
     shadowTint: [-0.010, 0.006, 0.014],
     highlightTint: [0.006, 0.006, 0.0],
     agxPunch: 0.44,
-    colorGrain: 0.20,
+    colorGrain: 0.12,
     light: 50,
     color: 52,
     grain: 42,
@@ -152,7 +152,7 @@ const CURRENT_MOOD_SPECS: readonly FilmMoodSpec[] = [
     shadowTint: [-0.050, 0.050, 0.024],
     highlightTint: [0.020, 0.020, -0.010],
     agxPunch: 0.38,
-    colorGrain: 0.24,
+    colorGrain: 0.13,
     light: 49,
     color: 50,
     grain: 44,
@@ -178,7 +178,7 @@ const CURRENT_MOOD_SPECS: readonly FilmMoodSpec[] = [
     shadowTint: [-0.040, 0.040, 0.020],
     highlightTint: [-0.004, 0.010, 0.004],
     agxPunch: 0.36,
-    colorGrain: 0.20,
+    colorGrain: 0.12,
     light: 48,
     color: 49,
     grain: 18,
@@ -282,7 +282,7 @@ const CURRENT_MOOD_SPECS: readonly FilmMoodSpec[] = [
     shadowTint: [-0.050, -0.004, 0.080],
     highlightTint: [-0.010, 0.020, 0.030],
     agxPunch: 0.42,
-    colorGrain: 0.22,
+    colorGrain: 0.12,
     light: 48,
     color: 50,
     grain: 44,
@@ -334,7 +334,7 @@ const CURRENT_MOOD_SPECS: readonly FilmMoodSpec[] = [
     shadowTint: [-0.006, 0.004, 0.016],
     highlightTint: [0.0, 0.006, 0.016],
     agxPunch: 0.42,
-    colorGrain: 0.14,
+    colorGrain: 0.09,
     light: 51,
     color: 52,
     grain: 36,
@@ -363,7 +363,7 @@ const NEW_MOOD_SPECS: readonly FilmMoodSpec[] = [
     shadowTint: [0, 0, 0],
     highlightTint: [0, 0, 0],
     agxPunch: 0.26,
-    colorGrain: 0.22,
+    colorGrain: 0.12,
     light: 50,
     color: 50,
     grain: 42,
@@ -389,7 +389,7 @@ const NEW_MOOD_SPECS: readonly FilmMoodSpec[] = [
     shadowTint: [0, 0, 0],
     highlightTint: [0, 0, 0],
     agxPunch: 0.26,
-    colorGrain: 0.22,
+    colorGrain: 0.12,
     light: 50,
     color: 50,
     grain: 44,
@@ -410,7 +410,7 @@ const NEW_MOOD_SPECS: readonly FilmMoodSpec[] = [
 const ALL_MOOD_SPECS: readonly FilmMoodSpec[] = [...CURRENT_MOOD_SPECS, ...NEW_MOOD_SPECS];
 
 /** Curated, ordered list shown in the camera & develop pickers; the rest stay resolvable (legacy). */
-const ACTIVE_MOOD_IDS: FilmMoodId[] = ["after-hours", "amber-room", "hong-kong", "rainlight", "y2k-digicam", "magic-hour", "steel-blue", "sunset-flash"];
+const ACTIVE_MOOD_IDS: FilmMoodId[] = ["amber-room", "hong-kong", "rainlight", "magic-hour", "sunset-flash"];
 
 export const FILM_MOODS: readonly FilmMoodSpec[] = ACTIVE_MOOD_IDS.map((id) => ALL_MOOD_SPECS.find((m) => m.id === id)!);
 export const LEGACY_FILM_MOODS: readonly FilmMoodSpec[] = ALL_MOOD_SPECS.filter((m) => !ACTIVE_MOOD_IDS.includes(m.id));

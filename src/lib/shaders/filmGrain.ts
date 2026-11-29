@@ -11,7 +11,7 @@
  * sigma < 1/255 at stock defaults, i.e. effectively no visible grain. 0.50 yields a clearly visible,
  * Dazz/35mm-style texture at the per-stock default (~sigma 5-8/255 in mid-tones).
  */
-export const GRAIN_AMPLITUDE = 0.5;
+export const GRAIN_AMPLITUDE = 0.38;
 
 export const GRAIN_GLSL = `
 vec3 hash33(vec3 p3) {
@@ -74,11 +74,11 @@ vec3 applyOrganicFilmGrain(
     grain = mix(vec3(lumaGrain), dyeCloud, clamp(colorGrainRatio, 0.0, 0.45));
   }
 
-  // Real film grain is denser in shadows/midtones and drops smoothly in highlights
+  // Real film grain peaks in midtones and tapers near pure blacks and highlights
   float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-  float shadowMidWeight = mix(1.05, 0.22, smoothstep(0.18, 0.94, luma));
-  float toeProtect = smoothstep(0.0, 0.06, luma) * 0.55 + 0.45;
-  float amp = intensity * ${GRAIN_AMPLITUDE.toFixed(3)} * shadowMidWeight * toeProtect;
+  float mid = clamp(4.0 * luma * (1.0 - luma), 0.0, 1.0);
+  float w = 0.15 + 0.85 * pow(mid, 0.8);
+  float amp = intensity * ${GRAIN_AMPLITUDE.toFixed(4)} * w;
 
   return clamp(color + grain * amp, 0.0, 1.0);
 }
@@ -151,12 +151,9 @@ export function applyOrganicFilmGrainCPU(
   const lumaGrain = halide * 0.46 + fine * 0.34 + coarse * 0.20;
 
   const luma = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
-  const t = Math.min(1, Math.max(0, (luma - 0.18) / (0.94 - 0.18)));
-  const smooth = t * t * (3 - 2 * t);
-  const shadowMidWeight = 1.05 + (0.22 - 1.05) * smooth;
-  const toeT = Math.min(1, Math.max(0, luma / 0.06));
-  const toeProtect = toeT * toeT * (3 - 2 * toeT) * 0.55 + 0.45;
-  const amp = intensity * GRAIN_AMPLITUDE * shadowMidWeight * toeProtect * 255;
+  const mid = Math.min(1, Math.max(0, 4 * luma * (1 - luma)));
+  const w = 0.15 + 0.85 * mid ** 0.8;
+  const amp = intensity * GRAIN_AMPLITUDE * w * 255;
 
   if (colorGrainRatio > 0.001) {
     const ratio = Math.min(0.45, colorGrainRatio);
