@@ -20,10 +20,10 @@ const COLORCHECKER_PATCHES: readonly [number, number, number][] = [
 ];
 
 const HERO_SAMPLE_FILES = [
-  "hill-village.jpg",
-  "tideline.jpg",
-  "blood-orange.jpg",
-  "blue-passage.jpg",
+  "01-iphone-xs-dusk.jpg",
+  "10-portrait-summer.jpg",
+  "11-portrait-street.jpg",
+  "13-night-reflections.jpg",
 ];
 
 function escapeXml(text: string): string {
@@ -124,7 +124,7 @@ async function renderOverviewSheet(
 describe.skipIf(!process.env.FILM_LAB_SHEETS)("Film Lab contact sheets", () => {
   it("renders all-stocks.jpg, all-moods.jpg, and all-tones.jpg comparison sheets", async () => {
     const root = path.resolve(import.meta.dirname, "../../..");
-    const sampleDir = path.join(root, "public", "studio-roll");
+    const sampleDir = path.join(root, "test-assets", "eval");
     const outDir = path.join(root, "film-lab-out");
     fs.mkdirSync(outDir, { recursive: true });
 

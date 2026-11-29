@@ -28,9 +28,13 @@ export const COLORCHECKER: readonly [number, number, number][] = [
 ];
 
 export async function loadRollSamples(root: string, w = 160, h = 112): Promise<SampleSet> {
-  const dir = path.join(root, "public", "studio-roll");
+  const dir = path.join(root, "test-assets", "eval");
+  const evalFiles = fs
+    .readdirSync(dir)
+    .filter((name) => name.toLowerCase().endsWith(".jpg"))
+    .sort();
   const parts: Buffer[] = [];
-  for (const f of ROLL_FILES) {
+  for (const f of evalFiles) {
     const { data } = await sharp(path.join(dir, f)).resize(w, h, { fit: "cover" }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
     parts.push(data);
   }

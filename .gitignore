@@ -50,6 +50,7 @@ android/
 # Local-only internal handoff, audit reports & maintainer runbooks
 docs/internal/
 film-lab-out/
+.cache/
 
 # Additional certificate, signing & environment safeguards
 .env.production*
