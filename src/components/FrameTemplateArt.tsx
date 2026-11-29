@@ -31,7 +31,7 @@ export function FrameTemplateArt({
 }) {
   const aspectRatio = getPosterRatio(preset.aspect);
   const captionAt = preset.captionAt;
-  const paper = captionAt === undefined ? undefined : PAPER_SWATCHES.find(({ id }) => id === paperTone);
+  const paper = preset.supportsPaper ? PAPER_SWATCHES.find(({ id }) => id === paperTone) : undefined;
 
   return (
     <span
@@ -47,10 +47,11 @@ export function FrameTemplateArt({
       aria-hidden="true"
     >
       {preset.id === "contact-strip" && <span className="tpl-art-strip" />}
-      {(preset.id === "sprocket-135" || preset.id === "over-sprocket" || preset.id === "half-sprocket" || preset.id === "cinema-5") && (
+      {(preset.id === "sprocket-135" || preset.id === "over-sprocket" || preset.id === "half-sprocket" || preset.id === "cinema-5" || preset.id === "contact-sheet") && (
         <span className="tpl-art-sprocket-35" />
       )}
       {preset.id === "slide-mount" && <span className="tpl-art-slide-mount" />}
+      {preset.id === "instax-mini" && <span className="tpl-art-instax-card" />}
       {preset.id === "darkroom-carrier" && <span className="tpl-art-darkroom" />}
       {preset.id === "contact-6" && <span className="tpl-art-darkroom" style={{ inset: "11% 6.75% auto", height: "1px", border: 0, background: "rgba(38,33,27,0.16)" }} />}
       {preset.id === "polaroid-float" && <span className="tpl-art-polaroid" />}
@@ -123,6 +124,8 @@ export function FrameTemplateArt({
           <span>(2)</span>
         </span>
       )}
+      {preset.id === "photobooth-4" && <span className="tpl-art-photobooth-date">′26.11</span>}
+      {preset.id === "contact-sheet" && <span className="tpl-art-contact-mark" />}
     </span>
   );
 }

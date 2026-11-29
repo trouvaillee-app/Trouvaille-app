@@ -3188,6 +3188,40 @@ html.native-preview-active .capture-preview {
 }
 .tpl-art-sprocket-35::before { top: 4.5%; }
 .tpl-art-sprocket-35::after { bottom: 4.5%; }
+.tpl-art[data-preset="sprocket-135"] .tpl-art-sprocket-35::before,
+.tpl-art[data-preset="half-sprocket"] .tpl-art-sprocket-35::before { top: 18%; }
+.tpl-art[data-preset="sprocket-135"] .tpl-art-sprocket-35::after,
+.tpl-art[data-preset="half-sprocket"] .tpl-art-sprocket-35::after { bottom: 21%; }
+.tpl-art-instax-card {
+  position: absolute;
+  left: 15.9%;
+  top: 6.8%;
+  width: 68.1%;
+  height: 83.7%;
+  border-radius: 3px;
+  background: #faf9f5;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.24);
+  pointer-events: none;
+}
+.tpl-art-photobooth-date {
+  position: absolute;
+  inset: auto 0 2.6%;
+  text-align: center;
+  font: 600 4.5px/1 ui-monospace, monospace;
+  opacity: 0.56;
+  pointer-events: none;
+}
+.tpl-art-contact-mark {
+  position: absolute;
+  left: 5%;
+  top: 10%;
+  width: 45.5%;
+  height: 25.8%;
+  border-radius: 50%;
+  border: 1.5px solid rgba(226, 68, 52, 0.9);
+  transform: rotate(-2deg);
+  pointer-events: none;
+}
 .tpl-art[data-preset="cinema-5"] .tpl-art-sprocket-35::before,
 .tpl-art[data-preset="cinema-5"] .tpl-art-sprocket-35::after {
   inset-inline: auto;

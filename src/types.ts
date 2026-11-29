@@ -278,7 +278,9 @@ export type CameraFramePreset =
   | "chroniques"
   | "cinema-5"
   | "letterbox"
-  | "contact-6";
+  | "contact-6"
+  | "photobooth-4"
+  | "contact-sheet";
 
 export type TemplateCategory = "all" | "film" | "cinema" | "editorial" | "strip" | "archive";
 

@@ -278,13 +278,20 @@ export function ComposeScreen({
             ))}
           </div>
 
-          <div className="compose-quick-bar" role="group" aria-label="Composition tools">
+          <div
+            className="compose-quick-bar"
+            role="group"
+            aria-label="Composition tools"
+            style={framePreset && !framePreset.supportsPaper ? { gridTemplateColumns: "repeat(3, minmax(0, 1fr))" } : undefined}
+          >
             <button type="button" aria-pressed={sheet === "text"} onClick={() => { setSheet("text"); void triggerSelectionHaptic(); }}>
               <Type size={14} strokeWidth={1.8} aria-hidden="true" /> Text
             </button>
-            <button type="button" aria-pressed={sheet === "style"} onClick={() => { setSheet("style"); void triggerSelectionHaptic(); }}>
-              <Palette size={14} strokeWidth={1.8} aria-hidden="true" /> Paper
-            </button>
+            {(!framePreset || framePreset.supportsPaper) && (
+              <button type="button" aria-pressed={sheet === "style"} onClick={() => { setSheet("style"); void triggerSelectionHaptic(); }}>
+                <Palette size={14} strokeWidth={1.8} aria-hidden="true" /> Paper
+              </button>
+            )}
             <button type="button" aria-pressed={sheet === "look" || Boolean(draft.stockOverride)} onClick={() => { setSheet("look"); void triggerSelectionHaptic(); }}>
               <Sparkles size={14} strokeWidth={1.8} aria-hidden="true" /> Look
             </button>
@@ -354,7 +361,7 @@ export function ComposeScreen({
       {sheet === "style" && (
         <GlassSheet title="Paper & format" onClose={() => setSheet(undefined)}>
           <div className="grid gap-3 pt-3">
-            {framePreset && (
+            {framePreset?.supportsPaper && (
               <div>
                 <p className="editor-note">Canvas paper</p>
                 <div className="compose-paper-swatches" role="group" aria-label="Paper tone">
@@ -372,7 +379,7 @@ export function ComposeScreen({
                 </div>
               </div>
             )}
-            {(!framePreset || getPosterRatio(framePreset.aspect) < 1) && (
+            {(!framePreset || (!framePreset.fixedAspect && getPosterRatio(framePreset.aspect) < 1)) && (
               <div>
                 <p className="editor-note mb-1.5">Format</p>
                 <div className="editor-tabs" role="group" aria-label="Canvas aspect ratio">

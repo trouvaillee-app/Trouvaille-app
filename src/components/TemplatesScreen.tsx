@@ -131,7 +131,7 @@ export function TemplatesScreen({
               key={item.id}
               type="button"
               className="cosmos-tile"
-              data-featured={item.id === "field-notes" || undefined}
+              data-featured={item.id === "sprocket-135" || undefined}
               onClick={() => openTemplate(item, images, photos)}
             >
               <span className="cosmos-tile-mount">
@@ -210,22 +210,24 @@ export function TemplatesScreen({
                 onChange={(event) => setCustomSubtitle(event.target.value)}
               />
             </div>
-            <div className="pt-1">
-              <p className="editor-note">Canvas paper</p>
-              <div className="compose-paper-swatches" role="group" aria-label="Paper tone">
-                {PAPER_SWATCHES.map((swatch) => (
-                  <button
-                    key={swatch.id}
-                    type="button"
-                    aria-pressed={paperTone === swatch.id}
-                    onClick={() => { setPaperTone(swatch.id); void triggerSelectionHaptic(); }}
-                  >
-                    <span className="compose-paper-dot" style={{ background: swatch.hex }} aria-hidden="true" />
-                    {swatch.label}
-                  </button>
-                ))}
+            {selected.supportsPaper && (
+              <div className="pt-1">
+                <p className="editor-note">Canvas paper</p>
+                <div className="compose-paper-swatches" role="group" aria-label="Paper tone">
+                  {PAPER_SWATCHES.map((swatch) => (
+                    <button
+                      key={swatch.id}
+                      type="button"
+                      aria-pressed={paperTone === swatch.id}
+                      onClick={() => { setPaperTone(swatch.id); void triggerSelectionHaptic(); }}
+                    >
+                      <span className="compose-paper-dot" style={{ background: swatch.hex }} aria-hidden="true" />
+                      {swatch.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
             <div className="pt-1 min-w-0">
               <p className="editor-note">Film look</p>
               <div className="compose-look-strip" role="group" aria-label="Film stock override">

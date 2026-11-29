@@ -127,7 +127,10 @@ describe("cameraLooks & dual presets", () => {
       flare: "anamorphic",
       patina: "soft-bloom",
     });
-    expect(CAMERA_FRAME_PRESETS.map((p) => p.id)).toContain("interlude");
+    expect(CAMERA_FRAME_PRESETS.map((p) => p.id)).toContain("monograph");
+    expect(CAMERA_FRAME_PRESETS.map((p) => p.id)).toContain("photobooth-4");
+    expect(CAMERA_FRAME_PRESETS.map((p) => p.id)).toContain("contact-sheet");
+    expect(getCameraFramePreset("interlude")?.count).toBe(1);
     expect(getCameraFramePreset("monograph")?.count).toBe(3);
     expect(getCameraFramePreset("proof")?.count).toBe(4);
     expect(getFilmStock("koda-200").name).toBe("Solstice");
