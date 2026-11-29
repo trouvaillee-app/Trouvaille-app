@@ -1062,6 +1062,7 @@ export const FILM_LAB_MOODS: Partial<Record<FilmMoodId, FilmLabParams>> = {
     crosstalk: 0.16,
     printContrast: 1.26,
     toe: 1.18,
+    black: 0.002,
     saturation: 1.12,
     skinProtect: 0.84,
     split: { shadow: [-0.070, 0.068, 0.032], highlight: [0.064, 0.024, -0.044] },
@@ -1124,7 +1125,7 @@ export const FILM_LAB_MOODS: Partial<Record<FilmMoodId, FilmLabParams>> = {
     negGamma: [0.54, 0.58, 0.68],
     printContrast: 1.24,
     toe: 1.26,
-    saturation: 1.22,
+    saturation: 1.28,
     skinProtect: 0.90,
     split: { shadow: [-0.052, -0.004, 0.088], highlight: [-0.010, 0.020, 0.034] },
     hue: [

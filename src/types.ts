@@ -167,6 +167,8 @@ export interface RecipeValues extends DateStampSettings {
   grainSize?: number; // 0..100 (50 = stock default)
   chromaticAberration?: number; // 0..100 lateral RGB lens fringe
   vignette?: number; // 0..100 optical corner falloff
+  vibrance?: number; // 0..100 adaptive chroma lift (skin & saturated hues protected)
+  sharpen?: number; // 0..100 edge-aware micro-detail crispness
   dualMix?: number; // 0..100 secondary layer blend when dualPreset is active
   skinFinish?: number; // 0..100 subtle edge-preserving skin smoothing when subject mask is present
   flashFired?: boolean;

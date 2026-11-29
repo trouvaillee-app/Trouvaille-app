@@ -274,4 +274,24 @@ describe("rollStorage & 24-frame roll lifecycle", () => {
       window.localStorage.removeItem(key);
     }
   });
+
+  it("preserves vibrance and sharpen across recipe copy/paste", async () => {
+    const { applyRecipeToPhotos } = await import("@/lib/rollStorage");
+    const s0 = createInitialAppState();
+    const first = captureFrameToActiveRoll(s0, sampleFrame);
+    const second = captureFrameToActiveRoll(first.nextState, sampleFrame);
+    const styled = {
+      ...createDefaultRecipe("aster-400", false),
+      vibrance: 42,
+      sharpen: 35,
+      halation: 28,
+      bloom: 22,
+    };
+    const pasted = applyRecipeToPhotos(second.nextState, [second.photo.id], styled);
+    const target = pasted.photos.find((p) => p.id === second.photo.id)!;
+    expect(target.recipe.vibrance).toBe(42);
+    expect(target.recipe.sharpen).toBe(35);
+    expect(target.recipe.halation).toBe(28);
+    expect(target.recipe.bloom).toBe(22);
+  });
 });

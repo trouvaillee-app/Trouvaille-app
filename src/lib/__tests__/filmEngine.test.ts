@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { computeFilmPixelTransform, formatFilmDateStamp } from "@/lib/filmEngine";
 import { createDefaultRecipe, getFilmStock } from "@/lib/filmStocks";
 import { createLookRecipe } from "@/lib/cameraLooks";
+import { encodeLut33ToBase64 } from "@/lib/cubeLutParser";
 
 describe("filmEngine", () => {
   it("renders the Original look without the current stock or a date stamp", () => {
@@ -67,5 +68,61 @@ describe("filmEngine", () => {
 
   it("formats film date stamp as 'YY MM DD", () => {
     expect(formatFilmDateStamp("2026-11-19T10:00:00Z")).toBe("'26 11 19");
+  });
+
+  it("applies post-LUT saturation (color 20/50/80) on both Original look and custom .cube LUT recipes", () => {
+    const stock = getFilmStock("aster-400");
+    const chroma = ([r, g, b]: [number, number, number]) => Math.max(r, g, b) - Math.min(r, g, b);
+
+    // 1. Original look
+    const origBase = { ...createLookRecipe("aster-400", { kind: "original" }), engineVersion: 3 as const, grain: 0 };
+    const orig20 = computeFilmPixelTransform(190, 120, 80, 0.5, 0.5, { ...origBase, color: 20 }, stock);
+    const orig50 = computeFilmPixelTransform(190, 120, 80, 0.5, 0.5, { ...origBase, color: 50 }, stock);
+    const orig80 = computeFilmPixelTransform(190, 120, 80, 0.5, 0.5, { ...origBase, color: 80 }, stock);
+    expect(chroma(orig80)).toBeGreaterThan(chroma(orig50) + 12);
+    expect(chroma(orig20)).toBeLessThan(chroma(orig50) - 12);
+
+    // 2. Identity 33^3 custom LUT recipe
+    const lut33 = new Uint8Array(33 ** 3 * 4);
+    for (let g = 0; g < 33; g++) {
+      for (let b = 0; b < 33; b++) {
+        for (let r = 0; r < 33; r++) {
+          const at = ((g * 33 + b) * 33 + r) * 4;
+          lut33[at] = Math.round((r / 32) * 255);
+          lut33[at + 1] = Math.round((g / 32) * 255);
+          lut33[at + 2] = Math.round((b / 32) * 255);
+          lut33[at + 3] = 255;
+        }
+      }
+    }
+    const customBase = {
+      ...origBase,
+      customLutData: encodeLut33ToBase64(lut33),
+      customLutName: "Identity",
+      vignette: 0,
+    };
+    const lut20 = computeFilmPixelTransform(190, 120, 80, 0.5, 0.5, { ...customBase, color: 20 }, stock);
+    const lut50 = computeFilmPixelTransform(190, 120, 80, 0.5, 0.5, { ...customBase, color: 50 }, stock);
+    const lut80 = computeFilmPixelTransform(190, 120, 80, 0.5, 0.5, { ...customBase, color: 80 }, stock);
+    expect(chroma(lut80)).toBeGreaterThan(chroma(lut50) + 12);
+    expect(chroma(lut20)).toBeLessThan(chroma(lut50) - 12);
+  });
+
+  it("applies Vibrance and black/white-preserving S-curve contrast in Engine v3", () => {
+    const stock = getFilmStock("aster-400");
+    const orig = { ...createLookRecipe("aster-400", { kind: "original" }), engineVersion: 3 as const, grain: 0 };
+    const chroma = ([r, g, b]: [number, number, number]) => Math.max(r, g, b) - Math.min(r, g, b);
+
+    const mutedBase = computeFilmPixelTransform(110, 130, 145, 0.5, 0.5, orig, stock);
+    const mutedVib = computeFilmPixelTransform(110, 130, 145, 0.5, 0.5, { ...orig, vibrance: 80 }, stock);
+    expect(chroma(mutedVib)).toBeGreaterThan(chroma(mutedBase) + 6);
+
+    const highContrast = { ...orig, contrast: 90 };
+    expect(computeFilmPixelTransform(0, 0, 0, 0.5, 0.5, highContrast, stock)).toEqual([0, 0, 0]);
+    expect(computeFilmPixelTransform(255, 255, 255, 0.5, 0.5, highContrast, stock)).toEqual([255, 255, 255]);
+    const darkOut = computeFilmPixelTransform(64, 64, 64, 0.5, 0.5, highContrast, stock);
+    const brightOut = computeFilmPixelTransform(192, 192, 192, 0.5, 0.5, highContrast, stock);
+    expect(darkOut[0]).toBeLessThan(54);
+    expect(brightOut[0]).toBeGreaterThan(202);
   });
 });

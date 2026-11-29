@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import { Aperture, BookmarkPlus, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleDot, Contrast, Copy, Crop, Droplet, Layers2, Palette, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Trash2, Upload } from "lucide-react";
+import { Aperture, BookmarkPlus, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleDot, Contrast, Copy, Crop, Droplet, Focus, Layers2, Palette, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Trash2, Upload } from "lucide-react";
 import type { CropAspect, FilmStockId, RecipeValues, RollPhotoItem, SavedLookPreset } from "@/types";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
 import { getFilmMood } from "@/lib/filmMoods";
@@ -27,24 +27,33 @@ import { OpticPresetPicker } from "./OpticPresetPicker";
 import { GlassSheet } from "./GlassSheet";
 import { DateStampControls } from "./DateStampControls";
 
+const toolGroups = ["Light", "Color", "Effects"] as const;
+type ToolGroup = (typeof toolGroups)[number];
+
 const tools = [
-  { id: "light", label: "Light", fullLabel: "Light", Icon: Sun },
-  { id: "temp", label: "Temp", fullLabel: "Temperature", Icon: Thermometer },
-  { id: "tint", label: "Tint", fullLabel: "Tint", Icon: Palette },
-  { id: "contrast", label: "Contrast", fullLabel: "Contrast", Icon: Contrast },
-  { id: "highlights", label: "High", fullLabel: "Highlights", Icon: SunDim },
-  { id: "shadows", label: "Shadow", fullLabel: "Shadows", Icon: SlidersHorizontal },
-  { id: "color", label: "Color", fullLabel: "Saturation", Icon: Droplet },
-  { id: "fade", label: "Fade", fullLabel: "Fade", Icon: Contrast },
-  { id: "halation", label: "Halation", fullLabel: "Halation", Icon: Aperture },
-  { id: "bloom", label: "Bloom", fullLabel: "Bloom", Icon: Sparkles },
-  { id: "grain", label: "Grain", fullLabel: "Grain", Icon: Sparkles },
-  { id: "grainSize", label: "Size", fullLabel: "Grain Size", Icon: CircleDot },
-  { id: "chromaticAberration", label: "Optics", fullLabel: "Chromatic Aberration", Icon: Aperture },
-  { id: "vignette", label: "Vignette", fullLabel: "Vignette", Icon: CircleDot },
-  { id: "skinFinish", label: "Skin", fullLabel: "Skin Finish", Icon: Sparkles },
-  { id: "dualMix", label: "Mix", fullLabel: "Dual Mix", Icon: Layers2 },
+  { id: "light", group: "Light" as ToolGroup, label: "Exposure", fullLabel: "Exposure", centered: true, Icon: Sun },
+  { id: "contrast", group: "Light" as ToolGroup, label: "Contrast", fullLabel: "Contrast", centered: true, Icon: Contrast },
+  { id: "highlights", group: "Light" as ToolGroup, label: "High", fullLabel: "Highlights", centered: true, Icon: SunDim },
+  { id: "shadows", group: "Light" as ToolGroup, label: "Shadow", fullLabel: "Shadows", centered: true, Icon: SlidersHorizontal },
+  { id: "fade", group: "Light" as ToolGroup, label: "Fade", fullLabel: "Fade", centered: false, Icon: Contrast },
+  { id: "temp", group: "Color" as ToolGroup, label: "Temp", fullLabel: "Temperature", centered: true, Icon: Thermometer },
+  { id: "tint", group: "Color" as ToolGroup, label: "Tint", fullLabel: "Tint", centered: true, Icon: Palette },
+  { id: "color", group: "Color" as ToolGroup, label: "Sat", fullLabel: "Saturation", centered: true, Icon: Droplet },
+  { id: "vibrance", group: "Color" as ToolGroup, label: "Vibrance", fullLabel: "Vibrance", centered: false, Icon: Sparkles },
+  { id: "grain", group: "Effects" as ToolGroup, label: "Grain", fullLabel: "Grain", centered: false, Icon: Sparkles },
+  { id: "grainSize", group: "Effects" as ToolGroup, label: "Size", fullLabel: "Grain Size", centered: false, Icon: CircleDot },
+  { id: "glow", group: "Effects" as ToolGroup, label: "Glow", fullLabel: "Glow", centered: false, Icon: Aperture },
+  { id: "vignette", group: "Effects" as ToolGroup, label: "Vignette", fullLabel: "Vignette", centered: false, Icon: CircleDot },
+  { id: "sharpen", group: "Effects" as ToolGroup, label: "Sharpen", fullLabel: "Sharpen", centered: false, Icon: Focus },
+  { id: "skinFinish", group: "Effects" as ToolGroup, label: "Skin", fullLabel: "Skin Finish", centered: false, Icon: Sparkles },
+  { id: "dualMix", group: "Effects" as ToolGroup, label: "Mix", fullLabel: "Dual Mix", centered: false, Icon: Layers2 },
 ] as const;
+
+type ToolId = (typeof tools)[number]["id"];
+
+function grainSizeToSlider(scale: number): number {
+  return Math.max(0, Math.min(100, Math.round(((scale - 0.55) / 1.35) * 100)));
+}
 
 const stockPreviews = FILM_STOCKS.map((film) => createDefaultRecipe(film.id, false));
 const originalPreview = createLookRecipe("aster-400", { kind: "original" }, false);
@@ -118,13 +127,15 @@ export function DevelopScreen({
       setExporting(false);
     }
   };
-  const [tool, setTool] = useState<(typeof tools)[number]["id"]>("light");
+  const [toolGroup, setToolGroup] = useState<ToolGroup>("Light");
+  const [tool, setTool] = useState<ToolId>("light");
   const [original, setOriginal] = useState(false);
   const [stockPicker, setStockPicker] = useState(false);
   const [filmSection, setFilmSection] = useState<(typeof filmSections)[number]>("Emulsion");
   const [opticCategory, setOpticCategory] = useState<ActiveFilmOpticCategory>();
   const [cropOpen, setCropOpen] = useState(false);
   const [stampOpen, setStampOpen] = useState(false);
+  const sliderTapRef = useRef(0);
   const { recipe } = photo;
   const activeLayers = extractLookLayersFromRecipe(recipe);
   const stockLook = recipe.base !== "original";
@@ -135,53 +146,124 @@ export function DevelopScreen({
   const opticsIntensity = recipe.opticsIntensity ?? DEFAULT_OPTICS_INTENSITY;
   const stockSpec = getFilmStock(recipe.stock);
   const moodSpec = recipe.base === "original" ? getFilmMood(recipe.mood) : undefined;
-  const getToolDefault = (id: (typeof tools)[number]["id"]): number => {
+  const getToolDefault = (id: ToolId): number => {
     if (moodSpec) {
       switch (id) {
         case "light": return moodSpec.light;
         case "color": return moodSpec.color;
         case "grain": return moodSpec.grain;
+        case "grainSize": return grainSizeToSlider(moodSpec.grainSize);
         case "fade": return moodSpec.fade;
         case "temp": return moodSpec.temp;
         case "tint": return moodSpec.tint;
         case "contrast": return moodSpec.userContrast;
         case "highlights": return moodSpec.highlights;
         case "shadows": return moodSpec.shadows;
-        case "halation": return moodSpec.halation;
-        case "bloom": return moodSpec.bloom;
-        case "chromaticAberration": return moodSpec.chromaticAberration;
+        case "glow": return moodSpec.halation;
         case "vignette": return moodSpec.vignette;
+        case "vibrance":
+        case "sharpen":
         case "skinFinish": return 0;
         case "dualMix": return 100;
         default: return 50;
+      }
+    }
+    if (recipe.base === "original") {
+      switch (id) {
+        case "light":
+        case "temp":
+        case "tint":
+        case "contrast":
+        case "highlights":
+        case "shadows":
+        case "color": return 50;
+        case "grain": return recipe.tone ? 30 : 0;
+        case "grainSize": return grainSizeToSlider(1);
+        case "fade":
+        case "glow":
+        case "vignette":
+        case "vibrance":
+        case "sharpen":
+        case "skinFinish": return 0;
+        case "dualMix": return 100;
       }
     }
     switch (id) {
       case "light": return stockSpec.defaultLight;
       case "color": return stockSpec.defaultColor;
       case "grain": return stockSpec.defaultGrain;
+      case "grainSize": return grainSizeToSlider(stockSpec.grainSize);
       case "fade": return stockSpec.defaultFade;
-      case "halation": return Math.round(stockSpec.halation * 100);
-      case "bloom": return Math.round((stockSpec.bloom ?? 0.14) * 100);
-      case "chromaticAberration": return Math.round((stockSpec.chromaticAberration ?? 0.10) * 100);
+      case "glow": return Math.round(stockSpec.halation * 100);
       case "vignette": return Math.round((stockSpec.vignette ?? 0.22) * 100);
+      case "vibrance":
+      case "sharpen":
       case "skinFinish": return 0;
       case "dualMix": return 100;
       default: return 50;
     }
   };
-  const getToolValue = (id: (typeof tools)[number]["id"]): number => {
+  const getToolValue = (id: ToolId): number => {
+    if (id === "glow") {
+      return typeof recipe.halation === "number" ? recipe.halation : getToolDefault("glow");
+    }
     const v = recipe[id as keyof RecipeValues];
     return typeof v === "number" ? v : getToolDefault(id);
   };
+  const formatToolValue = (spec: (typeof tools)[number], value: number): string => {
+    if (!spec.centered) return String(value);
+    const delta = value - 50;
+    return delta > 0 ? `+${delta}` : String(delta);
+  };
   const currentToolValue = getToolValue(tool);
+  const currentToolDefault = getToolDefault(tool);
   const cubeInputRef = useRef<HTMLInputElement>(null);
   const hasActiveCrop = Boolean((recipe.crop?.aspect && recipe.crop.aspect !== "free") || Math.abs(recipe.crop?.angle ?? 0) > 0.05);
   const hasActiveOptics = Boolean(recipe.optics?.leak || recipe.optics?.flare || recipe.optics?.lens);
   const hasDateStamp = Boolean(recipe.dateStamp);
-  const isV3Tool = tool === "temp" || tool === "tint" || tool === "contrast" || tool === "highlights"
-    || tool === "shadows" || tool === "bloom" || tool === "grainSize"
-    || tool === "chromaticAberration" || tool === "vignette" || tool === "skinFinish" || tool === "dualMix";
+  const isV3Tool = (id: ToolId) =>
+    id === "temp" || id === "tint" || id === "contrast" || id === "highlights"
+    || id === "shadows" || id === "glow" || id === "grainSize"
+    || id === "vignette" || id === "vibrance" || id === "sharpen"
+    || id === "skinFinish" || id === "dualMix";
+  const applyToolValue = (id: ToolId, value: number) => {
+    const nextVersion = isV3Tool(id) ? 3 : recipe.engineVersion;
+    if (id === "glow") {
+      onUpdateRecipe({ ...recipe, engineVersion: 3, halation: value, bloom: Math.round(value * 0.8) });
+      return;
+    }
+    onUpdateRecipe({ ...recipe, engineVersion: nextVersion, [id]: value });
+  };
+  const resetTool = (id: ToolId) => {
+    const def = getToolDefault(id);
+    if (id === "glow") {
+      if (moodSpec) {
+        onUpdateRecipe({ ...recipe, halation: moodSpec.halation, bloom: moodSpec.bloom });
+      } else {
+        const next: RecipeValues = { ...recipe };
+        delete next.halation;
+        delete next.bloom;
+        onUpdateRecipe(next);
+      }
+      return;
+    }
+    if (id === "light" || id === "color" || id === "grain" || id === "fade") {
+      onUpdateRecipe({ ...recipe, [id]: def });
+      return;
+    }
+    if (moodSpec && (id === "temp" || id === "tint" || id === "contrast" || id === "highlights" || id === "shadows" || id === "vignette")) {
+      onUpdateRecipe({ ...recipe, [id]: def });
+      return;
+    }
+    const next: RecipeValues = { ...recipe };
+    delete next[id];
+    onUpdateRecipe(next);
+  };
+  const visibleTools = tools.filter(({ id }) => {
+    if (id === "dualMix") return dualPreset && activeLayers.length > 1;
+    if (id === "skinFinish") return Boolean(photo.subjectMaskDataUrl);
+    return true;
+  });
 
   const withPreservedMetadata = (nextRecipe: RecipeValues): RecipeValues => ({
     ...nextRecipe,
@@ -385,13 +467,14 @@ export function DevelopScreen({
             <div className="develop-value">
               <label htmlFor="develop-adjustment">{label}</label>
               <div className="develop-value-meta">
-                {currentToolValue !== getToolDefault(tool) && (
+                {currentToolValue !== currentToolDefault && (
                   <button
                     type="button"
                     aria-label={`Reset ${label}`}
                     className="develop-reset-btn"
                     onClick={() => {
-                      onUpdateRecipe({ ...recipe, [tool]: getToolDefault(tool) });
+                      setOriginal(false);
+                      resetTool(tool);
                       void triggerSelectionHaptic();
                     }}
                   >
@@ -399,7 +482,7 @@ export function DevelopScreen({
                     <span>Reset</span>
                   </button>
                 )}
-                <output htmlFor="develop-adjustment">{currentToolValue}</output>
+                <output htmlFor="develop-adjustment">{formatToolValue(activeToolSpec, currentToolValue)}</output>
               </div>
             </div>
             <div className="develop-ticks">
@@ -410,22 +493,62 @@ export function DevelopScreen({
                 min="0"
                 max="100"
                 value={currentToolValue}
+                onDoubleClick={() => {
+                  setOriginal(false);
+                  resetTool(tool);
+                  void triggerSelectionHaptic();
+                }}
+                onPointerDown={(event) => {
+                  if (event.pointerType !== "touch") return;
+                  const now = Date.now();
+                  if (now - sliderTapRef.current < 320) {
+                    sliderTapRef.current = 0;
+                    setOriginal(false);
+                    resetTool(tool);
+                    void triggerSelectionHaptic();
+                    return;
+                  }
+                  sliderTapRef.current = now;
+                }}
                 onChange={(event) => {
                   const value = Number(event.target.value);
-                  if (Math.floor(value / 5) !== Math.floor(currentToolValue / 5)) { void triggerSelectionHaptic(); playDialTick(); }
+                  const crossedDetent =
+                    (currentToolValue !== currentToolDefault && value === currentToolDefault) ||
+                    (currentToolValue < currentToolDefault && value > currentToolDefault) ||
+                    (currentToolValue > currentToolDefault && value < currentToolDefault);
+                  if (crossedDetent) { void triggerSelectionHaptic(); playDialTick(); }
                   setOriginal(false);
-                  const nextVersion = isV3Tool ? 3 : recipe.engineVersion;
-                  onUpdateRecipe({ ...recipe, engineVersion: nextVersion, [tool]: value });
+                  applyToolValue(tool, value);
                 }}
               />
             </div>
+            <div className="capture-preset-tabs" role="group" aria-label="Adjustment groups">
+              {toolGroups.map((group) => {
+                const groupTools = visibleTools.filter((item) => item.group === group);
+                const hasModified = groupTools.some((item) => getToolValue(item.id) !== getToolDefault(item.id));
+                return (
+                  <button
+                    key={group}
+                    type="button"
+                    aria-pressed={toolGroup === group}
+                    data-active-layer={hasModified ? "" : undefined}
+                    onClick={() => {
+                      setToolGroup(group);
+                      if (!groupTools.some((item) => item.id === tool) && groupTools[0]) {
+                        setTool(groupTools[0].id);
+                      }
+                      setOriginal(false);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    {group}
+                  </button>
+                );
+              })}
+            </div>
             <div className="develop-tools" role="group" aria-label="Film adjustments">
-              {tools
-                .filter(({ id }) => {
-                  if (id === "dualMix") return dualPreset && activeLayers.length > 1;
-                  if (id === "skinFinish") return Boolean(photo.subjectMaskDataUrl);
-                  return true;
-                })
+              {visibleTools
+                .filter((item) => item.group === toolGroup)
                 .map(({ id, label: shortLabel, fullLabel, Icon }) => (
                 <button
                   key={id}

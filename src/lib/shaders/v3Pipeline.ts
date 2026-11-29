@@ -64,6 +64,7 @@ uniform float u_fade;
 uniform float u_flashFired;
 uniform float u_hasMask;
 uniform float u_flashFalloffEV;
+uniform float u_saturation;
 uniform float u_vibrance;
 varying vec2 v_uv;
 
@@ -130,9 +131,9 @@ void main() {
 
   // 3. Soft Highlights & Shadows recovery in linear domain
   float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
-  float shadowMask = pow(1.0 - clamp(lum, 0.0, 1.0), 2.2);
+  float shadowMask = pow(1.0 - clamp(lum, 0.0, 1.0), 3.0);
   float highMask = smoothstep(0.32, 1.0, lum);
-  lin *= pow(2.0, u_shadows * 0.55 * shadowMask + u_highlights * 0.45 * highMask);
+  lin *= pow(2.0, u_shadows * 0.55 * shadowMask + u_highlights * 0.9 * highMask);
   if (u_flashFired > 0.5) {
     if (u_hasMask > 0.5) {
       lin *= mix(1.0, exp2(-u_flashFalloffEV), 1.0 - mask);
@@ -158,6 +159,12 @@ void main() {
     }
   }
 
+  // 5b2. Post-LUT user saturation (works identically on Original, Film Lab, and custom .cube LUTs)
+  if (abs(u_saturation) > 0.001) {
+    float sL = dot(graded, vec3(0.2126, 0.7152, 0.0722));
+    graded = clamp(vec3(sL) + (graded - vec3(sL)) * (1.0 + u_saturation), 0.0, 1.0);
+  }
+
   // 5c. Per-photo adaptive vibrance (lifts muted colors while protecting already-saturated hues & skin)
   if (u_vibrance > 0.001) {
     float l = dot(graded, vec3(0.2126, 0.7152, 0.0722));
@@ -166,10 +173,10 @@ void main() {
     graded = clamp(vec3(l) + (graded - vec3(l)) * (1.0 + amt), 0.0, 1.0);
   }
 
-  // 6. Subtle user contrast curve around filmic midpoint (0.48)
+  // 6. Smooth black/white-preserving S-curve contrast
   if (abs(u_contrast) > 0.001) {
-    float cAmt = 1.0 + u_contrast * 0.45;
-    graded = clamp((graded - 0.48) * cAmt + 0.48, 0.0, 1.0);
+    float a = u_contrast * 0.9;
+    graded = clamp(graded + a * (graded - 0.5) * (1.0 - abs(2.0 * graded - 1.0)), 0.0, 1.0);
   }
 
   // 7. Matte film toe / fade lift
@@ -687,8 +694,9 @@ export interface V3RenderParams {
   subjectMask?: TexImageSource;
   flashFalloffEV?: number;
   skinFinish?: number; // 0..1
-  vibrance?: number; // 0..0.35
-  detail?: number; // 0..0.5
+  saturation?: number; // -0.48..0.48 post-LUT chroma scale
+  vibrance?: number; // 0..0.95
+  detail?: number; // 0..0.6
 }
 
 function bindQuad(gl: FilmGLContext, prog: WebGLProgram, buf: WebGLBuffer) {
@@ -788,6 +796,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_flashFired"), params.flashFired ? 1 : 0);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_hasMask"), hasMask ? 1 : 0);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_flashFalloffEV"), params.flashFalloffEV ?? 0.25);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_saturation"), params.saturation ?? 0);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_vibrance"), params.vibrance ?? 0);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 

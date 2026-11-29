@@ -326,7 +326,8 @@ function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, incl
   const warmth = original ? 0 : stock.warmth;
   const gains = [gain * 2 ** (warmth * 1.5), gain, gain * 2 ** (-warmth * 1.7)];
   const fade = includeExposureFade ? clamp(recipe.fade / 100) * 0.14 : 0;
-  const color = (recipe.color - 50) / 50;
+  // Engine v3 runs user saturation live post-LUT so it works identically on Original, stocks, moods, tones & .cube LUTs
+  const color = size === V3_LUT_SIZE ? 0 : (recipe.color - 50) / 50;
   const lut = new Uint8Array(size ** 3 * 4);
   const moodSkinHold = recipe.mood === "after-hours" || recipe.mood === "pocket-400" ? 0.43 : 0.18;
 
@@ -392,9 +393,8 @@ function buildLut(recipe: RecipeValues, stock: FilmStockSpec, size: number, incl
               lab = evaluateFilmLab(toneLab, lab);
             }
           }
-          const labLum = lab[0] * 0.2126 + lab[1] * 0.7152 + lab[2] * 0.0722;
           for (let c = 0; c < 3; c++) {
-            lut[at + c] = Math.round(255 * clamp(lab[c] + (lab[c] - labLum) * color * 0.48));
+            lut[at + c] = Math.round(255 * clamp(lab[c]));
           }
           lut[at + 3] = 255;
           continue;
@@ -511,7 +511,7 @@ export function getPrintLut(recipe: RecipeValues, stock: FilmStockSpec) {
  * so the 33³ LUT stays cached across slider drags for zero-stutter 60fps interaction!).
  */
 export function getV3PrintLut(recipe: RecipeValues, stock: FilmStockSpec) {
-  const key = [recipe.base, stock.id, recipe.mood, recipe.tone, recipe.color, recipe.dualMix ?? 100].join("|");
+  const key = [recipe.base, stock.id, recipe.mood, recipe.tone, recipe.dualMix ?? 100].join("|");
   const cached = cacheV3.get(key);
   if (cached) return cached;
   const lut = buildLut(recipe, stock, V3_LUT_SIZE, false);
