@@ -204,7 +204,7 @@ export function ProfileScreen({
         base: "original",
         light: 50,
         color: 50,
-        grain: 12,
+        grain: 24,
         fade: 0,
         dateStamp: false,
         engineVersion: 3,

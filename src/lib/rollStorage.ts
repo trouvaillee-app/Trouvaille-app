@@ -319,7 +319,7 @@ export function addStudioRollPhotos(state: AppStorageState): AppStorageState {
     const recipe = createDefaultRecipe(file === "concrete-passage" ? "noir-800" : "aster-400", false);
     photos.set(id, existing
       ? { ...existing, originalDataUrl, caption, createdAt }
-      : { id, originalDataUrl, caption, createdAt, source: "import", recipe: { ...recipe, grain: 18, fade: 5 } });
+      : { id, originalDataUrl, caption, createdAt, source: "import", recipe });
     changed = true;
   });
 

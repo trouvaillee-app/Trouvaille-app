@@ -14,7 +14,7 @@ describe("filmEngine", () => {
   it("builds new hue and optics recipes on a neutral base with a single preset", () => {
     const hue = createLookRecipe("noir-800", { kind: "tone", id: "rose-dusk" });
     const optic = createLookRecipe("noir-800", { kind: "optic", category: "flare", id: "prism" });
-    expect(hue).toMatchObject({ base: "original", tone: "rose-dusk", light: 50, grain: 0, fade: 0 });
+    expect(hue).toMatchObject({ base: "original", tone: "rose-dusk", light: 50, grain: 30, fade: 0 });
     expect(hue.optics).toBeUndefined();
     expect(optic).toMatchObject({ base: "original", optics: { flare: "prism" } });
     expect(optic.tone).toBeUndefined();

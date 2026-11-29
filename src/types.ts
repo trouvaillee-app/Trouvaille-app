@@ -35,7 +35,15 @@ export type FilmStockId =
   | "superia-200"
   | "classic-neg"
   | "indigo-800"
-  | "tung-800";
+  | "tung-800"
+  | "portrait-400"
+  | "chrome-200"
+  | "vivid-100"
+  | "deepblue-200"
+  | "gold-100"
+  | "teal-200"
+  | "indigo-400"
+  | "astia-100";
 
 export type FilmMoodId =
   | "after-hours"
@@ -49,7 +57,9 @@ export type FilmMoodId =
   | "sunlit-halo"
   | "rainlight"
   | "bleach-bypass"
-  | "y2k-digicam";
+  | "y2k-digicam"
+  | "magic-hour"
+  | "steel-blue";
 
 export type WhiteBalancePreset = "auto" | "tungsten" | "fluorescent" | "daylight" | "cloudy" | "shade";
 

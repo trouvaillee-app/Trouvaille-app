@@ -6,6 +6,13 @@
  * - Animated via time/frame seed in live viewfinder; deterministic via photo seed on export.
  */
 
+/**
+ * Peak grain amplitude at intensity 1.0 (display-referred 0..1). The previous 0.145 produced
+ * sigma < 1/255 at stock defaults, i.e. effectively no visible grain. 0.50 yields a clearly visible,
+ * Dazz/35mm-style texture at the per-stock default (~sigma 5-8/255 in mid-tones).
+ */
+export const GRAIN_AMPLITUDE = 0.5;
+
 export const GRAIN_GLSL = `
 vec3 hash33(vec3 p3) {
   p3 = fract(p3 * vec3(0.1031, 0.1030, 0.0973));
@@ -71,7 +78,7 @@ vec3 applyOrganicFilmGrain(
   float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
   float shadowMidWeight = mix(1.05, 0.22, smoothstep(0.18, 0.94, luma));
   float toeProtect = smoothstep(0.0, 0.06, luma) * 0.55 + 0.45;
-  float amp = intensity * 0.145 * shadowMidWeight * toeProtect;
+  float amp = intensity * ${GRAIN_AMPLITUDE.toFixed(3)} * shadowMidWeight * toeProtect;
 
   return clamp(color + grain * amp, 0.0, 1.0);
 }
@@ -149,7 +156,7 @@ export function applyOrganicFilmGrainCPU(
   const shadowMidWeight = 1.05 + (0.22 - 1.05) * smooth;
   const toeT = Math.min(1, Math.max(0, luma / 0.06));
   const toeProtect = toeT * toeT * (3 - 2 * toeT) * 0.55 + 0.45;
-  const amp = intensity * 0.145 * shadowMidWeight * toeProtect * 255;
+  const amp = intensity * GRAIN_AMPLITUDE * shadowMidWeight * toeProtect * 255;
 
   if (colorGrainRatio > 0.001) {
     const ratio = Math.min(0.45, colorGrainRatio);

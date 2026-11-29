@@ -144,7 +144,7 @@ describe.skipIf(!process.env.FILM_LAB_SHEETS)("Film Lab contact sheets", () => {
       FILM_STOCKS.map((stock) => ({
         title: stock.name,
         subtitle: `${stock.id} · ISO ${stock.iso}`,
-        recipe: { ...createDefaultRecipe(stock.id, false), engineVersion: 3 as const, grain: 0 },
+        recipe: { ...createDefaultRecipe(stock.id, false), engineVersion: 3 as const },
         stock,
       })),
       overviewSamples,
@@ -155,7 +155,7 @@ describe.skipIf(!process.env.FILM_LAB_SHEETS)("Film Lab contact sheets", () => {
       FILM_MOODS.map((mood) => ({
         title: mood.name,
         subtitle: mood.id,
-        recipe: { ...createLookRecipe("aster-400", { kind: "mood", id: mood.id }, false), grain: 0 },
+        recipe: { ...createLookRecipe("aster-400", { kind: "mood", id: mood.id }, false) },
         stock: baseStock,
       })),
       overviewSamples,
@@ -166,7 +166,7 @@ describe.skipIf(!process.env.FILM_LAB_SHEETS)("Film Lab contact sheets", () => {
       FILM_TONES.map((tone) => ({
         title: tone.name,
         subtitle: tone.id,
-        recipe: { ...createLookRecipe("aster-400", { kind: "tone", id: tone.id }, false), grain: 0 },
+        recipe: { ...createLookRecipe("aster-400", { kind: "tone", id: tone.id }, false) },
         stock: baseStock,
       })),
       overviewSamples,

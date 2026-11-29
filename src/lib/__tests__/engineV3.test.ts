@@ -37,30 +37,32 @@ describe("Trouvaille Engine v3", () => {
     expect(out[0]).toBeLessThanOrEqual(255);
   });
 
-  it("curates 22 active stocks with authentic Dazz Cam & Fuji-inspired looks and refined fine grain", () => {
-    expect(FILM_STOCKS).toHaveLength(22);
+  it("curates 12 rich active stocks, each with a visible built-in 35mm grain", () => {
+    expect(FILM_STOCKS).toHaveLength(12);
     const retiredIds = ["linen-160", "natsu-400", "amber-400", "moss-250", "sirocco-200"] as const;
     for (const id of retiredIds) {
       expect(FILM_STOCKS.some((s) => s.id === id)).toBe(false);
       expect(LEGACY_FILM_STOCKS.some((s) => s.id === id)).toBe(true);
     }
 
-    const dazzIds = ["sunset-400", "cobalt-200", "classic-400", "dia-100", "gr-400", "aero-400", "ccd-200", "fxn-400", "inst-c"] as const;
+    const dazzIds = ["ccd-200", "inst-c", "flash-35", "teal-200", "deepblue-200"] as const;
     for (const id of dazzIds) {
       const stock = FILM_STOCKS.find((s) => s.id === id);
       expect(stock).toBeDefined();
       expect(stock?.bloom).toBeGreaterThan(0);
       expect(stock?.agxPunch).toBeGreaterThan(0);
-      expect(stock?.defaultGrain).toBeLessThanOrEqual(24);
+      expect(stock?.defaultGrain).toBeGreaterThanOrEqual(30);
+      expect(stock?.defaultGrain).toBeLessThanOrEqual(60);
       const recipe = createDefaultRecipe(id, false);
       const lut = getV3PrintLut(recipe, stock!);
       expect(lut.length).toBe(V3_LUT_SIZE ** 3 * 4);
       expect(getV3PrintLut(recipe, stock!)).toBe(lut);
     }
 
-    // Nightfall B&W grain should remain refined and never overly heavy
+    // Nightfall B&W carries the heaviest default grain but stays within a refined range
     const nightfall = getFilmStock("noir-800");
-    expect(nightfall.defaultGrain).toBeLessThanOrEqual(26);
+    expect(nightfall.defaultGrain).toBeGreaterThanOrEqual(40);
+    expect(nightfall.defaultGrain).toBeLessThanOrEqual(62);
     expect(nightfall.grainSize).toBeLessThanOrEqual(1.0);
   });
 
@@ -87,11 +89,12 @@ describe("Trouvaille Engine v3", () => {
   });
 
   it("provides curated Mood presets with valid 33^3 LUTs", () => {
-    expect(FILM_MOODS).toHaveLength(12);
+    expect(FILM_MOODS).toHaveLength(8);
     const neutral = [135, 135, 135] as const;
     for (const mood of FILM_MOODS) {
       expect(getFilmMood(mood.id)?.name).toBe(mood.name);
-      expect(mood.grain).toBeLessThanOrEqual(24);
+      expect(mood.grain).toBeGreaterThanOrEqual(30);
+      expect(mood.grain).toBeLessThanOrEqual(52);
       const recipe = { ...createLookRecipe("aster-400", { kind: "mood", id: mood.id }, false), grain: 0 };
       const [r, g, b] = computeFilmPixelTransform(neutral[0], neutral[1], neutral[2], 0.5, 0.5, recipe, getFilmStock("aster-400"), 1, false);
       const delta = Math.abs(r - neutral[0]) + Math.abs(g - neutral[1]) + Math.abs(b - neutral[2]);
@@ -120,13 +123,13 @@ describe("Trouvaille Engine v3", () => {
   });
 
   it("resolves every retired legacy stock and tone without breaking stored recipes", () => {
-    expect(LEGACY_FILM_STOCKS).toHaveLength(13);
+    expect(LEGACY_FILM_STOCKS).toHaveLength(31);
     for (const legacy of LEGACY_FILM_STOCKS) {
       expect(FILM_STOCKS.some((s) => s.id === legacy.id)).toBe(false);
       expect(getFilmStock(legacy.id).id).toBe(legacy.id);
     }
-    expect(FILM_TONES).toHaveLength(11);
-    expect(LEGACY_FILM_TONES).toHaveLength(3);
+    expect(FILM_TONES).toHaveLength(7);
+    expect(LEGACY_FILM_TONES).toHaveLength(7);
     for (const legacyTone of LEGACY_FILM_TONES) {
       expect(FILM_TONES.some((t) => t.id === legacyTone.id)).toBe(false);
       expect(getFilmTone(legacyTone.id)?.id).toBe(legacyTone.id);

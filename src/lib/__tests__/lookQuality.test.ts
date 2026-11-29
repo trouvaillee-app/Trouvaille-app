@@ -1,0 +1,125 @@
+// @vitest-environment node
+import path from "node:path";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createLookRecipe } from "@/lib/cameraLooks";
+import { computeFilmPixelTransform } from "@/lib/filmEngine";
+import { FILM_MOODS } from "@/lib/filmMoods";
+import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
+import { FILM_TONES } from "@/lib/filmTones";
+import { agxToneMapRGB, linearToSrgbChannel, srgbToLinearChannel } from "@/lib/shaders/agxToneMap";
+import { applyOrganicFilmGrainCPU } from "@/lib/shaders/filmGrain";
+import type { RecipeValues } from "@/types";
+import {
+  computeMetrics, loadRollSamples, sigDistance, signature,
+  type LookMetrics, type RgbFn, type SampleSet,
+} from "./helpers/lookMetrics";
+
+interface Entry { kind: "stock" | "mood" | "tone"; id: string; mono: boolean; fn: RgbFn }
+
+let samples: SampleSet;
+const entries: Entry[] = [];
+const metrics = new Map<string, LookMetrics>();
+const sigs = new Map<string, Float32Array>();
+
+function fnFor(recipe: RecipeValues, stockId: Parameters<typeof getFilmStock>[0]): RgbFn {
+  const stock = getFilmStock(stockId);
+  return (r, g, b, u, v) => computeFilmPixelTransform(r, g, b, u, v, { ...recipe, grain: 0 }, stock, 1, false);
+}
+
+beforeAll(async () => {
+  samples = await loadRollSamples(path.resolve(import.meta.dirname, "../../.."), 96, 66);
+  for (const s of FILM_STOCKS) entries.push({ kind: "stock", id: s.id, mono: s.monochrome, fn: fnFor({ ...createDefaultRecipe(s.id, false), engineVersion: 3 }, s.id) });
+  for (const m of FILM_MOODS) entries.push({ kind: "mood", id: m.id, mono: false, fn: fnFor(createLookRecipe("aster-400", { kind: "mood", id: m.id }, false), "aster-400") });
+  for (const t of FILM_TONES) entries.push({ kind: "tone", id: t.id, mono: t.id === "cyanotype", fn: fnFor(createLookRecipe("aster-400", { kind: "tone", id: t.id }, false), "aster-400") });
+  for (const e of entries) {
+    metrics.set(`${e.kind}:${e.id}`, computeMetrics(e.fn, samples));
+    sigs.set(`${e.kind}:${e.id}`, signature(e.fn, samples));
+  }
+}, 120_000);
+
+describe("anti-dull look quality gates", () => {
+  it("tone map is neutral on in-gamut neutrals and keeps true black/white", () => {
+    for (const punch of [0.24, 0.36, 0.52]) {
+      for (let v = 0; v <= 255; v += 15) {
+        const lin = srgbToLinearChannel(v / 255);
+        const [r, g, b] = agxToneMapRGB(lin, lin, lin, punch);
+        expect(Math.abs(r - g)).toBeLessThan(1e-6);
+        expect(Math.abs(g - b)).toBeLessThan(1e-6);
+        expect(Math.abs(g - v / 255)).toBeLessThan(0.034); // mild S-curve only, no +27/255 lift
+      }
+      expect(agxToneMapRGB(0, 0, 0, punch)[1]).toBeCloseTo(0, 5);
+      expect(agxToneMapRGB(1, 1, 1, punch)[1]).toBeCloseTo(1, 5);
+    }
+    // boosted highlights roll off hue-preserving instead of clipping to neon
+    const [r, g, b] = agxToneMapRGB(3.0, 1.0, 0.2, 0.3);
+    expect(r).toBeGreaterThan(g);
+    expect(g).toBeGreaterThan(b);
+    expect(r).toBeLessThanOrEqual(1);
+    expect(linearToSrgbChannel(1)).toBeCloseTo(1, 6);
+  });
+
+  it("every active look keeps rich color, deep blacks and bright whites", () => {
+    const failures: string[] = [];
+    for (const e of entries) {
+      const m = metrics.get(`${e.kind}:${e.id}`)!;
+      const tag = `${e.kind}:${e.id}`;
+      if (!e.mono) {
+        if (m.chromaRatio < 1.08) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} < 1.08 (dull)`);
+        if (m.chromaRatio > 1.85) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} > 1.85 (garish)`);
+        if (m.chromaP90Ratio > 2.2) failures.push(`${tag} p90 chroma ${m.chromaP90Ratio.toFixed(2)} > 2.2 (neon)`);
+      }
+      if (m.lSpread < 1.0) failures.push(`${tag} contrast spread ${m.lSpread.toFixed(2)} < 1.0 (flat)`);
+      if (m.lift0 > 14) failures.push(`${tag} black lift ${m.lift0.toFixed(1)} > 14/255 (milky)`);
+      if (m.white255 < 240) failures.push(`${tag} white ${m.white255.toFixed(1)} < 240 (grey highlights)`);
+      if (m.mid128 < 112 || m.mid128 > 156) failures.push(`${tag} mid-gray ${m.mid128.toFixed(1)} outside 112..156`);
+      if (m.darkShare > 0.30) failures.push(`${tag} crushed shadows (${(m.darkShare * 100).toFixed(0)}% of pixels < L0.18)`);
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it("keeps stocks, moods and tones pairwise distinct", () => {
+    const minDe: Record<Entry["kind"], number> = { stock: 3.0, mood: 3.0, tone: 2.6 };
+    const failures: string[] = [];
+    for (const kind of ["stock", "mood", "tone"] as const) {
+      const list = entries.filter((e) => e.kind === kind);
+      for (let i = 0; i < list.length; i++) {
+        for (let j = i + 1; j < list.length; j++) {
+          const de = sigDistance(sigs.get(`${kind}:${list[i].id}`)!, sigs.get(`${kind}:${list[j].id}`)!);
+          if (de < minDe[kind]) failures.push(`${kind} ${list[i].id} ~ ${list[j].id} dE ${de.toFixed(2)} < ${minDe[kind]}`);
+        }
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it("ships a lean, curated catalog", () => {
+    expect(FILM_STOCKS.length).toBeLessThanOrEqual(16);
+    expect(FILM_MOODS.length).toBeLessThanOrEqual(9);
+    expect(FILM_TONES.length).toBeLessThanOrEqual(9);
+  });
+
+  it("gives every film stock and mood a visible built-in grain like 35mm / Dazz", () => {
+    const sigmaFor = (grain: number, grainSize: number, colorGrain: number): number => {
+      const vals: number[] = [];
+      for (let y = 0; y < 48; y++) {
+        for (let x = 0; x < 48; x++) {
+          const px: [number, number, number] = [128, 128, 128];
+          applyOrganicFilmGrainCPU(px, x / 48, y / 48, 1440, 1920, grain / 100, grainSize, colorGrain, 3);
+          vals.push(0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2]);
+        }
+      }
+      const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+      return Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / vals.length);
+    };
+    for (const s of FILM_STOCKS) {
+      const sigma = sigmaFor(s.defaultGrain, s.grainSize, s.monochrome ? 0 : s.colorGrain ?? 0.2);
+      expect(sigma, `${s.id} grain sigma ${sigma.toFixed(2)}/255`).toBeGreaterThan(3.2);
+      expect(sigma, `${s.id} grain sigma ${sigma.toFixed(2)}/255`).toBeLessThan(13);
+    }
+    for (const m of FILM_MOODS) {
+      const sigma = sigmaFor(m.grain, m.grainSize, m.colorGrain);
+      expect(sigma, `${m.id} grain sigma ${sigma.toFixed(2)}/255`).toBeGreaterThan(3.2);
+      expect(sigma, `${m.id} grain sigma ${sigma.toFixed(2)}/255`).toBeLessThan(13);
+    }
+  });
+});

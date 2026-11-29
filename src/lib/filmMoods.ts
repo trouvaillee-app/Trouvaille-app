@@ -37,7 +37,7 @@ export interface FilmMoodSpec {
 /**
  * Curated atmospheric editorial mood recipes routed directly through Film Lab 33^3 LUTs.
  */
-export const FILM_MOODS: readonly FilmMoodSpec[] = [
+const CURRENT_MOOD_SPECS: readonly FilmMoodSpec[] = [
   {
     id: "after-hours",
     name: "After Hours",
@@ -51,9 +51,9 @@ export const FILM_MOODS: readonly FilmMoodSpec[] = [
     colorGrain: 0.14,
     light: 50,
     color: 50,
-    grain: 14,
+    grain: 40,
     grainSize: 0.80,
-    fade: 2,
+    fade: 0,
     temp: 48,
     tint: 50,
     userContrast: 52,
@@ -103,9 +103,9 @@ export const FILM_MOODS: readonly FilmMoodSpec[] = [
     colorGrain: 0.20,
     light: 48,
     color: 50,
-    grain: 18,
+    grain: 42,
     grainSize: 0.84,
-    fade: 8,
+    fade: 2,
     temp: 60,
     tint: 48,
     userContrast: 52,
@@ -129,9 +129,9 @@ export const FILM_MOODS: readonly FilmMoodSpec[] = [
     colorGrain: 0.20,
     light: 50,
     color: 52,
-    grain: 16,
+    grain: 42,
     grainSize: 0.82,
-    fade: 2,
+    fade: 0,
     temp: 50,
     tint: 50,
     userContrast: 54,
@@ -155,9 +155,9 @@ export const FILM_MOODS: readonly FilmMoodSpec[] = [
     colorGrain: 0.24,
     light: 49,
     color: 50,
-    grain: 20,
+    grain: 44,
     grainSize: 0.88,
-    fade: 6,
+    fade: 0,
     temp: 47,
     tint: 46,
     userContrast: 52,
@@ -285,9 +285,9 @@ export const FILM_MOODS: readonly FilmMoodSpec[] = [
     colorGrain: 0.22,
     light: 48,
     color: 50,
-    grain: 20,
+    grain: 44,
     grainSize: 0.90,
-    fade: 4,
+    fade: 0,
     temp: 44,
     tint: 50,
     userContrast: 52,
@@ -337,7 +337,7 @@ export const FILM_MOODS: readonly FilmMoodSpec[] = [
     colorGrain: 0.14,
     light: 51,
     color: 52,
-    grain: 6,
+    grain: 36,
     grainSize: 0.68,
     fade: 0,
     temp: 46,
@@ -352,7 +352,70 @@ export const FILM_MOODS: readonly FilmMoodSpec[] = [
   },
 ];
 
-const MOOD_MAP: Record<FilmMoodId, FilmMoodSpec> = FILM_MOODS.reduce(
+const NEW_MOOD_SPECS: readonly FilmMoodSpec[] = [
+  {
+    id: "magic-hour",
+    name: "Magic Hour",
+    subtitle: "Pink-violet dusk glow with soft peach highlights",
+    warmth: 0,
+    contrast: 1.1,
+    saturation: 1.1,
+    shadowTint: [0, 0, 0],
+    highlightTint: [0, 0, 0],
+    agxPunch: 0.26,
+    colorGrain: 0.22,
+    light: 50,
+    color: 50,
+    grain: 42,
+    grainSize: 0.86,
+    fade: 0,
+    temp: 50,
+    tint: 50,
+    userContrast: 50,
+    highlights: 50,
+    shadows: 50,
+    halation: 22,
+    bloom: 18,
+    chromaticAberration: 6,
+    vignette: 20,
+  },
+  {
+    id: "steel-blue",
+    name: "Steel",
+    subtitle: "Cool steel-blue mood with clean deep blacks",
+    warmth: 0,
+    contrast: 1.1,
+    saturation: 1.1,
+    shadowTint: [0, 0, 0],
+    highlightTint: [0, 0, 0],
+    agxPunch: 0.26,
+    colorGrain: 0.22,
+    light: 50,
+    color: 50,
+    grain: 44,
+    grainSize: 0.86,
+    fade: 0,
+    temp: 50,
+    tint: 50,
+    userContrast: 50,
+    highlights: 50,
+    shadows: 50,
+    halation: 14,
+    bloom: 10,
+    chromaticAberration: 6,
+    vignette: 22,
+  },
+];
+
+const ALL_MOOD_SPECS: readonly FilmMoodSpec[] = [...CURRENT_MOOD_SPECS, ...NEW_MOOD_SPECS];
+
+/** Curated, ordered list shown in the camera & develop pickers; the rest stay resolvable (legacy). */
+const ACTIVE_MOOD_IDS: FilmMoodId[] = ["after-hours", "amber-room", "hong-kong", "rainlight", "y2k-digicam", "magic-hour", "steel-blue", "sunset-flash"];
+
+export const FILM_MOODS: readonly FilmMoodSpec[] = ACTIVE_MOOD_IDS.map((id) => ALL_MOOD_SPECS.find((m) => m.id === id)!);
+export const LEGACY_FILM_MOODS: readonly FilmMoodSpec[] = ALL_MOOD_SPECS.filter((m) => !ACTIVE_MOOD_IDS.includes(m.id));
+
+const MOOD_MAP: Record<FilmMoodId, FilmMoodSpec> = ALL_MOOD_SPECS.reduce(
   (acc, item) => {
     acc[item.id] = item;
     return acc;

@@ -4,6 +4,8 @@ import { createMoodRecipe, getFilmMood } from "./filmMoods";
 import { createDefaultRecipe, getFilmStock } from "./filmStocks";
 import { getFilmTone } from "./filmTones";
 
+const TONE_DEFAULT_GRAIN = 30;
+
 export type CameraLook =
   | { kind: "stock" }
   | { kind: "original" }
@@ -70,7 +72,7 @@ export function createLookRecipe(stock: FilmStockId, look: CameraLook, dateStamp
   if (look.kind === "stock") return createDefaultRecipe(stock, dateStamp);
   if (look.kind === "mood") return createMoodRecipe(stock, look.id, dateStamp);
   return {
-    stock, base: "original", light: 50, color: 50, grain: 0, fade: 0,
+    stock, base: "original", light: 50, color: 50, grain: look.kind === "tone" ? TONE_DEFAULT_GRAIN : 0, fade: 0,
     dateStamp: look.kind !== "original" && dateStamp,
     engineVersion: 3,
     ...(look.kind === "tone" && { tone: look.id }),
