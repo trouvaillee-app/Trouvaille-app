@@ -111,6 +111,25 @@ async function main() {
   const build = await waitForValidBuild(app.id, buildNumber, versionString);
 
   const versions = await asc(`/apps/${app.id}/appStoreVersions?filter[platform]=IOS&limit=20`);
+  for (const v of versions.data ?? []) {
+    console.log(`Existing version: ${v.attributes?.versionString} id=${v.id} state=${v.attributes?.appStoreState}`);
+  }
+  const hasPublishedVersion = Boolean(versions.data?.some((v) => v.attributes?.appStoreState === "READY_FOR_SALE"));
+
+  // Cancel any queued WAITING_FOR_REVIEW submission so the new build can replace it cleanly
+  const existingSubs = await asc(`/apps/${app.id}/reviewSubmissions?filter[platform]=IOS&limit=10`);
+  for (const sub of existingSubs.data ?? []) {
+    if (sub.attributes?.state === "WAITING_FOR_REVIEW") {
+      console.log(`Canceling previous WAITING_FOR_REVIEW submission ${sub.id} to attach build ${buildNumber}...`);
+      await asc(`/reviewSubmissions/${sub.id}`, {
+        method: "PATCH",
+        body: { data: { type: "reviewSubmissions", id: sub.id, attributes: { canceled: true } } },
+      });
+      await sleep(4_000);
+    }
+  }
+
+  const refreshedVersions = await asc(`/apps/${app.id}/appStoreVersions?filter[platform]=IOS&limit=20`);
   const editableStates = new Set([
     "PREPARE_FOR_SUBMISSION",
     "DEVELOPER_REJECTED",
@@ -120,11 +139,11 @@ async function main() {
     "WAITING_FOR_REVIEW",
   ]);
 
-  let version = versions.data?.find((v) => v.attributes?.versionString === versionString && editableStates.has(v.attributes?.appStoreState));
+  let version = refreshedVersions.data?.find((v) => v.attributes?.versionString === versionString && editableStates.has(v.attributes?.appStoreState));
   if (!version) {
-    const existingOther = versions.data?.find((v) => editableStates.has(v.attributes?.appStoreState));
+    const existingOther = refreshedVersions.data?.find((v) => editableStates.has(v.attributes?.appStoreState));
     if (existingOther) {
-      console.log(`Updating editable version ${existingOther.id} to ${versionString}...`);
+      console.log(`Updating editable version ${existingOther.id} (${existingOther.attributes?.versionString} -> ${versionString})...`);
       const patched = await asc(`/appStoreVersions/${existingOther.id}`, {
         method: "PATCH",
         body: { data: { type: "appStoreVersions", id: existingOther.id, attributes: { versionString } } },
@@ -147,15 +166,21 @@ async function main() {
   }
   console.log(`Using appStoreVersion id=${version.id} state=${version.attributes?.appStoreState}`);
 
-  if (whatsNew) {
+  if (whatsNew && hasPublishedVersion) {
     const locs = await asc(`/appStoreVersions/${version.id}/appStoreVersionLocalizations`);
     for (const loc of locs.data ?? []) {
       console.log(`Updating whatsNew for locale ${loc.attributes?.locale}...`);
-      await asc(`/appStoreVersionLocalizations/${loc.id}`, {
-        method: "PATCH",
-        body: { data: { type: "appStoreVersionLocalizations", id: loc.id, attributes: { whatsNew } } },
-      });
+      try {
+        await asc(`/appStoreVersionLocalizations/${loc.id}`, {
+          method: "PATCH",
+          body: { data: { type: "appStoreVersionLocalizations", id: loc.id, attributes: { whatsNew } } },
+        });
+      } catch (err) {
+        console.warn(`Skipping whatsNew for locale ${loc.attributes?.locale}: ${err.message}`);
+      }
     }
+  } else if (whatsNew) {
+    console.log("Initial App Store version (no READY_FOR_SALE release yet); skipping whatsNew field.");
   }
 
   const existingReviewDetail = await asc(`/appStoreVersions/${version.id}/appStoreReviewDetail`, { allow404: true });
