@@ -25,6 +25,10 @@ export function LiveTemplateOverlay({
   const darkPaper =
     isDarkPaper(preset.defaultTone)
     || id === "polaroid-float"
+    || id === "polaroid-script"
+    || id === "polaroid-aura"
+    || id === "cinephile"
+    || id === "cinema-rail"
     || id === "glass-mount"
     || id === "slide-mount"
     || id === "darkroom-carrier"
@@ -131,16 +135,21 @@ export function LiveTemplateOverlay({
         </div>
       )}
 
-      {id === "specimen" && (
+      {(id === "specimen" || id === "binder-9") && (
         <>
           <span className="live-tpl-binder-holes">
             <i />
             <i />
             <i />
           </span>
-          <span className="live-tpl-paper-tag" style={{ left: "7.8%", top: "4.4%" }}>ARCHIVE SPECIMEN</span>
+          {id === "specimen" && (
+            <span className="live-tpl-paper-tag" style={{ left: "7.8%", top: "4.4%" }}>ARCHIVE SPECIMEN</span>
+          )}
         </>
       )}
+
+      {id === "cinema-rail" && <span className="live-tpl-cinema-rail" />}
+      {id === "spiral-journal" && <span className="live-tpl-spiral-wire" />}
 
       {id === "lookbook" && (
         <div className="live-tpl-lookbook-copy">

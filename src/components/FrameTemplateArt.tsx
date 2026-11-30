@@ -4,7 +4,10 @@ import {
   getComposedSlotRects,
   getInstantCardRect,
   getPaperHex,
+  getPolaroidStackFrontCard,
   getPosterRatio,
+  getSpecimenCardRect,
+  getSwatchCardRect,
   isDarkPaper,
 } from "@/lib/framePresets";
 import type { PosterAspect, TemplatePaperTone } from "@/types";
@@ -13,6 +16,7 @@ function getInstantCardFill(tone: TemplatePaperTone): string {
   switch (tone) {
     case "ivory": return "#f3ede2";
     case "sage": return "#e5ebe2";
+    case "burgundy": return "#4a151b";
     case "black":
     case "obsidian": return "#141416";
     default: return "#faf9f5";
@@ -22,7 +26,8 @@ function getInstantCardFill(tone: TemplatePaperTone): string {
 function getBackdropStyle(preset: CameraFrameSpec, paperTone: TemplatePaperTone): string {
   const darkTone = isDarkPaper(paperTone);
   if (preset.id === "glass-mount") return "radial-gradient(circle at 50% 42%, #2e3440, #14161b 82%)";
-  if (preset.id === "instax-mini") {
+  if (preset.id === "polaroid-aura") return "linear-gradient(180deg, #8e8177 0%, #4b505d 52%, #1d202b 100%)";
+  if (preset.id === "instax-mini" || preset.id === "polaroid-script") {
     return darkTone ? "#e6e1d8" : "#151517";
   }
   if (preset.id === "polaroid-float") {
@@ -31,7 +36,11 @@ function getBackdropStyle(preset: CameraFrameSpec, paperTone: TemplatePaperTone)
       : "radial-gradient(circle at 50% 42%, #3a352f, #111215 80%)";
   }
   if (preset.id === "viewfinder") return "radial-gradient(circle at 50% 50%, #1d211f, #0d0f0e 85%)";
-  if (preset.supportsPaper) return getPaperHex(paperTone);
+  if (preset.id === "cinephile" || preset.id === "cinema-rail") return "#0b0b0c";
+  if (preset.supportsPaper) {
+    if (paperTone === "burgundy") return "radial-gradient(circle at 50% 40%, #5c1c24, #3b1015 86%)";
+    return getPaperHex(paperTone);
+  }
   return preset.previewBg;
 }
 
@@ -61,10 +70,17 @@ export function FrameTemplateArt({
   const darkPaper = isDarkPaper(paperTone);
   const captionAt = preset.captionAt;
   const instantCard =
-    preset.id === "instax-mini" || preset.id === "polaroid-float"
+    preset.id === "instax-mini"
+    || preset.id === "polaroid-float"
+    || preset.id === "polaroid-script"
+    || preset.id === "polaroid-aura"
       ? getInstantCardRect(preset.id, aspect)
       : undefined;
+  const swatchCard = preset.id === "swatch-card" ? getSwatchCardRect(aspect) : undefined;
+  const specimenCard = preset.id === "specimen-card" ? getSpecimenCardRect(aspect) : undefined;
+  const polaroidStackFront = preset.id === "polaroid-stack" ? getPolaroidStackFrontCard(aspect) : undefined;
   const slot0 = slots[0];
+  const isHorizontalFilmTrio = preset.id === "film-trio" && aspectRatio >= 0.95;
 
   return (
     <span
@@ -80,6 +96,9 @@ export function FrameTemplateArt({
       aria-hidden="true"
     >
       {preset.id === "contact-strip" && <span className="tpl-art-strip" />}
+      {isHorizontalFilmTrio && (
+        <span className="tpl-art-trio-h-band" />
+      )}
       {preset.id === "sprocket-135" && slot0 && (
         <span
           className="tpl-art-film-band"
@@ -130,6 +149,35 @@ export function FrameTemplateArt({
           }}
         />
       )}
+      {swatchCard && (
+        <span
+          className="tpl-art-specimen-card"
+          style={{
+            left: `${swatchCard.x * 100}%`,
+            top: `${swatchCard.y * 100}%`,
+            width: `${swatchCard.w * 100}%`,
+            height: `${swatchCard.h * 100}%`,
+            background: "#f8f7f3",
+          }}
+        >
+          <i className="tpl-art-swatch-chip" />
+        </span>
+      )}
+      {specimenCard && (
+        <span
+          className="tpl-art-specimen-card"
+          style={{
+            left: `${specimenCard.x * 100}%`,
+            top: `${specimenCard.y * 100}%`,
+            width: `${specimenCard.w * 100}%`,
+            height: `${specimenCard.h * 100}%`,
+            background: darkPaper ? "#f4f1ea" : "#151517",
+          }}
+        >
+          <span className="tpl-art-specimen-foot" data-dark={darkPaper ? undefined : ""} />
+        </span>
+      )}
+      {preset.id === "polaroid-stack" && <span className="tpl-art-folded-sheet" />}
       {preset.id === "darkroom-carrier" && <span className="tpl-art-darkroom" />}
       {preset.id === "contact-6" && <span className="tpl-art-darkroom" style={{ inset: "11% 6.75% auto", height: "1px", border: 0, background: "rgba(38,33,27,0.16)" }} />}
       {preset.id === "glass-mount" && <span className="tpl-art-glass-slab" />}
@@ -137,6 +185,7 @@ export function FrameTemplateArt({
       {slots.map((slot, index) => {
         const src = images[index] ?? images[0];
         if (!src) return null;
+        const isStackFrontPhoto = preset.id === "polaroid-stack" && index === 1;
         return (
           <img
             key={`${preset.id}-slot-${index}`}
@@ -150,10 +199,24 @@ export function FrameTemplateArt({
               width: `${slot.w * 100}%`,
               height: `${slot.h * 100}%`,
               borderRadius: slot.radius ? `${Math.max(1, Math.round(slot.radius * 100))}px` : undefined,
+              zIndex: isStackFrontPhoto ? 3 : 1,
             }}
           />
         );
       })}
+
+      {polaroidStackFront && (
+        <span
+          className="tpl-art-polaroid-stack-card"
+          style={{
+            left: `${polaroidStackFront.x * 100}%`,
+            top: `${polaroidStackFront.y * 100}%`,
+            width: `${polaroidStackFront.w * 100}%`,
+            height: `${polaroidStackFront.h * 100}%`,
+            zIndex: 2,
+          }}
+        />
+      )}
 
       {captionAt !== undefined && (title || subtitle) && (
         <span className="tpl-art-caption" style={{ top: `${captionAt * 100}%` }}>
@@ -162,6 +225,40 @@ export function FrameTemplateArt({
         </span>
       )}
 
+      {preset.id === "polaroid-script" && instantCard && (
+        <span
+          className="tpl-art-script-line"
+          style={{
+            top: `${(instantCard.y + instantCard.h * 0.88) * 100}%`,
+            background: darkPaper ? "rgba(244,239,230,0.68)" : "rgba(30,28,25,0.58)",
+          }}
+        />
+      )}
+      {preset.id === "cinema-rail" && <span className="tpl-art-cinema-rail" />}
+      {preset.id === "cinephile" && (
+        <span className="tpl-art-cinephile-scrim">
+          <strong />
+          <small />
+        </span>
+      )}
+      {preset.id === "magazine-cover" && (
+        <span className="tpl-art-mag-header" data-dark={darkPaper ? "" : undefined}>
+          <small>27</small>
+          <strong>ATELIER</strong>
+        </span>
+      )}
+      {preset.id === "spiral-journal" && (
+        <>
+          <span className="tpl-art-spiral-wire" />
+          <span className="tpl-art-journal-lines" data-dark={darkPaper ? "" : undefined}>
+            <i />
+            <i />
+          </span>
+        </>
+      )}
+      {preset.id === "photo-dump" && (
+        <span className="tpl-art-dump-tag" data-dark={darkPaper ? "" : undefined}>(dump)</span>
+      )}
       {preset.id === "viewfinder" && (
         <span className="tpl-art-vf">
           <i />
@@ -174,7 +271,7 @@ export function FrameTemplateArt({
         </>
       )}
       {preset.id === "super-8" && <span className="tpl-art-sprocket" />}
-      {preset.id === "specimen" && (
+      {(preset.id === "specimen" || preset.id === "binder-9") && (
         <span className="tpl-art-binder">
           <i />
           <i />

@@ -9,6 +9,7 @@ import type {
 } from "@/types";
 import {
   CAMERA_FRAME_PRESETS,
+  getDefaultTextFields,
   getFramePreviewImages,
   PAPER_SWATCHES,
   TEMPLATE_CATEGORIES,
@@ -62,11 +63,12 @@ export function TemplatesScreen({
   );
 
   const openTemplate = (item: CameraFrameSpec, images: readonly string[], photos?: RollPhotoItem[]) => {
+    const defaults = getDefaultTextFields(item.id);
     setSelected(item);
     setSelectedImages(images);
     setSelectedPhotoIds(photos?.map((photo) => photo.id));
-    setCustomTitle("");
-    setCustomSubtitle("");
+    setCustomTitle(defaults.title);
+    setCustomSubtitle(defaults.subtitle);
     setPaperTone(item.defaultTone);
     setStockOverride(undefined);
     void triggerSelectionHaptic();
@@ -220,7 +222,12 @@ export function TemplatesScreen({
                       aria-pressed={paperTone === swatch.id}
                       onClick={() => { setPaperTone(swatch.id); void triggerSelectionHaptic(); }}
                     >
-                      <span className="compose-paper-dot" style={{ background: swatch.hex }} aria-hidden="true" />
+                      <span
+                        className="compose-paper-dot"
+                        data-dark={swatch.id === "black" || swatch.id === "burgundy" ? "" : undefined}
+                        style={{ background: swatch.hex }}
+                        aria-hidden="true"
+                      />
                       {swatch.label}
                     </button>
                   ))}

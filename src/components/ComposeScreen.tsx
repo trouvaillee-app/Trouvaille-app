@@ -4,9 +4,11 @@ import {
   ChevronLeft,
   Download,
   Ellipsis,
+  Eraser,
   ImagePlus,
   Images,
   Palette,
+  Pencil,
   Plus,
   Ratio,
   RotateCcw,
@@ -23,6 +25,7 @@ import type {
   PhotoCropOffset,
   PosterAspect,
   RollPhotoItem,
+  TemplateCategory,
   TemplatePaperTone,
 } from "@/types";
 import {
@@ -30,10 +33,13 @@ import {
   getAllowedAspects,
   getCameraFramePreset,
   getComposedSlotRects,
+  getComposedTextZones,
+  getDefaultTextFields,
   getFramePreviewImages,
   getPaperHex,
   getPosterRatio,
   PAPER_SWATCHES,
+  TEMPLATE_CATEGORIES,
 } from "@/lib/framePresets";
 import { createDefaultRecipe, FILM_STOCKS } from "@/lib/filmStocks";
 import { renderComposedPieceToDataUrl } from "@/lib/posterComposer";
@@ -46,6 +52,8 @@ import { GlassSheet } from "./GlassSheet";
 const FONT_OPTIONS: { id: ComposeDraft["titleFont"]; label: string }[] = [
   { id: "instrument-italic", label: "Instrument" },
   { id: "new-york", label: "Editorial" },
+  { id: "handwritten", label: "Script" },
+  { id: "condensed", label: "Bold" },
   { id: "mono", label: "Mono" },
 ];
 
@@ -131,6 +139,9 @@ export function ComposeScreen({
 }) {
   const missingCount = draft.photoIds.length - photos.length;
   const [sheet, setSheet] = useState<ComposeSheet | undefined>(missingCount ? "photos" : undefined);
+  const [templateCategory, setTemplateCategory] = useState<TemplateCategory>("all");
+  const [editingTextZoneId, setEditingTextZoneId] = useState<string | null>(null);
+  const [textHintVisible, setTextHintVisible] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const [swapSourceIndex, setSwapSourceIndex] = useState<number | null>(null);
   const [dragVisual, setDragVisual] = useState<{
@@ -147,19 +158,30 @@ export function ComposeScreen({
   const [failedKey, setFailedKey] = useState("");
 
   const fileInput = useRef<HTMLInputElement>(null);
+  const quickTextInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const thumbRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const gestureRef = useRef<ActiveGesture | null>(null);
   const lastTapRef = useRef<{ slotIndex: number; time: number }>({ slotIndex: -1, time: 0 });
   const lastCommitRef = useRef(0);
   const savedNoticeTimer = useRef<number>(undefined);
+  const textHintTimer = useRef<number>(undefined);
 
-  useEffect(() => () => window.clearTimeout(savedNoticeTimer.current), []);
+  useEffect(() => () => {
+    window.clearTimeout(savedNoticeTimer.current);
+    window.clearTimeout(textHintTimer.current);
+  }, []);
 
   const selectedLayout = getLayoutLimits(draft.layout);
   const framePreset = getCameraFramePreset(draft.layout);
   const allowedAspects = useMemo(() => getAllowedAspects(draft.layout), [draft.layout]);
   const supportsPaper = !framePreset || Boolean(framePreset.supportsPaper);
+  const visiblePresets = useMemo(
+    () => (templateCategory === "all"
+      ? CAMERA_FRAME_PRESETS
+      : CAMERA_FRAME_PRESETS.filter((preset) => preset.category === templateCategory)),
+    [templateCategory],
+  );
 
   const usedPhotos = useMemo(() => {
     const sliced = photos.slice(0, selectedLayout.maxPhotos);
@@ -194,10 +216,51 @@ export function ComposeScreen({
     [draft.layout, draft.aspect],
   );
 
+  const textZones = useMemo(
+    () => getComposedTextZones(draft.layout, draft.aspect),
+    [draft.layout, draft.aspect],
+  );
+
+  const activeTextZone = useMemo(
+    () => (editingTextZoneId ? (textZones.find((z) => z.id === editingTextZoneId) ?? textZones[0]) : undefined),
+    [editingTextZoneId, textZones],
+  );
+
+  const getZoneValue = (zoneId: string): string => {
+    if (zoneId === "title") return draft.title;
+    if (zoneId === "subtitle") return draft.subtitle ?? "";
+    return draft.textFields?.[zoneId] ?? "";
+  };
+
+  const setZoneValue = (zoneId: string, value: string) => {
+    if (zoneId === "title") {
+      update({ title: value, showTitle: true });
+    } else if (zoneId === "subtitle") {
+      update({ subtitle: value, showTitle: true });
+    } else {
+      update({
+        textFields: {
+          ...(draft.textFields ?? {}),
+          [zoneId]: value,
+        },
+        showTitle: true,
+      });
+    }
+  };
+
   const needed = Math.max(0, selectedLayout.minPhotos - usedPhotos.length);
   const showTitle = draft.showTitle !== false;
   const effectiveTitle = showTitle ? draft.title.trim() : "";
   const effectiveSubtitle = showTitle ? (draft.subtitle?.trim() ?? "") : "";
+  const effectiveTextFields = useMemo(
+    () => (showTitle ? (draft.textFields ?? {}) : {}),
+    [showTitle, draft.textFields],
+  );
+  const hasAnyTextContent = Boolean(
+    effectiveTitle
+    || effectiveSubtitle
+    || Object.values(effectiveTextFields).some((value) => value.trim().length > 0),
+  );
   const showCredits = draft.showCredits !== false;
   const activePaperTone: TemplatePaperTone = draft.paperTone ?? framePreset?.defaultTone ?? "ivory";
 
@@ -213,6 +276,7 @@ export function ComposeScreen({
     draft.photoOffsets ?? {},
     effectiveTitle,
     effectiveSubtitle,
+    effectiveTextFields,
     usedPhotos.map((photo) => [photo.id, photo.recipe]),
   ]);
 
@@ -236,7 +300,31 @@ export function ComposeScreen({
   useEffect(() => {
     const activeBtn = thumbRefs.current[draft.layout];
     activeBtn?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-  }, [draft.layout]);
+  }, [draft.layout, templateCategory]);
+
+  useEffect(() => {
+    if (!editingTextZoneId) return;
+    const raf = window.requestAnimationFrame(() => {
+      const el = quickTextInputRef.current;
+      if (!el) return;
+      el.focus();
+      const len = el.value.length;
+      if (typeof el.setSelectionRange === "function") el.setSelectionRange(len, len);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [editingTextZoneId]);
+
+  useEffect(() => {
+    const hasRichText = textZones.some((zone) => Boolean(zone.defaultText));
+    if (!hasRichText || !showTitle) {
+      setTextHintVisible(false);
+      return;
+    }
+    setTextHintVisible(true);
+    window.clearTimeout(textHintTimer.current);
+    textHintTimer.current = window.setTimeout(() => setTextHintVisible(false), 3200);
+    return () => window.clearTimeout(textHintTimer.current);
+  }, [draft.layout, showTitle, textZones]);
 
   useEffect(() => {
     if (waitingForPhotos) return;
@@ -245,13 +333,32 @@ export function ComposeScreen({
       try {
         logos ??= Promise.all([loadLogo("/logo-dark.png"), loadLogo("/logo-light.png")]);
         const [logoDark, logoLight] = await logos;
-        if (draft.titleFont === "instrument-italic") await document.fonts.load('italic 16px "Instrument Serif"');
+        if (typeof document !== "undefined" && document.fonts?.load) {
+          const loads: Promise<FontFace[]>[] = [];
+          if (
+            draft.titleFont === "instrument-italic"
+            || draft.layout === "magazine-cover"
+            || draft.layout === "poetry-frames"
+            || draft.layout === "photo-dump"
+            || draft.layout === "spiral-journal"
+          ) {
+            loads.push(document.fonts.load('italic 16px "Instrument Serif"'));
+          }
+          if (draft.titleFont === "handwritten" || draft.layout === "polaroid-script") {
+            loads.push(document.fonts.load('500 24px "Caveat"'));
+          }
+          if (draft.titleFont === "condensed" || draft.layout === "cinephile" || draft.layout === "magazine-cover") {
+            loads.push(document.fonts.load('400 24px "Bebas Neue"'));
+          }
+          if (loads.length) await Promise.allSettled(loads);
+        }
         if (cancelled) return;
         const url = await renderComposedPieceToDataUrl({
           layout: draft.layout,
           aspect: draft.aspect,
           title: effectiveTitle,
           subtitle: effectiveSubtitle,
+          textFields: showTitle ? effectiveTextFields : undefined,
           showTitle,
           authorHandle,
           titleFont: draft.titleFont,
@@ -284,6 +391,7 @@ export function ComposeScreen({
     renderKey,
     effectiveTitle,
     effectiveSubtitle,
+    effectiveTextFields,
     usedPhotos,
   ]);
 
@@ -319,6 +427,7 @@ export function ComposeScreen({
       id: draft.id,
       title: effectiveTitle,
       subtitle: effectiveSubtitle,
+      textFields: showTitle && Object.keys(effectiveTextFields).length ? effectiveTextFields : undefined,
       showTitle,
       layout: draft.layout,
       aspect: draft.aspect,
@@ -614,6 +723,36 @@ export function ComposeScreen({
                     </div>
                   );
                 })}
+                {showTitle && textZones.map((zone) => {
+                  const isEditingThis = editingTextZoneId === zone.id;
+                  return (
+                    <button
+                      key={`${draft.layout}-text-${zone.id}`}
+                      type="button"
+                      className="compose-interactive-text"
+                      data-zone={zone.id}
+                      data-active={isEditingThis ? "" : undefined}
+                      aria-label={`Edit ${zone.label}`}
+                      style={{
+                        left: `${zone.x * 100}%`,
+                        top: `${zone.y * 100}%`,
+                        width: `${zone.w * 100}%`,
+                        height: `${zone.h * 100}%`,
+                      }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedSlot(null);
+                        setSheet(undefined);
+                        setTextHintVisible(false);
+                        setEditingTextZoneId(zone.id);
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      <span className="sr-only">Edit {zone.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           ) : (
@@ -653,11 +792,41 @@ export function ComposeScreen({
               )}
             </div>
           )}
+          {selectedSlot === null && !dragVisual && !waitingForPhotos && !editingTextZoneId && textHintVisible && textZones.length > 0 && (
+            <button
+              type="button"
+              className="liquid-glass compose-text-hint-pill"
+              onClick={(e) => {
+                e.stopPropagation();
+                setTextHintVisible(false);
+                setEditingTextZoneId(textZones[0].id);
+                void triggerSelectionHaptic();
+              }}
+            >
+              <Pencil size={11} aria-hidden="true" /> Tap any text to edit
+            </button>
+          )}
         </div>
 
         <div className="liquid-glass editor-panel compose-controls">
+          <div className="compose-category-pills" role="group" aria-label="Template categories">
+            {TEMPLATE_CATEGORIES.map(({ id, label }) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={templateCategory === id}
+                onClick={() => {
+                  setTemplateCategory(id);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           <div className="compose-template-strip" role="group" aria-label="Frame templates">
-            {CAMERA_FRAME_PRESETS.map((preset) => {
+            {visiblePresets.map((preset) => {
               const active = draft.layout === preset.id;
               const fallbackSamples = getFramePreviewImages(preset.id, preset.count);
               const thumbImages = Array.from(
@@ -674,10 +843,37 @@ export function ComposeScreen({
                   onClick={() => {
                     if (active) return;
                     setSelectedSlot(null);
+                    setEditingTextZoneId(null);
+                    const prevDefaults = getDefaultTextFields(draft.layout);
+                    const nextDefaults = getDefaultTextFields(preset.id);
+                    const prevHasStarter = Boolean(
+                      prevDefaults.title
+                      || prevDefaults.subtitle
+                      || Object.keys(prevDefaults.textFields).length,
+                    );
+                    const nextHasStarter = Boolean(
+                      nextDefaults.title
+                      || nextDefaults.subtitle
+                      || Object.keys(nextDefaults.textFields).length,
+                    );
+                    const keepUserTitle = !prevHasStarter && !nextHasStarter;
+                    const nextFont: ComposeDraft["titleFont"] =
+                      preset.id === "polaroid-script"
+                        ? "handwritten"
+                        : preset.id === "cinephile"
+                          ? "condensed"
+                          : (draft.titleFont === "handwritten" || draft.titleFont === "condensed")
+                            ? "instrument-italic"
+                            : draft.titleFont;
                     update({
                       layout: preset.id,
                       aspect: preset.aspect,
                       paperTone: preset.supportsPaper ? preset.defaultTone : draft.paperTone,
+                      title: keepUserTitle ? draft.title : nextDefaults.title,
+                      subtitle: keepUserTitle ? draft.subtitle : nextDefaults.subtitle,
+                      textFields: Object.keys(nextDefaults.textFields).length ? nextDefaults.textFields : undefined,
+                      titleFont: nextFont,
+                      showTitle: true,
                     });
                     void triggerSelectionHaptic();
                   }}
@@ -705,8 +901,8 @@ export function ComposeScreen({
           >
             <button
               type="button"
-              aria-pressed={sheet === "text" || Boolean(effectiveTitle || effectiveSubtitle)}
-              onClick={() => { setSheet("text"); void triggerSelectionHaptic(); }}
+              aria-pressed={sheet === "text" || Boolean(editingTextZoneId) || hasAnyTextContent}
+              onClick={() => { setEditingTextZoneId(null); setSheet("text"); void triggerSelectionHaptic(); }}
             >
               <Type size={13} strokeWidth={1.85} aria-hidden="true" />
               <span>Text</span>
@@ -776,6 +972,127 @@ export function ComposeScreen({
         </div>
       </div>
 
+      {activeTextZone && (
+        <div
+          className="compose-text-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Edit ${activeTextZone.label}`}
+          onClick={() => setEditingTextZoneId(null)}
+        >
+          <div className="liquid-glass compose-text-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="compose-text-modal-head">
+              <div className="compose-text-modal-title">
+                <Pencil size={13} aria-hidden="true" />
+                <span>{activeTextZone.label}</span>
+              </div>
+              <div className="compose-text-modal-actions">
+                {getZoneValue(activeTextZone.id) && (
+                  <button
+                    type="button"
+                    className="compose-text-modal-clear"
+                    onClick={() => {
+                      setZoneValue(activeTextZone.id, "");
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <Eraser size={12} aria-hidden="true" /> Clear
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="compose-text-modal-done"
+                  onClick={() => {
+                    setEditingTextZoneId(null);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <Check size={13} aria-hidden="true" /> Done
+                </button>
+              </div>
+            </div>
+
+            {textZones.length > 1 && (
+              <div className="compose-text-slot-pills" role="tablist" aria-label="Text fields">
+                {textZones.map((zone) => (
+                  <button
+                    key={zone.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={zone.id === activeTextZone.id}
+                    onClick={() => {
+                      setEditingTextZoneId(zone.id);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    {zone.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {activeTextZone.multiline ? (
+              <textarea
+                key={activeTextZone.id}
+                ref={(el) => { quickTextInputRef.current = el; }}
+                className="compose-text-modal-input"
+                rows={3}
+                value={getZoneValue(activeTextZone.id)}
+                placeholder={activeTextZone.placeholder}
+                maxLength={activeTextZone.maxLength ?? 220}
+                onChange={(event) => setZoneValue(activeTextZone.id, event.target.value)}
+              />
+            ) : (
+              <input
+                key={activeTextZone.id}
+                ref={(el) => { quickTextInputRef.current = el; }}
+                type="text"
+                className="compose-text-modal-input"
+                value={getZoneValue(activeTextZone.id)}
+                placeholder={activeTextZone.placeholder}
+                maxLength={activeTextZone.maxLength ?? 64}
+                onChange={(event) => setZoneValue(activeTextZone.id, event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    setEditingTextZoneId(null);
+                  } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    setEditingTextZoneId(null);
+                  }
+                }}
+              />
+            )}
+
+            <div className="compose-text-modal-footer">
+              <div className="compose-font-strip" role="group" aria-label="Typeface">
+                {FONT_OPTIONS.map((font) => (
+                  <button
+                    key={font.id}
+                    type="button"
+                    aria-pressed={draft.titleFont === font.id}
+                    onClick={() => { update({ titleFont: font.id }); void triggerSelectionHaptic(); }}
+                  >
+                    {font.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="compose-text-modal-hide"
+                onClick={() => {
+                  update({ showTitle: false });
+                  setEditingTextZoneId(null);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                Hide text
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {sheet === "text" && (
         <GlassSheet title="Typography" onClose={() => setSheet(undefined)}>
           <div className="grid gap-3 pt-3">
@@ -786,7 +1103,7 @@ export function ComposeScreen({
                 aria-pressed={showTitle}
                 onClick={() => { update({ showTitle: !showTitle }); void triggerSelectionHaptic(); }}
               >
-                Title {showTitle ? "On" : "Off"}
+                Text {showTitle ? "On" : "Off"}
               </button>
               <button
                 type="button"
@@ -797,33 +1114,36 @@ export function ComposeScreen({
                 Credits {showCredits ? "On" : "Off"}
               </button>
             </div>
-            {showTitle && draft.layout !== "strip" && (
+            {showTitle && textZones.length > 0 && (
               <>
-                <div className="editor-field">
-                  <label htmlFor="piece-title">Title</label>
-                  <input
-                    id="piece-title"
-                    value={draft.title}
-                    placeholder="Add a title"
-                    maxLength={48}
-                    onChange={(event) => update({ title: event.target.value })}
-                  />
+                <div className="compose-text-fields-list">
+                  {textZones.map((zone) => (
+                    <div key={zone.id} className="editor-field">
+                      <label htmlFor={`piece-field-${zone.id}`}>{zone.label}</label>
+                      {zone.multiline ? (
+                        <textarea
+                          id={`piece-field-${zone.id}`}
+                          rows={2}
+                          value={getZoneValue(zone.id)}
+                          placeholder={zone.placeholder}
+                          maxLength={zone.maxLength ?? 220}
+                          onChange={(event) => setZoneValue(zone.id, event.target.value)}
+                        />
+                      ) : (
+                        <input
+                          id={`piece-field-${zone.id}`}
+                          value={getZoneValue(zone.id)}
+                          placeholder={zone.placeholder}
+                          maxLength={zone.maxLength ?? 64}
+                          onChange={(event) => setZoneValue(zone.id, event.target.value)}
+                        />
+                      )}
+                    </div>
+                  ))}
                 </div>
-                {framePreset && (
-                  <div className="editor-field">
-                    <label htmlFor="piece-subtitle">Caption</label>
-                    <input
-                      id="piece-subtitle"
-                      value={draft.subtitle ?? ""}
-                      placeholder="Optional caption or date"
-                      maxLength={56}
-                      onChange={(event) => update({ subtitle: event.target.value })}
-                    />
-                  </div>
-                )}
                 <div>
                   <p className="editor-note mb-1.5">Typeface</p>
-                  <div className="editor-tabs" role="group" aria-label="Title typeface">
+                  <div className="compose-font-strip" role="group" aria-label="Title typeface">
                     {FONT_OPTIONS.map((font) => (
                       <button
                         key={font.id}
@@ -848,7 +1168,9 @@ export function ComposeScreen({
             {supportsPaper && (
               <div>
                 <p className="editor-note">
-                  {draft.layout === "instax-mini" || draft.layout === "polaroid-float" ? "Card paper" : "Canvas paper"}
+                  {draft.layout === "instax-mini" || draft.layout === "polaroid-float" || draft.layout === "polaroid-script" || draft.layout === "polaroid-aura"
+                    ? "Card paper"
+                    : "Canvas paper"}
                 </p>
                 <div className="compose-paper-swatches" role="group" aria-label="Paper tone">
                   {PAPER_SWATCHES.map((swatch) => (
@@ -860,7 +1182,7 @@ export function ComposeScreen({
                     >
                       <span
                         className="compose-paper-dot"
-                        data-dark={swatch.id === "black" ? "" : undefined}
+                        data-dark={swatch.id === "black" || swatch.id === "burgundy" ? "" : undefined}
                         style={{ background: swatch.hex }}
                         aria-hidden="true"
                       />

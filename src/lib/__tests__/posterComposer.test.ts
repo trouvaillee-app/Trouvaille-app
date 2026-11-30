@@ -6,6 +6,8 @@ import {
   getAllowedAspects,
   getCameraFramePreset,
   getComposedSlotRects,
+  getComposedTextZones,
+  getDefaultTextFields,
   getInstantCardRect,
   getPaperHex,
   getPosterRatio,
@@ -13,9 +15,9 @@ import {
 } from "../framePresets";
 import { VIDEO_CADENCES, VIDEO_PRESETS, createVideoPresetRecipe } from "../videoPresets";
 
-describe("framePresets v1.4 unified catalog & multi-format geometry", () => {
-  it("exposes 13 unified frame presets across Film, Cinema, Editorial, Strip, and Archive", () => {
-    expect(CAMERA_FRAME_PRESETS).toHaveLength(13);
+describe("framePresets v1.5 unified catalog, multi-format geometry & tap-on-text zones", () => {
+  it("exposes 31 unified frame presets across Film, Cinema, Editorial, Strip, and Archive", () => {
+    expect(CAMERA_FRAME_PRESETS).toHaveLength(31);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "film").map((p) => p.id)).toEqual([
       "sprocket-135",
       "over-sprocket",
@@ -23,37 +25,69 @@ describe("framePresets v1.4 unified catalog & multi-format geometry", () => {
       "slide-mount",
       "instax-mini",
       "polaroid-float",
+      "polaroid-script",
+      "polaroid-aura",
+      "polaroid-stack",
+      "medium-67",
+      "super-8",
+      "film-trio",
     ]);
-    expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "cinema").map((p) => p.id)).toEqual(["cinema"]);
+    expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "cinema").map((p) => p.id)).toEqual([
+      "cinema",
+      "cinephile",
+      "cinema-rail",
+      "viewfinder",
+    ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "editorial").map((p) => p.id)).toEqual([
       "chroniques",
+      "magazine-cover",
+      "swatch-card",
+      "specimen-card",
+      "spiral-journal",
       "glass-mount",
       "monograph",
     ]);
-    expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "strip").map((p) => p.id)).toEqual(["photobooth-4"]);
+    expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "strip").map((p) => p.id)).toEqual([
+      "photobooth-4",
+      "photo-dump",
+      "staircase-4",
+      "poetry-frames",
+    ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "archive").map((p) => p.id)).toEqual([
       "monolith",
       "contact-sheet",
+      "mosaic-6",
+      "binder-9",
     ]);
 
-    // Zero pre-filled placeholder titles on active catalog
+    // Zero hardcoded placeholder titles on preset metadata & zero banned third-party brands in starter copy
+    const bannedBrands = /\b(pantone|kodak|polaroid|dot\s*studio|swipe)\b/i;
     for (const preset of CAMERA_FRAME_PRESETS) {
       expect(preset.title).toBe("");
       expect(preset.subtitle).toBe("");
+      const defaults = getDefaultTextFields(preset.id);
+      expect(defaults.title).not.toMatch(bannedBrands);
+      expect(defaults.subtitle).not.toMatch(bannedBrands);
+      for (const value of Object.values(defaults.textFields)) {
+        expect(value).not.toMatch(bannedBrands);
+      }
     }
   });
 
-  it("replaces Obsidian swatch with pure Black (#000000) while preserving legacy dark tone detection", () => {
-    expect(PAPER_SWATCHES.map((s) => s.id)).toEqual(["white", "ivory", "sage", "black"]);
+  it("includes Burgundy (#4a151b) & pure Black (#000000) paper swatches with dark tone detection", () => {
+    expect(PAPER_SWATCHES.map((s) => s.id)).toEqual(["white", "ivory", "sage", "burgundy", "black"]);
+    expect(PAPER_SWATCHES.find((s) => s.id === "burgundy")?.hex).toBe("#4a151b");
     expect(PAPER_SWATCHES.find((s) => s.id === "black")?.hex).toBe("#000000");
+    expect(getPaperHex("burgundy")).toBe("#4a151b");
     expect(getPaperHex("black")).toBe("#000000");
     expect(getPaperHex("obsidian")).toBe("#121213");
+    expect(isDarkPaper("burgundy")).toBe(true);
     expect(isDarkPaper("black")).toBe(true);
     expect(isDarkPaper("obsidian")).toBe(true);
     expect(isDarkPaper("white")).toBe(false);
   });
 
-  it("produces in-bounds non-stretched slot geometry across every allowed aspect ratio", () => {
+  it("produces in-bounds slot geometry and interactive tap-on-text zones across every allowed aspect ratio", () => {
     expect(getPosterRatio("3:4")).toBeCloseTo(0.75, 4);
 
     for (const preset of CAMERA_FRAME_PRESETS) {
@@ -70,6 +104,17 @@ describe("framePresets v1.4 unified catalog & multi-format geometry", () => {
           expect(slot.x + slot.w).toBeLessThanOrEqual(1.001);
           expect(slot.y + slot.h).toBeLessThanOrEqual(1.001);
         }
+
+        const zones = getComposedTextZones(preset.id, aspect);
+        expect(zones.length).toBeGreaterThanOrEqual(1);
+        for (const zone of zones) {
+          expect(zone.x).toBeGreaterThanOrEqual(0);
+          expect(zone.y).toBeGreaterThanOrEqual(0);
+          expect(zone.w).toBeGreaterThan(0);
+          expect(zone.h).toBeGreaterThan(0);
+          expect(zone.x + zone.w).toBeLessThanOrEqual(1.001);
+          expect(zone.y + zone.h).toBeLessThanOrEqual(1.001);
+        }
       }
     }
 
@@ -80,22 +125,53 @@ describe("framePresets v1.4 unified catalog & multi-format geometry", () => {
       expect(pixelRatio).toBeCloseTo(2.39, 2);
     }
 
-    // Instax Mini preserves ~0.742 window & Polaroid preserves true 1:1 window inside card across formats
+    // 35mm Trio adapts from vertical 3-strip on portrait formats to horizontal 3-strip on landscape/square
+    for (const portrait of ["9:16", "4:5", "3:4"] as const) {
+      const slots = getComposedSlotRects("film-trio", portrait);
+      expect(slots[1].y).toBeGreaterThan(slots[0].y);
+      expect(slots[2].y).toBeGreaterThan(slots[1].y);
+    }
+    for (const wide of ["3:2", "1:1"] as const) {
+      const slots = getComposedSlotRects("film-trio", wide);
+      expect(slots[1].x).toBeGreaterThan(slots[0].x);
+      expect(slots[2].x).toBeGreaterThan(slots[1].x);
+    }
+
+    // Instax Mini preserves ~0.742 window & Polaroid variants preserve true 1:1 window inside card across formats
     for (const aspect of ["4:5", "9:16", "3:4", "1:1"] as const) {
       const instaxCard = getInstantCardRect("instax-mini", aspect);
       const [instaxSlot] = getComposedSlotRects("instax-mini", aspect);
       expect(instaxSlot.x).toBeGreaterThan(instaxCard.x);
       expect((instaxSlot.w / instaxSlot.h) * getPosterRatio(aspect)).toBeCloseTo(0.742, 2);
 
-      const polaroidCard = getInstantCardRect("polaroid-float", aspect);
-      const [polaroidSlot] = getComposedSlotRects("polaroid-float", aspect);
-      expect(polaroidSlot.x).toBeGreaterThan(polaroidCard.x);
-      expect((polaroidSlot.w / polaroidSlot.h) * getPosterRatio(aspect)).toBeCloseTo(1.0, 2);
+      for (const polaroidId of ["polaroid-float", "polaroid-script", "polaroid-aura"] as const) {
+        const card = getInstantCardRect(polaroidId, aspect);
+        const [slot] = getComposedSlotRects(polaroidId, aspect);
+        expect(slot.x).toBeGreaterThan(card.x);
+        expect((slot.w / slot.h) * getPosterRatio(aspect)).toBeCloseTo(1.0, 2);
+      }
     }
   });
 
-  it("resolves all 30 retired legacy presets via getCameraFramePreset without breaking saved pieces", () => {
-    expect(LEGACY_CAMERA_FRAME_PRESETS).toHaveLength(30);
+  it("keeps classic frames blank by default while giving typography-led templates editable starter copy", () => {
+    expect(getDefaultTextFields("sprocket-135")).toEqual({ title: "", subtitle: "", textFields: {} });
+    expect(getDefaultTextFields("cinema")).toEqual({ title: "", subtitle: "", textFields: {} });
+    expect(getDefaultTextFields("instax-mini")).toEqual({ title: "", subtitle: "", textFields: {} });
+
+    const mag = getDefaultTextFields("magazine-cover");
+    expect(mag.title.length).toBeGreaterThan(0);
+    expect(mag.textFields.masthead).toBe("ATELIER");
+
+    const dump = getDefaultTextFields("photo-dump");
+    expect(dump.textFields.tagLeft).toContain("photo dump");
+    expect(dump.textFields.tagRight.length).toBeGreaterThan(0);
+
+    const script = getDefaultTextFields("polaroid-script");
+    expect(script.title.length).toBeGreaterThan(0);
+  });
+
+  it("resolves all 27 retired legacy presets via getCameraFramePreset without breaking saved pieces", () => {
+    expect(LEGACY_CAMERA_FRAME_PRESETS).toHaveLength(27);
     for (const legacy of LEGACY_CAMERA_FRAME_PRESETS) {
       expect(CAMERA_FRAME_PRESETS.some((p) => p.id === legacy.id)).toBe(false);
       expect(getCameraFramePreset(legacy.id)?.id).toBe(legacy.id);

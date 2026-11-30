@@ -280,14 +280,29 @@ export type CameraFramePreset =
   | "letterbox"
   | "contact-6"
   | "photobooth-4"
-  | "contact-sheet";
+  | "contact-sheet"
+  | "polaroid-script"
+  | "polaroid-aura"
+  | "polaroid-stack"
+  | "film-trio"
+  | "cinephile"
+  | "cinema-rail"
+  | "magazine-cover"
+  | "swatch-card"
+  | "specimen-card"
+  | "spiral-journal"
+  | "photo-dump"
+  | "staircase-4"
+  | "poetry-frames"
+  | "mosaic-6"
+  | "binder-9";
 
 export type TemplateCategory = "all" | "film" | "cinema" | "editorial" | "strip" | "archive";
 
 export type ComposeLayout = "poster" | "strip" | "diptych" | "contact" | CameraFramePreset;
 export type PosterAspect = "3:2" | "1:1" | "3:4" | "4:5" | "9:16" | "2.39:1";
-export type PosterTitleFont = "new-york" | "instrument-italic" | "mono";
-export type TemplatePaperTone = "white" | "ivory" | "sage" | "black" | "obsidian";
+export type PosterTitleFont = "new-york" | "instrument-italic" | "mono" | "handwritten" | "condensed";
+export type TemplatePaperTone = "white" | "ivory" | "sage" | "burgundy" | "black" | "obsidian";
 
 export interface PhotoCropOffset {
   x: number; // -1..1 horizontal pan
@@ -299,6 +314,7 @@ export interface ComposeDraft {
   id: string;
   title: string;
   subtitle?: string;
+  textFields?: Record<string, string>;
   showTitle?: boolean;
   layout: ComposeLayout;
   aspect: PosterAspect;
@@ -314,6 +330,7 @@ export interface ComposedPosterItem {
   id: string;
   title: string;
   subtitle?: string;
+  textFields?: Record<string, string>;
   showTitle?: boolean;
   layout: ComposeLayout;
   aspect: PosterAspect;

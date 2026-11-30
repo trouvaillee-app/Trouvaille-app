@@ -55,7 +55,7 @@ import { AppleCredential } from "@/lib/appleCredential";
 import { getProStatus } from "@/lib/proBilling";
 import { ProSheet } from "./components/ProSheet";
 import { RECIPE_SAMPLE_IMAGE, STUDIO_FRAME_TITLE } from "@/lib/samplePhotos";
-import { createFramePreviewPhotos, getCameraFramePreset } from "@/lib/framePresets";
+import { createFramePreviewPhotos, getCameraFramePreset, getDefaultTextFields } from "@/lib/framePresets";
 import { createDefaultRecipe } from "@/lib/filmStocks";
 import { trimLookLayersToSingle, type CameraLookLayer } from "@/lib/cameraLooks";
 import { playFilmAdvance, setCameraSoundEnabled } from "@/lib/soundEffects";
@@ -457,19 +457,25 @@ export default function App() {
     }
     setComposeFrom(screen);
     const preset = getCameraFramePreset(layout);
+    const defaults = getDefaultTextFields(layout);
     const id = `piece_${crypto.randomUUID?.() ?? Date.now().toString(36)}`;
     draftSession.current = id;
     draftAnchor.current = photos[0].id;
     setDraftSamplePhotos(sample ? photos : []);
     setDraft({
       id,
-      title: overrides?.title ?? "",
-      subtitle: overrides?.subtitle ?? "",
+      title: overrides?.title !== undefined ? overrides.title : defaults.title,
+      subtitle: overrides?.subtitle !== undefined ? overrides.subtitle : defaults.subtitle,
+      textFields: Object.keys(defaults.textFields).length ? defaults.textFields : undefined,
       showTitle: true,
       showCredits: !preset,
       layout,
       aspect: preset?.aspect ?? "4:5",
-      titleFont: "instrument-italic",
+      titleFont: layout === "polaroid-script"
+        ? "handwritten"
+        : layout === "cinephile"
+          ? "condensed"
+          : "instrument-italic",
       paperTone: overrides?.paperTone ?? preset?.defaultTone,
       stockOverride: overrides?.stockOverride,
       photoIds: photos.map((photo) => photo.id),
@@ -796,6 +802,7 @@ export default function App() {
                 id: sharePiece.id,
                 title: sharePiece.title,
                 subtitle: sharePiece.subtitle,
+                textFields: sharePiece.textFields,
                 showTitle: sharePiece.showTitle ?? true,
                 layout: sharePiece.layout,
                 aspect: sharePiece.aspect,

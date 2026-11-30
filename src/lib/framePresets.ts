@@ -19,6 +19,22 @@ export interface TemplateSlotRect {
   radius?: number;
 }
 
+export interface TemplateTextZone {
+  /** Field key: "title" mirrors draft.title, "subtitle" mirrors draft.subtitle, extra keys live in draft.textFields */
+  id: string;
+  label: string;
+  placeholder: string;
+  /** Tasteful minimal starter copy for typography-led templates; clearing it draws zero text */
+  defaultText?: string;
+  multiline?: boolean;
+  maxLength?: number;
+  /** Normalized 0..1 interactive tap hitbox matching rendered canvas text */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface CameraFrameSpec {
   id: CameraFramePreset;
   name: string;
@@ -153,6 +169,115 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     slots: [{ x: 0.15, y: 0.249, w: 0.7, h: 0.394, radius: 0.004 }],
   },
   {
+    id: "polaroid-script",
+    name: "Handwritten",
+    title: "",
+    subtitle: "",
+    description: "Vintage Polaroid 600 frame with subtle darkroom edge numbers and an editable handwritten cursive note.",
+    category: "film",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4", "1:1"],
+    photoRatio: 1,
+    defaultTone: "ivory",
+    previewBg: "#161618",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.153, y: 0.151, w: 0.694, h: 0.554, radius: 0.004 }],
+  },
+  {
+    id: "polaroid-aura",
+    name: "Aura Instant",
+    title: "",
+    subtitle: "",
+    description: "Square matte instant frame floating over an atmospheric gradient extracted automatically from your photo.",
+    category: "film",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4", "1:1"],
+    photoRatio: 1,
+    defaultTone: "ivory",
+    previewBg: "#252936",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.147, y: 0.148, w: 0.706, h: 0.563, radius: 0.003 }],
+  },
+  {
+    id: "polaroid-stack",
+    name: "Dual Polaroid",
+    title: "",
+    subtitle: "",
+    description: "Layered two-photo composition pairing a matted print and folded gallery paper behind a floating Polaroid.",
+    category: "film",
+    count: 2,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4", "1:1"],
+    photoRatio: 0.85,
+    defaultTone: "black",
+    previewBg: "#000000",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.08, y: 0.19, w: 0.46, h: 0.62 },
+      { x: 0.36, y: 0.36, w: 0.36, h: 0.31 },
+    ],
+  },
+  {
+    id: "medium-67",
+    name: "Medium 6×7",
+    title: "",
+    subtitle: "",
+    description: "120 medium-format negative rebate with notched edges, dynamic stock edge codes, and exposure meter ticks.",
+    category: "film",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "1:1", "9:16", "3:2"],
+    photoRatio: 6 / 7,
+    defaultTone: "black",
+    previewBg: "#080809",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [{ x: 0.08, y: 0.105, w: 0.84, h: 0.784, radius: 0.01 }],
+  },
+  {
+    id: "super-8",
+    name: "Super 8 Gate",
+    title: "",
+    subtitle: "",
+    description: "Organic rounded 8mm/16mm motion-picture gate with a glowing metallic left registration sprocket.",
+    category: "film",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "1:1", "9:16", "3:2"],
+    photoRatio: 0.84,
+    defaultTone: "black",
+    previewBg: "#09090a",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [{ x: 0.125, y: 0.11, w: 0.8, h: 0.762, radius: 0.026 }],
+  },
+  {
+    id: "film-trio",
+    name: "35mm Trio",
+    title: "",
+    subtitle: "",
+    description: "Three-frame film strip that adapts vertically on portrait stories and horizontally on landscape/square prints.",
+    category: "film",
+    count: 3,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4", "3:2", "1:1"],
+    photoRatio: 1.45,
+    defaultTone: "black",
+    previewBg: "#0a0a0b",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.12, y: 0.06, w: 0.76, h: 0.278 },
+      { x: 0.12, y: 0.354, w: 0.76, h: 0.278 },
+      { x: 0.12, y: 0.648, w: 0.76, h: 0.278 },
+    ],
+  },
+  {
     id: "cinema",
     name: "Cinema",
     title: "",
@@ -170,6 +295,57 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     slots: [{ x: 0.06, y: 0.338, w: 0.88, h: 0.295, radius: 0.005 }],
   },
   {
+    id: "cinephile",
+    name: "Cinephile",
+    title: "",
+    subtitle: "",
+    description: "Full-bleed dramatic movie still with smooth lower vignette, bold condensed headline, and editable quote.",
+    category: "cinema",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4", "1:1"],
+    photoRatio: 4 / 5,
+    defaultTone: "black",
+    previewBg: "#0a0a0c",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [{ x: 0, y: 0, w: 1, h: 1 }],
+  },
+  {
+    id: "cinema-rail",
+    name: "Cinema Rail",
+    title: "",
+    subtitle: "",
+    description: "Atmospheric full-bleed film poster flanked by translucent vertical 35mm sprocket rails and floating title.",
+    category: "cinema",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4"],
+    photoRatio: 4 / 5,
+    defaultTone: "black",
+    previewBg: "#0c0c0e",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [{ x: 0, y: 0, w: 1, h: 1 }],
+  },
+  {
+    id: "viewfinder",
+    name: "Rangefinder",
+    title: "",
+    subtitle: "",
+    description: "Frosted ground-glass surround framing a softly rounded optical viewfinder with warm amber AF brackets.",
+    category: "cinema",
+    count: 1,
+    aspect: "3:2",
+    allowedAspects: ["3:2", "4:5", "1:1", "9:16"],
+    photoRatio: 1.45,
+    defaultTone: "black",
+    previewBg: "#101312",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [{ x: 0.145, y: 0.14, w: 0.71, h: 0.72, radius: 0.022 }],
+  },
+  {
     id: "chroniques",
     name: "Chroniques",
     title: "",
@@ -185,6 +361,74 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     supportsPaper: true,
     fixedAspect: false,
     slots: [{ x: 0.125, y: 0.1, w: 0.75, h: 0.65 }],
+  },
+  {
+    id: "magazine-cover",
+    name: "Editorial Cover",
+    title: "",
+    subtitle: "",
+    description: "Independent photography magazine cover with tap-to-edit issue number, masthead, credits, and feature title.",
+    category: "editorial",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "9:16"],
+    photoRatio: 0.99,
+    defaultTone: "ivory",
+    previewBg: "#efeae0",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.075, y: 0.255, w: 0.85, h: 0.685 }],
+  },
+  {
+    id: "swatch-card",
+    name: "Color Swatch",
+    title: "",
+    subtitle: "",
+    description: "Museum specimen card that extracts your photo's signature HEX color alongside editable editorial typography.",
+    category: "editorial",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4", "1:1"],
+    photoRatio: 1,
+    defaultTone: "black",
+    previewBg: "#000000",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.22, y: 0.125, w: 0.56, h: 0.448 }],
+  },
+  {
+    id: "specimen-card",
+    name: "Archival Plate",
+    title: "",
+    subtitle: "",
+    description: "Minimal museum card centered on gallery paper with three-column tap-to-edit location, title, and film notes.",
+    category: "editorial",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "1:1", "3:4", "9:16", "3:2"],
+    photoRatio: 1.42,
+    defaultTone: "black",
+    previewBg: "#000000",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.115, y: 0.252, w: 0.77, h: 0.435 }],
+  },
+  {
+    id: "spiral-journal",
+    name: "Field Notebook",
+    title: "",
+    subtitle: "",
+    description: "Open spiral-bound photo journal with metallic twin-wire binder rings and two-column editable field notes.",
+    category: "editorial",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "9:16"],
+    photoRatio: 1.75,
+    defaultTone: "ivory",
+    previewBg: "#efeae0",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.035, y: 0.025, w: 0.93, h: 0.425 }],
   },
   {
     id: "glass-mount",
@@ -247,6 +491,71 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     ],
   },
   {
+    id: "photo-dump",
+    name: "Photo Dump",
+    title: "",
+    subtitle: "",
+    description: "Four centered landscape frames over rich textured paper with tap-to-edit parenthetical side tags.",
+    category: "strip",
+    count: 4,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4"],
+    photoRatio: 1.62,
+    defaultTone: "burgundy",
+    previewBg: "#4a151b",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.33, y: 0.14, w: 0.34, h: 0.168 },
+      { x: 0.33, y: 0.323, w: 0.34, h: 0.168 },
+      { x: 0.33, y: 0.506, w: 0.34, h: 0.168 },
+      { x: 0.33, y: 0.689, w: 0.34, h: 0.168 },
+    ],
+  },
+  {
+    id: "staircase-4",
+    name: "Diagonal Four",
+    title: "",
+    subtitle: "",
+    description: "Four crisp portraits cascading diagonally with sparse exhibition typography and date stamp.",
+    category: "strip",
+    count: 4,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4"],
+    photoRatio: 0.96,
+    defaultTone: "black",
+    previewBg: "#000000",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.14, y: 0.08, w: 0.24, h: 0.2 },
+      { x: 0.36, y: 0.28, w: 0.24, h: 0.2 },
+      { x: 0.58, y: 0.48, w: 0.24, h: 0.2 },
+      { x: 0.36, y: 0.68, w: 0.24, h: 0.2 },
+    ],
+  },
+  {
+    id: "poetry-frames",
+    name: "Visual Poetry",
+    title: "",
+    subtitle: "",
+    description: "Three rounded cinema frames with italic sequence indices and rotated vertical side notes.",
+    category: "strip",
+    count: 3,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 0.72,
+    defaultTone: "black",
+    previewBg: "#000000",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.21, y: 0.03, w: 0.58, h: 0.19, radius: 0.036 },
+      { x: 0.21, y: 0.245, w: 0.58, h: 0.48, radius: 0.036 },
+      { x: 0.21, y: 0.75, w: 0.58, h: 0.2, radius: 0.036 },
+    ],
+  },
+  {
     id: "monolith",
     name: "Monolith",
     title: "",
@@ -285,6 +594,57 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
       { x: 0.513, y: 0.4144, w: 0.417, h: 0.2224 },
       { x: 0.07, y: 0.6928, w: 0.417, h: 0.2224 },
       { x: 0.513, y: 0.6928, w: 0.417, h: 0.2224 },
+    ],
+  },
+  {
+    id: "mosaic-6",
+    name: "Gallery Mosaic",
+    title: "",
+    subtitle: "",
+    description: "Tight edge-to-edge 3×2 gallery mosaic framed in wide museum margins with subtle centered colophon.",
+    category: "archive",
+    count: 6,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "1:1", "9:16"],
+    photoRatio: 0.78,
+    defaultTone: "white",
+    previewBg: "#ffffff",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.122, y: 0.212, w: 0.252, h: 0.258 },
+      { x: 0.374, y: 0.212, w: 0.252, h: 0.258 },
+      { x: 0.626, y: 0.212, w: 0.252, h: 0.258 },
+      { x: 0.122, y: 0.47, w: 0.252, h: 0.258 },
+      { x: 0.374, y: 0.47, w: 0.252, h: 0.258 },
+      { x: 0.626, y: 0.47, w: 0.252, h: 0.258 },
+    ],
+  },
+  {
+    id: "binder-9",
+    name: "Specimen 3×3",
+    title: "",
+    subtitle: "",
+    description: "Archival 9-frame binder sheet on cotton paper with left punch holes and numbered Swiss indices.",
+    category: "archive",
+    count: 9,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "9:16"],
+    photoRatio: 0.78,
+    defaultTone: "ivory",
+    previewBg: "#efeae0",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.135, y: 0.185, w: 0.244, h: 0.21 },
+      { x: 0.408, y: 0.185, w: 0.244, h: 0.21 },
+      { x: 0.681, y: 0.185, w: 0.244, h: 0.21 },
+      { x: 0.135, y: 0.437, w: 0.244, h: 0.21 },
+      { x: 0.408, y: 0.437, w: 0.244, h: 0.21 },
+      { x: 0.681, y: 0.437, w: 0.244, h: 0.21 },
+      { x: 0.135, y: 0.689, w: 0.244, h: 0.21 },
+      { x: 0.408, y: 0.689, w: 0.244, h: 0.21 },
+      { x: 0.681, y: 0.689, w: 0.244, h: 0.21 },
     ],
   },
 ] as const;
@@ -572,51 +932,6 @@ export const LEGACY_CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     captionAt: 0.765,
   },
   {
-    id: "viewfinder",
-    name: "Viewfinder",
-    title: "",
-    subtitle: "",
-    description: "Ground-glass matte viewfinder frame with subtle amber AF brackets and reticle.",
-    category: "cinema",
-    count: 1,
-    aspect: "3:2",
-    photoRatio: 1.54,
-    defaultTone: "obsidian",
-    previewBg: "#101312",
-    supportsPaper: false,
-    slots: [{ x: 0.13, y: 0.14, w: 0.74, h: 0.72, radius: 0.015 }],
-  },
-  {
-    id: "medium-67",
-    name: "Medium 6×7",
-    title: "",
-    subtitle: "",
-    description: "120 medium-format negative rebate with authentic edge markings and exposure ticks.",
-    category: "archive",
-    count: 1,
-    aspect: "4:5",
-    photoRatio: 0.82,
-    defaultTone: "obsidian",
-    previewBg: "#080809",
-    supportsPaper: false,
-    slots: [{ x: 0.072, y: 0.071, w: 0.856, h: 0.834, radius: 0.012 }],
-  },
-  {
-    id: "super-8",
-    name: "Super 8",
-    title: "",
-    subtitle: "",
-    description: "Organic rounded 8mm/16mm film gate with a warm left registration sprocket.",
-    category: "cinema",
-    count: 1,
-    aspect: "4:5",
-    photoRatio: 0.83,
-    defaultTone: "obsidian",
-    previewBg: "#09090a",
-    supportsPaper: false,
-    slots: [{ x: 0.096, y: 0.095, w: 0.837, h: 0.81, radius: 0.026 }],
-  },
-  {
     id: "specimen",
     name: "Specimen",
     title: "",
@@ -845,17 +1160,19 @@ export const PAPER_SWATCHES: readonly { id: TemplatePaperTone; label: string; he
   { id: "white", label: "White", hex: "#ffffff" },
   { id: "ivory", label: "Ivory", hex: "#efeae0" },
   { id: "sage", label: "Sage", hex: "#e5e9e2" },
+  { id: "burgundy", label: "Burgundy", hex: "#4a151b" },
   { id: "black", label: "Black", hex: "#000000" },
 ];
 
 export function isDarkPaper(tone?: TemplatePaperTone): boolean {
-  return tone === "black" || tone === "obsidian";
+  return tone === "black" || tone === "obsidian" || tone === "burgundy";
 }
 
 export function getPaperHex(tone?: TemplatePaperTone): string {
   switch (tone) {
     case "white": return "#ffffff";
     case "sage": return "#e5e9e2";
+    case "burgundy": return "#4a151b";
     case "black": return "#000000";
     case "obsidian": return "#121213";
     default: return "#efeae0";
@@ -898,7 +1215,7 @@ function fitNormBox(maxW: number, maxH: number, targetPixelRatio: number, canvas
 }
 
 export function getInstantCardRect(
-  presetId: "instax-mini" | "polaroid-float",
+  presetId: "instax-mini" | "polaroid-float" | "polaroid-script" | "polaroid-aura",
   aspect: PosterAspect,
 ): TemplateSlotRect {
   const ratio = getPosterRatio(aspect);
@@ -908,6 +1225,42 @@ export function getInstantCardRect(
   const x = (1 - w) / 2;
   const y = Math.max(0.05, (1 - h) / 2 - 0.01);
   return { x, y, w, h, radius: isInstax ? 0.015 : 0.006 };
+}
+
+export function getSwatchCardRect(aspect: PosterAspect): TemplateSlotRect {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(0.62, 0.68, 0.73, ratio);
+  return {
+    x: (1 - w) / 2,
+    y: Math.max(0.075, (1 - h) / 2 - 0.045),
+    w,
+    h,
+    radius: 0.004,
+  };
+}
+
+export function getSpecimenCardRect(aspect: PosterAspect): TemplateSlotRect {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(0.84, 0.72, 1.24, ratio);
+  return {
+    x: (1 - w) / 2,
+    y: (1 - h) / 2,
+    w,
+    h,
+    radius: 0.003,
+  };
+}
+
+export function getPolaroidStackFrontCard(aspect: PosterAspect): TemplateSlotRect {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(0.45, 0.48, 88 / 107, ratio);
+  return {
+    x: 0.34,
+    y: Math.max(0.28, 0.56 - h / 2),
+    w,
+    h,
+    radius: 0.004,
+  };
 }
 
 /**
@@ -958,12 +1311,96 @@ export function getComposedSlotRects(
         radius: 0.003,
       }];
     }
+    case "polaroid-script": {
+      const card = getInstantCardRect("polaroid-script", aspect);
+      return [{
+        x: card.x + card.w * 0.055,
+        y: card.y + card.h * 0.052,
+        w: card.w * 0.89,
+        h: card.h * 0.73,
+        radius: 0.003,
+      }];
+    }
+    case "polaroid-aura": {
+      const card = getInstantCardRect("polaroid-aura", aspect);
+      return [{
+        x: card.x + card.w * 0.048,
+        y: card.y + card.h * 0.048,
+        w: card.w * 0.904,
+        h: card.h * 0.742,
+        radius: 0.002,
+      }];
+    }
+    case "polaroid-stack": {
+      const back = fitNormBox(0.46, 0.62, 0.62, ratio);
+      const backX = 0.08;
+      const backY = Math.max(0.16, (1 - back.h) / 2 + 0.01);
+      const frontCard = getPolaroidStackFrontCard(aspect);
+      return [
+        { x: backX, y: backY, w: back.w, h: back.h },
+        {
+          x: frontCard.x + frontCard.w * 0.06,
+          y: frontCard.y + frontCard.h * 0.06,
+          w: frontCard.w * 0.88,
+          h: frontCard.h * 0.71,
+        },
+      ];
+    }
+    case "medium-67": {
+      const target = ratio >= 1.2 ? 7 / 6 : 6 / 7;
+      const { w, h } = fitNormBox(0.84, 0.79, target, ratio);
+      return [{ x: (1 - w) / 2, y: Math.max(0.08, (1 - h) / 2 - 0.01), w, h, radius: 0.01 }];
+    }
+    case "super-8": {
+      const target = ratio >= 1.2 ? 4 / 3 : 0.84;
+      const { w, h } = fitNormBox(0.8, 0.78, target, ratio);
+      return [{ x: Math.min(1 - w - 0.05, (1 - w) / 2 + 0.025), y: Math.max(0.09, (1 - h) / 2 - 0.01), w, h, radius: 0.026 }];
+    }
+    case "film-trio": {
+      if (ratio >= 0.95) {
+        // Horizontal 120 3-frame strip (3:2 & 1:1)
+        const padX = 0.075;
+        const gap = 0.014;
+        const cellW = (1 - padX * 2 - gap * 2) / 3;
+        const cellH = Math.min(0.56, (cellW * ratio) / 0.88);
+        const y = (1 - cellH) / 2;
+        return [0, 1, 2].map((i) => ({
+          x: padX + i * (cellW + gap),
+          y,
+          w: cellW,
+          h: cellH,
+          radius: 0.004,
+        }));
+      }
+      // Vertical 35mm Unfold-style 3-frame strip (9:16, 4:5, 3:4)
+      const topY = 0.06;
+      const botPad = 0.075;
+      const gap = 0.016;
+      const h = (1 - topY - botPad - gap * 2) / 3;
+      const w = Math.min(0.76, (h * 1.38) / ratio);
+      const x = (1 - w) / 2;
+      return [0, 1, 2].map((i) => ({
+        x,
+        y: topY + i * (h + gap),
+        w,
+        h,
+        radius: 0.005,
+      }));
+    }
     case "cinema": {
       if (aspect === "2.39:1") {
         return [{ x: 0.022, y: 0.03, w: 0.956, h: 0.94, radius: 0.016 }];
       }
       const { w, h } = fitNormBox(0.88, 0.74, 2.39, ratio);
       return [{ x: (1 - w) / 2, y: Math.max(0.08, (1 - h) / 2 - 0.015), w, h, radius: 0.005 }];
+    }
+    case "cinephile":
+    case "cinema-rail":
+      return [{ x: 0, y: 0, w: 1, h: 1 }];
+    case "viewfinder": {
+      const target = ratio >= 1 ? 1.45 : 0.88;
+      const { w, h } = fitNormBox(0.74, 0.7, target, ratio);
+      return [{ x: (1 - w) / 2, y: (1 - h) / 2, w, h, radius: 0.022 }];
     }
     case "chroniques": {
       if (ratio >= 1.2) {
@@ -972,9 +1409,34 @@ export function getComposedSlotRects(
       }
       return [{ x: 0.125, y: 0.1, w: 0.75, h: 0.65 }];
     }
-    case "glass-mount": {
-      return [{ x: 0.111, y: 0.104, w: 0.778, h: 0.749, radius: 0.018 }];
+    case "magazine-cover":
+      return [{ x: 0.075, y: 0.255, w: 0.85, h: 0.685 }];
+    case "swatch-card": {
+      const card = getSwatchCardRect(aspect);
+      const pad = card.w * 0.055;
+      const padY = (pad * ratio);
+      return [{
+        x: card.x + pad,
+        y: card.y + padY,
+        w: card.w - pad * 2,
+        h: card.h * 0.71 - padY,
+      }];
     }
+    case "specimen-card": {
+      const card = getSpecimenCardRect(aspect);
+      const padX = card.w * 0.042;
+      const padTop = card.h * 0.055;
+      return [{
+        x: card.x + padX,
+        y: card.y + padTop,
+        w: card.w - padX * 2,
+        h: card.h * 0.77,
+      }];
+    }
+    case "spiral-journal":
+      return [{ x: 0.035, y: 0.025, w: 0.93, h: 0.425 }];
+    case "glass-mount":
+      return [{ x: 0.111, y: 0.104, w: 0.778, h: 0.749, radius: 0.018 }];
     case "monograph": {
       const topPad = 0.075;
       const botPad = 0.095;
@@ -1001,6 +1463,40 @@ export function getComposedSlotRects(
         h,
         radius: 0.005,
       }));
+    }
+    case "photo-dump": {
+      const startY = 0.135;
+      const gap = 0.015;
+      const h = 0.168;
+      const w = Math.min(0.46, (h * 1.62) / ratio);
+      const x = (1 - w) / 2;
+      return [0, 1, 2, 3].map((i) => ({
+        x,
+        y: startY + i * (h + gap),
+        w,
+        h,
+      }));
+    }
+    case "staircase-4": {
+      const w = 0.24;
+      const h = Math.min(0.205, (w * ratio) / 0.84);
+      const totalH = h * 4;
+      const startY = Math.max(0.06, (1 - totalH) / 2);
+      return [
+        { x: 0.14, y: startY, w, h },
+        { x: 0.37, y: startY + h, w, h },
+        { x: 0.6, y: startY + h * 2, w, h },
+        { x: 0.37, y: startY + h * 3, w, h },
+      ];
+    }
+    case "poetry-frames": {
+      const w = Math.min(0.6, 0.44 / ratio);
+      const x = (1 - w) / 2;
+      return [
+        { x, y: 0.03, w, h: 0.19, radius: 0.032 },
+        { x, y: 0.245, w, h: 0.48, radius: 0.032 },
+        { x, y: 0.75, w, h: 0.2, radius: 0.032 },
+      ];
     }
     case "monolith": {
       const w = ratio >= 1.2 ? 0.62 : 0.68;
@@ -1032,6 +1528,49 @@ export function getComposedSlotRects(
       }
       return rects;
     }
+    case "mosaic-6": {
+      const cellW = 0.252;
+      const cellH = Math.min(0.27, (cellW * ratio) / 0.78);
+      const startX = (1 - cellW * 3) / 2;
+      const startY = Math.max(0.12, (1 - cellH * 2) / 2 - 0.035);
+      const rects: TemplateSlotRect[] = [];
+      for (let row = 0; row < 2; row++) {
+        for (let col = 0; col < 3; col++) {
+          rects.push({
+            x: startX + col * cellW,
+            y: startY + row * cellH,
+            w: cellW,
+            h: cellH,
+          });
+        }
+      }
+      return rects;
+    }
+    case "binder-9": {
+      const leftMargin = 0.135;
+      const rightMargin = 0.075;
+      const gapX = 0.028;
+      const gapY = 0.038;
+      const topArea = 0.185;
+      const botArea = 0.095;
+      const cellW = (1 - leftMargin - rightMargin - gapX * 2) / 3;
+      const maxCellH = (1 - topArea - botArea - gapY * 2) / 3;
+      const cellH = Math.min(maxCellH, (cellW * ratio) / 0.78);
+      const totalH = cellH * 3 + gapY * 2;
+      const startY = topArea + Math.max(0, (1 - topArea - botArea - totalH) / 2);
+      const rects: TemplateSlotRect[] = [];
+      for (let row = 0; row < 3; row++) {
+        for (let col = 0; col < 3; col++) {
+          rects.push({
+            x: leftMargin + col * (cellW + gapX),
+            y: startY + row * (cellH + gapY),
+            w: cellW,
+            h: cellH,
+          });
+        }
+      }
+      return rects;
+    }
     case "poster":
       return [{ x: 0.035, y: 0.028, w: 0.93, h: 0.78 }];
     case "diptych":
@@ -1054,7 +1593,634 @@ export function getComposedSlotRects(
   }
 }
 
-const defaultSamples = [STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[4], STUDIO_ROLL_PHOTOS[1], STUDIO_ROLL_PHOTOS[10], STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[7]];
+/**
+ * Interactive normalized (0..1) text hitboxes for direct tap-on-text popup editing in Compose.
+ * Typography-led templates carry minimal, 100% editable starter copy; clearing any field draws zero text.
+ */
+export function getComposedTextZones(
+  layout: ComposeLayout,
+  aspect: PosterAspect,
+): TemplateTextZone[] {
+  switch (layout) {
+    case "polaroid-script": {
+      const card = getInstantCardRect("polaroid-script", aspect);
+      return [{
+        id: "title",
+        label: "Handwritten Note",
+        placeholder: "Write a handwritten memory…",
+        defaultText: "remembering this light…",
+        maxLength: 48,
+        x: card.x + card.w * 0.05,
+        y: card.y + card.h * 0.79,
+        w: card.w * 0.9,
+        h: card.h * 0.18,
+      }];
+    }
+    case "polaroid-aura": {
+      const card = getInstantCardRect("polaroid-aura", aspect);
+      return [
+        {
+          id: "subtitle",
+          label: "Series Caption",
+          placeholder: "e.g. FROM THE SERIES",
+          defaultText: "FROM THE SERIES",
+          maxLength: 40,
+          x: card.x + card.w * 0.04,
+          y: card.y + card.h * 0.8,
+          w: card.w * 0.56,
+          h: card.h * 0.16,
+        },
+        {
+          id: "title",
+          label: "Print Title",
+          placeholder: "e.g. STILL",
+          defaultText: "STILL",
+          maxLength: 24,
+          x: card.x + card.w * 0.6,
+          y: card.y + card.h * 0.8,
+          w: card.w * 0.36,
+          h: card.h * 0.16,
+        },
+      ];
+    }
+    case "polaroid-stack":
+      return [
+        {
+          id: "title",
+          label: "Collection Label",
+          placeholder: "e.g. Collection vol. 04",
+          defaultText: "Collection vol. 04",
+          maxLength: 36,
+          x: 0.42,
+          y: 0.1,
+          w: 0.48,
+          h: 0.09,
+        },
+        {
+          id: "subtitle",
+          label: "Archive Note",
+          placeholder: "Optional credit or date",
+          defaultText: "Archive Edition",
+          maxLength: 32,
+          x: 0.62,
+          y: 0.79,
+          w: 0.28,
+          h: 0.08,
+        },
+      ];
+    case "instax-mini":
+    case "polaroid-float": {
+      const card = getInstantCardRect(layout, aspect);
+      return [
+        {
+          id: "title",
+          label: "Chin Title",
+          placeholder: "Add a title",
+          maxLength: 42,
+          x: card.x + card.w * 0.06,
+          y: card.y + card.h * 0.79,
+          w: card.w * 0.88,
+          h: card.h * 0.11,
+        },
+        {
+          id: "subtitle",
+          label: "Caption",
+          placeholder: "Optional caption or date",
+          maxLength: 46,
+          x: card.x + card.w * 0.08,
+          y: card.y + card.h * 0.9,
+          w: card.w * 0.84,
+          h: card.h * 0.08,
+        },
+      ];
+    }
+    case "cinephile":
+      return [
+        {
+          id: "title",
+          label: "Film Title",
+          placeholder: "Enter film title",
+          defaultText: "QUIET HOURS",
+          maxLength: 36,
+          x: 0.05,
+          y: 0.72,
+          w: 0.9,
+          h: 0.11,
+        },
+        {
+          id: "body",
+          label: "Quote / Synopsis",
+          placeholder: "Write a movie quote or caption…",
+          defaultText: "A quiet study of late afternoon light, fleeting shadows, and stillness held on 35mm film.",
+          multiline: true,
+          maxLength: 180,
+          x: 0.05,
+          y: 0.835,
+          w: 0.9,
+          h: 0.135,
+        },
+      ];
+    case "cinema-rail":
+      return [
+        {
+          id: "title",
+          label: "Headline",
+          placeholder: "Write headline",
+          defaultText: "Capture Lasting\nMemories",
+          multiline: true,
+          maxLength: 48,
+          x: 0.13,
+          y: 0.62,
+          w: 0.56,
+          h: 0.14,
+        },
+        {
+          id: "subtitle",
+          label: "Bottom Caption",
+          placeholder: "Optional date or location",
+          maxLength: 44,
+          x: 0.13,
+          y: 0.86,
+          w: 0.74,
+          h: 0.09,
+        },
+      ];
+    case "magazine-cover":
+      return [
+        {
+          id: "issue",
+          label: "Issue Number",
+          placeholder: "e.g. 27",
+          defaultText: "27",
+          maxLength: 10,
+          x: 0.06,
+          y: 0.05,
+          w: 0.2,
+          h: 0.11,
+        },
+        {
+          id: "masthead",
+          label: "Masthead",
+          placeholder: "e.g. ATELIER",
+          defaultText: "ATELIER",
+          maxLength: 18,
+          x: 0.29,
+          y: 0.04,
+          w: 0.65,
+          h: 0.11,
+        },
+        {
+          id: "credits",
+          label: "Issue Credits",
+          placeholder: "Contributors or issue notes…",
+          defaultText: "Monographs · Light Studies · Analog Archive · Film Notes",
+          multiline: true,
+          maxLength: 110,
+          x: 0.29,
+          y: 0.155,
+          w: 0.65,
+          h: 0.09,
+        },
+        {
+          id: "title",
+          label: "Feature Title",
+          placeholder: "Cover story headline",
+          defaultText: "THE QUIET SEASON",
+          maxLength: 42,
+          x: 0.1,
+          y: 0.835,
+          w: 0.8,
+          h: 0.09,
+        },
+      ];
+    case "swatch-card": {
+      const card = getSwatchCardRect(aspect);
+      return [
+        {
+          id: "title",
+          label: "Swatch Title",
+          placeholder: "e.g. NOCTURNE",
+          defaultText: "NOCTURNE",
+          maxLength: 26,
+          x: card.x + card.w * 0.05,
+          y: card.y + card.h * 0.72,
+          w: card.w * 0.9,
+          h: card.h * 0.13,
+        },
+        {
+          id: "subtitle",
+          label: "Color Code / Note",
+          placeholder: "Auto HEX if empty",
+          maxLength: 32,
+          x: card.x + card.w * 0.05,
+          y: card.y + card.h * 0.85,
+          w: card.w * 0.9,
+          h: card.h * 0.12,
+        },
+        {
+          id: "leftCredit",
+          label: "Left Footer",
+          placeholder: "Optional edition note",
+          defaultText: "EDITION 2026",
+          maxLength: 40,
+          x: 0.06,
+          y: 0.84,
+          w: 0.42,
+          h: 0.1,
+        },
+        {
+          id: "rightCredit",
+          label: "Right Footer",
+          placeholder: "Optional archive credit",
+          defaultText: "ANALOG ARCHIVE",
+          maxLength: 40,
+          x: 0.52,
+          y: 0.84,
+          w: 0.42,
+          h: 0.1,
+        },
+      ];
+    }
+    case "specimen-card": {
+      const card = getSpecimenCardRect(aspect);
+      const bandY = card.y + card.h * 0.83;
+      const bandH = card.h * 0.16;
+      return [
+        {
+          id: "leftMeta",
+          label: "Location & Date",
+          placeholder: "e.g. KYOTO\n11 / 26",
+          defaultText: "KYOTO\n11 / 26",
+          multiline: true,
+          maxLength: 36,
+          x: card.x + card.w * 0.03,
+          y: bandY,
+          w: card.w * 0.3,
+          h: bandH,
+        },
+        {
+          id: "title",
+          label: "Center Title",
+          placeholder: "e.g. BLUE?",
+          defaultText: "BLUE?",
+          maxLength: 24,
+          x: card.x + card.w * 0.33,
+          y: bandY,
+          w: card.w * 0.34,
+          h: bandH,
+        },
+        {
+          id: "rightMeta",
+          label: "Author / Film",
+          placeholder: "e.g. 35MM\nISO 400",
+          defaultText: "35MM\nISO 400",
+          multiline: true,
+          maxLength: 36,
+          x: card.x + card.w * 0.67,
+          y: bandY,
+          w: card.w * 0.3,
+          h: bandH,
+        },
+      ];
+    }
+    case "spiral-journal":
+      return [
+        {
+          id: "issue",
+          label: "Entry Index",
+          placeholder: "( 001 )",
+          defaultText: "( 001 )",
+          maxLength: 16,
+          x: 0.06,
+          y: 0.54,
+          w: 0.32,
+          h: 0.09,
+        },
+        {
+          id: "title",
+          label: "Page Header",
+          placeholder: "FIELD JOURNAL",
+          defaultText: "FIELD JOURNAL",
+          maxLength: 34,
+          x: 0.44,
+          y: 0.54,
+          w: 0.5,
+          h: 0.09,
+        },
+        {
+          id: "noteLeft",
+          label: "Left Notes",
+          placeholder: "Write field notes…",
+          defaultText: "MORNING LIGHT\nQUIET COASTLINE\n35MM ROLL 04",
+          multiline: true,
+          maxLength: 140,
+          x: 0.06,
+          y: 0.72,
+          w: 0.42,
+          h: 0.21,
+        },
+        {
+          id: "noteRight",
+          label: "Right Notes",
+          placeholder: "Write right-column notes…",
+          defaultText: "NOTES ON STILLNESS\nAND NATURAL COLOR\nSHOT ON LOCATION",
+          multiline: true,
+          maxLength: 140,
+          x: 0.52,
+          y: 0.72,
+          w: 0.42,
+          h: 0.21,
+        },
+      ];
+    case "photo-dump": {
+      const slots = getComposedSlotRects("photo-dump", aspect);
+      const sideW = Math.max(0.14, slots[0].x - 0.03);
+      return [
+        {
+          id: "tagLeft",
+          label: "Left Tag",
+          placeholder: "(photo dump)",
+          defaultText: "(photo dump)",
+          maxLength: 24,
+          x: 0.02,
+          y: 0.43,
+          w: sideW,
+          h: 0.14,
+        },
+        {
+          id: "tagRight",
+          label: "Right Tag",
+          placeholder: "(from Nov.)",
+          defaultText: "(from Nov.)",
+          maxLength: 24,
+          x: 1 - sideW - 0.02,
+          y: 0.43,
+          w: sideW,
+          h: 0.14,
+        },
+      ];
+    }
+    case "staircase-4":
+      return [
+        {
+          id: "subtitle",
+          label: "Date Stamp",
+          placeholder: "30.11.2026",
+          defaultText: "30.11.2026",
+          maxLength: 20,
+          x: 0.62,
+          y: 0.12,
+          w: 0.32,
+          h: 0.1,
+        },
+        {
+          id: "title",
+          label: "Exhibition Title",
+          placeholder: "WINTER\nARCHIVE",
+          defaultText: "WINTER\nARCHIVE",
+          multiline: true,
+          maxLength: 36,
+          x: 0.05,
+          y: 0.54,
+          w: 0.28,
+          h: 0.14,
+        },
+      ];
+    case "poetry-frames":
+      return [
+        {
+          id: "tagLeft",
+          label: "Left Side Note",
+          placeholder: "MY STORIES",
+          defaultText: "MY STORIES",
+          maxLength: 24,
+          x: 0.01,
+          y: 0.32,
+          w: 0.18,
+          h: 0.34,
+        },
+        {
+          id: "tagRight",
+          label: "Right Side Note",
+          placeholder: "STILLNESS",
+          defaultText: "STILLNESS",
+          maxLength: 24,
+          x: 0.81,
+          y: 0.32,
+          w: 0.18,
+          h: 0.34,
+        },
+      ];
+    case "mosaic-6":
+      return [{
+        id: "title",
+        label: "Footer Colophon",
+        placeholder: "2026  |  ARCHIVE",
+        defaultText: "2026  |  ARCHIVE",
+        maxLength: 40,
+        x: 0.14,
+        y: 0.83,
+        w: 0.72,
+        h: 0.11,
+      }];
+    case "binder-9":
+      return [
+        {
+          id: "leftMeta",
+          label: "Left Header",
+          placeholder: "ARCHIVE SPECIMEN\nVOL. 01",
+          defaultText: "ARCHIVE SPECIMEN\nVOL. 01",
+          multiline: true,
+          maxLength: 44,
+          x: 0.13,
+          y: 0.04,
+          w: 0.28,
+          h: 0.1,
+        },
+        {
+          id: "title",
+          label: "Center Header",
+          placeholder: "SERIES 09",
+          defaultText: "SERIES 09",
+          maxLength: 24,
+          x: 0.42,
+          y: 0.04,
+          w: 0.24,
+          h: 0.1,
+        },
+        {
+          id: "rightMeta",
+          label: "Right Header",
+          placeholder: "35MM · 2026",
+          defaultText: "35MM · 2026",
+          maxLength: 24,
+          x: 0.67,
+          y: 0.04,
+          w: 0.26,
+          h: 0.1,
+        },
+      ];
+    case "cinema": {
+      const [slot] = getComposedSlotRects("cinema", aspect);
+      if (aspect === "2.39:1") {
+        return [{
+          id: "title",
+          label: "Title",
+          placeholder: "Add a title",
+          maxLength: 48,
+          x: 0.1,
+          y: 0.78,
+          w: 0.8,
+          h: 0.18,
+        }];
+      }
+      return [
+        {
+          id: "title",
+          label: "Title",
+          placeholder: "Add a title",
+          maxLength: 48,
+          x: 0.08,
+          y: Math.min(0.84, slot.y + slot.h + 0.015),
+          w: 0.84,
+          h: 0.09,
+        },
+        {
+          id: "subtitle",
+          label: "Caption",
+          placeholder: "Optional caption or date",
+          maxLength: 56,
+          x: 0.08,
+          y: Math.min(0.92, slot.y + slot.h + 0.1),
+          w: 0.84,
+          h: 0.07,
+        },
+      ];
+    }
+    case "monograph":
+      return [{
+        id: "title",
+        label: "Vertical Title",
+        placeholder: "Add a title",
+        maxLength: 42,
+        x: 0.02,
+        y: 0.15,
+        w: 0.15,
+        h: 0.7,
+      }];
+    case "monolith":
+      return [
+        {
+          id: "title",
+          label: "Exhibition Title",
+          placeholder: "Add a title",
+          maxLength: 42,
+          x: 0.14,
+          y: 0.81,
+          w: 0.72,
+          h: 0.11,
+        },
+        {
+          id: "subtitle",
+          label: "Perimeter Note",
+          placeholder: "Optional date or place",
+          maxLength: 40,
+          x: 0.84,
+          y: 0.14,
+          w: 0.14,
+          h: 0.56,
+        },
+      ];
+    case "contact-sheet":
+      return [
+        {
+          id: "title",
+          label: "Sheet Title",
+          placeholder: "Add a title",
+          maxLength: 36,
+          x: 0.06,
+          y: 0.02,
+          w: 0.52,
+          h: 0.08,
+        },
+        {
+          id: "subtitle",
+          label: "Stock / Date",
+          placeholder: "Optional label",
+          maxLength: 32,
+          x: 0.58,
+          y: 0.02,
+          w: 0.36,
+          h: 0.08,
+        },
+      ];
+    case "chroniques":
+      return [
+        {
+          id: "title",
+          label: "Title",
+          placeholder: "Add a title",
+          maxLength: 48,
+          x: 0.12,
+          y: 0.77,
+          w: 0.76,
+          h: 0.09,
+        },
+        {
+          id: "subtitle",
+          label: "Caption",
+          placeholder: "Optional caption or edition",
+          maxLength: 56,
+          x: 0.12,
+          y: 0.86,
+          w: 0.76,
+          h: 0.08,
+        },
+      ];
+    default:
+      return [{
+        id: "title",
+        label: "Title",
+        placeholder: "Add a title",
+        maxLength: 48,
+        x: 0.1,
+        y: 0.85,
+        w: 0.8,
+        h: 0.11,
+      }];
+  }
+}
+
+export function getDefaultTextFields(layout: ComposeLayout): {
+  title: string;
+  subtitle: string;
+  textFields: Record<string, string>;
+} {
+  const preset = getCameraFramePreset(layout);
+  const zones = getComposedTextZones(layout, preset?.aspect ?? "4:5");
+  let title = "";
+  let subtitle = "";
+  const textFields: Record<string, string> = {};
+  for (const zone of zones) {
+    if (!zone.defaultText) continue;
+    if (zone.id === "title") title = zone.defaultText;
+    else if (zone.id === "subtitle") subtitle = zone.defaultText;
+    else textFields[zone.id] = zone.defaultText;
+  }
+  return { title, subtitle, textFields };
+}
+
+const defaultSamples = [
+  STUDIO_ROLL_PHOTOS[0],
+  STUDIO_ROLL_PHOTOS[4],
+  STUDIO_ROLL_PHOTOS[1],
+  STUDIO_ROLL_PHOTOS[10],
+  STUDIO_ROLL_PHOTOS[3],
+  STUDIO_ROLL_PHOTOS[7],
+  STUDIO_ROLL_PHOTOS[2],
+  STUDIO_ROLL_PHOTOS[5],
+  STUDIO_ROLL_PHOTOS[8],
+];
 const presetSamples: Partial<Record<CameraFramePreset, readonly (typeof STUDIO_ROLL_PHOTOS)[number][]>> = {
   "field-notes": [STUDIO_ROLL_PHOTOS[11]],
   "quiet-pair": [STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[7]],
@@ -1075,6 +2241,21 @@ const presetSamples: Partial<Record<CameraFramePreset, readonly (typeof STUDIO_R
   stanza: [STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[10]],
   "triptych-grid": [STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[5], STUDIO_ROLL_PHOTOS[0]],
   "polaroid-float": [STUDIO_ROLL_PHOTOS[7]],
+  "polaroid-script": [STUDIO_ROLL_PHOTOS[8]],
+  "polaroid-aura": [STUDIO_ROLL_PHOTOS[10]],
+  "polaroid-stack": [STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[7]],
+  "film-trio": [STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[4], STUDIO_ROLL_PHOTOS[10]],
+  cinephile: [STUDIO_ROLL_PHOTOS[5]],
+  "cinema-rail": [STUDIO_ROLL_PHOTOS[10]],
+  "magazine-cover": [STUDIO_ROLL_PHOTOS[8]],
+  "swatch-card": [STUDIO_ROLL_PHOTOS[2]],
+  "specimen-card": [STUDIO_ROLL_PHOTOS[1]],
+  "spiral-journal": [STUDIO_ROLL_PHOTOS[0]],
+  "photo-dump": [STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[11], STUDIO_ROLL_PHOTOS[8], STUDIO_ROLL_PHOTOS[5]],
+  "staircase-4": [STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[7], STUDIO_ROLL_PHOTOS[9], STUDIO_ROLL_PHOTOS[5]],
+  "poetry-frames": [STUDIO_ROLL_PHOTOS[4], STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[10]],
+  "mosaic-6": [STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[2], STUDIO_ROLL_PHOTOS[4], STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[8], STUDIO_ROLL_PHOTOS[10]],
+  "binder-9": [STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[1], STUDIO_ROLL_PHOTOS[2], STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[4], STUDIO_ROLL_PHOTOS[5], STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[7], STUDIO_ROLL_PHOTOS[8]],
   "contact-strip": [STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[11], STUDIO_ROLL_PHOTOS[9], STUDIO_ROLL_PHOTOS[10]],
   "photobooth-4": [STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[7], STUDIO_ROLL_PHOTOS[8], STUDIO_ROLL_PHOTOS[10]],
   "triptych-press": [STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[10]],
