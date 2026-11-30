@@ -28,6 +28,7 @@ export interface CameraFrameSpec {
   category: Exclude<TemplateCategory, "all">;
   count: number;
   aspect: PosterAspect;
+  allowedAspects?: readonly PosterAspect[];
   photoRatio: number;
   defaultTone: TemplatePaperTone;
   previewBg: string;
@@ -39,39 +40,259 @@ export interface CameraFrameSpec {
   fixedAspect?: boolean;
 }
 
+export const TEMPLATE_CATEGORIES: readonly { id: TemplateCategory; label: string }[] = [
+  { id: "all", label: "All" },
+  { id: "film", label: "Film" },
+  { id: "cinema", label: "Cinema" },
+  { id: "editorial", label: "Editorial" },
+  { id: "strip", label: "Strip" },
+  { id: "archive", label: "Archive" },
+];
+
 export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
   {
     id: "sprocket-135",
     name: "35mm Gate",
     title: "",
-    subtitle: "35MM · KS 1870",
+    subtitle: "",
     description: "True 3:2 frame inside physical 35mm sprocket perforations and amber DX edge markings.",
     category: "film",
     count: 1,
     aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4", "1:1", "3:2"],
     photoRatio: 3 / 2,
-    defaultTone: "obsidian",
-    previewBg: "#0a0a0b",
-    supportsPaper: false,
-    fixedAspect: true,
-    slots: [{ x: 0.07, y: 0.255, w: 0.86, h: 0.459 }],
+    defaultTone: "black",
+    previewBg: "#000000",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.07, y: 0.256, w: 0.86, h: 0.459 }],
   },
   {
     id: "over-sprocket",
     name: "Over-Sprocket",
     title: "",
-    subtitle: "PANORAMIC 135",
+    subtitle: "",
     description: "Full-bleed panoramic exposure burned straight across the 35mm sprocket holes.",
     category: "film",
     count: 1,
     aspect: "3:2",
-    photoRatio: 3 / 2,
-    defaultTone: "obsidian",
-    previewBg: "#0b0b0c",
+    allowedAspects: ["3:2", "4:5", "1:1"],
+    photoRatio: 1.77,
+    defaultTone: "black",
+    previewBg: "#000000",
     supportsPaper: false,
-    fixedAspect: true,
-    slots: [{ x: 0.04, y: 0.08, w: 0.92, h: 0.778 }],
+    fixedAspect: false,
+    slots: [{ x: 0.04, y: 0.085, w: 0.92, h: 0.779 }],
   },
+  {
+    id: "square-120",
+    name: "120 Square",
+    title: "",
+    subtitle: "",
+    description: "Classic 6×6 medium-format black rebate border with start arrows and edge numerals.",
+    category: "film",
+    count: 1,
+    aspect: "1:1",
+    allowedAspects: ["1:1", "4:5", "3:4", "9:16", "3:2"],
+    photoRatio: 1,
+    defaultTone: "black",
+    previewBg: "#000000",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.12, y: 0.12, w: 0.76, h: 0.76 }],
+  },
+  {
+    id: "slide-mount",
+    name: "Slide Mount",
+    title: "",
+    subtitle: "",
+    description: "Cardboard 50×50 positive slide mount with debossed seal lines and stamped numbering.",
+    category: "film",
+    count: 1,
+    aspect: "1:1",
+    allowedAspects: ["1:1", "4:5", "3:4", "9:16", "3:2"],
+    photoRatio: 1.127,
+    defaultTone: "ivory",
+    previewBg: "#efeae0",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.145, y: 0.175, w: 0.71, h: 0.63, radius: 0.014 }],
+  },
+  {
+    id: "instax-mini",
+    name: "Instax Mini",
+    title: "",
+    subtitle: "",
+    description: "True-proportion instant film card with thick bottom chin and selectable satin paper stock.",
+    category: "film",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4", "1:1"],
+    photoRatio: 0.742,
+    defaultTone: "white",
+    previewBg: "#151517",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.219, y: 0.121, w: 0.562, h: 0.606, radius: 0.006 }],
+  },
+  {
+    id: "polaroid-float",
+    name: "Instant",
+    title: "",
+    subtitle: "",
+    description: "Classic square Polaroid print with recessed emulsion lip and selectable card stock over a soft backdrop.",
+    category: "film",
+    count: 1,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4", "1:1"],
+    photoRatio: 1,
+    defaultTone: "white",
+    previewBg: "#1a1b1e",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.15, y: 0.249, w: 0.7, h: 0.394, radius: 0.004 }],
+  },
+  {
+    id: "cinema",
+    name: "Cinema",
+    title: "",
+    subtitle: "",
+    description: "True 2.39:1 widescreen film still mounted on selectable gallery paper across any format.",
+    category: "cinema",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4", "1:1", "3:2", "2.39:1"],
+    photoRatio: 2.39,
+    defaultTone: "black",
+    previewBg: "#000000",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.06, y: 0.338, w: 0.88, h: 0.295, radius: 0.005 }],
+  },
+  {
+    id: "chroniques",
+    name: "Chroniques",
+    title: "",
+    subtitle: "",
+    description: "Fine cotton rag book plate with generous margins and optional centered colophon.",
+    category: "editorial",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4", "1:1", "3:2"],
+    photoRatio: 4 / 5,
+    defaultTone: "ivory",
+    previewBg: "#efeae0",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.125, y: 0.1, w: 0.75, h: 0.65 }],
+  },
+  {
+    id: "glass-mount",
+    name: "Glass Mount",
+    title: "",
+    subtitle: "",
+    description: "Translucent Liquid Glass mount framing a recessed fine-art print.",
+    category: "editorial",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4", "1:1"],
+    photoRatio: 0.83,
+    defaultTone: "black",
+    previewBg: "#1a1d24",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [{ x: 0.111, y: 0.104, w: 0.778, h: 0.749, radius: 0.018 }],
+  },
+  {
+    id: "monograph",
+    name: "Monograph",
+    title: "",
+    subtitle: "",
+    description: "Asymmetric editorial story column with vertical serif gutter rule.",
+    category: "editorial",
+    count: 3,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 1.58,
+    defaultTone: "ivory",
+    previewBg: "#efeae0",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.19, y: 0.075, w: 0.75, h: 0.266 },
+      { x: 0.19, y: 0.357, w: 0.75, h: 0.266 },
+      { x: 0.19, y: 0.639, w: 0.75, h: 0.266 },
+    ],
+  },
+  {
+    id: "photobooth-4",
+    name: "Photobooth",
+    title: "",
+    subtitle: "",
+    description: "Classic 4-frame vertical photobooth paper strip with subtle date imprint.",
+    category: "strip",
+    count: 4,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 1.66,
+    defaultTone: "white",
+    previewBg: "#ffffff",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.197, y: 0.036, w: 0.606, h: 0.2055 },
+      { x: 0.197, y: 0.2555, w: 0.606, h: 0.2055 },
+      { x: 0.197, y: 0.475, w: 0.606, h: 0.2055 },
+      { x: 0.197, y: 0.6945, w: 0.606, h: 0.2055 },
+    ],
+  },
+  {
+    id: "monolith",
+    name: "Monolith",
+    title: "",
+    subtitle: "",
+    description: "Museum exhibition poster with vertical perimeter typography.",
+    category: "archive",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4", "1:1", "3:2"],
+    photoRatio: 0.78,
+    defaultTone: "black",
+    previewBg: "#000000",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.16, y: 0.1, w: 0.68, h: 0.7 }],
+  },
+  {
+    id: "contact-sheet",
+    name: "Contact Sheet",
+    title: "",
+    subtitle: "",
+    description: "Darkroom 3×2 film contact sheet with sprockets, amber edge codes, and a grease-pencil hero mark.",
+    category: "archive",
+    count: 6,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "1:1", "9:16"],
+    photoRatio: 3 / 2,
+    defaultTone: "black",
+    previewBg: "#000000",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0.07, y: 0.136, w: 0.417, h: 0.2224 },
+      { x: 0.513, y: 0.136, w: 0.417, h: 0.2224 },
+      { x: 0.07, y: 0.4144, w: 0.417, h: 0.2224 },
+      { x: 0.513, y: 0.4144, w: 0.417, h: 0.2224 },
+      { x: 0.07, y: 0.6928, w: 0.417, h: 0.2224 },
+      { x: 0.513, y: 0.6928, w: 0.417, h: 0.2224 },
+    ],
+  },
+] as const;
+
+/**
+ * Retired frame presets kept strictly for backward compatibility with saved pieces & drafts.
+ */
+export const LEGACY_CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
   {
     id: "half-sprocket",
     name: "Half-Frame 35",
@@ -92,74 +313,9 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     ],
   },
   {
-    id: "square-120",
-    name: "120 Square",
-    title: "",
-    subtitle: "6×6 MEDIUM FORMAT",
-    description: "Classic 6×6 medium-format black rebate border with start arrows and edge numerals.",
-    category: "film",
-    count: 1,
-    aspect: "1:1",
-    photoRatio: 1,
-    defaultTone: "obsidian",
-    previewBg: "#09090a",
-    supportsPaper: false,
-    fixedAspect: true,
-    slots: [{ x: 0.11, y: 0.11, w: 0.78, h: 0.78 }],
-  },
-  {
-    id: "slide-mount",
-    name: "Slide Mount",
-    title: "",
-    subtitle: "50×50 REVERSAL",
-    description: "Cardboard 50×50 positive slide mount with debossed seal lines and stamped numbering.",
-    category: "film",
-    count: 1,
-    aspect: "1:1",
-    photoRatio: 3 / 4,
-    defaultTone: "ivory",
-    previewBg: "#efeae0",
-    supportsPaper: true,
-    fixedAspect: true,
-    slots: [{ x: 0.145, y: 0.185, w: 0.71, h: 0.63, radius: 0.015 }],
-  },
-  {
-    id: "instax-mini",
-    name: "Instax Mini",
-    title: "Instant No. 01",
-    subtitle: "ISO 800",
-    description: "True-proportion instant film card with thick bottom chin and tactile paper finish.",
-    category: "film",
-    count: 1,
-    aspect: "4:5",
-    photoRatio: 0.74,
-    defaultTone: "ivory",
-    previewBg: "#efeae0",
-    supportsPaper: true,
-    fixedAspect: true,
-    slots: [{ x: 0.207, y: 0.108, w: 0.585, h: 0.633, radius: 0.008 }],
-  },
-  {
-    id: "chroniques",
-    name: "Chroniques",
-    title: "Chroniques",
-    subtitle: "EDITION NUMÉROTÉE",
-    description: "Fine cotton rag book plate with generous margins and quiet centered colophon.",
-    category: "film",
-    count: 1,
-    aspect: "4:5",
-    photoRatio: 4 / 5,
-    defaultTone: "ivory",
-    previewBg: "#efeae0",
-    supportsPaper: true,
-    fixedAspect: false,
-    captionAt: 0.81,
-    slots: [{ x: 0.13, y: 0.11, w: 0.74, h: 0.63 }],
-  },
-  {
     id: "quiet-pair",
     name: "Quiet Pair",
-    title: "In passing",
+    title: "",
     subtitle: "",
     description: "An asymmetrical diptych for a scene and the detail that goes with it.",
     category: "editorial",
@@ -179,7 +335,7 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
   {
     id: "light-studies",
     name: "Light Studies",
-    title: "Light studies",
+    title: "",
     subtitle: "",
     description: "One wide photograph and two smaller studies on a dark mount.",
     category: "editorial",
@@ -201,7 +357,7 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     id: "lookbook",
     name: "Lookbook",
     title: "",
-    subtitle: "EDITORIAL ISSUE",
+    subtitle: "",
     description: "Three-tier magazine spread pairing full-bleed plates with a clean inset caption band.",
     category: "editorial",
     count: 3,
@@ -218,46 +374,10 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     ],
   },
   {
-    id: "glass-mount",
-    name: "Glass Mount",
-    title: "",
-    subtitle: "",
-    description: "Translucent Liquid Glass mount framing a recessed fine-art print.",
-    category: "editorial",
-    count: 1,
-    aspect: "4:5",
-    photoRatio: 0.83,
-    defaultTone: "obsidian",
-    previewBg: "#1a1d24",
-    supportsPaper: false,
-    fixedAspect: false,
-    slots: [{ x: 0.111, y: 0.104, w: 0.778, h: 0.749, radius: 0.02 }],
-  },
-  {
-    id: "monograph",
-    name: "Monograph",
-    title: "",
-    subtitle: "SERIES · 35MM",
-    description: "Asymmetric 9:16 story column with vertical serif gutter rule.",
-    category: "editorial",
-    count: 3,
-    aspect: "9:16",
-    photoRatio: 1.56,
-    defaultTone: "ivory",
-    previewBg: "#efeae0",
-    supportsPaper: true,
-    fixedAspect: false,
-    slots: [
-      { x: 0.189, y: 0.073, w: 0.752, h: 0.272 },
-      { x: 0.189, y: 0.358, w: 0.752, h: 0.272 },
-      { x: 0.189, y: 0.642, w: 0.752, h: 0.272 },
-    ],
-  },
-  {
     id: "exhibition",
     name: "Exhibition",
     title: "",
-    subtitle: "ARCHIVE",
+    subtitle: "",
     description: "Museum catalog triptych on gallery paper with corner issue metadata.",
     category: "editorial",
     count: 3,
@@ -274,26 +394,10 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     ],
   },
   {
-    id: "cinema",
-    name: "Cinema",
-    title: "",
-    subtitle: "2.39:1 STILL",
-    description: "Widescreen 2.39:1 film still with subtle letterbox scrim & optional italic title.",
-    category: "cinema",
-    count: 1,
-    aspect: "2.39:1",
-    photoRatio: 2.39,
-    defaultTone: "obsidian",
-    previewBg: "#121213",
-    supportsPaper: false,
-    fixedAspect: true,
-    slots: [{ x: 0.022, y: 0.03, w: 0.956, h: 0.94, radius: 0.024 }],
-  },
-  {
     id: "triptych-press",
     name: "Press",
     title: "",
-    subtitle: "A TROUVAILLE PRINT",
+    subtitle: "",
     description: "Split theatrical poster with an archival credit band between two wide stills.",
     category: "cinema",
     count: 2,
@@ -309,26 +413,10 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     ],
   },
   {
-    id: "polaroid-float",
-    name: "Instant",
-    title: "",
-    subtitle: "",
-    description: "Floating crisp white instant print suspended over a softly blurred dark backdrop.",
-    category: "strip",
-    count: 1,
-    aspect: "9:16",
-    photoRatio: 0.98,
-    defaultTone: "obsidian",
-    previewBg: "#1b1c20",
-    supportsPaper: false,
-    fixedAspect: true,
-    slots: [{ x: 0.198, y: 0.292, w: 0.604, h: 0.348 }],
-  },
-  {
     id: "contact-strip",
     name: "Sprocket",
     title: "",
-    subtitle: "35MM NEGATIVE STRIP",
+    subtitle: "",
     description: "Centered black 35mm sprocket film strip floating on a clean gallery paper sheet.",
     category: "strip",
     count: 4,
@@ -345,72 +433,6 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
       { x: 0.304, y: 0.732, w: 0.393, h: 0.219 },
     ],
   },
-  {
-    id: "photobooth-4",
-    name: "Photobooth",
-    title: "",
-    subtitle: "FOUR-SHOT STRIP",
-    description: "Classic 4-frame vertical photobooth paper strip with subtle date imprint.",
-    category: "strip",
-    count: 4,
-    aspect: "9:16",
-    photoRatio: 1.71,
-    defaultTone: "white",
-    previewBg: "#ffffff",
-    supportsPaper: true,
-    fixedAspect: true,
-    slots: [
-      { x: 0.176, y: 0.03, w: 0.648, h: 0.2125 },
-      { x: 0.176, y: 0.255, w: 0.648, h: 0.2125 },
-      { x: 0.176, y: 0.48, w: 0.648, h: 0.2125 },
-      { x: 0.176, y: 0.705, w: 0.648, h: 0.2125 },
-    ],
-  },
-  {
-    id: "monolith",
-    name: "Monolith",
-    title: "",
-    subtitle: "ARCHIVE EDITION",
-    description: "Museum exhibition poster with vertical perimeter typography.",
-    category: "archive",
-    count: 1,
-    aspect: "4:5",
-    photoRatio: 0.78,
-    defaultTone: "obsidian",
-    previewBg: "#0c0c0d",
-    supportsPaper: true,
-    fixedAspect: false,
-    slots: [{ x: 0.159, y: 0.095, w: 0.681, h: 0.702 }],
-  },
-  {
-    id: "contact-sheet",
-    name: "Contact Sheet",
-    title: "",
-    subtitle: "35MM PROOF SHEET",
-    description: "Darkroom 3×2 film contact sheet with sprockets, amber edge codes, and a grease-pencil hero mark.",
-    category: "archive",
-    count: 6,
-    aspect: "4:5",
-    photoRatio: 3 / 2,
-    defaultTone: "obsidian",
-    previewBg: "#0a0a0b",
-    supportsPaper: false,
-    fixedAspect: true,
-    slots: [
-      { x: 0.07, y: 0.119, w: 0.417, h: 0.222 },
-      { x: 0.513, y: 0.119, w: 0.417, h: 0.222 },
-      { x: 0.07, y: 0.4, w: 0.417, h: 0.222 },
-      { x: 0.513, y: 0.4, w: 0.417, h: 0.222 },
-      { x: 0.07, y: 0.681, w: 0.417, h: 0.222 },
-      { x: 0.513, y: 0.681, w: 0.417, h: 0.222 },
-    ],
-  },
-] as const;
-
-/**
- * Retired frame presets kept strictly for backward compatibility with saved pieces & drafts.
- */
-export const LEGACY_CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
   {
     id: "instant-paper",
     name: "Instant Paper",
@@ -823,8 +845,22 @@ export const PAPER_SWATCHES: readonly { id: TemplatePaperTone; label: string; he
   { id: "white", label: "White", hex: "#ffffff" },
   { id: "ivory", label: "Ivory", hex: "#efeae0" },
   { id: "sage", label: "Sage", hex: "#e5e9e2" },
-  { id: "obsidian", label: "Obsidian", hex: "#141415" },
+  { id: "black", label: "Black", hex: "#000000" },
 ];
+
+export function isDarkPaper(tone?: TemplatePaperTone): boolean {
+  return tone === "black" || tone === "obsidian";
+}
+
+export function getPaperHex(tone?: TemplatePaperTone): string {
+  switch (tone) {
+    case "white": return "#ffffff";
+    case "sage": return "#e5e9e2";
+    case "black": return "#000000";
+    case "obsidian": return "#121213";
+    default: return "#efeae0";
+  }
+}
 
 export function getCameraFramePreset(layout: ComposeLayout) {
   return (
@@ -836,10 +872,185 @@ export function getCameraFramePreset(layout: ComposeLayout) {
 export function getPosterRatio(aspect: PosterAspect) {
   switch (aspect) {
     case "1:1": return 1;
+    case "3:4": return 3 / 4;
     case "3:2": return 1.5;
     case "2.39:1": return 2.39;
     case "9:16": return 9 / 16;
     default: return 4 / 5;
+  }
+}
+
+export function getAllowedAspects(layout: ComposeLayout): readonly PosterAspect[] {
+  const preset = getCameraFramePreset(layout);
+  if (preset?.allowedAspects?.length) return preset.allowedAspects;
+  if (preset?.fixedAspect) return [preset.aspect];
+  return ["4:5", "9:16", "3:4", "1:1"];
+}
+
+function fitNormBox(maxW: number, maxH: number, targetPixelRatio: number, canvasRatio: number) {
+  let w = maxW;
+  let h = (w * canvasRatio) / targetPixelRatio;
+  if (h > maxH) {
+    h = maxH;
+    w = (h * targetPixelRatio) / canvasRatio;
+  }
+  return { w, h };
+}
+
+export function getInstantCardRect(
+  presetId: "instax-mini" | "polaroid-float",
+  aspect: PosterAspect,
+): TemplateSlotRect {
+  const ratio = getPosterRatio(aspect);
+  const isInstax = presetId === "instax-mini";
+  const cardRatio = isInstax ? 54 / 86 : 88 / 107;
+  const { w, h } = fitNormBox(isInstax ? 0.74 : 0.78, isInstax ? 0.84 : 0.82, cardRatio, ratio);
+  const x = (1 - w) / 2;
+  const y = Math.max(0.05, (1 - h) / 2 - 0.01);
+  return { x, y, w, h, radius: isInstax ? 0.015 : 0.006 };
+}
+
+/**
+ * Single source of truth for normalized (0..1) photo slot coordinates for any (layout, aspect).
+ * Shared by posterComposer.ts, FrameTemplateArt.tsx, and ComposeScreen interactive drag/pinch overlay.
+ */
+export function getComposedSlotRects(
+  layout: ComposeLayout,
+  aspect: PosterAspect,
+): TemplateSlotRect[] {
+  const ratio = getPosterRatio(aspect);
+
+  switch (layout) {
+    case "sprocket-135": {
+      const { w, h } = fitNormBox(0.86, ratio >= 1.2 ? 0.66 : 0.56, 3 / 2, ratio);
+      return [{ x: (1 - w) / 2, y: Math.max(0.14, (1 - h) / 2 - 0.015), w, h, radius: 0.007 }];
+    }
+    case "over-sprocket": {
+      const { w, h } = fitNormBox(0.92, 0.78, 1.77, ratio);
+      const y = ratio >= 1.2 ? 0.085 : Math.max(0.08, (1 - h) / 2 - 0.015);
+      return [{ x: (1 - w) / 2, y, w, h, radius: 0.004 }];
+    }
+    case "square-120": {
+      const { w, h } = fitNormBox(0.76, ratio >= 1.2 ? 0.68 : 0.76, 1, ratio);
+      return [{ x: (1 - w) / 2, y: Math.max(0.1, (1 - h) / 2 - 0.01), w, h, radius: 0.007 }];
+    }
+    case "slide-mount": {
+      const { w, h } = fitNormBox(0.71, ratio >= 1.2 ? 0.6 : 0.63, 1.127, ratio);
+      return [{ x: (1 - w) / 2, y: Math.max(0.14, (1 - h) / 2 - 0.01), w, h, radius: 0.014 }];
+    }
+    case "instax-mini": {
+      const card = getInstantCardRect("instax-mini", aspect);
+      return [{
+        x: card.x + card.w * 0.074,
+        y: card.y + card.h * 0.058,
+        w: card.w * 0.852,
+        h: card.h * 0.721,
+        radius: 0.005,
+      }];
+    }
+    case "polaroid-float": {
+      const card = getInstantCardRect("polaroid-float", aspect);
+      return [{
+        x: card.x + card.w * 0.051,
+        y: card.y + card.h * 0.051,
+        w: card.w * 0.898,
+        h: card.h * 0.738,
+        radius: 0.003,
+      }];
+    }
+    case "cinema": {
+      if (aspect === "2.39:1") {
+        return [{ x: 0.022, y: 0.03, w: 0.956, h: 0.94, radius: 0.016 }];
+      }
+      const { w, h } = fitNormBox(0.88, 0.74, 2.39, ratio);
+      return [{ x: (1 - w) / 2, y: Math.max(0.08, (1 - h) / 2 - 0.015), w, h, radius: 0.005 }];
+    }
+    case "chroniques": {
+      if (ratio >= 1.2) {
+        const { w, h } = fitNormBox(0.74, 0.64, 1.45, ratio);
+        return [{ x: (1 - w) / 2, y: 0.095, w, h }];
+      }
+      return [{ x: 0.125, y: 0.1, w: 0.75, h: 0.65 }];
+    }
+    case "glass-mount": {
+      return [{ x: 0.111, y: 0.104, w: 0.778, h: 0.749, radius: 0.018 }];
+    }
+    case "monograph": {
+      const topPad = 0.075;
+      const botPad = 0.095;
+      const gap = 0.016;
+      const h = (1 - topPad - botPad - gap * 2) / 3;
+      return [0, 1, 2].map((i) => ({
+        x: 0.19,
+        y: topPad + i * (h + gap),
+        w: 0.75,
+        h,
+      }));
+    }
+    case "photobooth-4": {
+      const topY = 0.036;
+      const botFooter = 0.1;
+      const gap = 0.014;
+      const h = (1 - topY - botFooter - gap * 3) / 4;
+      const w = Math.min(0.68, (h * 1.66) / ratio);
+      const x = (1 - w) / 2;
+      return [0, 1, 2, 3].map((i) => ({
+        x,
+        y: topY + i * (h + gap),
+        w,
+        h,
+        radius: 0.005,
+      }));
+    }
+    case "monolith": {
+      const w = ratio >= 1.2 ? 0.62 : 0.68;
+      const h = ratio >= 1.2 ? 0.72 : 0.7;
+      return [{ x: (1 - w) / 2, y: 0.1, w, h }];
+    }
+    case "contact-sheet": {
+      const gapX = 0.026;
+      const maxCellW = (1 - 0.14 - gapX) / 2;
+      const topArea = 0.115;
+      const botArea = 0.065;
+      const rowGap = 0.056;
+      const maxCellH = (1 - topArea - botArea - rowGap * 2) / 3;
+      const { w: cellW, h: cellH } = fitNormBox(maxCellW, maxCellH, 3 / 2, ratio);
+      const startX = (1 - (cellW * 2 + gapX)) / 2;
+      const totalGridH = cellH * 3 + rowGap * 2;
+      const startY = topArea + Math.max(0, (1 - topArea - botArea - totalGridH) / 2);
+      const rects: TemplateSlotRect[] = [];
+      for (let row = 0; row < 3; row++) {
+        for (let col = 0; col < 2; col++) {
+          rects.push({
+            x: startX + col * (cellW + gapX),
+            y: startY + row * (cellH + rowGap),
+            w: cellW,
+            h: cellH,
+            radius: 0.003,
+          });
+        }
+      }
+      return rects;
+    }
+    case "poster":
+      return [{ x: 0.035, y: 0.028, w: 0.93, h: 0.78 }];
+    case "diptych":
+      return [
+        { x: 0.05, y: 0.055, w: 0.44, h: 0.76 },
+        { x: 0.51, y: 0.055, w: 0.44, h: 0.76 },
+      ];
+    case "strip":
+      return [
+        { x: 0.083, y: 0.03, w: 0.834, h: 0.28 },
+        { x: 0.083, y: 0.33, w: 0.834, h: 0.28 },
+        { x: 0.083, y: 0.63, w: 0.834, h: 0.28 },
+      ];
+    case "contact":
+      return [{ x: 0.052, y: 0.12, w: 0.896, h: 0.78 }];
+    default: {
+      const preset = getCameraFramePreset(layout);
+      return preset ? [...preset.slots] : [{ x: 0.06, y: 0.06, w: 0.88, h: 0.88 }];
+    }
   }
 }
 

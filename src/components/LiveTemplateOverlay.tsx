@@ -1,4 +1,4 @@
-import type { CameraFrameSpec } from "@/lib/framePresets";
+import { isDarkPaper, type CameraFrameSpec } from "@/lib/framePresets";
 import type { FilmStockSpec, RollPhotoItem } from "@/types";
 
 /**
@@ -23,7 +23,7 @@ export function LiveTemplateOverlay({
     ? firstEmpty
     : Math.min(capturedSlots.length, Math.max(0, preset.slots.length - 1));
   const darkPaper =
-    preset.defaultTone === "obsidian"
+    isDarkPaper(preset.defaultTone)
     || id === "polaroid-float"
     || id === "glass-mount"
     || id === "slide-mount"

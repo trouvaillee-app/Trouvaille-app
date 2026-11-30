@@ -183,26 +183,26 @@ describe("Trouvaille Engine v3", () => {
     expect(rWarm - bWarm).toBeGreaterThan(rCool - bCool);
   });
 
-  it("curates 20 active templates with slot-accurate geometry and preserves all 23 legacy frames", () => {
+  it("curates 13 active unified templates with slot-accurate geometry and preserves all 30 legacy frames", () => {
     const heroFrames = [
       "sprocket-135",
       "over-sprocket",
-      "half-sprocket",
       "square-120",
       "slide-mount",
       "instax-mini",
-      "quiet-pair",
-      "light-studies",
-      "lookbook",
+      "polaroid-float",
+      "cinema",
+      "chroniques",
       "glass-mount",
       "monograph",
       "photobooth-4",
+      "monolith",
       "contact-sheet",
     ] as const;
     for (const id of heroFrames) {
       expect(CAMERA_FRAME_PRESETS.some((p) => p.id === id)).toBe(true);
     }
-    expect(CAMERA_FRAME_PRESETS).toHaveLength(20);
+    expect(CAMERA_FRAME_PRESETS).toHaveLength(13);
     for (const preset of CAMERA_FRAME_PRESETS) {
       expect(preset.slots).toHaveLength(preset.count);
       for (const slot of preset.slots) {
@@ -215,7 +215,7 @@ describe("Trouvaille Engine v3", () => {
       }
     }
 
-    expect(LEGACY_CAMERA_FRAME_PRESETS).toHaveLength(23);
+    expect(LEGACY_CAMERA_FRAME_PRESETS).toHaveLength(30);
     for (const legacy of LEGACY_CAMERA_FRAME_PRESETS) {
       expect(CAMERA_FRAME_PRESETS.some((p) => p.id === legacy.id)).toBe(false);
       expect(getCameraFramePreset(legacy.id)?.id).toBe(legacy.id);

@@ -58,13 +58,18 @@ export function ContactSheetModal({ open, dark = true, placement, roll, frames, 
         <div className="mt-3 grid gap-2">
           <button type="button" className="control-primary" onClick={() => {
             void triggerHaptic("medium");
-            onCreatePiece(frames.length >= 3 ? "contact" : frames.length === 2 ? "half-sprocket" : "sprocket-135", frames);
+            const layout: ComposeLayout =
+              frames.length >= 5 ? "contact-sheet"
+              : frames.length === 4 ? "photobooth-4"
+              : frames.length >= 2 ? "monograph"
+              : "sprocket-135";
+            onCreatePiece(layout, frames);
           }}>
-            <Grid2x2 size={17} /> {frames.length >= 3 ? "Compose sheet" : "Compose piece"}
+            <Grid2x2 size={17} /> {frames.length >= 5 ? "Compose contact sheet" : "Compose piece"}
           </button>
           <div className="editor-actions">
             {frames.length >= 3 && (
-              <button type="button" className="control-quiet" onClick={() => onCreatePiece("strip", frames.slice(0, 3))}>Compose strip</button>
+              <button type="button" className="control-quiet" onClick={() => onCreatePiece("monograph", frames.slice(0, 3))}>Compose strip</button>
             )}
             <button type="button" className="control-quiet" onClick={onStartFreshRoll}>{complete ? "Load fresh roll" : "Finish roll early"}</button>
           </div>

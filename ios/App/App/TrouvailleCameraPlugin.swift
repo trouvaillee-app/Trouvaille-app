@@ -4,6 +4,7 @@ import CoreImage
 import CoreMotion
 import ImageIO
 import Metal
+import Photos
 import UIKit
 import Vision
 import WebKit
@@ -184,6 +185,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "segmentImage", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setNativePreview", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setNativePreviewLook", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "saveImageToLibrary", returnType: CAPPluginReturnPromise),
   ]
 
   private let sessionQueue = DispatchQueue(label: "com.syntheticae.trouvaille.camera")
@@ -1289,5 +1291,62 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       previousBrightness = nil
     }
     flashScreen = nil
+  }
+
+  @objc func saveImageToLibrary(_ call: CAPPluginCall) {
+    guard let raw = call.getString("base64Jpeg"), !raw.isEmpty else {
+      call.reject("Missing base64Jpeg", "INVALID_IMAGE")
+      return
+    }
+    let payload: String
+    if let comma = raw.firstIndex(of: ",") {
+      payload = String(raw[raw.index(after: comma)...])
+    } else {
+      payload = raw
+    }
+    guard let data = Data(base64Encoded: payload, options: .ignoreUnknownCharacters), !data.isEmpty else {
+      call.reject("Could not decode image data", "INVALID_IMAGE")
+      return
+    }
+
+    let performSave = {
+      PHPhotoLibrary.shared().performChanges({
+        let request = PHAssetCreationRequest.forAsset()
+        let options = PHAssetResourceCreationOptions()
+        options.uniformTypeIdentifier = "public.jpeg"
+        request.addResource(with: .photo, data: data, options: options)
+      }) { success, error in
+        if success {
+          call.resolve(["saved": true])
+        } else {
+          call.reject(error?.localizedDescription ?? "Failed to save image to Photos", "SAVE_FAILED")
+        }
+      }
+    }
+
+    let handleStatus: (PHAuthorizationStatus) -> Void = { status in
+      switch status {
+      case .authorized, .limited:
+        performSave()
+      default:
+        call.reject("Photos library add permission was denied", "PERMISSION_DENIED")
+      }
+    }
+
+    if #available(iOS 14, *) {
+      let current = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+      if current == .notDetermined {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly, handler: handleStatus)
+      } else {
+        handleStatus(current)
+      }
+    } else {
+      let current = PHPhotoLibrary.authorizationStatus()
+      if current == .notDetermined {
+        PHPhotoLibrary.requestAuthorization(handleStatus)
+      } else {
+        handleStatus(current)
+      }
+    }
   }
 }

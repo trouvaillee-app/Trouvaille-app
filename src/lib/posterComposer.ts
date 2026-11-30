@@ -4,11 +4,19 @@ import type {
   PosterAspect,
   PosterTitleFont,
   RollPhotoItem,
+  TemplatePaperTone,
 } from "@/types";
 import { formatFilmDateStamp, loadSubjectMaskImage, renderFilmFrameToCanvas } from "./filmEngine";
 import { getFilmStock } from "./filmStocks";
 import { getRecipeLookName } from "./cameraLooks";
-import { getCameraFramePreset, getPosterRatio } from "./framePresets";
+import {
+  getCameraFramePreset,
+  getComposedSlotRects,
+  getInstantCardRect,
+  getPaperHex,
+  getPosterRatio,
+  isDarkPaper,
+} from "./framePresets";
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -97,7 +105,7 @@ async function renderDevelopedTile(
     const srcRatio = srcW / srcH;
     const baseCropW = srcRatio > dstRatio ? srcH * dstRatio : srcW;
     const baseCropH = srcRatio > dstRatio ? srcH : srcW / dstRatio;
-    const zoom = Math.max(1, Math.min(2.2, offset.zoom || 1));
+    const zoom = Math.max(1, Math.min(2.5, offset.zoom || 1));
     const cropW = baseCropW / zoom;
     const cropH = baseCropH / zoom;
     const maxShiftX = Math.max(0, (srcW - cropW) / 2);
@@ -177,9 +185,10 @@ export interface ComposeRenderOptions {
   aspect: PosterAspect;
   title: string;
   subtitle?: string;
+  showTitle?: boolean;
   authorHandle?: string;
   titleFont: PosterTitleFont;
-  paperTone?: "white" | "ivory" | "obsidian" | "sage";
+  paperTone?: TemplatePaperTone;
   showCredits?: boolean;
   photoOffsets?: Record<string, PhotoCropOffset>;
   highRes?: boolean;
@@ -194,25 +203,166 @@ function getTitleFontCss(titleFont: PosterTitleFont, size: number): string {
   return `400 ${Math.round(size * 0.91)}px "New York", Georgia, serif`;
 }
 
-function getPaperColor(tone: "white" | "ivory" | "obsidian" | "sage"): string {
-  if (tone === "white") return "#ffffff";
-  if (tone === "sage") return "#e5e9e2";
-  if (tone === "obsidian") return "#121213";
-  return "#efeae0";
+function getPaperColor(tone: TemplatePaperTone): string {
+  return getPaperHex(tone);
 }
 
+function getInstantCardColor(tone: TemplatePaperTone): string {
+  switch (tone) {
+    case "ivory": return "#f3ede2";
+    case "sage": return "#e4ebe1";
+    case "black":
+    case "obsidian": return "#141416";
+    default: return "#fbfaf7";
+  }
+}
 
 /**
  * Subtle archival cotton-rag micro-texture so light gallery paper frames
- * feel tactile rather than flat digital fills.
+ * feel tactile rather than flat digital fills. Pure jet-black (#000000) stays crisp.
  */
-function paintPaperMicroTexture(ctx: CanvasRenderingContext2D, W: number, H: number, dark: boolean) {
+function paintPaperMicroTexture(
+  ctx: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  dark: boolean,
+  pureBlack = false,
+) {
+  if (pureBlack) return;
   ctx.save();
   const pattern = ctx.createPattern(getPaperGrainCanvas(dark), "repeat");
   if (pattern) {
     ctx.fillStyle = pattern;
     ctx.fillRect(0, 0, W, H);
   }
+  ctx.restore();
+}
+
+/**
+ * Draws a physically realistic instant film card (Instax Mini / Polaroid 600) with
+ * two-layer contact+ambient shadow, satin sheen, clipped paper grain, and recessed emulsion window.
+ */
+function drawInstantCardSurface(
+  ctx: CanvasRenderingContext2D,
+  cardX: number,
+  cardY: number,
+  cardW: number,
+  cardH: number,
+  radius: number,
+  tone: TemplatePaperTone,
+  canvasW: number,
+  canvasH: number,
+) {
+  const darkCard = isDarkPaper(tone);
+  const fill = getInstantCardColor(tone);
+
+  // Layer 1: soft ambient lift shadow
+  ctx.save();
+  ctx.shadowColor = darkCard ? "rgba(0,0,0,0.34)" : "rgba(0,0,0,0.44)";
+  ctx.shadowBlur = 46;
+  ctx.shadowOffsetY = 18;
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, radius);
+  ctx.fill();
+  ctx.restore();
+
+  // Layer 2: tight contact shadow
+  ctx.save();
+  ctx.shadowColor = darkCard ? "rgba(0,0,0,0.28)" : "rgba(0,0,0,0.26)";
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetY = 4;
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, radius);
+  ctx.fill();
+  ctx.restore();
+
+  // Satin sheen gradient + clipped tactile paper micro-grain + edge catchlight
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, radius);
+  ctx.clip();
+
+  const sheen = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + cardH);
+  if (darkCard) {
+    sheen.addColorStop(0, "rgba(255,255,255,0.065)");
+    sheen.addColorStop(0.48, "rgba(255,255,255,0.015)");
+    sheen.addColorStop(1, "rgba(0,0,0,0.16)");
+  } else {
+    sheen.addColorStop(0, "rgba(255,255,255,0.38)");
+    sheen.addColorStop(0.5, "rgba(255,255,255,0.04)");
+    sheen.addColorStop(1, "rgba(38,30,20,0.06)");
+  }
+  ctx.fillStyle = sheen;
+  ctx.fillRect(cardX, cardY, cardW, cardH);
+
+  paintPaperMicroTexture(ctx, canvasW, canvasH, darkCard, false);
+
+  // Crisp hairline perimeter lip
+  ctx.strokeStyle = darkCard ? "rgba(255,255,255,0.12)" : "rgba(26,22,16,0.09)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(cardX + 1, cardY + 1, cardW - 2, cardH - 2, Math.max(1, radius - 1));
+  ctx.stroke();
+
+  // Subtle top bevel catchlight
+  ctx.strokeStyle = darkCard ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.65)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cardX + radius, cardY + 1.5);
+  ctx.lineTo(cardX + cardW - radius, cardY + 1.5);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawInstantEmulsionWindow(
+  ctx: CanvasRenderingContext2D,
+  tile: HTMLCanvasElement,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+  darkCard: boolean,
+) {
+  // Subtle recessed dark emulsion border
+  ctx.save();
+  ctx.fillStyle = "#080809";
+  ctx.beginPath();
+  ctx.roundRect(x - 1.5, y - 1.5, w + 3, h + 3, radius + 1);
+  ctx.fill();
+  ctx.restore();
+
+  // Clipped photograph + subtle top/left debossed shadow inside the laminated aperture
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, radius);
+  ctx.clip();
+  ctx.drawImage(tile, x, y, w, h);
+
+  const topShadow = ctx.createLinearGradient(0, y, 0, y + 11);
+  topShadow.addColorStop(0, "rgba(0,0,0,0.34)");
+  topShadow.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = topShadow;
+  ctx.fillRect(x, y, w, 11);
+
+  const leftShadow = ctx.createLinearGradient(x, 0, x + 9, 0);
+  leftShadow.addColorStop(0, "rgba(0,0,0,0.24)");
+  leftShadow.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = leftShadow;
+  ctx.fillRect(x, y, 9, h);
+  ctx.restore();
+
+  // Delicate bottom-right catchlight along the recessed card cut
+  ctx.save();
+  ctx.strokeStyle = darkCard ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.55)";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x + w + 1, y + radius);
+  ctx.lineTo(x + w + 1, y + h + 1);
+  ctx.lineTo(x + radius, y + h + 1);
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -330,18 +480,14 @@ async function drawInterlude(
 async function drawMonograph(
   ctx: CanvasRenderingContext2D, options: ComposeRenderOptions, creditsText: string, dark: boolean, env: RenderEnv,
 ) {
-  // Asymmetric editorial 9:16 layout: vertical rotated serif margin on the left, 3 stacked frames on the right
+  // Asymmetric editorial story column: vertical rotated serif margin on the left, 3 stacked frames on the right
   const { width: W, height: H } = canvasSize(ctx, env.scale);
-  const leftMargin = 204;
-  const rightMargin = 64;
-  const topMargin = 136;
-  const bottomMargin = 170;
-  const gap = 24;
-  const imgW = W - leftMargin - rightMargin;
-  const maxSlotH = Math.floor((H - topMargin - bottomMargin - gap * 2) / 3);
-  const imgH = Math.min(maxSlotH, Math.round(imgW / 1.45));
-  const totalH = imgH * 3 + gap * 2;
-  const startY = Math.round((H - totalH) / 2) - 12;
+  const slots = getComposedSlotRects("monograph", options.aspect);
+  const firstSlot = slots[0];
+  const lastSlot = slots[slots.length - 1];
+  const leftMargin = Math.round(W * firstSlot.x);
+  const startY = Math.round(H * firstSlot.y);
+  const totalH = Math.round(H * (lastSlot.y + lastSlot.h - firstSlot.y));
 
   const fg = dark ? "#f4efe6" : "#26211b";
   const muted = dark ? "rgba(244,239,230,0.64)" : "#6e6454";
@@ -349,14 +495,18 @@ async function drawMonograph(
   const accent = dark ? "rgba(244,239,230,0.68)" : "rgba(130, 134, 142, 0.72)";
   const creditColor = dark ? "rgba(244,239,230,0.60)" : "#4c463e";
 
-  for (const [index, photo] of options.photos.slice(0, 3).entries()) {
-    const y = startY + index * (imgH + gap);
-    const tile = await renderDevelopedTile(photo, imgW, imgH, env);
-    ctx.drawImage(tile, leftMargin, y, imgW, imgH);
+  for (const [index, slot] of slots.entries()) {
+    const photo = options.photos[index] ?? options.photos[options.photos.length - 1];
+    const x = Math.round(W * slot.x);
+    const y = Math.round(H * slot.y);
+    const w = Math.round(W * slot.w);
+    const h = Math.round(H * slot.h);
+    const tile = await renderDevelopedTile(photo, w, h, env);
+    ctx.drawImage(tile, x, y, w, h);
     ctx.fillStyle = muted;
     ctx.font = "500 20px ui-monospace, Menlo, monospace";
     ctx.textAlign = "right";
-    ctx.fillText(String(index + 1).padStart(2, "0"), leftMargin - 16, y + 24);
+    ctx.fillText(String(index + 1).padStart(2, "0"), x - 16, y + 24);
   }
 
   // Fine vertical register rule in left editorial gutter
@@ -372,14 +522,12 @@ async function drawMonograph(
     ctx.fillStyle = fg;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.font = options.titleFont === "instrument-italic"
-      ? 'italic 400 58px "Instrument Serif", Georgia, serif'
-      : "400 52px Georgia, serif";
+    ctx.font = getTitleFontCss(options.titleFont, 58);
     ctx.fillText(options.title.trim(), 0, 0, totalH * 0.85);
     ctx.restore();
   }
 
-  drawCreditMark(ctx, W / 2, H - 82, creditsText, creditColor);
+  drawCreditMark(ctx, W / 2, H - Math.min(82, Math.round(H * 0.045)), creditsText, creditColor);
 }
 
 async function drawProof(
@@ -557,10 +705,14 @@ async function drawFramePreset(
 ) {
   const { width: W, height: H } = canvasSize(ctx, env.scale);
   const { photos, logoDark, logoLight } = options;
-  const resolvedTone = options.paperTone ?? preset.defaultTone;
-  const paper = resolvedTone !== "obsidian";
+  const resolvedTone: TemplatePaperTone = options.paperTone ?? preset.defaultTone;
+  const darkPaper = isDarkPaper(resolvedTone);
+  const pureBlack = resolvedTone === "black";
+  const paper = !darkPaper;
   const cinema = preset.id === "cinema";
   const gate = preset.id === "gate";
+  const activeSlots = getComposedSlotRects(preset.id, options.aspect);
+
   ctx.fillStyle = getPaperColor(resolvedTone);
   ctx.fillRect(0, 0, W, H);
   if (resolvedTone === "ivory") {
@@ -571,14 +723,10 @@ async function drawFramePreset(
     ctx.fillStyle = shade;
     ctx.fillRect(0, 0, W, H);
   }
-  paintPaperMicroTexture(ctx, W, H, !paper);
+  paintPaperMicroTexture(ctx, W, H, darkPaper, pureBlack);
 
   if (preset.id === "sprocket-135" || preset.id === "over-sprocket" || preset.id === "half-sprocket") {
     const stockSpec = getFilmStock(photos[0].recipe.stock);
-    ctx.fillStyle = "#0a0a0b";
-    ctx.fillRect(0, 0, W, H);
-    paintPaperMicroTexture(ctx, W, H, true);
-
     const holeW = Math.round(W * 0.044);
     const holeH = Math.round(W * 0.062);
     let topHoleY: number;
@@ -586,22 +734,28 @@ async function drawFramePreset(
     let dxY: number;
     let barcodeY: number;
     let titleY: number;
+    let titleColor = "#f4efe6";
+    let creditColor = "rgba(244,240,232,0.58)";
 
     if (preset.id === "over-sprocket") {
-      // Full-bleed panoramic exposure burned across sprockets; DX text stays cleanly in top dark rebate
-      const padX = Math.round(W * 0.04);
-      const padTop = Math.round(H * 0.08);
-      const imgW = W - padX * 2;
-      const imgH = Math.round(H * 0.778);
+      ctx.fillStyle = "#080809";
+      ctx.fillRect(0, 0, W, H);
+      const slot = activeSlots[0];
+      const padX = Math.round(W * slot.x);
+      const padTop = Math.round(H * slot.y);
+      const imgW = Math.round(W * slot.w);
+      const imgH = Math.round(H * slot.h);
       const tile = await renderDevelopedTile(photos[0], imgW, imgH, env);
       ctx.drawImage(tile, padX, padTop, imgW, imgH);
       topHoleY = padTop + 18;
       botHoleY = padTop + imgH - holeH - 18;
-      dxY = 38;
-      barcodeY = 22;
-      titleY = H - 52;
+      dxY = Math.max(36, padTop - 20);
+      barcodeY = Math.max(16, dxY - 16);
+      titleY = Math.min(H - 42, padTop + imgH + 54);
     } else if (preset.id === "half-sprocket") {
-      // Two authentic 18x24mm (0.75) half-frame windows separated by a crisp gate bar
+      ctx.fillStyle = "#0a0a0b";
+      ctx.fillRect(0, 0, W, H);
+      paintPaperMicroTexture(ctx, W, H, true);
       const padX = 76;
       const gap = 28;
       const imgW = Math.floor((W - padX * 2 - gap) / 2);
@@ -617,39 +771,59 @@ async function drawFramePreset(
       barcodeY = topHoleY - 34;
       titleY = H - 104;
     } else {
-      // Authentic 36x24mm (3:2) 35mm film gate with sprockets above/below & DX text + title completely clear
-      const padX = 76;
-      const imgW = W - padX * 2;
-      const imgH = Math.round(imgW / 1.5);
-      const topY = Math.round((H - imgH) / 2) - 22;
-      const tile = await renderDevelopedTile(photos[0], imgW, imgH, env);
-      drawRecessedPhoto(ctx, tile, padX, topY, imgW, imgH, 8, true);
-      topHoleY = topY - holeH - 26;
-      botHoleY = topY + imgH + 26;
-      dxY = botHoleY + holeH + 40;
-      barcodeY = topHoleY - 34;
-      titleY = H - 104;
+      // Authentic 36x24mm (3:2) 35mm film strip mounted across user-selected paper (seamless black on Black)
+      const slot = activeSlots[0];
+      const sx = Math.round(W * slot.x);
+      const sy = Math.round(H * slot.y);
+      const sw = Math.round(W * slot.w);
+      const sh = Math.round(H * slot.h);
+      topHoleY = Math.max(38, sy - holeH - 24);
+      botHoleY = Math.min(H - holeH - 38, sy + sh + 24);
+      const stripTop = Math.max(0, topHoleY - 46);
+      const stripBot = Math.min(H, botHoleY + holeH + 54);
+
+      if (paper) {
+        ctx.save();
+        ctx.shadowColor = "rgba(24,20,14,0.22)";
+        ctx.shadowBlur = 26;
+        ctx.shadowOffsetY = 10;
+        ctx.fillStyle = "#0a0a0b";
+        ctx.fillRect(0, stripTop, W, stripBot - stripTop);
+        ctx.restore();
+        titleColor = "#201e19";
+        creditColor = "#5e574d";
+      } else {
+        ctx.fillStyle = pureBlack ? "#000000" : "#0a0a0b";
+        ctx.fillRect(0, 0, W, H);
+      }
+
+      const tile = await renderDevelopedTile(photos[0], sw, sh, env);
+      drawRecessedPhoto(ctx, tile, sx, sy, sw, sh, 8, true);
+      dxY = Math.min(stripBot - 16, botHoleY + holeH + 36);
+      barcodeY = Math.max(stripTop + 14, topHoleY - 28);
+      titleY = Math.min(H - 64, stripBot + 76);
     }
 
     // Physical 35mm KS-1870 sprocket perforations along top & bottom film tracks
     const cols = 8;
     const step = (W - W * 0.14) / cols;
+    const holeFill = preset.id === "sprocket-135" && paper ? getPaperColor(resolvedTone) : "#050506";
     for (let i = 0; i < cols; i++) {
       const hx = Math.round(W * 0.07 + i * step + (step - holeW) / 2);
       for (const hy of [topHoleY, botHoleY]) {
         ctx.save();
-        ctx.fillStyle = "#060607";
+        ctx.fillStyle = holeFill;
         ctx.beginPath();
         ctx.roundRect(hx, hy, holeW, holeH, 8);
         ctx.fill();
-        ctx.strokeStyle = "rgba(255,255,255,0.16)";
+        ctx.strokeStyle = preset.id === "sprocket-135" && paper ? "rgba(0,0,0,0.16)" : "rgba(255,255,255,0.16)";
         ctx.lineWidth = 1.2;
         ctx.stroke();
         ctx.restore();
       }
     }
 
-    // Authentic amber KS-1870 DX rebate text & subtle barcode ticks (clear of photo & perforations)
+    // Authentic amber KS-1870 DX rebate text & subtle barcode ticks
     ctx.save();
     ctx.fillStyle = "rgba(236, 168, 86, 0.86)";
     ctx.font = '600 20px ui-monospace, "SF Mono", Menlo, monospace';
@@ -671,68 +845,90 @@ async function drawFramePreset(
         ctx.fillText(options.title.trim(), W / 2, titleY, W * 0.78);
         ctx.restore();
       } else {
-        drawFrameTitle(ctx, options, titleY, W * 0.8, "#f4efe6", env.scale);
+        drawFrameTitle(ctx, options, titleY, W * 0.8, titleColor, env.scale);
       }
     }
-    drawCreditMark(ctx, W / 2, preset.id === "over-sprocket" ? H - 18 : H - 34, creditsText, "rgba(244,240,232,0.58)", logoDark);
+    drawCreditMark(ctx, W / 2, preset.id === "over-sprocket" ? H - 18 : H - 30, creditsText, creditColor, paper && preset.id === "sprocket-135" ? logoLight : logoDark);
     return;
   }
 
   if (preset.id === "square-120") {
     const stockSpec = getFilmStock(photos[0].recipe.stock);
-    ctx.fillStyle = "#09090a";
-    ctx.fillRect(0, 0, W, H);
-    paintPaperMicroTexture(ctx, W, H, true);
-    const padX = Math.round(W * 0.11);
-    const padY = Math.round(H * 0.11);
-    const imgW = W - padX * 2;
-    const imgH = H - padY * 2;
-    const tile = await renderDevelopedTile(photos[0], imgW, imgH, env);
-    drawRecessedPhoto(ctx, tile, padX, padY, imgW, imgH, 8, true);
+    const slot = activeSlots[0];
+    const sx = Math.round(W * slot.x);
+    const sy = Math.round(H * slot.y);
+    const sw = Math.round(W * slot.w);
+    const sh = Math.round(H * slot.h);
+
+    const rebPadX = Math.round(sw * 0.085);
+    const rebTop = Math.round(sw * 0.11);
+    const rebBot = Math.round(sw * 0.085);
+    const rebX = Math.max(0, sx - rebPadX);
+    const rebY = Math.max(0, sy - rebTop);
+    const rebW = Math.min(W - rebX, sw + rebPadX * 2);
+    const rebH = Math.min(H - rebY, sh + rebTop + rebBot);
+
+    if (paper) {
+      ctx.save();
+      ctx.shadowColor = "rgba(24,20,14,0.22)";
+      ctx.shadowBlur = 28;
+      ctx.shadowOffsetY = 10;
+      ctx.fillStyle = "#09090a";
+      ctx.beginPath();
+      ctx.roundRect(rebX, rebY, rebW, rebH, 6);
+      ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.fillStyle = pureBlack ? "#000000" : "#09090a";
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    const tile = await renderDevelopedTile(photos[0], sw, sh, env);
+    drawRecessedPhoto(ctx, tile, sx, sy, sw, sh, 8, true);
 
     ctx.save();
-    ctx.fillStyle = "rgba(232, 166, 98, 0.84)";
-    ctx.font = '600 20px ui-monospace, "SF Mono", Menlo, monospace';
+    ctx.fillStyle = "rgba(232, 166, 98, 0.86)";
+    ctx.font = '600 19px ui-monospace, "SF Mono", Menlo, monospace';
     ctx.textAlign = "left";
-    ctx.fillText(`▷ ${stockSpec.name.toUpperCase()} ${stockSpec.iso}`, padX + 8, padY - 28);
+    ctx.fillText(`▷ ${stockSpec.name.toUpperCase()} ${stockSpec.iso}`, sx + 6, sy - 24);
     ctx.textAlign = "right";
-    ctx.fillText(`6×6 · ${String(photos[0].frameNumber ?? 6).padStart(2, "0")}`, W - padX - 8, padY - 28);
+    ctx.fillText(`6×6 · ${String(photos[0].frameNumber ?? 6).padStart(2, "0")}`, sx + sw - 6, sy - 24);
     if (options.title.trim()) {
-      drawFrameTitle(ctx, options, H - 62, imgW, "#f4efe6", env.scale);
+      const titleY = Math.min(H - 54, rebY + rebH + 62);
+      drawFrameTitle(ctx, options, titleY, sw, paper ? "#221f19" : "#f4efe6", env.scale);
     }
     ctx.restore();
-    drawCreditMark(ctx, W / 2, H - 24, creditsText, "rgba(244,240,232,0.54)", logoDark);
+    drawCreditMark(ctx, W / 2, H - 24, creditsText, paper ? "#5c544a" : "rgba(244,240,232,0.54)", paper ? logoLight : logoDark);
     return;
   }
 
   if (preset.id === "slide-mount") {
-    const bg = getPaperColor(resolvedTone);
-    const isDark = bg === "#121213";
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, W, H);
-    paintPaperMicroTexture(ctx, W, H, isDark);
-
-    const frameX = Math.round(W * 0.145);
-    const frameY = Math.round(H * 0.185);
-    const frameW = Math.round(W * 0.71);
-    const frameH = Math.round(H * 0.63);
+    const slot = activeSlots[0];
+    const frameX = Math.round(W * slot.x);
+    const frameY = Math.round(H * slot.y);
+    const frameW = Math.round(W * slot.w);
+    const frameH = Math.round(H * slot.h);
     const tile = await renderDevelopedTile(photos[0], frameW, frameH, env);
 
-    // Embossed outer plastic/cardboard mount bevel
+    // Embossed outer cardboard/plastic 50x50 mount bevel hugging aperture proportionally
+    const bevelX = Math.max(24, frameX - 36);
+    const bevelY = Math.max(28, frameY - 44);
+    const bevelW = Math.min(W - bevelX * 2, frameW + 72);
+    const bevelH = Math.min(H - bevelY - 36, frameH + 88);
     ctx.save();
-    ctx.strokeStyle = isDark ? "rgba(255,255,255,0.16)" : "rgba(38,32,24,0.16)";
+    ctx.strokeStyle = darkPaper ? "rgba(255,255,255,0.18)" : "rgba(38,32,24,0.16)";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(frameX - 36, frameY - 44, frameW + 72, frameH + 88, 18);
+    ctx.roundRect(bevelX, bevelY, bevelW, bevelH, 18);
     ctx.stroke();
     ctx.restore();
 
-    drawRecessedPhoto(ctx, tile, frameX, frameY, frameW, frameH, 14, isDark);
+    drawRecessedPhoto(ctx, tile, frameX, frameY, frameW, frameH, 14, darkPaper);
 
-    const ink = isDark ? "#f2efe9" : "#2e2820";
-    const mu = isDark ? "rgba(242,239,233,0.62)" : "#6e6558";
+    const ink = darkPaper ? "#f2efe9" : "#2e2820";
+    const mu = darkPaper ? "rgba(242,239,233,0.62)" : "#6e6558";
     ctx.save();
-    ctx.fillStyle = isDark ? "#e6735a" : "#b84b36";
+    ctx.fillStyle = darkPaper ? "#e6735a" : "#b84b36";
     ctx.font = '600 20px ui-monospace, "SF Mono", Menlo, monospace';
     ctx.textAlign = "left";
     ctx.fillText("REVERSAL 50×50", frameX, frameY - 18);
@@ -743,10 +939,11 @@ async function drawFramePreset(
       ctx.fillStyle = ink;
       ctx.textAlign = "center";
       ctx.font = getTitleFontCss(options.titleFont, 44);
-      ctx.fillText(options.title.trim(), W / 2, H - 94, frameW);
+      const titleY = Math.min(H - 64, bevelY + bevelH + 54);
+      ctx.fillText(options.title.trim(), W / 2, titleY, frameW);
     }
     ctx.restore();
-    drawCreditMark(ctx, W / 2, H - 36, creditsText, mu, isDark ? logoDark : logoLight);
+    drawCreditMark(ctx, W / 2, H - 30, creditsText, mu, darkPaper ? logoDark : logoLight);
     return;
   }
 
@@ -761,7 +958,6 @@ async function drawFramePreset(
     const h = Math.round(H * slot.h);
     const tile = await renderDevelopedTile(photos[0], w, h, env);
 
-    // Subtle hand-filed rough enlarger negative carrier edge
     ctx.save();
     ctx.fillStyle = "#040405";
     ctx.fillRect(x - 10, y - 10, w + 20, h + 20);
@@ -793,144 +989,140 @@ async function drawFramePreset(
   }
 
   if (preset.id === "instax-mini") {
-    const isDarkBg = resolvedTone === "obsidian";
-    ctx.fillStyle = isDarkBg ? "#141416" : getPaperColor(resolvedTone);
-    ctx.fillRect(0, 0, W, H);
-    paintPaperMicroTexture(ctx, W, H, isDarkBg);
+    // Swatch Paper changes the Instax card stock itself (White / Ivory / Sage / Black Frame Edition)
+    // over a harmonizing contrasting gallery backdrop so the card always reads with physical depth.
+    const darkCard = isDarkPaper(resolvedTone);
+    if (darkCard) {
+      ctx.fillStyle = "#eae6de";
+      ctx.fillRect(0, 0, W, H);
+      paintPaperMicroTexture(ctx, W, H, false);
+    } else {
+      const bgGrad = ctx.createRadialGradient(W * 0.5, H * 0.42, W * 0.08, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+      bgGrad.addColorStop(0, "#1f1f22");
+      bgGrad.addColorStop(1, "#0f0f11");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, W, H);
+      paintPaperMicroTexture(ctx, W, H, true);
+    }
 
-    // True Instax Mini card proportions (54x86mm card, 46x62mm = 0.74 photo window, ~20% bottom chin)
-    const cardW = 736;
-    const cardH = 1130;
-    const cardX = Math.round((W - cardW) / 2);
-    const cardY = 92;
-    ctx.save();
-    ctx.shadowColor = isDarkBg ? "rgba(0,0,0,0.56)" : "rgba(24,20,14,0.20)";
-    ctx.shadowBlur = 34;
-    ctx.shadowOffsetY = 14;
-    ctx.fillStyle = "#faf9f5";
-    ctx.beginPath();
-    ctx.roundRect(cardX, cardY, cardW, cardH, 16);
-    ctx.fill();
-    ctx.restore();
+    const cardRect = getInstantCardRect("instax-mini", options.aspect);
+    const cardX = Math.round(W * cardRect.x);
+    const cardY = Math.round(H * cardRect.y);
+    const cardW = Math.round(W * cardRect.w);
+    const cardH = Math.round(H * cardRect.h);
+    drawInstantCardSurface(ctx, cardX, cardY, cardW, cardH, 16, resolvedTone, W, H);
 
-    // Subtle deterministic instant-paper texture clipped to the card
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(cardX, cardY, cardW, cardH, 16);
-    ctx.clip();
-    paintPaperMicroTexture(ctx, W, H, false);
-    ctx.strokeStyle = "rgba(30,26,20,0.08)";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.restore();
+    const slot = activeSlots[0];
+    const px = Math.round(W * slot.x);
+    const py = Math.round(H * slot.y);
+    const pw = Math.round(W * slot.w);
+    const ph = Math.round(H * slot.h);
+    const tile = await renderDevelopedTile(photos[0], pw, ph, env);
+    drawInstantEmulsionWindow(ctx, tile, px, py, pw, ph, 6, darkCard);
 
-    const padX = 52;
-    const padTop = 54;
-    const photoW = cardW - padX * 2;
-    const photoH = Math.round(photoW / 0.74);
-    const tile = await renderDevelopedTile(photos[0], photoW, photoH, env);
-    drawRecessedPhoto(ctx, tile, cardX + padX, cardY + padTop, photoW, photoH, 8, false);
-
-    const chinTop = cardY + padTop + photoH;
+    const chinTop = py + ph;
+    const chinH = cardY + cardH - chinTop;
+    const ink = darkCard ? "#f3efe6" : "#22201b";
+    const subInk = darkCard ? "rgba(243,239,230,0.62)" : "#6e695f";
     if (options.title.trim()) {
-      ctx.fillStyle = "#22201b";
+      ctx.fillStyle = ink;
       ctx.textAlign = "center";
-      ctx.font = getTitleFontCss(options.titleFont, 46);
-      ctx.fillText(options.title.trim(), W / 2, chinTop + 92, photoW);
+      ctx.font = getTitleFontCss(options.titleFont, Math.round(Math.min(46, chinH * 0.24)));
+      ctx.fillText(options.title.trim(), W / 2, chinTop + Math.round(chinH * (options.subtitle?.trim() ? 0.44 : 0.58)), pw);
     }
     if (options.subtitle?.trim()) {
-      ctx.fillStyle = "#6e695f";
+      ctx.fillStyle = subInk;
       ctx.textAlign = "center";
-      ctx.font = '500 20px ui-monospace, "SF Mono", Menlo, monospace';
-      ctx.fillText(options.subtitle.trim().toUpperCase(), W / 2, chinTop + 144, photoW);
+      ctx.font = '500 19px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.fillText(options.subtitle.trim().toUpperCase(), W / 2, chinTop + Math.round(chinH * (options.title.trim() ? 0.72 : 0.56)), pw);
     }
-    drawCreditMark(ctx, W / 2, H - 36, creditsText, isDarkBg ? "rgba(244,240,232,0.58)" : "#5c544a");
+    drawCreditMark(ctx, W / 2, H - 30, creditsText, darkCard ? "#5c544a" : "rgba(244,240,232,0.58)", darkCard ? logoLight : logoDark);
     return;
   }
 
   if (preset.id === "photobooth-4") {
-    // Classic 4-frame vertical photobooth paper strip (9:16) with date line & adaptive ink
-    const bg = getPaperColor(resolvedTone);
-    const isDark = !paper;
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, W, H);
-    paintPaperMicroTexture(ctx, W, H, isDark);
-
-    const padX = 190;
-    const imgW = W - padX * 2;
-    const imgH = 408;
-    const topY = 58;
-    const gap = 24;
+    // Classic 4-frame vertical photobooth strip adapting cleanly to 9:16, 4:5, and 3:4 without stretching
+    const fg = darkPaper ? "#f4efe6" : "#1d1b18";
+    const mu = darkPaper ? "rgba(244,239,230,0.62)" : "#686157";
 
     for (let i = 0; i < 4; i++) {
+      const slot = activeSlots[i];
       const p = photos[i] ?? photos[photos.length - 1];
-      const y = topY + i * (imgH + gap);
-      const tile = await renderDevelopedTile(p, imgW, imgH, env);
-      drawRecessedPhoto(ctx, tile, padX, y, imgW, imgH, 6, isDark);
+      const sx = Math.round(W * slot.x);
+      const sy = Math.round(H * slot.y);
+      const sw = Math.round(W * slot.w);
+      const sh = Math.round(H * slot.h);
+      const tile = await renderDevelopedTile(p, sw, sh, env);
+      drawRecessedPhoto(ctx, tile, sx, sy, sw, sh, 6, darkPaper);
     }
 
-    const footerTop = topY + 4 * imgH + 3 * gap;
-    const fg = isDark ? "#f4efe6" : "#1d1b18";
-    const mu = isDark ? "rgba(244,239,230,0.62)" : "#686157";
+    const lastSlot = activeSlots[3];
+    const footerTop = Math.round(H * (lastSlot.y + lastSlot.h));
+    const stripW = Math.round(W * lastSlot.w);
     const stampDate = formatFilmDateStamp(photos[0].createdAt, "dot");
 
     ctx.save();
     ctx.textAlign = "center";
     if (options.title.trim()) {
       ctx.fillStyle = fg;
-      ctx.font = getTitleFontCss(options.titleFont, 40);
-      ctx.fillText(options.title.trim(), W / 2, footerTop + 58, imgW);
+      ctx.font = getTitleFontCss(options.titleFont, 38);
+      ctx.fillText(options.title.trim(), W / 2, footerTop + 50, stripW);
+      if (options.subtitle?.trim()) {
+        ctx.fillStyle = mu;
+        ctx.font = '500 19px ui-monospace, "SF Mono", Menlo, monospace';
+        ctx.fillText(options.subtitle.trim().toUpperCase(), W / 2, footerTop + 86, stripW);
+      }
+    } else if (options.subtitle?.trim()) {
       ctx.fillStyle = mu;
       ctx.font = '500 20px ui-monospace, "SF Mono", Menlo, monospace';
-      ctx.fillText(options.subtitle?.trim() ? options.subtitle.trim().toUpperCase() : stampDate, W / 2, footerTop + 98, imgW);
-    } else {
+      ctx.fillText(options.subtitle.trim().toUpperCase(), W / 2, footerTop + 56, stripW);
+    } else if (options.showTitle !== false) {
       ctx.fillStyle = mu;
-      ctx.font = '500 22px ui-monospace, "SF Mono", Menlo, monospace';
-      ctx.fillText(options.subtitle?.trim() ? options.subtitle.trim().toUpperCase() : stampDate, W / 2, footerTop + 68, imgW);
+      ctx.font = '500 20px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.fillText(stampDate, W / 2, footerTop + 54, stripW);
     }
     ctx.restore();
-    drawCreditMark(ctx, W / 2, H - 30, creditsText, mu, isDark ? logoDark : logoLight);
+    drawCreditMark(ctx, W / 2, H - 24, creditsText, mu, darkPaper ? logoDark : logoLight);
     return;
   }
 
   if (preset.id === "contact-sheet") {
-    // Darkroom 3x2 35mm contact sheet: edge sprockets, amber edge codes, frame numbers, red grease-pencil oval on frame 1
+    // Darkroom 3x2 35mm contact sheet adapting cleanly across 4:5, 3:4, 1:1, and 9:16
     const stockSpec = getFilmStock(photos[0].recipe.stock);
-    ctx.fillStyle = "#0a0a0b";
+    ctx.fillStyle = "#080809";
     ctx.fillRect(0, 0, W, H);
-    paintPaperMicroTexture(ctx, W, H, true);
+
+    const firstSlot = activeSlots[0];
+    const startX = Math.round(W * firstSlot.x);
+    const cellW = Math.round(W * firstSlot.w);
+    const cellH = Math.round(H * firstSlot.h);
+    const gapX = Math.round(W * (activeSlots[1].x - (firstSlot.x + firstSlot.w)));
+    const gridW = cellW * 2 + gapX;
 
     ctx.save();
-    ctx.fillStyle = "rgba(244,240,232,0.88)";
-    ctx.font = getTitleFontCss(options.titleFont, 40);
-    ctx.textAlign = "left";
-    ctx.fillText(options.title.trim() || "Contact Sheet", 76, 84, W * 0.54);
-    ctx.fillStyle = "rgba(236,168,86,0.86)";
-    ctx.font = '600 20px ui-monospace, "SF Mono", Menlo, monospace';
-    ctx.textAlign = "right";
-    ctx.fillText(
-      (options.subtitle?.trim() || `${stockSpec.name} ${stockSpec.iso}`).toUpperCase(),
-      W - 76,
-      82,
-      W * 0.36,
-    );
+    if (options.title.trim()) {
+      ctx.fillStyle = "rgba(244,240,232,0.9)";
+      ctx.font = getTitleFontCss(options.titleFont, 38);
+      ctx.textAlign = "left";
+      ctx.fillText(options.title.trim(), startX, Math.round(H * 0.062), gridW * 0.58);
+    }
+    if (options.subtitle?.trim()) {
+      ctx.fillStyle = "rgba(236,168,86,0.86)";
+      ctx.font = '600 19px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.textAlign = "right";
+      ctx.fillText(options.subtitle.trim().toUpperCase(), startX + gridW, Math.round(H * 0.06), gridW * 0.42);
+    }
     ctx.restore();
 
-    const padX = 76;
-    const gapX = 28;
-    const cellW = Math.floor((W - padX * 2 - gapX) / 2);
-    const cellH = Math.round(cellW / 1.5);
-    const rowYs = [160, 540, 920];
-    const holeW = 28;
-    const holeH = 16;
-
+    const holeW = Math.max(18, Math.round(gridW * 0.03));
+    const holeH = Math.max(10, Math.round(holeW * 0.56));
     const drawMicroSprocketRow = (y: number) => {
       const cols = 12;
-      const step = (W - padX * 2) / cols;
+      const step = gridW / cols;
       ctx.save();
       ctx.fillStyle = "#1a1a1d";
       for (let i = 0; i < cols; i++) {
-        const hx = Math.round(padX + i * step + (step - holeW) / 2);
+        const hx = Math.round(startX + i * step + (step - holeW) / 2);
         ctx.beginPath();
         ctx.roundRect(hx, y, holeW, holeH, 4);
         ctx.fill();
@@ -939,41 +1131,42 @@ async function drawFramePreset(
     };
 
     for (let row = 0; row < 3; row++) {
-      const sy = rowYs[row];
-      drawMicroSprocketRow(sy - 28);
+      const rowSlot0 = activeSlots[row * 2];
+      const sy = Math.round(H * rowSlot0.y);
+      drawMicroSprocketRow(sy - holeH - 10);
       for (let col = 0; col < 2; col++) {
         const idx = row * 2 + col;
-        const sx = padX + col * (cellW + gapX);
+        const slot = activeSlots[idx];
+        const sx = Math.round(W * slot.x);
         const p = photos[idx] ?? photos[photos.length - 1];
         const tile = await renderDevelopedTile(p, cellW, cellH, env);
         drawRecessedPhoto(ctx, tile, sx, sy, cellW, cellH, 3, true);
 
         ctx.save();
         ctx.fillStyle = "rgba(236,168,86,0.84)";
-        ctx.font = '600 20px ui-monospace, "SF Mono", Menlo, monospace';
+        ctx.font = '600 18px ui-monospace, "SF Mono", Menlo, monospace';
         ctx.textAlign = "left";
         const frameNum = `${String(p.frameNumber ?? idx + 1).padStart(2, "0")}A`;
-        ctx.fillText(frameNum, sx + 4, sy + cellH + 28);
+        ctx.fillText(frameNum, sx + 4, sy + cellH + 24);
         if (col === 1) {
           ctx.textAlign = "right";
           ctx.fillStyle = "rgba(236,168,86,0.68)";
-          ctx.fillText(`${stockSpec.name.toUpperCase()} ${stockSpec.iso}`, sx + cellW - 4, sy + cellH + 28);
+          ctx.fillText(`${stockSpec.name.toUpperCase()} ${stockSpec.iso}`, sx + cellW - 4, sy + cellH + 24);
         }
         ctx.restore();
 
-        // Hand-sketched darkroom red grease-pencil oval selecting frame 1
         if (idx === 0) {
           ctx.save();
           ctx.translate(sx + cellW / 2, sy + cellH / 2);
           ctx.rotate(-0.035);
           ctx.strokeStyle = "rgba(226, 68, 52, 0.90)";
-          ctx.lineWidth = 5.5;
+          ctx.lineWidth = 5;
           ctx.lineCap = "round";
           ctx.beginPath();
           ctx.ellipse(0, 0, cellW * 0.535, cellH * 0.56, 0, -0.25, Math.PI * 1.94);
           ctx.stroke();
           ctx.strokeStyle = "rgba(226, 68, 52, 0.45)";
-          ctx.lineWidth = 3;
+          ctx.lineWidth = 2.8;
           ctx.beginPath();
           ctx.ellipse(3, -2, cellW * 0.525, cellH * 0.545, 0.02, 0.1, Math.PI * 2.15);
           ctx.stroke();
@@ -981,8 +1174,9 @@ async function drawFramePreset(
         }
       }
     }
-    drawMicroSprocketRow(rowYs[2] + cellH + 44);
-    drawCreditMark(ctx, W / 2, H - 24, creditsText, "rgba(244,240,232,0.58)", logoDark);
+    const lastRowY = Math.round(H * activeSlots[4].y);
+    drawMicroSprocketRow(lastRowY + cellH + 34);
+    drawCreditMark(ctx, W / 2, H - 22, creditsText, "rgba(244,240,232,0.58)", logoDark);
     return;
   }
 
@@ -991,14 +1185,18 @@ async function drawFramePreset(
     ctx.fillRect(0, 0, W, H);
     paintPaperMicroTexture(ctx, W, H, true);
     ctx.save();
-    ctx.fillStyle = "rgba(244,240,232,0.86)";
-    ctx.font = getTitleFontCss(options.titleFont, 42);
-    ctx.textAlign = "left";
-    ctx.fillText(options.title.trim() || "PROOF REGISTER", Math.round(W * 0.09), 96, W * 0.56);
-    ctx.fillStyle = "rgba(232,166,98,0.82)";
-    ctx.font = '500 16px ui-monospace, "SF Mono", Menlo, monospace';
-    ctx.textAlign = "right";
-    ctx.fillText(options.subtitle?.trim().toUpperCase() || "SIX-FRAME PROOF", Math.round(W * 0.91), 94);
+    if (options.title.trim()) {
+      ctx.fillStyle = "rgba(244,240,232,0.86)";
+      ctx.font = getTitleFontCss(options.titleFont, 42);
+      ctx.textAlign = "left";
+      ctx.fillText(options.title.trim(), Math.round(W * 0.09), 96, W * 0.56);
+    }
+    if (options.subtitle?.trim()) {
+      ctx.fillStyle = "rgba(232,166,98,0.82)";
+      ctx.font = '500 16px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.textAlign = "right";
+      ctx.fillText(options.subtitle.trim().toUpperCase(), Math.round(W * 0.91), 94);
+    }
     ctx.restore();
 
     for (const [idx, slot] of preset.slots.entries()) {
@@ -1026,31 +1224,44 @@ async function drawFramePreset(
   }
 
   if (preset.id === "chroniques") {
-    const slot = preset.slots[0];
+    const slot = activeSlots[0];
     const x = Math.round(W * slot.x);
     const y = Math.round(H * slot.y);
     const w = Math.round(W * slot.w);
     const h = Math.round(H * slot.h);
     const tile = await renderDevelopedTile(photos[0], w, h, env);
-    drawRecessedPhoto(ctx, tile, x, y, w, h, 2, !paper);
-    const fg = paper ? "#221f19" : "#f4efe6";
-    const mu = paper ? "#6a6255" : "rgba(244,239,230,0.6)";
-    ctx.save();
-    ctx.strokeStyle = paper ? "rgba(34,31,25,0.16)" : "rgba(244,239,230,0.18)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(x, H * 0.775);
-    ctx.lineTo(x + w, H * 0.775);
-    ctx.stroke();
-    ctx.fillStyle = fg;
-    ctx.textAlign = "center";
-    ctx.font = getTitleFontCss(options.titleFont, 58);
-    ctx.fillText(options.title.trim() || "Chroniques", W / 2, H * 0.84, w);
-    ctx.fillStyle = mu;
-    ctx.font = '500 20px ui-monospace, "SF Mono", Menlo, monospace';
-    ctx.fillText((options.subtitle?.trim() || "EDITION NUMÉROTÉE").toUpperCase(), W / 2, H * 0.888, w);
-    ctx.restore();
-    drawCreditMark(ctx, W / 2, H - 34, creditsText, mu, paper ? logoLight : logoDark);
+    drawRecessedPhoto(ctx, tile, x, y, w, h, 2, darkPaper);
+    const fg = darkPaper ? "#f4efe6" : "#221f19";
+    const mu = darkPaper ? "rgba(244,239,230,0.62)" : "#6a6255";
+    const hasText = Boolean(options.title.trim() || options.subtitle?.trim());
+    if (hasText) {
+      const ruleY = y + h + Math.round((H - (y + h)) * 0.14);
+      ctx.save();
+      ctx.strokeStyle = darkPaper ? "rgba(244,239,230,0.18)" : "rgba(34,31,25,0.16)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x, ruleY);
+      ctx.lineTo(x + w, ruleY);
+      ctx.stroke();
+      ctx.textAlign = "center";
+      if (options.title.trim()) {
+        ctx.fillStyle = fg;
+        ctx.font = getTitleFontCss(options.titleFont, 54);
+        ctx.fillText(options.title.trim(), W / 2, ruleY + 64, w);
+      }
+      if (options.subtitle?.trim()) {
+        ctx.fillStyle = mu;
+        ctx.font = '500 20px ui-monospace, "SF Mono", Menlo, monospace';
+        ctx.fillText(
+          options.subtitle.trim().toUpperCase(),
+          W / 2,
+          ruleY + (options.title.trim() ? 112 : 52),
+          w,
+        );
+      }
+      ctx.restore();
+    }
+    drawCreditMark(ctx, W / 2, H - 30, creditsText, mu, darkPaper ? logoDark : logoLight);
     return;
   }
 
@@ -1086,16 +1297,16 @@ async function drawFramePreset(
   }
 
   if (preset.id === "letterbox") {
-    ctx.fillStyle = paper ? getPaperColor(resolvedTone) : "#0c0d0f";
+    ctx.fillStyle = paper ? getPaperColor(resolvedTone) : getPaperColor(resolvedTone);
     ctx.fillRect(0, 0, W, H);
-    paintPaperMicroTexture(ctx, W, H, !paper);
+    paintPaperMicroTexture(ctx, W, H, darkPaper, pureBlack);
     const slot = preset.slots[0];
     const x = Math.round(W * slot.x);
     const y = Math.round(H * slot.y);
     const w = Math.round(W * slot.w);
     const h = Math.round(H * slot.h);
     const tile = await renderDevelopedTile(photos[0], w, h, env);
-    drawRecessedPhoto(ctx, tile, x, y, w, h, 3, !paper);
+    drawRecessedPhoto(ctx, tile, x, y, w, h, 3, darkPaper);
     const fg = paper ? "#26211b" : "rgba(244,240,232,0.88)";
     const mu = paper ? "#6a6255" : "rgba(244,240,232,0.56)";
     if (options.title.trim()) {
@@ -1104,34 +1315,42 @@ async function drawFramePreset(
       ctx.textAlign = "left";
       ctx.fillText(options.title.trim(), x, y + h + 22, w * 0.68);
     }
-    ctx.fillStyle = mu;
-    ctx.font = '600 13px ui-monospace, "SF Mono", Menlo, monospace';
-    ctx.textAlign = "right";
-    ctx.fillText((options.subtitle?.trim() || "2.39:1 WIDE FRAME").toUpperCase(), x + w, y + h + 20);
+    if (options.subtitle?.trim()) {
+      ctx.fillStyle = mu;
+      ctx.font = '600 13px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.textAlign = "right";
+      ctx.fillText(options.subtitle.trim().toUpperCase(), x + w, y + h + 20);
+    }
     drawCreditMark(ctx, W / 2, H - 14, creditsText, mu, paper ? logoLight : logoDark);
     return;
   }
 
   if (preset.id === "contact-6") {
     const bg = getPaperColor(resolvedTone);
-    const isDark = bg === "#121213";
+    const isDark = darkPaper;
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
-    paintPaperMicroTexture(ctx, W, H, isDark);
+    paintPaperMicroTexture(ctx, W, H, isDark, pureBlack);
     const fg = isDark ? "#f4efe6" : "#221f19";
     const mu = isDark ? "rgba(244,239,230,0.56)" : "#786e60";
 
     ctx.save();
-    ctx.fillStyle = fg;
-    ctx.font = getTitleFontCss(options.titleFont, 46);
-    ctx.textAlign = "left";
-    ctx.fillText(options.title.trim() || "Contact Proof", Math.round(W * 0.0675), 118, W * 0.58);
-    ctx.fillStyle = mu;
-    ctx.font = '500 15px ui-monospace, "SF Mono", Menlo, monospace';
-    ctx.textAlign = "right";
-    ctx.fillText((options.subtitle?.trim() || "CONTACT PROOF · 06").toUpperCase(), Math.round(W * 0.9325), 114);
-    ctx.fillStyle = isDark ? "rgba(244,239,230,0.16)" : "rgba(34,31,25,0.16)";
-    ctx.fillRect(Math.round(W * 0.0675), 146, Math.round(W * 0.865), 1);
+    if (options.title.trim()) {
+      ctx.fillStyle = fg;
+      ctx.font = getTitleFontCss(options.titleFont, 46);
+      ctx.textAlign = "left";
+      ctx.fillText(options.title.trim(), Math.round(W * 0.0675), 118, W * 0.58);
+    }
+    if (options.subtitle?.trim()) {
+      ctx.fillStyle = mu;
+      ctx.font = '500 15px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.textAlign = "right";
+      ctx.fillText(options.subtitle.trim().toUpperCase(), Math.round(W * 0.9325), 114);
+    }
+    if (options.title.trim() || options.subtitle?.trim()) {
+      ctx.fillStyle = isDark ? "rgba(244,239,230,0.16)" : "rgba(34,31,25,0.16)";
+      ctx.fillRect(Math.round(W * 0.0675), 146, Math.round(W * 0.865), 1);
+    }
     ctx.restore();
 
     for (const [idx, slot] of preset.slots.entries()) {
@@ -1318,40 +1537,58 @@ async function drawFramePreset(
     return;
   }
   if (preset.id === "polaroid-float") {
-    // Floating crisp white instant print over dreamy blurred backdrop of the photo itself
+    // True Polaroid 600 / SX-70 proportions (88x107mm card, true 1:1 square window, ~21% chin)
+    // Paper swatch changes card stock (White / Ivory / Sage / Black Frame Edition) over harmonizing ambient backdrop
+    const darkCard = isDarkPaper(resolvedTone);
     const bgTile = await renderDevelopedTile(photos[0], W, H, env);
-    ctx.save();
-    ctx.filter = "blur(36px) brightness(0.45)";
-    ctx.drawImage(bgTile, -40, -40, W + 80, H + 80);
-    ctx.restore();
-    const cardW = 736;
-    const cardH = 910;
-    const cx = Math.round((W - cardW) / 2);
-    const cy = Math.round((H - cardH) / 2) - 18;
-    ctx.save();
-    ctx.shadowColor = "rgba(0,0,0,0.48)";
-    ctx.shadowBlur = 46;
-    ctx.shadowOffsetY = 18;
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(cx, cy, cardW, cardH);
-    ctx.restore();
-    const innerPad = 42;
-    const photoW = cardW - innerPad * 2;
-    const photoH = 668;
-    const photoY = cy + 74;
-    ctx.fillStyle = "#6e6c67";
-    ctx.font = "500 20px ui-monospace, Menlo, monospace";
-    ctx.textAlign = "center";
-    ctx.fillText((options.subtitle?.trim() ?? "").toUpperCase(), W / 2, cy + 46, photoW);
-    ctx.drawImage(await renderDevelopedTile(photos[0], photoW, photoH, env), cx + innerPad, photoY, photoW, photoH);
-    if (options.title.trim()) {
-      ctx.fillStyle = "#1d1c1a";
-      ctx.font = options.titleFont === "instrument-italic"
-        ? 'italic 400 44px "Instrument Serif", Georgia, serif'
-        : "400 38px Georgia, serif";
-      ctx.fillText(options.title.trim(), W / 2, photoY + photoH + 92, photoW);
+    if (darkCard) {
+      ctx.fillStyle = "#eae5dc";
+      ctx.fillRect(0, 0, W, H);
+      ctx.save();
+      ctx.globalAlpha = 0.14;
+      ctx.filter = "blur(48px) saturate(0.85)";
+      ctx.drawImage(bgTile, -48, -48, W + 96, H + 96);
+      ctx.restore();
+      paintPaperMicroTexture(ctx, W, H, false);
+    } else {
+      ctx.save();
+      ctx.filter = "blur(40px) brightness(0.42) saturate(1.12)";
+      ctx.drawImage(bgTile, -48, -48, W + 96, H + 96);
+      ctx.restore();
     }
-    drawCreditMark(ctx, W / 2, H - 96, creditsText, "rgba(255,255,255,0.72)");
+
+    const cardRect = getInstantCardRect("polaroid-float", options.aspect);
+    const cx = Math.round(W * cardRect.x);
+    const cy = Math.round(H * cardRect.y);
+    const cardW = Math.round(W * cardRect.w);
+    const cardH = Math.round(H * cardRect.h);
+    drawInstantCardSurface(ctx, cx, cy, cardW, cardH, 6, resolvedTone, W, H);
+
+    const slot = activeSlots[0];
+    const px = Math.round(W * slot.x);
+    const py = Math.round(H * slot.y);
+    const pw = Math.round(W * slot.w);
+    const ph = Math.round(H * slot.h);
+    const tile = await renderDevelopedTile(photos[0], pw, ph, env);
+    drawInstantEmulsionWindow(ctx, tile, px, py, pw, ph, 3, darkCard);
+
+    const chinTop = py + ph;
+    const chinH = cy + cardH - chinTop;
+    const ink = darkCard ? "#f3efe6" : "#1d1c1a";
+    const subInk = darkCard ? "rgba(243,239,230,0.62)" : "#6e6c67";
+    if (options.title.trim()) {
+      ctx.fillStyle = ink;
+      ctx.textAlign = "center";
+      ctx.font = getTitleFontCss(options.titleFont, Math.round(Math.min(46, chinH * 0.25)));
+      ctx.fillText(options.title.trim(), W / 2, chinTop + Math.round(chinH * (options.subtitle?.trim() ? 0.44 : 0.58)), pw);
+    }
+    if (options.subtitle?.trim()) {
+      ctx.fillStyle = subInk;
+      ctx.textAlign = "center";
+      ctx.font = "500 19px ui-monospace, Menlo, monospace";
+      ctx.fillText(options.subtitle.trim().toUpperCase(), W / 2, chinTop + Math.round(chinH * (options.title.trim() ? 0.74 : 0.56)), pw);
+    }
+    drawCreditMark(ctx, W / 2, H - Math.min(82, Math.round(H * 0.045)), creditsText, darkCard ? "#5c544a" : "rgba(255,255,255,0.72)", darkCard ? logoLight : logoDark);
     return;
   }
   if (preset.id === "contact-strip") {
@@ -1528,17 +1765,15 @@ async function drawFramePreset(
   }
 
   if (preset.id === "specimen") {
-    // Archival Specimen Contact Sheet (inspired by ins.zip 3x3 archival binder sheet)
     const bg = getPaperColor(options.paperTone ?? "ivory");
-    const isDark = bg === "#121213";
+    const isDark = isDarkPaper(options.paperTone ?? "ivory");
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
-    paintPaperMicroTexture(ctx, W, H, isDark);
+    paintPaperMicroTexture(ctx, W, H, isDark, options.paperTone === "black");
 
     const fg = isDark ? "#f2efe9" : "#1c1a17";
     const mu = isDark ? "rgba(242,239,233,0.52)" : "rgba(28,26,23,0.52)";
 
-    // Subtle 3-hole archival binder punches on left edge
     ctx.save();
     ctx.fillStyle = isDark ? "rgba(255,255,255,0.12)" : "rgba(20,18,15,0.12)";
     for (const py of [H * 0.22, H * 0.5, H * 0.78]) {
@@ -1548,14 +1783,17 @@ async function drawFramePreset(
     }
     ctx.restore();
 
-    // Swiss archival micro-header
     ctx.save();
     ctx.fillStyle = mu;
     ctx.font = '500 13px ui-monospace, "SF Mono", Menlo, monospace';
-    ctx.textAlign = "left";
-    ctx.fillText(options.title.trim().toUpperCase() || "ARCHIVE SPECIMEN SHEET", 84, 72);
-    ctx.textAlign = "right";
-    ctx.fillText(options.subtitle?.trim().toUpperCase() || "SERIES I", W - 72, 72);
+    if (options.title.trim()) {
+      ctx.textAlign = "left";
+      ctx.fillText(options.title.trim().toUpperCase(), 84, 72);
+    }
+    if (options.subtitle?.trim()) {
+      ctx.textAlign = "right";
+      ctx.fillText(options.subtitle.trim().toUpperCase(), W - 72, 72);
+    }
     ctx.restore();
 
     // 2x2 or 4-plate numbered grid with crisp gallery margins
@@ -1589,12 +1827,11 @@ async function drawFramePreset(
   }
 
   if (preset.id === "lookbook") {
-    // 3-Tier Magazine Editorial Spread matching exact Lookbook slot geometry
     const resolved = options.paperTone ?? preset.defaultTone;
-    const isLightPaper = resolved !== "obsidian";
+    const isLightPaper = !isDarkPaper(resolved);
     ctx.fillStyle = getPaperColor(resolved);
     ctx.fillRect(0, 0, W, H);
-    paintPaperMicroTexture(ctx, W, H, !isLightPaper);
+    paintPaperMicroTexture(ctx, W, H, !isLightPaper, resolved === "black");
     const topH = Math.round(H * 0.34);
     const botH = Math.round(H * 0.34);
     const midY = topH;
@@ -1632,25 +1869,91 @@ async function drawFramePreset(
     return;
   }
 
+  if (preset.id === "cinema") {
+    // True 2.39:1 anamorphic cinema still mounted on selectable gallery paper across any format
+    const slot = activeSlots[0];
+    const sx = Math.round(W * slot.x);
+    const sy = Math.round(H * slot.y);
+    const sw = Math.round(W * slot.w);
+    const sh = Math.round(H * slot.h);
+    const nativeWide = options.aspect === "2.39:1";
+    const radius = nativeWide ? 18 : 6;
+    const tile = await renderDevelopedTile(photos[0], sw, sh, env);
+
+    if (nativeWide) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(sx, sy, sw, sh, radius);
+      ctx.clip();
+      ctx.drawImage(tile, sx, sy, sw, sh);
+      if (options.title.trim() || creditsText) {
+        const scrim = ctx.createLinearGradient(0, sy + sh * 0.52, 0, sy + sh);
+        scrim.addColorStop(0, "rgba(12,10,8,0)");
+        scrim.addColorStop(1, "rgba(12,10,8,0.68)");
+        ctx.fillStyle = scrim;
+        ctx.fillRect(sx, sy, sw, sh);
+      }
+      ctx.restore();
+      if (options.title.trim()) {
+        drawFrameTitle(ctx, options, H - 64, sw * 0.88, "#fff8e9", env.scale);
+      }
+      drawCreditMark(ctx, W / 2, H - 24, creditsText, "rgba(243,235,219,0.82)", logoDark);
+    } else {
+      drawRecessedPhoto(ctx, tile, sx, sy, sw, sh, radius, darkPaper);
+      const fg = darkPaper ? "#f4efe6" : "#1d1b18";
+      const mu = darkPaper ? "rgba(244,239,230,0.60)" : "#686157";
+      const belowY = sy + sh;
+      if (options.title.trim()) {
+        ctx.save();
+        ctx.fillStyle = fg;
+        ctx.textAlign = "center";
+        ctx.font = getTitleFontCss(options.titleFont, 48);
+        ctx.fillText(options.title.trim(), W / 2, belowY + 72, sw);
+        ctx.restore();
+      }
+      if (options.subtitle?.trim()) {
+        ctx.save();
+        ctx.fillStyle = mu;
+        ctx.textAlign = "center";
+        ctx.font = '500 19px ui-monospace, "SF Mono", Menlo, monospace';
+        ctx.fillText(
+          options.subtitle.trim().toUpperCase(),
+          W / 2,
+          belowY + (options.title.trim() ? 116 : 62),
+          sw,
+        );
+        ctx.restore();
+      }
+      drawCreditMark(ctx, W / 2, H - 36, creditsText, mu, darkPaper ? logoDark : logoLight);
+    }
+    return;
+  }
+
   if (preset.id === "glass-mount") {
-    // Archival Liquid Glass Mount (Apple Liquid Glass x Chromatic Metal signature frame)
+    // Archival Liquid Glass Mount adapting proportionally across 4:5, 9:16, 3:4, and 1:1
     const bgTile = await renderDevelopedTile(photos[0], W, H, env);
     ctx.save();
     ctx.filter = "blur(42px) saturate(1.15) brightness(0.55)";
     ctx.drawImage(bgTile, -48, -48, W + 96, H + 96);
     ctx.restore();
 
-    // Translucent frosted glass mount slab
-    const slabPadX = 76;
-    const slabPadY = 96;
-    const slabW = W - slabPadX * 2;
-    const slabH = H - slabPadY * 2;
+    const slot = activeSlots[0];
+    const px = Math.round(W * slot.x);
+    const py = Math.round(H * slot.y);
+    const pw = Math.round(W * slot.w);
+    const ph = Math.round(H * slot.h);
+    const imgPadX = Math.round(W * 0.041);
+    const imgPadTop = Math.round(H * 0.033);
+    const slabPadX = Math.max(24, px - imgPadX);
+    const slabPadY = Math.max(28, py - imgPadTop);
+    const slabW = Math.min(W - slabPadX * 2, pw + imgPadX * 2);
+    const slabH = Math.min(H - slabPadY - 48, ph + imgPadTop * 2 + 58);
+
     ctx.save();
     ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
     ctx.beginPath();
     ctx.roundRect(slabPadX, slabPadY, slabW, slabH, 34);
     ctx.fill();
-    // Chromatic metal specular hairline border
     const grad = ctx.createLinearGradient(slabPadX, slabPadY, slabPadX + slabW, slabPadY + slabH);
     grad.addColorStop(0, "rgba(255,255,255,0.62)");
     grad.addColorStop(0.5, "rgba(255,255,255,0.14)");
@@ -1660,61 +1963,54 @@ async function drawFramePreset(
     ctx.stroke();
     ctx.restore();
 
-    // Recessed inner photograph
-    const imgPad = 44;
-    const imgW = slabW - imgPad * 2;
-    const imgH = slabH - imgPad * 2 - 58;
-    const tile = await renderDevelopedTile(photos[0], imgW, imgH, env);
-    drawRecessedPhoto(ctx, tile, slabPadX + imgPad, slabPadY + imgPad, imgW, imgH, 18, true);
+    const tile = await renderDevelopedTile(photos[0], pw, ph, env);
+    drawRecessedPhoto(ctx, tile, px, py, pw, ph, 18, true);
 
-    drawFrameTitle(ctx, options, slabPadY + slabH - 42, imgW, "rgba(255,253,248,0.92)", env.scale);
-    drawCreditMark(ctx, W / 2, H - 36, creditsText, "rgba(255,253,248,0.58)");
+    drawFrameTitle(ctx, options, slabPadY + slabH - 36, pw, "rgba(255,253,248,0.92)", env.scale);
+    drawCreditMark(ctx, W / 2, H - 28, creditsText, "rgba(255,253,248,0.58)");
     return;
   }
 
   if (preset.id === "monolith") {
-    // Museum exhibition poster with vertical perimeter typography
-    ctx.fillStyle = paper ? getPaperColor(resolvedTone) : "#0c0c0d";
-    ctx.fillRect(0, 0, W, H);
-    paintPaperMicroTexture(ctx, W, H, !paper);
-    const fg = paper ? "#121212" : "#f4f2ed";
-    const muted = paper ? "#6f6e6a" : "rgba(244,242,237,0.60)";
-    const imgW = 736;
-    const imgH = 948;
-    const ix = Math.round((W - imgW) / 2);
-    const iy = 128;
+    // Museum exhibition poster with vertical perimeter typography adapting cleanly across all allowed formats
+    const fg = darkPaper ? "#f4f2ed" : "#121212";
+    const muted = darkPaper ? "rgba(244,242,237,0.60)" : "#6f6e6a";
+    const slot = activeSlots[0];
+    const ix = Math.round(W * slot.x);
+    const iy = Math.round(H * slot.y);
+    const imgW = Math.round(W * slot.w);
+    const imgH = Math.round(H * slot.h);
     ctx.drawImage(await renderDevelopedTile(photos[0], imgW, imgH, env), ix, iy, imgW, imgH);
-    // Top micro perimeter labels
     ctx.fillStyle = muted;
     ctx.font = "500 20px ui-monospace, Menlo, monospace";
     ctx.textAlign = "left";
-    if (creditsText) ctx.fillText("TROUVAILLE", ix, 80);
-    // Left vertical title
-    ctx.save();
-    ctx.translate(ix - 42, iy + 24);
-    ctx.rotate(Math.PI / 2);
-    ctx.fillStyle = fg;
-    ctx.textAlign = "left";
-    ctx.font = options.titleFont === "instrument-italic"
-      ? 'italic 400 34px "Instrument Serif", Georgia, serif'
-      : "400 30px Georgia, serif";
-    ctx.fillText(options.title.trim(), 0, 0, 420);
-    ctx.restore();
-    // Right vertical date/subtitle
-    ctx.save();
-    ctx.translate(ix + imgW + 42, iy + 24);
-    ctx.rotate(Math.PI / 2);
-    ctx.fillStyle = muted;
-    ctx.textAlign = "left";
-    ctx.font = "500 20px ui-monospace, Menlo, monospace";
-    ctx.fillText(options.subtitle?.trim() ?? "", 0, 0, 420);
-    ctx.restore();
-    // Bottom colophon
-    ctx.fillStyle = fg;
-    ctx.textAlign = "left";
-    ctx.font = 'italic 400 28px "Instrument Serif", Georgia, serif';
-    ctx.fillText(options.title.trim(), ix, iy + imgH + 68, imgW * 0.55);
-    drawCreditMark(ctx, W / 2, H - 56, creditsText, muted);
+    if (creditsText) ctx.fillText("TROUVAILLE", ix, Math.max(46, iy - 36));
+    if (options.title.trim()) {
+      ctx.save();
+      ctx.translate(ix - 42, iy + 24);
+      ctx.rotate(Math.PI / 2);
+      ctx.fillStyle = fg;
+      ctx.textAlign = "left";
+      ctx.font = getTitleFontCss(options.titleFont, 34);
+      ctx.fillText(options.title.trim(), 0, 0, Math.min(420, imgH - 48));
+      ctx.restore();
+
+      ctx.fillStyle = fg;
+      ctx.textAlign = "left";
+      ctx.font = getTitleFontCss(options.titleFont, 30);
+      ctx.fillText(options.title.trim(), ix, Math.min(H - 64, iy + imgH + 60), imgW * 0.65);
+    }
+    if (options.subtitle?.trim()) {
+      ctx.save();
+      ctx.translate(ix + imgW + 42, iy + 24);
+      ctx.rotate(Math.PI / 2);
+      ctx.fillStyle = muted;
+      ctx.textAlign = "left";
+      ctx.font = "500 20px ui-monospace, Menlo, monospace";
+      ctx.fillText(options.subtitle.trim(), 0, 0, Math.min(420, imgH - 48));
+      ctx.restore();
+    }
+    drawCreditMark(ctx, W / 2, H - 36, creditsText, muted, darkPaper ? logoDark : logoLight);
     return;
   }
 
@@ -1834,11 +2130,19 @@ export async function renderComposedPieceToDataUrl(
     };
     photos = [primary, ...photos.slice(1)];
   }
-  const activeOptions: ComposeRenderOptions = landscapeRot !== 0 ? { ...options, photos } : options;
+  const effectiveTitle = options.showTitle === false ? "" : title.trim();
+  const effectiveSubtitle = options.showTitle === false ? "" : (options.subtitle?.trim() ?? "");
+  const effectiveAspect = framePreset?.fixedAspect ? framePreset.aspect : aspect;
+  const activeOptions: ComposeRenderOptions = {
+    ...options,
+    photos,
+    aspect: effectiveAspect,
+    title: effectiveTitle,
+    subtitle: effectiveSubtitle,
+  };
 
   const W = 1080;
-  const effectiveAspect = framePreset?.fixedAspect ? framePreset.aspect : aspect;
-  const H = Math.round(W / getPosterRatio(framePreset?.id === "cinema" ? "2.39:1" : effectiveAspect));
+  const H = Math.round(W / getPosterRatio(effectiveAspect));
 
   const canvas = document.createElement("canvas");
   canvas.width = W * scale;
@@ -1847,7 +2151,6 @@ export async function renderComposedPieceToDataUrl(
   if (!ctx) return "";
   if (scale !== 1) ctx.scale(scale, scale);
 
-  const stockSpec = getFilmStock(primary.recipe.stock);
   const presetName = getRecipeLookName(primary.recipe).toUpperCase();
   const presetCredit = primary.recipe.base === "original" ? presetName : `SHOT ON ${presetName}`;
   const cleanHandle = options.authorHandle?.trim().replace(/^@/, "");
@@ -1860,30 +2163,35 @@ export async function renderComposedPieceToDataUrl(
         "TROUVAILLE",
       ].filter(Boolean).join("  ·  ");
   const titleFontCss = getTitleFontCss(titleFont, layout === "diptych" ? 64 : 84);
+  const legacyTone: TemplatePaperTone = options.paperTone ?? "ivory";
+  const legacyDark = isDarkPaper(legacyTone);
 
   if (framePreset) {
     await drawFramePreset(ctx, framePreset, activeOptions, creditsText, env);
   } else if (layout === "poster") {
-    ctx.fillStyle = "#f1eee6";
+    ctx.fillStyle = getPaperColor(legacyTone);
     ctx.fillRect(0, 0, W, H);
+    paintPaperMicroTexture(ctx, W, H, legacyDark, legacyTone === "black");
     const margin = 38;
     const frameWidth = W - margin * 2;
     const frameHeight = H - 265;
     const tile = await renderDevelopedTile(primary, frameWidth, frameHeight, env);
     ctx.drawImage(tile, margin, margin, frameWidth, frameHeight);
 
-    ctx.fillStyle = "#22201b";
-    ctx.textAlign = "center";
-    ctx.font = titleFontCss;
-    ctx.fillText(title.trim() || "Untitled", W / 2, H - 154, W * .86);
+    if (effectiveTitle) {
+      ctx.fillStyle = legacyDark ? "#f4efe6" : "#22201b";
+      ctx.textAlign = "center";
+      ctx.font = titleFontCss;
+      ctx.fillText(effectiveTitle, W / 2, H - 154, W * .86);
+    }
 
     drawCreditMark(
       ctx,
       W / 2,
       H - 72,
       creditsText,
-      "rgba(31, 29, 24, 0.68)",
-      logoLight,
+      legacyDark ? "rgba(244, 239, 230, 0.62)" : "rgba(31, 29, 24, 0.68)",
+      legacyDark ? logoDark : logoLight,
     );
   } else if (layout === "strip") {
     ctx.fillStyle = "#0e0e0f";
@@ -1923,8 +2231,9 @@ export async function renderComposedPieceToDataUrl(
       logoDark,
     );
   } else if (layout === "diptych") {
-    ctx.fillStyle = "#eceae5";
+    ctx.fillStyle = getPaperColor(legacyTone);
     ctx.fillRect(0, 0, W, H);
+    paintPaperMicroTexture(ctx, W, H, legacyDark, legacyTone === "black");
 
     const frameA = photos[0];
     const frameB = photos[1];
@@ -1938,28 +2247,32 @@ export async function renderComposedPieceToDataUrl(
     ctx.drawImage(tileA, padX, 74, imgW, imgH);
     ctx.drawImage(tileB, padX + imgW + gap, 74, imgW, imgH);
 
-    ctx.fillStyle = "#0b0b0c";
-    ctx.textAlign = "center";
-    ctx.font = titleFontCss;
-    ctx.fillText(title.trim() || "Untitled", W / 2, H - 142, W * .86);
+    if (effectiveTitle) {
+      ctx.fillStyle = legacyDark ? "#f4efe6" : "#0b0b0c";
+      ctx.textAlign = "center";
+      ctx.font = titleFontCss;
+      ctx.fillText(effectiveTitle, W / 2, H - 142, W * .86);
+    }
 
     drawCreditMark(
       ctx,
       W / 2,
       H - 68,
       creditsText,
-      "rgba(11, 11, 12, 0.62)",
-      logoLight,
+      legacyDark ? "rgba(244, 239, 230, 0.62)" : "rgba(11, 11, 12, 0.62)",
+      legacyDark ? logoDark : logoLight,
     );
   } else {
     // Contact Sheet
     ctx.fillStyle = "#0b0b0c";
     ctx.fillRect(0, 0, W, H);
 
-    ctx.fillStyle = "rgba(246, 245, 242, 0.86)";
-    ctx.textAlign = "left";
-    ctx.font = titleFontCss;
-    ctx.fillText(title.trim() || `${stockSpec.name} ${stockSpec.iso} Roll`, 60, 118, W * .75);
+    if (effectiveTitle) {
+      ctx.fillStyle = "rgba(246, 245, 242, 0.86)";
+      ctx.textAlign = "left";
+      ctx.font = titleFontCss;
+      ctx.fillText(effectiveTitle, 60, 118, W * .75);
+    }
 
     ctx.fillStyle = "rgba(246, 245, 242, 0.5)";
     ctx.font = '600 18px ui-monospace, Menlo, monospace';

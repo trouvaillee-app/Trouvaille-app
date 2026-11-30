@@ -285,20 +285,21 @@ export type CameraFramePreset =
 export type TemplateCategory = "all" | "film" | "cinema" | "editorial" | "strip" | "archive";
 
 export type ComposeLayout = "poster" | "strip" | "diptych" | "contact" | CameraFramePreset;
-export type PosterAspect = "3:2" | "1:1" | "4:5" | "9:16" | "2.39:1";
+export type PosterAspect = "3:2" | "1:1" | "3:4" | "4:5" | "9:16" | "2.39:1";
 export type PosterTitleFont = "new-york" | "instrument-italic" | "mono";
-export type TemplatePaperTone = "white" | "ivory" | "obsidian" | "sage";
+export type TemplatePaperTone = "white" | "ivory" | "sage" | "black" | "obsidian";
 
 export interface PhotoCropOffset {
   x: number; // -1..1 horizontal pan
   y: number; // -1..1 vertical pan
-  zoom: number; // 1..2.2 zoom factor
+  zoom: number; // 1..2.5 zoom factor
 }
 
 export interface ComposeDraft {
   id: string;
   title: string;
   subtitle?: string;
+  showTitle?: boolean;
   layout: ComposeLayout;
   aspect: PosterAspect;
   titleFont: PosterTitleFont;
@@ -313,6 +314,7 @@ export interface ComposedPosterItem {
   id: string;
   title: string;
   subtitle?: string;
+  showTitle?: boolean;
   layout: ComposeLayout;
   aspect: PosterAspect;
   titleFont: PosterTitleFont;

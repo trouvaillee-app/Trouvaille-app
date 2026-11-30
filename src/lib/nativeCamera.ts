@@ -55,6 +55,7 @@ export interface TrouvailleCameraPluginInterface {
     zoom?: number;
   }): Promise<{ active: boolean }>;
   setNativePreviewLook(options: { cubeBase64: string; vignette: number }): Promise<void>;
+  saveImageToLibrary(options: { base64Jpeg: string }): Promise<{ saved: boolean }>;
   addListener(
     eventName: "cameraInterrupted",
     listenerFunc: (info: { interrupted: boolean }) => void,

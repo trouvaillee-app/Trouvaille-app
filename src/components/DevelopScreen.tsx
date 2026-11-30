@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import { Aperture, BookmarkPlus, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleDot, Contrast, Copy, Crop, Droplet, Focus, Layers2, Palette, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Trash2, Upload } from "lucide-react";
+import { Aperture, BookmarkPlus, CalendarDays, Check, ChevronDown, ChevronLeft, CircleDot, Contrast, Copy, Crop, Download, Droplet, Focus, Layers2, Palette, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Trash2, Upload } from "lucide-react";
 import type { CropAspect, FilmStockId, RecipeValues, RollPhotoItem, SavedLookPreset } from "@/types";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
 import { getFilmMood } from "@/lib/filmMoods";
@@ -16,6 +16,7 @@ import {
   type CameraLook,
 } from "@/lib/cameraLooks";
 import { renderPhotoForExport, STANDARD_PHOTO_EXPORT_EDGE } from "@/lib/filmEngine";
+import { saveImageToGallery } from "@/lib/saveToGallery";
 import { encodeLut33ToBase64, parseCubeLutFile } from "@/lib/cubeLutParser";
 import { DEFAULT_OPTICS_INTENSITY, FILM_OPTIC_GROUPS, getOpticsSeed, NEW_OPTICS_INTENSITY, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
 import { triggerSelectionHaptic } from "@/lib/haptics";
@@ -97,11 +98,40 @@ export function DevelopScreen({
   onDeletePhoto?: () => void;
 }) {
   const [exporting, setExporting] = useState(false);
+  const [savingDirect, setSavingDirect] = useState(false);
+  const [savedDirectNotice, setSavedDirectNotice] = useState("");
   const [exportOpen, setExportOpen] = useState(false);
   const [exportError, setExportError] = useState("");
   const [lookSavedNotice, setLookSavedNotice] = useState(false);
   const savedNoticeTimer = useRef<number>(undefined);
-  useEffect(() => () => window.clearTimeout(savedNoticeTimer.current), []);
+  const directSaveTimer = useRef<number>(undefined);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  useEffect(() => () => {
+    window.clearTimeout(savedNoticeTimer.current);
+    window.clearTimeout(directSaveTimer.current);
+  }, []);
+
+  const saveDirectToPhotos = async () => {
+    if (savingDirect || exporting) return;
+    setSavingDirect(true);
+    setExportError("");
+    try {
+      const quality = canExportFullResolution ? "high" : "standard";
+      const jpeg = await renderPhotoForExport(photo, quality);
+      const result = await saveImageToGallery(jpeg, "trouvaille-photo.jpg");
+      setSavedDirectNotice(result.target === "photos" ? "Saved to Photos" : "Saved");
+      window.clearTimeout(directSaveTimer.current);
+      directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2400);
+    } catch (error) {
+      if (/PERMISSION_DENIED/i.test(String(error))) {
+        setExportError("Allow Photos access in Settings to save directly.");
+      } else {
+        setExportError("Couldn’t save the photo. Try again.");
+      }
+    } finally {
+      setSavingDirect(false);
+    }
+  };
   const exportPhoto = async (quality: "standard" | "high") => {
     if (exporting) return;
     setExportOpen(false);
@@ -370,19 +400,36 @@ export function DevelopScreen({
           className="develop-photo"
         />
         <div className="develop-shade" aria-hidden="true" />
+        {(onPrevPhoto || onNextPhoto) && (
+          <div
+            className="develop-swipe-zone"
+            aria-hidden="true"
+            onPointerDown={(event) => {
+              swipeStartRef.current = { x: event.clientX, y: event.clientY };
+            }}
+            onPointerUp={(event) => {
+              const start = swipeStartRef.current;
+              swipeStartRef.current = null;
+              if (!start) return;
+              const dx = event.clientX - start.x;
+              const dy = event.clientY - start.y;
+              if (Math.abs(dx) < 52 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+              if (dx > 0 && onPrevPhoto) {
+                onPrevPhoto();
+                void triggerSelectionHaptic();
+              } else if (dx < 0 && onNextPhoto) {
+                onNextPhoto();
+                void triggerSelectionHaptic();
+              }
+            }}
+            onPointerCancel={() => { swipeStartRef.current = null; }}
+          />
+        )}
         <header className="editor-header">
-          <div className="flex items-center gap-1.5">
-            <button type="button" className="liquid-glass liquid-circle" onClick={onBack} aria-label="Back"><ChevronLeft size={19} /></button>
-            {onPrevPhoto && (
-              <button type="button" className="liquid-glass liquid-circle" onClick={onPrevPhoto} aria-label="Previous photo">
-                <ChevronLeft size={16} />
-              </button>
-            )}
-            {onNextPhoto && (
-              <button type="button" className="liquid-glass liquid-circle" onClick={onNextPhoto} aria-label="Next photo">
-                <ChevronRight size={16} />
-              </button>
-            )}
+          <div className="develop-header-side">
+            <button type="button" className="liquid-glass liquid-circle" onClick={onBack} aria-label="Back">
+              <ChevronLeft size={19} />
+            </button>
           </div>
           <div className="develop-heading">
             <h1 className="sr-only">Develop</h1>
@@ -397,23 +444,33 @@ export function DevelopScreen({
               <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
             </button>
           </div>
-          <div className="flex items-center gap-1.5">
-            {onDeletePhoto && (
-              <button type="button" className="liquid-glass liquid-circle" onClick={onDeletePhoto} aria-label="Delete photo">
-                <Trash2 size={16} aria-hidden="true" />
-              </button>
-            )}
-            <button type="button" className="liquid-glass liquid-circle" aria-label="Share Photo" disabled={exporting}
-              onClick={() => setExportOpen(true)}>
-              <Share2 size={17} aria-hidden="true" />
+          <div className="develop-header-side develop-header-right">
+            <button
+              type="button"
+              className="liquid-glass liquid-circle"
+              aria-label="Save to Photos"
+              disabled={savingDirect || exporting}
+              onClick={() => void saveDirectToPhotos()}
+            >
+              {savedDirectNotice ? <Check size={17} aria-hidden="true" /> : <Download size={17} aria-hidden="true" />}
+            </button>
+            <button
+              type="button"
+              className="liquid-glass liquid-circle"
+              aria-label="Share Photo"
+              disabled={exporting || savingDirect}
+              onClick={() => setExportOpen(true)}
+            >
+              <Share2 size={16} aria-hidden="true" />
             </button>
           </div>
         </header>
 
         <div className="develop-dock">
           {photo.parentRecipe && <p className="editor-note">Remix of {photo.parentRecipe.title} by @{photo.parentRecipe.authorHandle}</p>}
-          {exportError && <p className="editor-note" role="alert">{exportError}</p>}
-          {exporting && <p className="editor-note" role="status">Preparing photo…</p>}
+          {exportError && <p className="editor-note text-center" role="alert">{exportError}</p>}
+          {(exporting || savingDirect) && <p className="editor-note text-center" role="status">{savingDirect ? "Saving to Photos…" : "Preparing photo…"}</p>}
+          {savedDirectNotice && !savingDirect && <p className="editor-note text-center" role="status">{savedDirectNotice}</p>}
           <div className="develop-dock-top">
             <button
               type="button"
@@ -522,7 +579,7 @@ export function DevelopScreen({
                 }}
               />
             </div>
-            <div className="capture-preset-tabs" role="group" aria-label="Adjustment groups">
+            <div className="develop-group-tabs" role="group" aria-label="Adjustment groups">
               {toolGroups.map((group) => {
                 const groupTools = visibleTools.filter((item) => item.group === group);
                 const hasModified = groupTools.some((item) => getToolValue(item.id) !== getToolDefault(item.id));
@@ -617,6 +674,18 @@ export function DevelopScreen({
                   )}
                   <span className="sr-only" role="status">{lookSavedNotice ? "Saved to your looks" : ""}</span>
                 </div>
+              )}
+              {onDeletePhoto && (
+                <button
+                  type="button"
+                  className="control-quiet develop-delete-btn w-full"
+                  onClick={() => {
+                    setStockPicker(false);
+                    onDeletePhoto();
+                  }}
+                >
+                  <Trash2 size={14} aria-hidden="true" /> Delete photo
+                </button>
               )}
             </div>
           }
@@ -795,10 +864,20 @@ export function DevelopScreen({
         </GlassSheet>
       )}
       {exportOpen && (
-        <GlassSheet title="Share Photo" onClose={() => setExportOpen(false)}>
-          <p className="editor-note my-3">Export this photo as a JPEG with your current edits and crop.</p>
+        <GlassSheet title="Save & Share" onClose={() => setExportOpen(false)}>
+          <p className="editor-note my-3">Save directly to Photos or share as a JPEG with your current edits and crop.</p>
           <div className="grid gap-2">
-            <button type="button" className="control-primary w-full" onClick={() => void exportPhoto("standard")}>
+            <button
+              type="button"
+              className="control-primary w-full"
+              onClick={() => {
+                setExportOpen(false);
+                void saveDirectToPhotos();
+              }}
+            >
+              <Download size={16} aria-hidden="true" /> Save to Photos
+            </button>
+            <button type="button" className="control-quiet w-full" onClick={() => void exportPhoto("standard")}>
               Share Standard · up to {STANDARD_PHOTO_EXPORT_EDGE} px
             </button>
             <button type="button" className="control-quiet w-full" onClick={() => void exportPhoto("high")}>

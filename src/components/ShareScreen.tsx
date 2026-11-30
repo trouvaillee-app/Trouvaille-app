@@ -2,9 +2,10 @@ import { useState, type CSSProperties } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import { ChevronLeft, Download, Share2 } from "lucide-react";
+import { Check, ChevronLeft, Download, Share2 } from "lucide-react";
 import type { ComposedPosterItem } from "@/types";
 import { getPosterRatio } from "@/lib/framePresets";
+import { saveImageToGallery } from "@/lib/saveToGallery";
 
 export function ShareScreen({ piece, onBack, onEditInCompose }: {
   piece: ComposedPosterItem;
@@ -12,6 +13,8 @@ export function ShareScreen({ piece, onBack, onEditInCompose }: {
   onEditInCompose?: () => void;
 }) {
   const [sharing, setSharing] = useState(false);
+  const [savingToPhotos, setSavingToPhotos] = useState(false);
+  const [savedToPhotos, setSavedToPhotos] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
   const slug = piece.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "trouvaille";
@@ -19,6 +22,27 @@ export function ShareScreen({ piece, onBack, onEditInCompose }: {
   const fileName = `${slug}-${stamp}.jpg`;
   const native = Capacitor.isNativePlatform();
   const artStyle = { "--art-ratio": getPosterRatio(piece.aspect) } as CSSProperties;
+
+  const saveToPhotos = async () => {
+    if (savingToPhotos) return;
+    setError("");
+    setFeedback("");
+    setSavingToPhotos(true);
+    try {
+      const result = await saveImageToGallery(piece.renderedDataUrl, fileName);
+      setSavedToPhotos(true);
+      setFeedback(result.target === "photos" ? "Saved to Photos." : "Download started.");
+    } catch (err) {
+      const msg = String(err);
+      if (/PERMISSION_DENIED/i.test(msg)) {
+        setError("Allow Photos access in Settings to save directly.");
+      } else {
+        setError("Couldn’t save this image. Try again.");
+      }
+    } finally {
+      setSavingToPhotos(false);
+    }
+  };
 
   const sharePoster = async () => {
     if (sharing) return;
@@ -38,10 +62,7 @@ export function ShareScreen({ piece, onBack, onEditInCompose }: {
         }
         return;
       }
-      const download = document.createElement("a");
-      download.href = piece.renderedDataUrl;
-      download.download = fileName;
-      download.click();
+      await saveImageToGallery(piece.renderedDataUrl, fileName);
       setFeedback("Download started.");
     } catch (err) {
       if (err instanceof Error && /abort|cancel/i.test(`${err.name} ${err.message}`)) return;
@@ -66,15 +87,21 @@ export function ShareScreen({ piece, onBack, onEditInCompose }: {
         </header>
 
         <div className="editor-stage">
-          <img className="editor-art share-paper" src={piece.renderedDataUrl} alt={piece.title || "Untitled print"} style={artStyle} />
+          <img className="editor-art share-paper" src={piece.renderedDataUrl} alt={piece.title || "Composed print"} style={artStyle} />
         </div>
-        <button type="button" className="control-primary mb-3" disabled={sharing} onClick={() => void sharePoster()}>
-          {native ? <Share2 size={17} /> : <Download size={17} />}
-          {sharing ? "Preparing image…" : native ? "Share image" : "Export image"}
-        </button>
+        <div className="editor-actions mb-3">
+          <button type="button" className="control-primary" disabled={savingToPhotos} onClick={() => void saveToPhotos()}>
+            {savedToPhotos ? <Check size={17} /> : <Download size={17} />}
+            {savingToPhotos ? "Saving…" : savedToPhotos ? "Saved to Photos" : "Save to Photos"}
+          </button>
+          <button type="button" className="control-quiet" disabled={sharing} onClick={() => void sharePoster()}>
+            <Share2 size={17} />
+            {sharing ? "Preparing…" : "Share"}
+          </button>
+        </div>
 
-        {feedback && <p className="editor-note mt-2" role="status">{feedback}</p>}
-        {error && <p className="editor-note mt-2 text-white" role="alert">{error}</p>}
+        {feedback && <p className="editor-note mt-2 text-center" role="status">{feedback}</p>}
+        {error && <p className="editor-note mt-2 text-center text-white" role="alert">{error}</p>}
       </div>
     </main>
   );

@@ -7,20 +7,19 @@ import type {
   TemplateCategory,
   TemplatePaperTone,
 } from "@/types";
-import { CAMERA_FRAME_PRESETS, getFramePreviewImages, PAPER_SWATCHES, type CameraFrameSpec } from "@/lib/framePresets";
+import {
+  CAMERA_FRAME_PRESETS,
+  getFramePreviewImages,
+  PAPER_SWATCHES,
+  TEMPLATE_CATEGORIES,
+  type CameraFrameSpec,
+} from "@/lib/framePresets";
 import { FILM_STOCKS } from "@/lib/filmStocks";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import { FrameTemplateArt } from "./FrameTemplateArt";
 import { GlassSheet } from "./GlassSheet";
 
-const CATEGORIES: { id: TemplateCategory; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "film", label: "Film" },
-  { id: "editorial", label: "Editorial" },
-  { id: "cinema", label: "Cinema" },
-  { id: "strip", label: "Strips" },
-  { id: "archive", label: "Archive" },
-];
+const CATEGORIES = TEMPLATE_CATEGORIES;
 
 export interface TemplateLaunchOptions {
   preset: CameraFramePreset;
@@ -66,8 +65,8 @@ export function TemplatesScreen({
     setSelected(item);
     setSelectedImages(images);
     setSelectedPhotoIds(photos?.map((photo) => photo.id));
-    setCustomTitle(item.captionAt === undefined ? "" : item.title);
-    setCustomSubtitle(item.subtitle ?? "");
+    setCustomTitle("");
+    setCustomSubtitle("");
     setPaperTone(item.defaultTone);
     setStockOverride(undefined);
     void triggerSelectionHaptic();

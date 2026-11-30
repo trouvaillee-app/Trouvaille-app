@@ -463,8 +463,9 @@ export default function App() {
     setDraftSamplePhotos(sample ? photos : []);
     setDraft({
       id,
-      title: overrides?.title ?? (sample ? preset?.title : undefined) ?? (photos[0].id === studioPhoto?.id ? studioPhoto.caption ?? "" : ""),
-      subtitle: overrides?.subtitle ?? (sample ? preset?.subtitle : undefined),
+      title: overrides?.title ?? "",
+      subtitle: overrides?.subtitle ?? "",
+      showTitle: true,
       showCredits: !preset,
       layout,
       aspect: preset?.aspect ?? "4:5",
@@ -512,8 +513,22 @@ export default function App() {
       if (!current) return current;
       if (fromIndex < 0 || toIndex < 0 || fromIndex >= current.photoIds.length || toIndex >= current.photoIds.length) return current;
       const next = [...current.photoIds];
-      const [moved] = next.splice(fromIndex, 1);
-      next.splice(toIndex, 0, moved);
+      const temp = next[fromIndex];
+      next[fromIndex] = next[toIndex];
+      next[toIndex] = temp;
+      return { ...current, photoIds: next };
+    });
+  };
+
+  const replaceDraftPhoto = (slotIndex: number, photoId: string) => {
+    setDraft((current) => {
+      if (!current) return current;
+      const next = [...current.photoIds];
+      if (slotIndex >= 0 && slotIndex < next.length) {
+        next[slotIndex] = photoId;
+      } else {
+        next.push(photoId);
+      }
       return { ...current, photoIds: next };
     });
   };
@@ -721,7 +736,7 @@ export default function App() {
             }}
             onUpdateRecipe={handleUpdateActiveRecipe}
             onBack={() => setScreen(developFrom)}
-            onCompose={() => handleCreatePieceFromPhotos("poster", [activePhoto])}
+            onCompose={() => handleCreatePieceFromPhotos("sprocket-135", [activePhoto])}
             onPrevPhoto={photoIdx > 0 ? () => setActivePhotoId(state.photos[photoIdx - 1].id) : undefined}
             onNextPhoto={photoIdx >= 0 && photoIdx < state.photos.length - 1 ? () => setActivePhotoId(state.photos[photoIdx + 1].id) : undefined}
             onDeletePhoto={photoIdx >= 0 ? () => {
@@ -747,6 +762,7 @@ export default function App() {
           authorHandle={colophonEnabled ? state.profile?.handle : undefined}
           onDraftChange={(changes) => setDraft((current) => current && { ...current, ...changes })}
           onAddPhoto={addDraftPhoto}
+          onReplacePhoto={replaceDraftPhoto}
           onRemovePhoto={(photoId) => setDraft((current) => current && { ...current, photoIds: current.photoIds.filter((id) => id !== photoId) })}
           onSwapPhotos={swapDraftPhotos}
           onImportPhoto={(url) => importDraftPhoto(draft.id, url)}
@@ -780,6 +796,7 @@ export default function App() {
                 id: sharePiece.id,
                 title: sharePiece.title,
                 subtitle: sharePiece.subtitle,
+                showTitle: sharePiece.showTitle ?? true,
                 layout: sharePiece.layout,
                 aspect: sharePiece.aspect,
                 titleFont: sharePiece.titleFont,

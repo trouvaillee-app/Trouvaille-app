@@ -3,6 +3,7 @@ import { ArrowDownUp, Check, ChevronLeft, ClipboardPaste, Copy, Film, ImagePlus,
 import type { ComposeLayout, ComposedPosterItem, FilmRollSession, RecipeValues, RollPhotoItem } from "@/types";
 import { getRecipeLookName } from "@/lib/cameraLooks";
 import { getFilmStock } from "@/lib/filmStocks";
+import { getCameraFramePreset } from "@/lib/framePresets";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import { useTranslation } from "@/lib/i18n";
 import { FilmCanvas } from "./FilmCanvas";
@@ -113,7 +114,11 @@ export function RollScreen({
     const byId = new Map(photos.map((photo) => [photo.id, photo]));
     const selected = selectedIds.map((id) => byId.get(id)).filter((photo): photo is RollPhotoItem => !!photo);
     if (!selected.length) return;
-    const layout: ComposeLayout = selected.length >= 4 ? "contact" : selected.length === 3 ? "strip" : selected.length === 2 ? "diptych" : "poster";
+    const layout: ComposeLayout =
+      selected.length >= 5 ? "contact-sheet"
+      : selected.length === 4 ? "photobooth-4"
+      : selected.length >= 2 ? "monograph"
+      : "sprocket-135";
     onComposeSelected(layout, selected);
   };
 
@@ -358,7 +363,7 @@ export function RollScreen({
                   }}
                 >
                   <img src={piece.renderedDataUrl} alt="" loading="lazy" />
-                  <span>{piece.title || "Untitled"}</span>
+                  <span>{piece.title || getCameraFramePreset(piece.layout)?.name || "Piece"}</span>
                   {isSelected && <em className="liquid-glass-light library-selected" aria-hidden="true"><Check size={13} strokeWidth={2.4} />{selectedIndex + 1}</em>}
                 </button>
               );

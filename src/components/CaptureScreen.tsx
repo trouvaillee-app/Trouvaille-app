@@ -19,7 +19,7 @@ import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupporte
 import { playFilmAdvance, playShutterSound } from "@/lib/soundEffects";
 import { useTranslation } from "@/lib/i18n";
 import { CAMERA_SAMPLE_IMAGE } from "@/lib/samplePhotos";
-import { getCameraFramePreset, getPosterRatio, type TemplateSlotRect } from "@/lib/framePresets";
+import { getCameraFramePreset, getPosterRatio, TEMPLATE_CATEGORIES, type TemplateSlotRect } from "@/lib/framePresets";
 import { CameraFrameCards } from "./CameraFrameCards";
 import { CaptureHistogram, CaptureZebraOverlay } from "./CaptureHistogram";
 import { CameraSettingsDeck, WB_PRESETS, type FrameGuide } from "./CameraSettingsDeck";
@@ -98,7 +98,7 @@ type CameraStatus = "studio" | "starting" | "live" | "denied" | "unavailable";
 type CapturePanel = "film" | "frame" | "settings";
 const presetCategories = [{ id: "film", label: "Film" }, { id: "mood", label: "Mood" }, { id: "tone", label: "Tones" }, { id: "leak", label: "Leaks" }, { id: "flare", label: "Flare" }, { id: "saved", label: "Saved" }] as const;
 const defaultDateStamp: DateStampSettings = { dateStamp: true };
-const frameCategories: { id: TemplateCategory; label: string }[] = [{ id: "all", label: "All" }, { id: "film", label: "Film" }, { id: "cinema", label: "Cinema" }, { id: "editorial", label: "Editorial" }, { id: "strip", label: "Strip" }, { id: "archive", label: "Archive" }];
+const frameCategories = TEMPLATE_CATEGORIES;
 const frameRatios = { "3:4": 3 / 4, "4:5": 4 / 5, "1:1": 1, "9:16": 9 / 16 };
 type FrameRatio = "full" | keyof typeof frameRatios;
 const aspectChoices: FrameRatio[] = ["full", "3:4", "4:5", "1:1", "9:16"];
