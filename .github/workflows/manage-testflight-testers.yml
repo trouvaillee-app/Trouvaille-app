@@ -1,0 +1,63 @@
+name: Manage TestFlight Internal Testers
+
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        description: 'Tester email (Apple Account email)'
+        required: true
+        type: string
+      first_name:
+        description: 'First name'
+        required: false
+        type: string
+        default: 'Fernan'
+      last_name:
+        description: 'Last name'
+        required: false
+        type: string
+        default: 'Surya'
+      group_name:
+        description: 'Internal TestFlight group name (leave blank to use existing internal group or create Internal Team)'
+        required: false
+        type: string
+        default: ''
+      role:
+        description: 'App Store Connect role if user invitation is needed'
+        required: false
+        type: choice
+        default: 'DEVELOPER'
+        options:
+          - DEVELOPER
+          - APP_MANAGER
+          - MARKETING
+
+permissions:
+  contents: read
+
+jobs:
+  add-internal-tester:
+    name: Add or Invite Internal TestFlight Tester
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Add or Invite Internal Tester via App Store Connect API
+        env:
+          APPSTORE_API_KEY_BASE64: ${{ secrets.APPSTORE_API_KEY_BASE64 }}
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          TESTER_EMAIL: ${{ inputs.email }}
+          FIRST_NAME: ${{ inputs.first_name }}
+          LAST_NAME: ${{ inputs.last_name }}
+          GROUP_NAME: ${{ inputs.group_name }}
+          ASC_ROLE: ${{ inputs.role }}
+        run: node scripts/add-internal-tester.mjs
