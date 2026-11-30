@@ -74,13 +74,17 @@ describe("framePresets v1.5 unified catalog, multi-format geometry & tap-on-text
     }
   });
 
-  it("includes Burgundy (#4a151b) & pure Black (#000000) paper swatches with dark tone detection", () => {
-    expect(PAPER_SWATCHES.map((s) => s.id)).toEqual(["white", "ivory", "sage", "burgundy", "black"]);
+  it("includes Royal Blue (#16357d), Burgundy (#4a151b) & pure Black (#000000) paper swatches (replacing Sage) with dark tone detection", () => {
+    expect(PAPER_SWATCHES.map((s) => s.id)).toEqual(["white", "ivory", "royal-blue", "burgundy", "black"]);
+    expect(PAPER_SWATCHES.find((s) => s.id === "royal-blue")?.hex).toBe("#16357d");
     expect(PAPER_SWATCHES.find((s) => s.id === "burgundy")?.hex).toBe("#4a151b");
     expect(PAPER_SWATCHES.find((s) => s.id === "black")?.hex).toBe("#000000");
+    expect(getPaperHex("royal-blue")).toBe("#16357d");
     expect(getPaperHex("burgundy")).toBe("#4a151b");
     expect(getPaperHex("black")).toBe("#000000");
+    expect(getPaperHex("sage")).toBe("#e5e9e2");
     expect(getPaperHex("obsidian")).toBe("#121213");
+    expect(isDarkPaper("royal-blue")).toBe(true);
     expect(isDarkPaper("burgundy")).toBe(true);
     expect(isDarkPaper("black")).toBe(true);
     expect(isDarkPaper("obsidian")).toBe(true);

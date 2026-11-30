@@ -266,6 +266,7 @@ function getPaperColor(tone: TemplatePaperTone): string {
 function getInstantCardColor(tone: TemplatePaperTone): string {
   switch (tone) {
     case "ivory": return "#f3ede2";
+    case "royal-blue": return "#16357d";
     case "sage": return "#e4ebe1";
     case "burgundy": return "#4a151b";
     case "black":
@@ -765,6 +766,7 @@ async function drawFramePreset(
   const resolvedTone: TemplatePaperTone = options.paperTone ?? preset.defaultTone;
   const darkPaper = isDarkPaper(resolvedTone);
   const pureBlack = resolvedTone === "black";
+  const neutralBlack = resolvedTone === "black" || resolvedTone === "obsidian";
   const paper = !darkPaper;
   const cinema = preset.id === "cinema";
   const gate = preset.id === "gate";
@@ -783,6 +785,12 @@ async function drawFramePreset(
     const shade = ctx.createRadialGradient(W * 0.5, H * 0.44, W * 0.12, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
     shade.addColorStop(0, "rgba(128, 32, 44, 0.24)");
     shade.addColorStop(1, "rgba(22, 4, 7, 0.34)");
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, 0, W, H);
+  } else if (resolvedTone === "royal-blue") {
+    const shade = ctx.createRadialGradient(W * 0.5, H * 0.44, W * 0.12, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+    shade.addColorStop(0, "rgba(42, 92, 206, 0.26)");
+    shade.addColorStop(1, "rgba(8, 18, 52, 0.34)");
     ctx.fillStyle = shade;
     ctx.fillRect(0, 0, W, H);
   }
@@ -845,16 +853,16 @@ async function drawFramePreset(
       const stripTop = Math.max(0, topHoleY - 46);
       const stripBot = Math.min(H, botHoleY + holeH + 54);
 
-      if (paper) {
+      if (!neutralBlack) {
         ctx.save();
-        ctx.shadowColor = "rgba(24,20,14,0.22)";
+        ctx.shadowColor = darkPaper ? "rgba(0,0,0,0.42)" : "rgba(24,20,14,0.22)";
         ctx.shadowBlur = 26;
         ctx.shadowOffsetY = 10;
         ctx.fillStyle = "#0a0a0b";
         ctx.fillRect(0, stripTop, W, stripBot - stripTop);
         ctx.restore();
-        titleColor = "#201e19";
-        creditColor = "#5e574d";
+        titleColor = darkPaper ? "#f4efe6" : "#201e19";
+        creditColor = darkPaper ? "rgba(244,240,232,0.62)" : "#5e574d";
       } else {
         ctx.fillStyle = pureBlack ? "#000000" : "#0a0a0b";
         ctx.fillRect(0, 0, W, H);
@@ -870,7 +878,7 @@ async function drawFramePreset(
     // Physical 35mm KS-1870 sprocket perforations along top & bottom film tracks
     const cols = 8;
     const step = (W - W * 0.14) / cols;
-    const holeFill = preset.id === "sprocket-135" && paper ? getPaperColor(resolvedTone) : "#050506";
+    const holeFill = preset.id === "sprocket-135" && !neutralBlack ? getPaperColor(resolvedTone) : "#050506";
     for (let i = 0; i < cols; i++) {
       const hx = Math.round(W * 0.07 + i * step + (step - holeW) / 2);
       for (const hy of [topHoleY, botHoleY]) {
@@ -931,9 +939,9 @@ async function drawFramePreset(
     const rebW = Math.min(W - rebX, sw + rebPadX * 2);
     const rebH = Math.min(H - rebY, sh + rebTop + rebBot);
 
-    if (paper) {
+    if (!neutralBlack) {
       ctx.save();
-      ctx.shadowColor = "rgba(24,20,14,0.22)";
+      ctx.shadowColor = darkPaper ? "rgba(0,0,0,0.44)" : "rgba(24,20,14,0.22)";
       ctx.shadowBlur = 28;
       ctx.shadowOffsetY = 10;
       ctx.fillStyle = "#09090a";
@@ -2443,7 +2451,15 @@ async function drawFramePreset(
 
   if (preset.id === "spiral-journal") {
     // Open spiral-bound photo field notebook with realistic metallic twin-wire rings & 2-column editable notes
-    const pageBg = darkPaper ? "#19191b" : "#f7f5f0";
+    const pageBg = resolvedTone === "burgundy"
+      ? "#571a22"
+      : resolvedTone === "royal-blue"
+        ? "#1b3e8c"
+        : darkPaper
+          ? "#19191b"
+          : resolvedTone === "white"
+            ? "#ffffff"
+            : "#f7f5f0";
     const ink = darkPaper ? "#f2eee6" : "#1f1d1a";
     const mu = darkPaper ? "rgba(242,238,230,0.68)" : "#4c4943";
     const slot = activeSlots[0];

@@ -15,6 +15,7 @@ import type { PosterAspect, TemplatePaperTone } from "@/types";
 function getInstantCardFill(tone: TemplatePaperTone): string {
   switch (tone) {
     case "ivory": return "#f3ede2";
+    case "royal-blue": return "#16357d";
     case "sage": return "#e5ebe2";
     case "burgundy": return "#4a151b";
     case "black":
@@ -39,6 +40,7 @@ function getBackdropStyle(preset: CameraFrameSpec, paperTone: TemplatePaperTone)
   if (preset.id === "cinephile" || preset.id === "cinema-rail") return "#0b0b0c";
   if (preset.supportsPaper) {
     if (paperTone === "burgundy") return "radial-gradient(circle at 50% 40%, #5c1c24, #3b1015 86%)";
+    if (paperTone === "royal-blue") return "radial-gradient(circle at 50% 40%, #1e46a0, #10265c 86%)";
     return getPaperHex(paperTone);
   }
   return preset.previewBg;

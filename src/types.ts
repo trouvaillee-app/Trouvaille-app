@@ -302,7 +302,7 @@ export type TemplateCategory = "all" | "film" | "cinema" | "editorial" | "strip"
 export type ComposeLayout = "poster" | "strip" | "diptych" | "contact" | CameraFramePreset;
 export type PosterAspect = "3:2" | "1:1" | "3:4" | "4:5" | "9:16" | "2.39:1";
 export type PosterTitleFont = "new-york" | "instrument-italic" | "mono" | "handwritten" | "condensed";
-export type TemplatePaperTone = "white" | "ivory" | "sage" | "burgundy" | "black" | "obsidian";
+export type TemplatePaperTone = "white" | "ivory" | "royal-blue" | "burgundy" | "black" | "sage" | "obsidian";
 
 export interface PhotoCropOffset {
   x: number; // -1..1 horizontal pan

@@ -37,7 +37,9 @@ import {
   getDefaultTextFields,
   getFramePreviewImages,
   getPaperHex,
+  getPolaroidStackFrontCard,
   getPosterRatio,
+  isDarkPaper,
   PAPER_SWATCHES,
   TEMPLATE_CATEGORIES,
 } from "@/lib/framePresets";
@@ -635,6 +637,23 @@ export function ComposeScreen({
     selectedPhotoOffset && (Math.abs(selectedPhotoOffset.x) > 0.005 || Math.abs(selectedPhotoOffset.y) > 0.005 || selectedPhotoOffset.zoom > 1.01),
   );
 
+  const closeTextModal = () => {
+    setEditingTextZoneId(null);
+    if (typeof window !== "undefined") {
+      window.requestAnimationFrame(() => window.scrollTo(0, 0));
+    }
+  };
+
+  const waitingBackdrop = useMemo(() => {
+    if (!supportsPaper) return framePreset?.previewBg ?? "#0b0b0c";
+    if (activePaperTone === "burgundy") return "radial-gradient(circle at 50% 42%, #5c1c24, #3b1015 86%)";
+    if (activePaperTone === "royal-blue") return "radial-gradient(circle at 50% 42%, #1e46a0, #10265c 86%)";
+    return getPaperHex(activePaperTone);
+  }, [supportsPaper, framePreset, activePaperTone]);
+  const waitingDark = !supportsPaper || isDarkPaper(activePaperTone);
+  const waitingStackCard = draft.layout === "polaroid-stack" ? getPolaroidStackFrontCard(draft.aspect) : undefined;
+  const waitingHorizontalTrio = draft.layout === "film-trio" && getPosterRatio(draft.aspect) >= 0.95;
+
   const quickBarCols = 3 + (supportsPaper ? 1 : 0) + (allowedAspects.length > 1 ? 1 : 0);
 
   return (
@@ -664,14 +683,71 @@ export function ComposeScreen({
           {missingCount > 0 && savedPreview ? (
             <img className="editor-art" style={artStyle} src={savedPreview} alt="Saved composition" />
           ) : waitingForPhotos ? (
-            <div className="editor-art compose-slots" style={artStyle} data-layout={draft.layout}>
-              {Array.from({ length: selectedLayout.minPhotos }, (_, i) => {
+            <div
+              className="compose-stage-frame compose-waiting-stage"
+              style={{
+                ...artStyle,
+                background: waitingBackdrop,
+                color: waitingDark ? "#f4efe6" : "#26231d",
+              }}
+              data-layout={draft.layout}
+              data-tone={waitingDark ? "dark" : "light"}
+            >
+              {draft.layout === "contact-sheet" && <span className="tpl-art-sprocket-35" aria-hidden="true" />}
+              {draft.layout === "binder-9" && (
+                <span className="tpl-art-binder" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              )}
+              {draft.layout === "polaroid-stack" && <span className="tpl-art-folded-sheet" aria-hidden="true" />}
+              {waitingStackCard && (
+                <span
+                  className="tpl-art-polaroid-stack-card"
+                  style={{
+                    left: `${waitingStackCard.x * 100}%`,
+                    top: `${waitingStackCard.y * 100}%`,
+                    width: `${waitingStackCard.w * 100}%`,
+                    height: `${waitingStackCard.h * 100}%`,
+                    zIndex: 2,
+                  }}
+                  aria-hidden="true"
+                />
+              )}
+              {waitingHorizontalTrio && <span className="tpl-art-trio-h-band" aria-hidden="true" />}
+              {slotRects.slice(0, selectedLayout.minPhotos).map((slot, i) => {
                 const photo = usedPhotos[i];
+                const compactCell = slot.w < 0.3 || slot.h < 0.24;
+                const slotStyle: CSSProperties = {
+                  left: `${slot.x * 100}%`,
+                  top: `${slot.y * 100}%`,
+                  width: `${slot.w * 100}%`,
+                  height: `${slot.h * 100}%`,
+                  borderRadius: slot.radius ? `${Math.max(2, Math.round(slot.radius * 120))}px` : undefined,
+                  zIndex: draft.layout === "polaroid-stack" && i === 1 ? 3 : 1,
+                };
                 return photo ? (
-                  <FilmCanvas key={i} sourceUrl={photo.originalDataUrl} recipe={photo.recipe} className="h-full w-full object-cover" />
+                  <div key={`${draft.layout}-wait-${i}`} className="compose-waiting-slot-photo" style={slotStyle}>
+                    <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={photo.recipe} className="h-full w-full object-cover" />
+                  </div>
                 ) : (
-                  <button key={i} type="button" onClick={(e) => { e.stopPropagation(); setSavedNotice(""); setSheet("photos"); }}>
-                    <Plus size={19} /> Add photo
+                  <button
+                    key={`${draft.layout}-wait-${i}`}
+                    type="button"
+                    className="compose-waiting-slot-empty"
+                    data-compact={compactCell ? "" : undefined}
+                    style={slotStyle}
+                    aria-label={`Add photo for frame ${i + 1}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSavedNotice("");
+                      setSheet("photos");
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <Plus size={compactCell ? 14 : 18} strokeWidth={1.9} aria-hidden="true" />
+                    <span>{compactCell ? `${i + 1}` : `Photo ${i + 1}`}</span>
                   </button>
                 );
               })}
@@ -978,7 +1054,7 @@ export function ComposeScreen({
           role="dialog"
           aria-modal="true"
           aria-label={`Edit ${activeTextZone.label}`}
-          onClick={() => setEditingTextZoneId(null)}
+          onClick={closeTextModal}
         >
           <div className="liquid-glass compose-text-modal" onClick={(e) => e.stopPropagation()}>
             <div className="compose-text-modal-head">
@@ -1003,7 +1079,7 @@ export function ComposeScreen({
                   type="button"
                   className="compose-text-modal-done"
                   onClick={() => {
-                    setEditingTextZoneId(null);
+                    closeTextModal();
                     void triggerSelectionHaptic();
                   }}
                 >
@@ -1041,6 +1117,7 @@ export function ComposeScreen({
                 placeholder={activeTextZone.placeholder}
                 maxLength={activeTextZone.maxLength ?? 220}
                 onChange={(event) => setZoneValue(activeTextZone.id, event.target.value)}
+                onBlur={() => window.scrollTo(0, 0)}
               />
             ) : (
               <input
@@ -1052,43 +1129,40 @@ export function ComposeScreen({
                 placeholder={activeTextZone.placeholder}
                 maxLength={activeTextZone.maxLength ?? 64}
                 onChange={(event) => setZoneValue(activeTextZone.id, event.target.value)}
+                onBlur={() => window.scrollTo(0, 0)}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") {
+                  if (event.key === "Enter" || event.key === "Escape") {
                     event.preventDefault();
-                    setEditingTextZoneId(null);
-                  } else if (event.key === "Escape") {
-                    event.preventDefault();
-                    setEditingTextZoneId(null);
+                    closeTextModal();
                   }
                 }}
               />
             )}
 
-            <div className="compose-text-modal-footer">
-              <div className="compose-font-strip" role="group" aria-label="Typeface">
-                {FONT_OPTIONS.map((font) => (
-                  <button
-                    key={font.id}
-                    type="button"
-                    aria-pressed={draft.titleFont === font.id}
-                    onClick={() => { update({ titleFont: font.id }); void triggerSelectionHaptic(); }}
-                  >
-                    {font.label}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                className="compose-text-modal-hide"
-                onClick={() => {
-                  update({ showTitle: false });
-                  setEditingTextZoneId(null);
-                  void triggerSelectionHaptic();
-                }}
-              >
-                Hide text
-              </button>
+            <div className="compose-font-strip" role="group" aria-label="Typeface">
+              {FONT_OPTIONS.map((font) => (
+                <button
+                  key={font.id}
+                  type="button"
+                  aria-pressed={draft.titleFont === font.id}
+                  onClick={() => { update({ titleFont: font.id }); void triggerSelectionHaptic(); }}
+                >
+                  {font.label}
+                </button>
+              ))}
             </div>
+
+            <button
+              type="button"
+              className="compose-text-modal-hide"
+              onClick={() => {
+                update({ showTitle: false });
+                closeTextModal();
+                void triggerSelectionHaptic();
+              }}
+            >
+              Hide text on frame
+            </button>
           </div>
         </div>
       )}
@@ -1182,7 +1256,7 @@ export function ComposeScreen({
                     >
                       <span
                         className="compose-paper-dot"
-                        data-dark={swatch.id === "black" || swatch.id === "burgundy" ? "" : undefined}
+                        data-dark={isDarkPaper(swatch.id) ? "" : undefined}
                         style={{ background: swatch.hex }}
                         aria-hidden="true"
                       />
@@ -1279,7 +1353,20 @@ export function ComposeScreen({
                       ? "Tap two slots to swap order"
                       : "Selected frame"}
                 </span>
-                {hasAnyOffsets && (
+                {needed > 0 && rollCandidates.length > 0 ? (
+                  <button
+                    type="button"
+                    className="compose-reset-link"
+                    onClick={() => {
+                      const batch = rollCandidates.slice(0, needed);
+                      for (const candidate of batch) onAddPhoto(candidate.id);
+                      if (batch.length >= needed) setSheet(undefined);
+                      void triggerSuccessHaptic();
+                    }}
+                  >
+                    Fill {Math.min(needed, rollCandidates.length)} from Roll
+                  </button>
+                ) : hasAnyOffsets && (
                   <button type="button" className="compose-reset-link" onClick={resetAllOffsets}>
                     <RotateCcw size={11} aria-hidden="true" /> Reset framing
                   </button>

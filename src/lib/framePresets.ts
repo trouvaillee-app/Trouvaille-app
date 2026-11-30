@@ -1159,18 +1159,19 @@ export const LEGACY_CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
 export const PAPER_SWATCHES: readonly { id: TemplatePaperTone; label: string; hex: string }[] = [
   { id: "white", label: "White", hex: "#ffffff" },
   { id: "ivory", label: "Ivory", hex: "#efeae0" },
-  { id: "sage", label: "Sage", hex: "#e5e9e2" },
+  { id: "royal-blue", label: "Royal Blue", hex: "#16357d" },
   { id: "burgundy", label: "Burgundy", hex: "#4a151b" },
   { id: "black", label: "Black", hex: "#000000" },
 ];
 
 export function isDarkPaper(tone?: TemplatePaperTone): boolean {
-  return tone === "black" || tone === "obsidian" || tone === "burgundy";
+  return tone === "black" || tone === "obsidian" || tone === "burgundy" || tone === "royal-blue";
 }
 
 export function getPaperHex(tone?: TemplatePaperTone): string {
   switch (tone) {
     case "white": return "#ffffff";
+    case "royal-blue": return "#16357d";
     case "sage": return "#e5e9e2";
     case "burgundy": return "#4a151b";
     case "black": return "#000000";

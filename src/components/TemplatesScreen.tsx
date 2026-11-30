@@ -11,6 +11,7 @@ import {
   CAMERA_FRAME_PRESETS,
   getDefaultTextFields,
   getFramePreviewImages,
+  isDarkPaper,
   PAPER_SWATCHES,
   TEMPLATE_CATEGORIES,
   type CameraFrameSpec,
@@ -224,7 +225,7 @@ export function TemplatesScreen({
                     >
                       <span
                         className="compose-paper-dot"
-                        data-dark={swatch.id === "black" || swatch.id === "burgundy" ? "" : undefined}
+                        data-dark={isDarkPaper(swatch.id) ? "" : undefined}
                         style={{ background: swatch.hex }}
                         aria-hidden="true"
                       />
