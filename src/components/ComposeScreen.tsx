@@ -7,12 +7,15 @@ import {
   Eraser,
   ImagePlus,
   Images,
+  Maximize2,
+  Minimize2,
   Palette,
   Pencil,
   Plus,
   Ratio,
   RotateCcw,
   Share2,
+  SlidersHorizontal,
   Sparkles,
   Type,
   X,
@@ -119,6 +122,7 @@ export function ComposeScreen({
   onRemovePhoto,
   onSwapPhotos,
   onImportPhoto,
+  onEditPhoto,
   onBack,
   onSavePiece,
   onContinueToShare,
@@ -135,12 +139,14 @@ export function ComposeScreen({
   onRemovePhoto: (photoId: string) => void;
   onSwapPhotos: (fromIndex: number, toIndex: number) => void;
   onImportPhoto: (url: string) => void;
+  onEditPhoto?: (photoId: string) => void;
   onBack: () => void;
   onSavePiece: (piece: ComposedPosterItem) => Promise<void>;
   onContinueToShare: (piece: ComposedPosterItem) => void;
 }) {
   const missingCount = draft.photoIds.length - photos.length;
   const [sheet, setSheet] = useState<ComposeSheet | undefined>(missingCount ? "photos" : undefined);
+  const [hudMinimized, setHudMinimized] = useState(false);
   const [templateCategory, setTemplateCategory] = useState<TemplateCategory>("all");
   const [editingTextZoneId, setEditingTextZoneId] = useState<string | null>(null);
   const [textHintVisible, setTextHintVisible] = useState(false);
@@ -343,13 +349,28 @@ export function ComposeScreen({
             || draft.layout === "poetry-frames"
             || draft.layout === "photo-dump"
             || draft.layout === "spiral-journal"
+            || draft.layout === "cinema-poster"
+            || draft.layout === "editorial-letter"
+            || draft.layout === "quad-strip"
           ) {
             loads.push(document.fonts.load('italic 16px "Instrument Serif"'));
           }
-          if (draft.titleFont === "handwritten" || draft.layout === "polaroid-script") {
+          if (
+            draft.titleFont === "handwritten"
+            || draft.layout === "polaroid-script"
+            || draft.layout === "film-diary"
+            || draft.layout === "polaroid-pinboard"
+            || draft.layout === "editorial-scribble"
+          ) {
             loads.push(document.fonts.load('500 24px "Caveat"'));
           }
-          if (draft.titleFont === "condensed" || draft.layout === "cinephile" || draft.layout === "magazine-cover") {
+          if (
+            draft.titleFont === "condensed"
+            || draft.layout === "cinephile"
+            || draft.layout === "magazine-cover"
+            || draft.layout === "cinema-poster"
+            || draft.layout === "editorial-poster"
+          ) {
             loads.push(document.fonts.load('400 24px "Bebas Neue"'));
           }
           if (loads.length) await Promise.allSettled(loads);
@@ -657,22 +678,39 @@ export function ComposeScreen({
   const quickBarCols = 3 + (supportsPaper ? 1 : 0) + (allowedAspects.length > 1 ? 1 : 0);
 
   return (
-    <main className="screen-dark-locked editor-screen compose-screen">
+    <main className="screen-dark-locked editor-screen compose-screen" data-minimized={hudMinimized ? "" : undefined}>
       <div className="editor-content">
         {usedPhotos[0] && <img className="editor-ambience" src={usedPhotos[0].originalDataUrl} alt="" />}
         <header className="editor-header">
-          <button type="button" className="liquid-glass liquid-circle" aria-label="Back" onClick={onBack}>
-            <ChevronLeft size={19} />
-          </button>
+          <div className="develop-header-side">
+            <button type="button" className="liquid-glass liquid-circle" aria-label="Back" onClick={onBack}>
+              <ChevronLeft size={19} />
+            </button>
+            <button
+              type="button"
+              className="liquid-glass liquid-circle"
+              aria-label={hudMinimized ? "Show controls" : "Minimize controls for full preview"}
+              aria-pressed={hudMinimized}
+              onClick={() => {
+                setSelectedSlot(null);
+                setHudMinimized((prev) => !prev);
+                void triggerSelectionHaptic();
+              }}
+            >
+              {hudMinimized ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}
+            </button>
+          </div>
           <h1>Compose</h1>
-          <button
-            type="button"
-            className="liquid-glass liquid-circle"
-            aria-label="Format & style settings"
-            onClick={() => { setSheet("format"); void triggerSelectionHaptic(); }}
-          >
-            <Ellipsis size={20} />
-          </button>
+          <div className="develop-header-side develop-header-right">
+            <button
+              type="button"
+              className="liquid-glass liquid-circle"
+              aria-label="Format & style settings"
+              onClick={() => { setSheet("format"); void triggerSelectionHaptic(); }}
+            >
+              <Ellipsis size={20} />
+            </button>
+          </div>
         </header>
 
         <div
@@ -851,6 +889,17 @@ export function ComposeScreen({
               >
                 {(selectedPhotoOffset?.zoom ?? 1).toFixed(1)}×
               </button>
+              {onEditPhoto && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onEditPhoto(selectedPhoto.id);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <SlidersHorizontal size={11} aria-hidden="true" /> Edit
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -884,7 +933,35 @@ export function ComposeScreen({
           )}
         </div>
 
-        <div className="liquid-glass editor-panel compose-controls">
+        {hudMinimized && (
+          <div className="hud-restore-bar">
+            {(saveError || savedNotice) && (
+              <p className="editor-note text-center" role={saveError ? "alert" : "status"}>
+                {saveError || savedNotice}
+              </p>
+            )}
+            <div className="hud-restore-pills">
+              <button
+                type="button"
+                className="liquid-glass liquid-pill hud-restore-btn"
+                onClick={() => { setHudMinimized(false); void triggerSelectionHaptic(); }}
+              >
+                <SlidersHorizontal size={14} aria-hidden="true" /> Show controls
+              </button>
+              <button
+                type="button"
+                className="liquid-glass liquid-pill hud-restore-save"
+                disabled={!ready || saving}
+                onClick={() => void save(false)}
+              >
+                {savedNotice ? <Check size={14} aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}
+                {saving ? "Saving…" : savedNotice ? "Saved" : "Save"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="liquid-glass editor-panel compose-controls" aria-hidden={hudMinimized || undefined}>
           <div className="compose-category-pills" role="group" aria-label="Template categories">
             {TEMPLATE_CATEGORIES.map(({ id, label }) => (
               <button

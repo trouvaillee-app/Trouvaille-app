@@ -12,15 +12,17 @@ import { getRecipeLookName } from "./cameraLooks";
 import {
   getCameraFramePreset,
   getComposedSlotRects,
+  getFilmDiaryCardRect,
   getInstantCardRect,
   getPaperHex,
+  getPinboardCardRects,
   getPolaroidStackFrontCard,
   getPosterRatio,
   getSpecimenCardRect,
   getSwatchCardRect,
   isDarkPaper,
 } from "./framePresets";
-import { extractPhotoPalette } from "./colorExtract";
+import { extractPhotoPalette, extractPhotoSwatches } from "./colorExtract";
 
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -73,6 +75,35 @@ function getPaperGrainCanvas(dark: boolean): HTMLCanvasElement {
 function canvasSize(ctx: CanvasRenderingContext2D, scale: number) {
   const s = scale || 1;
   return { width: Math.round(ctx.canvas.width / s), height: Math.round(ctx.canvas.height / s) };
+}
+
+function drawSoftBackdrop(
+  ctx: CanvasRenderingContext2D,
+  tile: HTMLCanvasElement,
+  W: number,
+  H: number,
+  darkenAlpha = 0.36,
+) {
+  const blurCanvas = document.createElement("canvas");
+  blurCanvas.width = 48;
+  blurCanvas.height = Math.max(32, Math.round((48 * H) / Math.max(1, W)));
+  const bctx = blurCanvas.getContext("2d");
+  if (bctx) {
+    bctx.imageSmoothingEnabled = true;
+    bctx.imageSmoothingQuality = "high";
+    bctx.drawImage(tile, 0, 0, blurCanvas.width, blurCanvas.height);
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(blurCanvas, -24, -24, W + 48, H + 48);
+    ctx.restore();
+  } else {
+    ctx.drawImage(tile, 0, 0, W, H);
+  }
+  if (darkenAlpha > 0) {
+    ctx.fillStyle = `rgba(10, 10, 12, ${darkenAlpha})`;
+    ctx.fillRect(0, 0, W, H);
+  }
 }
 
 async function renderDevelopedTile(
@@ -2809,6 +2840,1003 @@ async function drawFramePreset(
       ctx.restore();
     }
     drawCreditMark(ctx, W / 2, H - 24, creditsText, mu, darkPaper ? logoDark : logoLight);
+    return;
+  }
+
+  if (preset.id === "film-diary") {
+    // Tactile dark notebook cover on selectable gallery stock + floating horizontal instant card + cursive notes
+    const fg = darkPaper ? "#f4efe6" : "#1c1a17";
+    const mu = darkPaper ? "rgba(244,239,230,0.62)" : "rgba(28,26,23,0.62)";
+    const nbW = Math.round(W * 0.56);
+    const nbH = Math.round(H * 0.57);
+    const nbX = Math.round((W - nbW) / 2);
+    const nbY = Math.round((H - nbH) / 2);
+
+    ctx.save();
+    ctx.shadowColor = darkPaper ? "rgba(0,0,0,0.65)" : "rgba(20,18,15,0.28)";
+    ctx.shadowBlur = 34;
+    ctx.shadowOffsetY = 14;
+    ctx.fillStyle = "#161618";
+    ctx.beginPath();
+    ctx.roundRect(nbX, nbY, nbW, nbH, 16);
+    ctx.fill();
+    ctx.restore();
+
+    // Subtle tactile stitched spine & hairline paper edge on the dark notebook
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(nbX + 1, nbY + 1, nbW - 2, nbH - 2, 16);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(255,255,255,0.06)";
+    ctx.fillRect(nbX + 26, nbY + 10, 2, nbH - 20);
+    ctx.restore();
+
+    // Top centered micro header
+    const headerMeta = getFieldText(options, "headerMeta");
+    if (headerMeta) {
+      ctx.save();
+      ctx.fillStyle = mu;
+      ctx.font = '500 14px ui-monospace, "SF Mono", Menlo, monospace';
+      drawWrappedText(ctx, headerMeta.toUpperCase(), W / 2, Math.round(H * 0.088), W * 0.72, 20, 2, "center");
+      ctx.restore();
+    }
+
+    // Floating landscape instant print card overlapping the notebook
+    const card = getFilmDiaryCardRect(options.aspect);
+    const cx = Math.round(W * card.x);
+    const cy = Math.round(H * card.y);
+    const cw = Math.round(W * card.w);
+    const ch = Math.round(H * card.h);
+    drawInstantCardSurface(ctx, cx, cy, cw, ch, 5, "white", W, H);
+
+    const slot = activeSlots[0];
+    const px = Math.round(W * slot.x);
+    const py = Math.round(H * slot.y);
+    const pw = Math.round(W * slot.w);
+    const ph = Math.round(H * slot.h);
+    const tile = await renderDevelopedTile(photos[0], pw, ph, env);
+    drawInstantEmulsionWindow(ctx, tile, px, py, pw, ph, 2, false);
+
+    // Handwritten Caveat diary title above card & cursive note below card
+    const diaryTitle = getFieldText(options, "title");
+    const sideTag = getFieldText(options, "subtitle");
+    const footerNote = getFieldText(options, "footer");
+
+    ctx.save();
+    if (diaryTitle) {
+      ctx.fillStyle = "#f4efe6";
+      ctx.textAlign = "center";
+      ctx.font = options.titleFont === "instrument-italic"
+        ? '500 38px "Caveat", "Snell Roundhand", Georgia, cursive'
+        : getTitleFontCss(options.titleFont, 34);
+      ctx.fillText(diaryTitle, W / 2, Math.max(nbY + 52, cy - 26), nbW - 36);
+    }
+    if (sideTag) {
+      ctx.font = '500 20px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+      const pillTextW = Math.min(W * 0.36, ctx.measureText(sideTag).width + 38);
+      const pillH = 40;
+      const pillX = Math.max(24, cx - Math.round(pillTextW * 0.24));
+      const pillY = py + Math.round(ph * 0.54);
+      ctx.fillStyle = "rgba(18, 18, 20, 0.88)";
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillTextW, pillH, 20);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.3)";
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = "#f7f4ee";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(sideTag, pillX + pillTextW / 2, pillY + pillH / 2 + 1, pillTextW - 20);
+      ctx.textBaseline = "alphabetic";
+    }
+    if (footerNote) {
+      ctx.fillStyle = "#e8e3da";
+      ctx.textAlign = "center";
+      ctx.font = '500 32px "Caveat", "Snell Roundhand", Georgia, cursive';
+      ctx.fillText(footerNote, W / 2, Math.min(nbY + nbH - 26, cy + ch + 52), nbW - 32);
+    }
+    ctx.restore();
+    drawCreditMark(ctx, W / 2, H - 24, creditsText, fg === "#f4efe6" ? "rgba(244,239,230,0.48)" : mu, darkPaper ? logoDark : logoLight);
+    return;
+  }
+
+  if (preset.id === "polaroid-pinboard") {
+    // 4 organically tilted Polaroid prints pinned & taped over soft atmospheric backdrop
+    const backdropTile = await renderDevelopedTile(photos[0], Math.round(W * 0.5), Math.round(H * 0.5), env);
+    drawSoftBackdrop(ctx, backdropTile, W, H, 0.32);
+
+    const cards = getPinboardCardRects(options.aspect);
+    const noteCard2 = getFieldText(options, "title");
+    const dateCard3 = getFieldText(options, "subtitle");
+
+    for (let i = 0; i < 4; i++) {
+      const card = cards[i];
+      const cx = W * card.x;
+      const cy = H * card.y;
+      const cw = W * card.w;
+      const ch = H * card.h;
+      const pw = Math.round(cw * 0.87);
+      const ph = Math.round(ch * 0.71);
+      const p = photos[i] ?? photos[photos.length - 1];
+      const tile = await renderDevelopedTile(p, pw, ph, env);
+
+      ctx.save();
+      ctx.translate(cx + cw / 2, cy + ch / 2);
+      ctx.rotate(card.angle);
+
+      // Dimensional cream Polaroid card surface
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.44)";
+      ctx.shadowBlur = 26;
+      ctx.shadowOffsetY = 12;
+      ctx.fillStyle = "#f4f1ea";
+      ctx.beginPath();
+      ctx.roundRect(-cw / 2, -ch / 2, cw, ch, 4);
+      ctx.fill();
+      ctx.restore();
+
+      const imgX = -cw / 2 + cw * 0.065;
+      const imgY = -ch / 2 + ch * 0.06;
+      drawInstantEmulsionWindow(ctx, tile, Math.round(imgX), Math.round(imgY), pw, ph, 2, false);
+
+      // Push-pin head on cards 0, 1, 3; translucent masking tape strip on card 2
+      if (i === 2) {
+        ctx.save();
+        ctx.translate(0, -ch / 2 + 4);
+        ctx.rotate(-0.08);
+        ctx.fillStyle = "rgba(244, 238, 224, 0.54)";
+        ctx.fillRect(-cw * 0.24, -14, cw * 0.48, 28);
+        ctx.strokeStyle = "rgba(255,255,255,0.24)";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(-cw * 0.24, -14, cw * 0.48, 28);
+        ctx.restore();
+      } else {
+        ctx.save();
+        const pinY = -ch / 2 + 12;
+        ctx.shadowColor = "rgba(0,0,0,0.45)";
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 4;
+        const pinGrad = ctx.createRadialGradient(-3, pinY - 3, 2, 0, pinY, 11);
+        pinGrad.addColorStop(0, "#ffffff");
+        pinGrad.addColorStop(0.55, "#dcd8d0");
+        pinGrad.addColorStop(1, "#8e8a82");
+        ctx.fillStyle = pinGrad;
+        ctx.beginPath();
+        ctx.arc(0, pinY, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Handwritten notes on Card 2 & Card 3 chins
+      const chinY = imgY + ph + (ch / 2 - (imgY + ph)) * 0.62;
+      if (i === 2 && noteCard2) {
+        ctx.fillStyle = "#26231e";
+        ctx.textAlign = "right";
+        ctx.font = '600 28px "Caveat", "Snell Roundhand", Georgia, cursive';
+        ctx.fillText(noteCard2, imgX + pw - 4, chinY, pw);
+      }
+      if (i === 3 && dateCard3) {
+        ctx.fillStyle = "#26231e";
+        ctx.textAlign = "center";
+        ctx.font = '600 26px "Caveat", "Snell Roundhand", Georgia, cursive';
+        ctx.fillText(dateCard3, 0, chinY, pw);
+      }
+
+      ctx.restore();
+    }
+
+    drawCreditMark(ctx, W / 2, H - 22, creditsText, "rgba(255,252,246,0.58)", logoDark);
+    return;
+  }
+
+  if (preset.id === "film-top-sprocket") {
+    // Tall 35mm full-frame print crowned by luminous top sprocket track & amber/white edge codes (zero KODAK)
+    ctx.fillStyle = "#060607";
+    ctx.fillRect(0, 0, W, H);
+
+    const slot = activeSlots[0];
+    const px = Math.round(W * slot.x);
+    const py = Math.round(H * slot.y);
+    const pw = Math.round(W * slot.w);
+    const ph = Math.round(H * slot.h);
+    const trackH = Math.max(96, py - 12);
+
+    // 6 luminous glowing 35mm sprocket perforations across the top rail
+    const holeCount = 6;
+    const holeW = Math.round(W * 0.088);
+    const holeH = Math.round(trackH * 0.34);
+    const stepX = (W - holeW * holeCount) / (holeCount + 1);
+    const holeY = Math.round(trackH * 0.22);
+
+    ctx.save();
+    for (let i = 0; i < holeCount; i++) {
+      const hx = Math.round(stepX + i * (holeW + stepX));
+      ctx.shadowColor = "rgba(255, 250, 236, 0.72)";
+      ctx.shadowBlur = 22;
+      ctx.fillStyle = "#f9f7f2";
+      ctx.beginPath();
+      ctx.roundRect(hx, holeY, holeW, holeH, 10);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Film stock & editable edge code line tucked right under sprockets
+    const stockSpec = getFilmStock(photos[0].recipe.stock);
+    const edgeCode = getFieldText(options, "title");
+    const codeY = Math.round(holeY + holeH + (py - (holeY + holeH)) * 0.58);
+    ctx.save();
+    ctx.fillStyle = "rgba(235, 224, 202, 0.82)";
+    ctx.font = '600 17px ui-monospace, "SF Mono", Menlo, monospace';
+    if (edgeCode) {
+      ctx.textAlign = "left";
+      ctx.fillText(edgeCode.toUpperCase(), px + 8, codeY, pw * 0.44);
+      ctx.textAlign = "center";
+      ctx.fillText("▸", W / 2, codeY);
+      ctx.textAlign = "right";
+      ctx.fillText(`${stockSpec.name.toUpperCase()} ${stockSpec.iso}`, px + pw - 8, codeY, pw * 0.42);
+    }
+    ctx.restore();
+
+    const tile = await renderDevelopedTile(photos[0], pw, ph, env);
+    drawRecessedPhoto(ctx, tile, px, py, pw, ph, 4, true);
+    drawCreditMark(ctx, W / 2, H - 18, creditsText, "rgba(255,252,246,0.48)", logoDark);
+    return;
+  }
+
+  if (preset.id === "cinema-poster") {
+    // Indie cinema poster with bold top headline, italic tagline, billing credits & wide-tracked release date
+    const tile = await renderDevelopedTile(photos[0], W, H, env);
+    ctx.drawImage(tile, 0, 0, W, H);
+
+    const topScrim = ctx.createLinearGradient(0, 0, 0, H * 0.48);
+    topScrim.addColorStop(0, "rgba(8, 8, 10, 0.82)");
+    topScrim.addColorStop(0.65, "rgba(8, 8, 10, 0.36)");
+    topScrim.addColorStop(1, "rgba(8, 8, 10, 0)");
+    ctx.fillStyle = topScrim;
+    ctx.fillRect(0, 0, W, H * 0.48);
+
+    const botScrim = ctx.createLinearGradient(0, H * 0.72, 0, H);
+    botScrim.addColorStop(0, "rgba(8, 8, 10, 0)");
+    botScrim.addColorStop(1, "rgba(8, 8, 10, 0.78)");
+    ctx.fillStyle = botScrim;
+    ctx.fillRect(0, H * 0.72, W, H * 0.28);
+
+    const kicker = getFieldText(options, "kicker");
+    const headline = getFieldText(options, "title");
+    const tagline = getFieldText(options, "subtitle");
+    const credits = getFieldText(options, "credits");
+    const releaseDate = getFieldText(options, "releaseDate");
+
+    ctx.save();
+    if (kicker) {
+      ctx.fillStyle = "rgba(246, 243, 236, 0.86)";
+      ctx.font = '500 17px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.textAlign = "center";
+      ctx.fillText(kicker.toUpperCase().split("").join("\u200A"), W / 2, Math.round(H * 0.102), W * 0.84);
+    }
+    if (headline) {
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+      ctx.shadowColor = "rgba(0,0,0,0.45)";
+      ctx.shadowBlur = 18;
+      ctx.font = options.titleFont === "instrument-italic"
+        ? '400 124px "Bebas Neue", "Avenir Next Condensed", "Arial Narrow", sans-serif'
+        : getTitleFontCss(options.titleFont, 106);
+      ctx.fillText(headline.toUpperCase(), W / 2, Math.round(H * 0.215), W * 0.86);
+      ctx.shadowBlur = 0;
+    }
+    if (tagline) {
+      ctx.fillStyle = "rgba(255, 252, 245, 0.9)";
+      ctx.textAlign = "center";
+      ctx.font = 'italic 400 28px "Instrument Serif", Georgia, serif';
+      ctx.fillText(tagline, W / 2, Math.round(H * 0.268), W * 0.8);
+    }
+    if (credits) {
+      ctx.fillStyle = "rgba(236, 233, 226, 0.8)";
+      ctx.font = '500 15px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+      drawWrappedText(ctx, credits.toUpperCase(), W / 2, Math.round(H * 0.32), W * 0.74, 22, 3, "center");
+    }
+    if (releaseDate) {
+      ctx.fillStyle = "#d94b43";
+      ctx.textAlign = "center";
+      ctx.font = '700 44px "Bebas Neue", -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText(releaseDate.toUpperCase(), W / 2, Math.round(H * 0.9), W * 0.72);
+    }
+    ctx.restore();
+    drawCreditMark(ctx, W / 2, H - 22, creditsText, "rgba(255,252,246,0.52)", logoDark);
+    return;
+  }
+
+  if (preset.id === "cinema-review") {
+    // Editorial cinema study: full-bleed hero + dark left scrim + auto 5-swatch palette bar + review + 3 inset stills
+    const heroTile = await renderDevelopedTile(photos[0], W, H, env);
+    ctx.drawImage(heroTile, 0, 0, W, H);
+    const swatches = extractPhotoSwatches(heroTile, 5);
+
+    const sideScrim = ctx.createLinearGradient(0, 0, W * 0.78, 0);
+    sideScrim.addColorStop(0, "rgba(8, 6, 7, 0.86)");
+    sideScrim.addColorStop(0.58, "rgba(8, 6, 7, 0.56)");
+    sideScrim.addColorStop(1, "rgba(8, 6, 7, 0.08)");
+    ctx.fillStyle = sideScrim;
+    ctx.fillRect(0, 0, W, H);
+
+    const botScrim = ctx.createLinearGradient(0, H * 0.84, 0, H);
+    botScrim.addColorStop(0, "rgba(8, 6, 7, 0)");
+    botScrim.addColorStop(1, "rgba(8, 6, 7, 0.74)");
+    ctx.fillStyle = botScrim;
+    ctx.fillRect(0, H * 0.84, W, H * 0.16);
+
+    const padX = Math.round(W * 0.06);
+    const colW = Math.round(W * 0.5);
+    const eyebrow = getFieldText(options, "eyebrow");
+    const filmTitle = getFieldText(options, "title");
+    const sub = getFieldText(options, "subtitle");
+    const body = getFieldText(options, "body");
+    const footer = getFieldText(options, "footer");
+
+    ctx.save();
+    if (eyebrow) {
+      ctx.fillStyle = "rgba(248, 244, 236, 0.82)";
+      ctx.textAlign = "center";
+      ctx.font = '500 14px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.fillText(`· ${eyebrow.toUpperCase()} ·`, W / 2, Math.round(H * 0.056), W * 0.72);
+    }
+    if (filmTitle) {
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "left";
+      ctx.font = options.titleFont === "instrument-italic"
+        ? '700 44px -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif'
+        : getTitleFontCss(options.titleFont, 44);
+      ctx.fillText(filmTitle.toUpperCase(), padX, Math.round(H * 0.168), colW);
+    }
+    if (sub) {
+      ctx.fillStyle = "rgba(244, 239, 230, 0.78)";
+      ctx.textAlign = "left";
+      ctx.font = '500 17px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.fillText(sub.toUpperCase(), padX, Math.round(H * 0.208), colW);
+    }
+
+    // Auto-extracted 5-swatch palette chips
+    const swSize = 30;
+    const swGap = 8;
+    const swY = Math.round(H * 0.228);
+    swatches.forEach((hex, idx) => {
+      const sx = padX + idx * (swSize + swGap);
+      ctx.fillStyle = hex;
+      ctx.fillRect(sx, swY, swSize, swSize);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.65)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(sx + 0.75, swY + 0.75, swSize - 1.5, swSize - 1.5);
+    });
+
+    if (body) {
+      ctx.fillStyle = "rgba(248, 245, 238, 0.9)";
+      ctx.font = '400 20px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+      drawWrappedText(ctx, body, padX, Math.round(H * 0.305), colW, 27, 5, "left");
+    }
+    ctx.restore();
+
+    // 3 stacked widescreen inset scene stills along lower-left
+    for (let i = 1; i <= 3; i++) {
+      const slot = activeSlots[i];
+      if (!slot) continue;
+      const sx = Math.round(W * slot.x);
+      const sy = Math.round(H * slot.y);
+      const sw = Math.round(W * slot.w);
+      const sh = Math.round(H * slot.h);
+      const p = photos[i] ?? photos[photos.length - 1];
+      const tile = await renderDevelopedTile(p, sw, sh, env);
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.45)";
+      ctx.shadowBlur = 16;
+      ctx.drawImage(tile, sx, sy, sw, sh);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.88)";
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(sx, sy, sw, sh);
+      ctx.restore();
+    }
+
+    if (footer) {
+      ctx.save();
+      ctx.fillStyle = "rgba(248, 244, 236, 0.72)";
+      ctx.textAlign = "center";
+      ctx.font = '500 15px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.fillText(footer.toUpperCase(), W / 2, Math.round(H * 0.948), W * 0.76);
+      ctx.restore();
+    }
+    drawCreditMark(ctx, W / 2, H - 18, creditsText, "rgba(255,252,246,0.45)", logoDark);
+    return;
+  }
+
+  if (preset.id === "cinema-cutout") {
+    // Split top/bottom dual-photo canvas with two centered square mirror-echo cutout windows
+    const halfH = Math.round(H / 2);
+    const p0 = photos[0];
+    const p1 = photos[1] ?? photos[0];
+    const topTile = await renderDevelopedTile(p0, W, halfH, env);
+    const botTile = await renderDevelopedTile(p1, W, H - halfH, env);
+    ctx.drawImage(topTile, 0, 0, W, halfH);
+    ctx.drawImage(botTile, 0, halfH, W, H - halfH);
+
+    const sq = Math.round(Math.min(W * 0.32, H * 0.25));
+    const sqX = Math.round((W - sq) / 2);
+    const insetTop = await renderDevelopedTile(p1, sq, sq, env);
+    const insetBot = await renderDevelopedTile(p0, sq, sq, env);
+
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,0.28)";
+    ctx.shadowBlur = 18;
+    ctx.drawImage(insetTop, sqX, halfH - sq, sq, sq);
+    ctx.drawImage(insetBot, sqX, halfH, sq, sq);
+    ctx.restore();
+
+    // Subtle hairline horizon join
+    ctx.fillStyle = "rgba(255,255,255,0.18)";
+    ctx.fillRect(0, halfH - 0.5, W, 1);
+
+    const topCap = getFieldText(options, "title");
+    const botCap = getFieldText(options, "subtitle");
+    if (topCap || botCap) {
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.6)";
+      ctx.shadowBlur = 12;
+      ctx.fillStyle = "#fffdf8";
+      ctx.textAlign = "center";
+      if (topCap) {
+        ctx.font = getTitleFontCss(options.titleFont, 34);
+        ctx.fillText(topCap, W / 2, Math.round(H * 0.088), W * 0.78);
+      }
+      if (botCap) {
+        ctx.font = '500 20px ui-monospace, "SF Mono", Menlo, monospace';
+        ctx.fillText(botCap.toUpperCase(), W / 2, Math.round(H * 0.935), W * 0.78);
+      }
+      ctx.restore();
+    }
+    drawCreditMark(ctx, W / 2, H - 18, creditsText, "rgba(255,252,246,0.52)", logoDark);
+    return;
+  }
+
+  if (preset.id === "editorial-letter") {
+    // Clean gallery paper where large editorial typography weaves through 5 numbered square frames
+    const fg = darkPaper ? "#f4efe6" : "#181715";
+    const mu = darkPaper ? "rgba(244,239,230,0.62)" : "#5c5851";
+
+    for (let i = 0; i < 5; i++) {
+      const slot = activeSlots[i];
+      const sx = Math.round(W * slot.x);
+      const sy = Math.round(H * slot.y);
+      const sw = Math.round(W * slot.w);
+      const sh = Math.round(H * slot.h);
+      const p = photos[i] ?? photos[photos.length - 1];
+      const tile = await renderDevelopedTile(p, sw, sh, env);
+      drawRecessedPhoto(ctx, tile, sx, sy, sw, sh, 2, darkPaper);
+
+      ctx.save();
+      ctx.fillStyle = mu;
+      ctx.font = '500 16px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.textAlign = "center";
+      ctx.fillText(`(0${i + 1})`, sx + sw / 2, sy + sh + 24);
+      ctx.restore();
+    }
+
+    const eyebrow = getFieldText(options, "subtitle");
+    const line1 = getFieldText(options, "line1");
+    const line2 = getFieldText(options, "line2");
+    const bottomPhrase = getFieldText(options, "title");
+
+    ctx.save();
+    if (eyebrow) {
+      ctx.fillStyle = mu;
+      ctx.textAlign = "center";
+      ctx.font = 'italic 400 24px "Instrument Serif", Georgia, serif';
+      ctx.fillText(eyebrow, W / 2, Math.round(H * 0.185), W * 0.7);
+    }
+
+    const displayFont = options.titleFont === "instrument-italic"
+      ? '400 72px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif'
+      : getTitleFontCss(options.titleFont, 72);
+    ctx.fillStyle = fg;
+    ctx.font = displayFont;
+    ctx.textBaseline = "middle";
+
+    // Row 1 woven around Slot 0 & Slot 1
+    if (line1) {
+      const s0 = activeSlots[0];
+      const s1 = activeSlots[1];
+      const y1 = Math.round(H * (s0.y + s0.h * 0.52));
+      const splitAt = Math.max(1, Math.ceil(line1.length * 0.65));
+      const partA = line1.slice(0, splitAt);
+      const partB = line1.slice(splitAt);
+      ctx.textAlign = "right";
+      ctx.fillText(partA, Math.round(W * s0.x) - 16, y1, Math.round(W * s0.x) - 26);
+      if (partB) {
+        ctx.textAlign = "center";
+        const midX = Math.round(W * ((s0.x + s0.w + s1.x) / 2));
+        ctx.fillText(partB, midX, y1, Math.round(W * (s1.x - (s0.x + s0.w))) - 10);
+      }
+    }
+
+    // Row 2 woven around Slot 2 & Slot 3
+    if (line2) {
+      const s2 = activeSlots[2];
+      const s3 = activeSlots[3];
+      const y2 = Math.round(H * (s2.y + s2.h * 0.52));
+      const p1 = line2.slice(0, Math.max(1, Math.floor(line2.length / 2)));
+      const rest = line2.slice(p1.length);
+      const p2 = rest.length > 1 ? rest.slice(0, Math.ceil(rest.length / 2)) : rest;
+      const p3 = rest.length > 1 ? rest.slice(p2.length) : "";
+      ctx.textAlign = "right";
+      ctx.fillText(p1, Math.round(W * s2.x) - 16, y2, Math.round(W * s2.x) - 26);
+      if (p2) {
+        ctx.textAlign = "center";
+        const midX = Math.round(W * ((s2.x + s2.w + s3.x) / 2));
+        ctx.fillText(p2, midX, y2, Math.round(W * (s3.x - (s2.x + s2.w))) - 10);
+      }
+      if (p3) {
+        ctx.textAlign = "left";
+        const rightStart = Math.round(W * (s3.x + s3.w)) + 16;
+        ctx.fillText(p3, rightStart, y2, W - rightStart - 20);
+      }
+    }
+
+    // Row 3 woven around Slot 4
+    if (bottomPhrase) {
+      const s4 = activeSlots[4];
+      const y3 = Math.round(H * (s4.y + s4.h * 0.52));
+      const parts = bottomPhrase.trim().split(/\s+/);
+      if (parts.length > 1) {
+        ctx.textAlign = "right";
+        ctx.fillText(parts[0], Math.round(W * s4.x) - 18, y3, Math.round(W * s4.x) - 26);
+        ctx.textAlign = "left";
+        const rightStart = Math.round(W * (s4.x + s4.w)) + 28;
+        ctx.fillText(parts.slice(1).join(" "), rightStart, y3, W - rightStart - 32);
+      } else {
+        ctx.textAlign = "left";
+        const rightStart = Math.round(W * (s4.x + s4.w)) + 28;
+        ctx.fillText(bottomPhrase, rightStart, y3, W - rightStart - 32);
+      }
+    }
+    ctx.textBaseline = "alphabetic";
+    ctx.restore();
+    drawCreditMark(ctx, W / 2, H - 28, creditsText, mu, darkPaper ? logoDark : logoLight);
+    return;
+  }
+
+  if (preset.id === "editorial-poster") {
+    // Full-bleed atmospheric photo framed by bold architectural colored border & solid lower editorial band
+    const tile = await renderDevelopedTile(photos[0], W, H, env);
+    ctx.drawImage(tile, 0, 0, W, H);
+
+    const frameColor = resolvedTone === "burgundy"
+      ? "#720d14"
+      : resolvedTone === "royal-blue"
+        ? "#16357d"
+        : resolvedTone === "white"
+          ? "#ffffff"
+          : resolvedTone === "ivory"
+            ? "#efeae0"
+            : "#0f0f11";
+    const frameDark = resolvedTone !== "white" && resolvedTone !== "ivory";
+    const fg = frameDark ? "#fffdf8" : "#161514";
+    const mu = frameDark ? "rgba(255,253,248,0.78)" : "rgba(22,21,20,0.72)";
+
+    const mX = Math.round(W * 0.055);
+    const mTop = Math.round(H * 0.068);
+    const mBot = Math.round(H * 0.048);
+    const boxW = W - mX * 2;
+    const boxH = H - mTop - mBot;
+    const sideBar = Math.round(W * 0.048);
+    const topBar = Math.round(H * 0.072);
+    const winX = mX + sideBar;
+    const winY = mTop + topBar;
+    const winW = boxW - sideBar * 2;
+    const winH = Math.round(H * 0.39);
+    const bandY = winY + winH;
+    const bandH = mTop + boxH - bandY;
+
+    // Architectural colored frame surround (top bar, left rail, right rail, solid lower title block)
+    ctx.save();
+    ctx.fillStyle = frameColor;
+    ctx.fillRect(mX, mTop, boxW, topBar);
+    ctx.fillRect(mX, winY, sideBar, winH);
+    ctx.fillRect(winX + winW, winY, sideBar, winH);
+    ctx.fillRect(mX, bandY, boxW, bandH);
+
+    // Top 3 editorial keywords
+    const topTags = getFieldText(options, "topTags");
+    if (topTags) {
+      const tags = topTags.split("|").map((t) => t.trim()).filter(Boolean);
+      ctx.fillStyle = fg;
+      ctx.font = '500 20px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+      const tagY = mTop + Math.round(topBar * 0.62);
+      if (tags.length >= 3) {
+        ctx.textAlign = "left";
+        ctx.fillText(tags[0], winX, tagY, winW * 0.32);
+        ctx.textAlign = "center";
+        ctx.fillText(tags[1], W / 2, tagY, winW * 0.32);
+        ctx.textAlign = "right";
+        ctx.fillText(tags[2], winX + winW, tagY, winW * 0.32);
+      } else {
+        ctx.textAlign = "center";
+        ctx.fillText(topTags, W / 2, tagY, winW);
+      }
+    }
+
+    // Lower solid band typography
+    const statement = getFieldText(options, "title");
+    const sub = getFieldText(options, "subtitle");
+    const colophon = getFieldText(options, "colophon");
+    const innerPad = Math.round(boxW * 0.068);
+    const leftX = mX + innerPad;
+    const rightX = mX + boxW - innerPad;
+
+    if (statement) {
+      ctx.fillStyle = fg;
+      ctx.font = options.titleFont === "instrument-italic"
+        ? '700 66px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif'
+        : getTitleFontCss(options.titleFont, 64);
+      drawWrappedText(ctx, statement, leftX, bandY + Math.round(bandH * 0.27), boxW * 0.56, 72, 3, "left");
+    }
+    if (sub) {
+      ctx.fillStyle = fg;
+      ctx.textAlign = "left";
+      ctx.font = '600 18px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.fillText(sub.toUpperCase(), leftX, mTop + boxH - 42, boxW * 0.46);
+    }
+    if (colophon) {
+      const lines = colophon.split("\n").map((l) => l.trim()).filter(Boolean);
+      const colHead = lines[0] ?? "";
+      const colBody = lines.slice(1).join(" ");
+      const colBaseY = mTop + boxH - (colBody ? 114 : 42);
+      ctx.fillStyle = fg;
+      ctx.textAlign = "right";
+      ctx.font = '600 24px -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif';
+      ctx.fillText(colHead.toUpperCase(), rightX, colBaseY, boxW * 0.38);
+      if (colBody) {
+        ctx.fillStyle = mu;
+        ctx.font = '400 18px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+        drawWrappedText(ctx, colBody, rightX, colBaseY + 32, boxW * 0.38, 24, 3, "right");
+      }
+    }
+    ctx.restore();
+    drawCreditMark(ctx, W / 2, H - 18, creditsText, "rgba(255,252,246,0.68)", logoDark);
+    return;
+  }
+
+  if (preset.id === "editorial-scribble") {
+    // Museum paper framing a soft rounded photo + tilted handwritten Caveat margin notes
+    const fg = darkPaper ? "#f4efe6" : "#1c1a17";
+    const mu = darkPaper ? "rgba(244,239,230,0.6)" : "rgba(28,26,23,0.56)";
+    const slot = activeSlots[0];
+    const px = Math.round(W * slot.x);
+    const py = Math.round(H * slot.y);
+    const pw = Math.round(W * slot.w);
+    const ph = Math.round(H * slot.h);
+    const tile = await renderDevelopedTile(photos[0], pw, ph, env);
+    drawRecessedPhoto(ctx, tile, px, py, pw, ph, 20, darkPaper);
+
+    const noteTop = getFieldText(options, "noteTop");
+    const noteBottom = getFieldText(options, "noteBottom");
+    const credit = getFieldText(options, "subtitle");
+
+    ctx.save();
+    if (noteTop) {
+      ctx.save();
+      ctx.translate(Math.round(px - 18), Math.round(py - 84));
+      ctx.rotate(-0.06);
+      ctx.font = '500 42px "Caveat", "Snell Roundhand", Georgia, cursive';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = darkPaper ? "rgba(12,12,14,0.65)" : "rgba(255,255,255,0.82)";
+      ctx.lineJoin = "round";
+      ctx.fillStyle = fg;
+      const lines = noteTop.split("\n").slice(0, 4);
+      lines.forEach((line, idx) => {
+        ctx.strokeText(line, 0, idx * 42, W * 0.58);
+        ctx.fillText(line, 0, idx * 42, W * 0.58);
+      });
+      ctx.restore();
+    }
+    if (noteBottom) {
+      ctx.save();
+      ctx.translate(Math.round(px + pw + 14), Math.round(py + ph + 14));
+      ctx.rotate(0.045);
+      ctx.font = '500 40px "Caveat", "Snell Roundhand", Georgia, cursive';
+      ctx.textAlign = "right";
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = darkPaper ? "rgba(12,12,14,0.65)" : "rgba(255,255,255,0.82)";
+      ctx.lineJoin = "round";
+      ctx.fillStyle = fg;
+      const lines = noteBottom.split("\n").slice(0, 3);
+      lines.forEach((line, idx) => {
+        ctx.strokeText(line, 0, idx * 40, W * 0.56);
+        ctx.fillText(line, 0, idx * 40, W * 0.56);
+      });
+      // Delicate hand-drawn ink underline under last line
+      ctx.strokeStyle = fg;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-Math.min(180, pw * 0.34), lines.length * 40 - 22);
+      ctx.quadraticCurveTo(-80, lines.length * 40 - 16, -8, lines.length * 40 - 24);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (credit) {
+      ctx.fillStyle = mu;
+      ctx.textAlign = "center";
+      ctx.font = '500 15px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.fillText(credit.toLowerCase(), W / 2, Math.round(H * 0.945), W * 0.5);
+    }
+    ctx.restore();
+    drawCreditMark(ctx, W / 2, H - 18, creditsText, mu, darkPaper ? logoDark : logoLight);
+    return;
+  }
+
+  if (preset.id === "editorial-scale") {
+    // Minimal exhibition frame with hairline 3x3 viewfinder grid, corner L-brackets & analog exposure scale ruler
+    const fg = darkPaper ? "#f4efe6" : "#181715";
+    const mu = darkPaper ? "rgba(244,239,230,0.64)" : "rgba(24,23,21,0.64)";
+    const slot = activeSlots[0];
+    const px = Math.round(W * slot.x);
+    const py = Math.round(H * slot.y);
+    const pw = Math.round(W * slot.w);
+    const ph = Math.round(H * slot.h);
+    const tile = await renderDevelopedTile(photos[0], pw, ph, env);
+    ctx.drawImage(tile, px, py, pw, ph);
+
+    // Subtle 3x3 hairline viewfinder grid + crisp 4 corner L-brackets
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,255,255,0.24)";
+    ctx.lineWidth = 1.2;
+    for (const frac of [1 / 3, 2 / 3]) {
+      ctx.beginPath();
+      ctx.moveTo(px + pw * frac, py);
+      ctx.lineTo(px + pw * frac, py + ph);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(px, py + ph * frac);
+      ctx.lineTo(px + pw, py + ph * frac);
+      ctx.stroke();
+    }
+    const br = 24;
+    ctx.strokeStyle = fg;
+    ctx.lineWidth = 2.5;
+    const corners: [number, number, number, number][] = [
+      [px, py, 1, 1],
+      [px + pw, py, -1, 1],
+      [px, py + ph, 1, -1],
+      [px + pw, py + ph, -1, -1],
+    ];
+    for (const [cx, cy, dx, dy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(cx + dx * br, cy);
+      ctx.lineTo(cx, cy);
+      ctx.lineTo(cx, cy + dy * br);
+      ctx.stroke();
+    }
+
+    // Top centered header
+    const header = getFieldText(options, "title");
+    if (header) {
+      ctx.fillStyle = fg;
+      ctx.textAlign = "center";
+      ctx.font = '500 18px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.fillText(header.toUpperCase(), W / 2, Math.max(44, py - 34), pw);
+    }
+
+    // Precision analog exposure meter scale (-20 .. 0 .. +20)
+    const rulerY = Math.min(H - 86, py + ph + 78);
+    const rulerW = Math.round(pw * 1.02);
+    const rulerStart = Math.round((W - rulerW) / 2);
+    const ticks = 40;
+    ctx.strokeStyle = mu;
+    ctx.fillStyle = mu;
+    ctx.font = '500 14px ui-monospace, "SF Mono", Menlo, monospace';
+    ctx.textAlign = "center";
+    for (let i = 0; i <= ticks; i++) {
+      const tx = rulerStart + (i / ticks) * rulerW;
+      const major = i % 10 === 0;
+      const mid = i % 5 === 0;
+      const tickH = major ? 28 : mid ? 18 : 11;
+      ctx.lineWidth = i === 20 ? 2.2 : major ? 1.8 : 1.1;
+      ctx.strokeStyle = i === 20 ? fg : mu;
+      ctx.beginPath();
+      ctx.moveTo(tx, rulerY - tickH / 2);
+      ctx.lineTo(tx, rulerY + tickH / 2);
+      ctx.stroke();
+      if (major) {
+        const val = (i - 20);
+        const label = val === 0 ? "0" : String(val);
+        ctx.fillStyle = val === 0 ? fg : mu;
+        ctx.fillText(label, tx, rulerY - 24);
+      }
+    }
+
+    const sub = getFieldText(options, "subtitle");
+    if (sub) {
+      ctx.fillStyle = mu;
+      ctx.textAlign = "center";
+      ctx.font = '500 16px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+      ctx.fillText(sub, W / 2, Math.min(H - 36, rulerY + 46), pw);
+    }
+    ctx.restore();
+    drawCreditMark(ctx, W / 2, H - 18, creditsText, mu, darkPaper ? logoDark : logoLight);
+    return;
+  }
+
+  if (preset.id === "diptych-notes") {
+    // 2 stacked editorial frames on selectable paper with left (1)/(2) indices & top/bottom captions
+    const fg = darkPaper ? "#f4efe6" : "#1c1a17";
+    const mu = darkPaper ? "rgba(244,239,230,0.68)" : "#4c4943";
+
+    for (let i = 0; i < 2; i++) {
+      const slot = activeSlots[i];
+      const sx = Math.round(W * slot.x);
+      const sy = Math.round(H * slot.y);
+      const sw = Math.round(W * slot.w);
+      const sh = Math.round(H * slot.h);
+      const p = photos[i] ?? photos[photos.length - 1];
+      const tile = await renderDevelopedTile(p, sw, sh, env);
+      drawRecessedPhoto(ctx, tile, sx, sy, sw, sh, 0, darkPaper);
+    }
+
+    const s0 = activeSlots[0];
+    const s1 = activeSlots[1];
+    const xLeft = Math.round(W * s0.x);
+    const topCap = getFieldText(options, "title");
+    const tag1 = getFieldText(options, "tag1");
+    const tag2 = getFieldText(options, "tag2");
+    const botCap = getFieldText(options, "subtitle");
+
+    ctx.save();
+    ctx.fillStyle = fg;
+    if (topCap) {
+      ctx.textAlign = "left";
+      ctx.font = options.titleFont === "instrument-italic"
+        ? '500 24px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif'
+        : getTitleFontCss(options.titleFont, 28);
+      ctx.fillText(topCap, xLeft, Math.round(H * s0.y) - 22, W * s0.w);
+    }
+    ctx.fillStyle = mu;
+    ctx.font = '500 22px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+    ctx.textAlign = "right";
+    if (tag1) ctx.fillText(tag1, xLeft - 24, Math.round(H * (s0.y + s0.h * 0.42)), xLeft - 36);
+    if (tag2) ctx.fillText(tag2, xLeft - 24, Math.round(H * (s1.y + s1.h * 0.42)), xLeft - 36);
+    if (botCap) {
+      ctx.fillStyle = fg;
+      ctx.textAlign = "left";
+      ctx.font = options.titleFont === "instrument-italic"
+        ? '500 24px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif'
+        : getTitleFontCss(options.titleFont, 28);
+      ctx.fillText(botCap, xLeft, Math.round(H * (s1.y + s1.h)) + 40, W * s1.w);
+    }
+    ctx.restore();
+    drawCreditMark(ctx, W / 2, H - 22, creditsText, mu, darkPaper ? logoDark : logoLight);
+    return;
+  }
+
+  if (preset.id === "quad-strip") {
+    // Wide museum paper holding 4 side-by-side vertical frames + delicate italic note beneath frame 1
+    const fg = darkPaper ? "#f4efe6" : "#1c1a17";
+    const mu = darkPaper ? "rgba(244,239,230,0.62)" : "#5c544a";
+
+    for (let i = 0; i < 4; i++) {
+      const slot = activeSlots[i];
+      const sx = Math.round(W * slot.x);
+      const sy = Math.round(H * slot.y);
+      const sw = Math.round(W * slot.w);
+      const sh = Math.round(H * slot.h);
+      const p = photos[i] ?? photos[photos.length - 1];
+      const tile = await renderDevelopedTile(p, sw, sh, env);
+      drawRecessedPhoto(ctx, tile, sx, sy, sw, sh, 0, darkPaper);
+    }
+
+    const note = getFieldText(options, "title");
+    if (note) {
+      const first = activeSlots[0];
+      ctx.save();
+      ctx.fillStyle = fg;
+      ctx.textAlign = "left";
+      ctx.font = options.titleFont === "instrument-italic"
+        ? 'italic 400 32px "Instrument Serif", Georgia, serif'
+        : getTitleFontCss(options.titleFont, 30);
+      ctx.fillText(note, Math.round(W * first.x), Math.round(H * (first.y + first.h)) + 44, W * 0.65);
+      ctx.restore();
+    }
+    drawCreditMark(ctx, W / 2, H - 22, creditsText, mu, darkPaper ? logoDark : logoLight);
+    return;
+  }
+
+  if (preset.id === "calendar-recap") {
+    // Atmospheric soft backdrop + minimalist translucent monthly calendar overlay with 6 dated memory tiles
+    const backdropTile = await renderDevelopedTile(photos[0], Math.round(W * 0.5), Math.round(H * 0.5), env);
+    drawSoftBackdrop(ctx, backdropTile, W, H, 0.42);
+
+    const first = activeSlots[0];
+    const last = activeSlots[5];
+    const gridX = Math.round(W * first.x);
+    const gridY = Math.round(H * first.y);
+    const gridW = Math.round(W * (last.x + last.w - first.x));
+
+    const monthTitle = getFieldText(options, "title");
+    const reflection = getFieldText(options, "subtitle");
+
+    ctx.save();
+    if (monthTitle) {
+      ctx.fillStyle = "#fffdf8";
+      ctx.textAlign = "center";
+      ctx.shadowColor = "rgba(0,0,0,0.36)";
+      ctx.shadowBlur = 12;
+      ctx.font = options.titleFont === "instrument-italic"
+        ? '400 34px "New York", Georgia, serif'
+        : getTitleFontCss(options.titleFont, 34);
+      ctx.fillText(monthTitle, W / 2, Math.max(76, gridY - 76), gridW);
+      ctx.shadowBlur = 0;
+    }
+
+    // Minimalist weekday bar M T W T F S S + hairline divider
+    const days = ["M", "T", "W", "T", "F", "S", "S"];
+    ctx.fillStyle = "rgba(255, 253, 248, 0.78)";
+    ctx.font = '500 17px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+    ctx.textAlign = "center";
+    const dayStep = gridW / days.length;
+    days.forEach((d, idx) => {
+      ctx.fillText(d, gridX + dayStep * (idx + 0.5), gridY - 26);
+    });
+    ctx.fillStyle = "rgba(255, 255, 255, 0.34)";
+    ctx.fillRect(gridX, gridY - 12, gridW, 1);
+    ctx.restore();
+
+    // 6 dated memory cells inside translucent calendar grid
+    const sampleDays = ["04", "09", "14", "19", "24", "29"];
+    for (let i = 0; i < 6; i++) {
+      const slot = activeSlots[i];
+      const sx = Math.round(W * slot.x);
+      const sy = Math.round(H * slot.y);
+      const sw = Math.round(W * slot.w);
+      const sh = Math.round(H * slot.h);
+      const p = photos[i] ?? photos[photos.length - 1];
+      const tile = await renderDevelopedTile(p, sw, sh, env);
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.34)";
+      ctx.shadowBlur = 16;
+      ctx.drawImage(tile, sx, sy, sw, sh);
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.48)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(sx + 0.75, sy + 0.75, sw - 1.5, sh - 1.5);
+
+      // Subtle corner calendar date numeral
+      ctx.fillStyle = "rgba(0, 0, 0, 0.34)";
+      ctx.fillRect(sx + 6, sy + 6, 30, 22);
+      ctx.fillStyle = "#fffdf8";
+      ctx.font = '600 14px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.textAlign = "center";
+      ctx.fillText(sampleDays[i], sx + 21, sy + 22);
+      ctx.restore();
+    }
+
+    if (reflection) {
+      ctx.save();
+      ctx.fillStyle = "rgba(255, 253, 248, 0.86)";
+      ctx.shadowColor = "rgba(0,0,0,0.4)";
+      ctx.shadowBlur = 10;
+      ctx.font = '400 22px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+      drawWrappedText(
+        ctx,
+        reflection,
+        W / 2,
+        Math.min(H - 80, Math.round(H * (last.y + last.h)) + 78),
+        gridW * 0.94,
+        30,
+        3,
+        "center",
+      );
+      ctx.restore();
+    }
+    drawCreditMark(ctx, W / 2, H - 24, creditsText, "rgba(255,252,246,0.52)", logoDark);
     return;
   }
 

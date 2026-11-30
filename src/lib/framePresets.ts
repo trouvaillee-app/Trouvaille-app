@@ -278,6 +278,62 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     ],
   },
   {
+    id: "film-diary",
+    name: "Film Diary",
+    title: "",
+    subtitle: "",
+    description: "Tactile dark notebook page mounted on gallery stock with a floating landscape instant card and cursive notes.",
+    category: "film",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4", "1:1"],
+    photoRatio: 1.72,
+    defaultTone: "black",
+    previewBg: "#0b0b0c",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.22, y: 0.37, w: 0.56, h: 0.26 }],
+  },
+  {
+    id: "polaroid-pinboard",
+    name: "Pinboard",
+    title: "",
+    subtitle: "",
+    description: "Four tilted Polaroid cards pinned and taped over a soft atmospheric photo backdrop with handwritten notes.",
+    category: "film",
+    count: 4,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 1,
+    defaultTone: "black",
+    previewBg: "#1b2126",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0.26, y: 0.07, w: 0.42, h: 0.25 },
+      { x: 0.05, y: 0.34, w: 0.4, h: 0.24 },
+      { x: 0.51, y: 0.34, w: 0.42, h: 0.25 },
+      { x: 0.2, y: 0.64, w: 0.44, h: 0.26 },
+    ],
+  },
+  {
+    id: "film-top-sprocket",
+    name: "Top Sprocket",
+    title: "",
+    subtitle: "",
+    description: "Tall edge-to-edge 35mm print crowned by glowing top sprocket perforations and subtle edge stock markings.",
+    category: "film",
+    count: 1,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 0.66,
+    defaultTone: "black",
+    previewBg: "#060607",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [{ x: 0.025, y: 0.165, w: 0.95, h: 0.825 }],
+  },
+  {
     id: "cinema",
     name: "Cinema",
     title: "",
@@ -344,6 +400,65 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     supportsPaper: false,
     fixedAspect: false,
     slots: [{ x: 0.145, y: 0.14, w: 0.71, h: 0.72, radius: 0.022 }],
+  },
+  {
+    id: "cinema-poster",
+    name: "Title Poster",
+    title: "",
+    subtitle: "",
+    description: "Indie cinema poster with bold top headline, italic tagline, billing credits, and wide-tracked release date.",
+    category: "cinema",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4"],
+    photoRatio: 4 / 5,
+    defaultTone: "black",
+    previewBg: "#0c0d0f",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [{ x: 0, y: 0, w: 1, h: 1 }],
+  },
+  {
+    id: "cinema-review",
+    name: "Film Study",
+    title: "",
+    subtitle: "",
+    description: "Editorial cinema study pairing a full-bleed hero frame, auto-extracted 5-color palette bar, review text, and 3 inset stills.",
+    category: "cinema",
+    count: 4,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4"],
+    photoRatio: 4 / 5,
+    defaultTone: "black",
+    previewBg: "#120d0c",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0, y: 0, w: 1, h: 1 },
+      { x: 0.06, y: 0.455, w: 0.44, h: 0.132 },
+      { x: 0.06, y: 0.602, w: 0.44, h: 0.132 },
+      { x: 0.06, y: 0.749, w: 0.44, h: 0.132 },
+    ],
+  },
+  {
+    id: "cinema-cutout",
+    name: "Mirror Cut",
+    title: "",
+    subtitle: "",
+    description: "Split top-and-bottom dual-photo canvas with two centered square inset windows echoing the opposite frame.",
+    category: "cinema",
+    count: 2,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4", "1:1"],
+    photoRatio: 1.6,
+    defaultTone: "black",
+    previewBg: "#0f0f10",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0, y: 0, w: 1, h: 0.5 },
+      { x: 0, y: 0.5, w: 1, h: 0.5 },
+    ],
   },
   {
     id: "chroniques",
@@ -469,6 +584,80 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     ],
   },
   {
+    id: "editorial-letter",
+    name: "Type Collage",
+    title: "",
+    subtitle: "",
+    description: "Minimal gallery paper where large editorial typography weaves through five numbered square frames.",
+    category: "editorial",
+    count: 5,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 1,
+    defaultTone: "white",
+    previewBg: "#f5f4f1",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.22, y: 0.255, w: 0.23, h: 0.13 },
+      { x: 0.56, y: 0.255, w: 0.23, h: 0.13 },
+      { x: 0.27, y: 0.445, w: 0.23, h: 0.13 },
+      { x: 0.61, y: 0.445, w: 0.23, h: 0.13 },
+      { x: 0.21, y: 0.635, w: 0.25, h: 0.14 },
+    ],
+  },
+  {
+    id: "editorial-poster",
+    name: "Gallery Poster",
+    title: "",
+    subtitle: "",
+    description: "Full-bleed still framed inside a bold architectural color border and statement band honoring paper swatches.",
+    category: "editorial",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4"],
+    photoRatio: 4 / 5,
+    defaultTone: "burgundy",
+    previewBg: "#4a151b",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0, y: 0, w: 1, h: 1 }],
+  },
+  {
+    id: "editorial-scribble",
+    name: "Ink Margin",
+    title: "",
+    subtitle: "",
+    description: "Wide cotton rag sheet framing a softly rounded print with tilted handwritten cursive margin notes.",
+    category: "editorial",
+    count: 1,
+    aspect: "1:1",
+    allowedAspects: ["1:1", "4:5", "3:4", "9:16"],
+    photoRatio: 1.32,
+    defaultTone: "white",
+    previewBg: "#f4f3ef",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.145, y: 0.255, w: 0.71, h: 0.51, radius: 0.018 }],
+  },
+  {
+    id: "editorial-scale",
+    name: "Light Meter",
+    title: "",
+    subtitle: "",
+    description: "Minimal exhibition frame with 3×3 viewfinder grid, corner L-brackets, and an analog exposure scale ruler.",
+    category: "editorial",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4", "1:1"],
+    photoRatio: 0.88,
+    defaultTone: "black",
+    previewBg: "#050506",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.12, y: 0.11, w: 0.76, h: 0.67 }],
+  },
+  {
     id: "photobooth-4",
     name: "Photobooth",
     title: "",
@@ -553,6 +742,48 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
       { x: 0.21, y: 0.03, w: 0.58, h: 0.19, radius: 0.036 },
       { x: 0.21, y: 0.245, w: 0.58, h: 0.48, radius: 0.036 },
       { x: 0.21, y: 0.75, w: 0.58, h: 0.2, radius: 0.036 },
+    ],
+  },
+  {
+    id: "diptych-notes",
+    name: "Split Notes",
+    title: "",
+    subtitle: "",
+    description: "Two stacked editorial frames on selectable paper with left index notes and editable top and bottom captions.",
+    category: "strip",
+    count: 2,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4", "1:1"],
+    photoRatio: 1.72,
+    defaultTone: "white",
+    previewBg: "#ffffff",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.15, y: 0.145, w: 0.79, h: 0.335 },
+      { x: 0.15, y: 0.515, w: 0.79, h: 0.335 },
+    ],
+  },
+  {
+    id: "quad-strip",
+    name: "Four Frame",
+    title: "",
+    subtitle: "",
+    description: "Horizontal gallery sheet holding four side-by-side vertical exposures with a delicate italic note.",
+    category: "strip",
+    count: 4,
+    aspect: "3:2",
+    allowedAspects: ["3:2", "1:1", "4:5"],
+    photoRatio: 0.65,
+    defaultTone: "white",
+    previewBg: "#ffffff",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.08, y: 0.26, w: 0.194, h: 0.44 },
+      { x: 0.296, y: 0.26, w: 0.194, h: 0.44 },
+      { x: 0.512, y: 0.26, w: 0.194, h: 0.44 },
+      { x: 0.728, y: 0.26, w: 0.194, h: 0.44 },
     ],
   },
   {
@@ -645,6 +876,30 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
       { x: 0.135, y: 0.689, w: 0.244, h: 0.21 },
       { x: 0.408, y: 0.689, w: 0.244, h: 0.21 },
       { x: 0.681, y: 0.689, w: 0.244, h: 0.21 },
+    ],
+  },
+  {
+    id: "calendar-recap",
+    name: "Monthly Recap",
+    title: "",
+    subtitle: "",
+    description: "Soft full-bleed backdrop supporting a translucent monthly calendar grid of six dated memory frames.",
+    category: "archive",
+    count: 6,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 1,
+    defaultTone: "black",
+    previewBg: "#1b1a18",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0.14, y: 0.34, w: 0.23, h: 0.135 },
+      { x: 0.385, y: 0.34, w: 0.23, h: 0.135 },
+      { x: 0.63, y: 0.34, w: 0.23, h: 0.135 },
+      { x: 0.14, y: 0.495, w: 0.23, h: 0.135 },
+      { x: 0.385, y: 0.495, w: 0.23, h: 0.135 },
+      { x: 0.63, y: 0.495, w: 0.23, h: 0.135 },
     ],
   },
 ] as const;
@@ -1264,6 +1519,29 @@ export function getPolaroidStackFrontCard(aspect: PosterAspect): TemplateSlotRec
   };
 }
 
+export function getFilmDiaryCardRect(aspect: PosterAspect): TemplateSlotRect {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(0.68, 0.38, 1.56, ratio);
+  return {
+    x: (1 - w) / 2,
+    y: (1 - h) / 2,
+    w,
+    h,
+    radius: 0.006,
+  };
+}
+
+export function getPinboardCardRects(aspect: PosterAspect): (TemplateSlotRect & { angle: number })[] {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(0.42, 0.34, 88 / 107, ratio);
+  return [
+    { x: Math.max(0.04, 0.5 - w / 2), y: Math.max(0.04, 0.2 - h / 2), w, h, angle: 0.075 },
+    { x: Math.max(0.03, 0.24 - w / 2), y: Math.max(0.26, 0.48 - h / 2), w, h, angle: -0.11 },
+    { x: Math.min(0.97 - w, 0.73 - w / 2), y: Math.max(0.26, 0.48 - h / 2), w, h, angle: 0.035 },
+    { x: Math.max(0.05, 0.44 - w / 2), y: Math.min(0.96 - h, 0.77 - h / 2), w, h, angle: -0.05 },
+  ];
+}
+
 /**
  * Single source of truth for normalized (0..1) photo slot coordinates for any (layout, aspect).
  * Shared by posterComposer.ts, FrameTemplateArt.tsx, and ComposeScreen interactive drag/pinch overlay.
@@ -1564,6 +1842,125 @@ export function getComposedSlotRects(
         for (let col = 0; col < 3; col++) {
           rects.push({
             x: leftMargin + col * (cellW + gapX),
+            y: startY + row * (cellH + gapY),
+            w: cellW,
+            h: cellH,
+          });
+        }
+      }
+      return rects;
+    }
+    case "film-diary": {
+      const card = getFilmDiaryCardRect(aspect);
+      const padX = card.w * 0.055;
+      const padTop = card.h * 0.085;
+      const padBot = card.h * 0.165;
+      return [{
+        x: card.x + padX,
+        y: card.y + padTop,
+        w: card.w - padX * 2,
+        h: card.h - padTop - padBot,
+        radius: 0.003,
+      }];
+    }
+    case "polaroid-pinboard": {
+      const cards = getPinboardCardRects(aspect);
+      return cards.map((card) => ({
+        x: card.x + card.w * 0.065,
+        y: card.y + card.h * 0.06,
+        w: card.w * 0.87,
+        h: card.h * 0.71,
+        radius: 0.003,
+      }));
+    }
+    case "film-top-sprocket": {
+      const topTrack = ratio <= 0.62 ? 0.155 : 0.175;
+      return [{
+        x: 0.02,
+        y: topTrack + 0.012,
+        w: 0.96,
+        h: 1 - topTrack - 0.028,
+      }];
+    }
+    case "cinema-poster":
+    case "editorial-poster":
+      return [{ x: 0, y: 0, w: 1, h: 1 }];
+    case "cinema-review": {
+      const insetW = 0.44;
+      const insetH = Math.min(0.135, (insetW * ratio) / 2.32);
+      const gap = 0.015;
+      const startY = Math.max(0.465, 0.895 - (insetH * 3 + gap * 2));
+      return [
+        { x: 0, y: 0, w: 1, h: 1 },
+        { x: 0.06, y: startY, w: insetW, h: insetH },
+        { x: 0.06, y: startY + insetH + gap, w: insetW, h: insetH },
+        { x: 0.06, y: startY + (insetH + gap) * 2, w: insetW, h: insetH },
+      ];
+    }
+    case "cinema-cutout":
+      return [
+        { x: 0, y: 0, w: 1, h: 0.5 },
+        { x: 0, y: 0.5, w: 1, h: 0.5 },
+      ];
+    case "editorial-letter": {
+      const sq = fitNormBox(0.23, 0.16, 1, ratio);
+      const r1Y = 0.255;
+      const r2Y = 0.45;
+      const r3Y = 0.645;
+      return [
+        { x: 0.22, y: r1Y, w: sq.w, h: sq.h },
+        { x: 0.57, y: r1Y, w: sq.w, h: sq.h },
+        { x: 0.25, y: r2Y, w: sq.w, h: sq.h },
+        { x: 0.6, y: r2Y, w: sq.w, h: sq.h },
+        { x: 0.2, y: r3Y, w: sq.w, h: sq.h },
+      ];
+    }
+    case "editorial-scribble": {
+      const { w, h } = fitNormBox(0.72, 0.52, 1.32, ratio);
+      return [{ x: (1 - w) / 2, y: (1 - h) / 2 + 0.012, w, h, radius: 0.018 }];
+    }
+    case "editorial-scale": {
+      const { w, h } = fitNormBox(0.76, 0.66, 0.92, ratio);
+      return [{ x: (1 - w) / 2, y: Math.max(0.105, (1 - h) / 2 - 0.03), w, h }];
+    }
+    case "diptych-notes": {
+      const w = 0.79;
+      const gap = 0.03;
+      const h = Math.min(0.34, (w * ratio) / 1.72);
+      const totalH = h * 2 + gap;
+      const startY = Math.max(0.13, (1 - totalH) / 2);
+      return [
+        { x: 0.155, y: startY, w, h },
+        { x: 0.155, y: startY + h + gap, w, h },
+      ];
+    }
+    case "quad-strip": {
+      const padX = 0.075;
+      const gap = 0.022;
+      const cellW = (1 - padX * 2 - gap * 3) / 4;
+      const cellH = Math.min(0.54, (cellW * ratio) / 0.66);
+      const y = (1 - cellH) / 2 - 0.015;
+      return [0, 1, 2, 3].map((i) => ({
+        x: padX + i * (cellW + gap),
+        y,
+        w: cellW,
+        h: cellH,
+      }));
+    }
+    case "calendar-recap": {
+      const gridW = 0.76;
+      const gapX = 0.016;
+      const cellW = (gridW - gapX * 2) / 3;
+      const cellH = Math.min(0.22, cellW * ratio);
+      const gapY = gapX * ratio;
+      const totalH = cellH * 2 + gapY;
+      const startX = (1 - gridW) / 2;
+      const startY = Math.max(0.29, (1 - totalH) / 2 + 0.01);
+      const rects: TemplateSlotRect[] = [];
+      for (let row = 0; row < 2; row++) {
+        for (let col = 0; col < 3; col++) {
+          rects.push({
+            x: startX + col * (cellW + gapX),
             y: startY + row * (cellH + gapY),
             w: cellW,
             h: cellH,
@@ -2178,6 +2575,487 @@ export function getComposedTextZones(
           h: 0.08,
         },
       ];
+    case "film-diary": {
+      const card = getFilmDiaryCardRect(aspect);
+      return [
+        {
+          id: "headerMeta",
+          label: "Top Header",
+          placeholder: "FROM THE ARCHIVE",
+          defaultText: "FROM THE ARCHIVE\nSELECTED FRAMES THIS YEAR",
+          multiline: true,
+          maxLength: 64,
+          x: 0.15,
+          y: 0.055,
+          w: 0.7,
+          h: 0.085,
+        },
+        {
+          id: "title",
+          label: "Diary Title",
+          placeholder: "a film diary",
+          defaultText: "a film diary",
+          maxLength: 32,
+          x: 0.22,
+          y: Math.max(0.18, card.y - 0.105),
+          w: 0.56,
+          h: 0.085,
+        },
+        {
+          id: "subtitle",
+          label: "Side Tag",
+          placeholder: "Quiet Afternoon",
+          defaultText: "Quiet Afternoon",
+          maxLength: 28,
+          x: 0.06,
+          y: card.y + card.h * 0.42,
+          w: 0.34,
+          h: 0.08,
+        },
+        {
+          id: "footer",
+          label: "Bottom Note",
+          placeholder: "the quiet light of autumn",
+          defaultText: "the quiet light of autumn",
+          maxLength: 48,
+          x: 0.16,
+          y: Math.min(0.84, card.y + card.h + 0.03),
+          w: 0.68,
+          h: 0.09,
+        },
+      ];
+    }
+    case "polaroid-pinboard": {
+      const cards = getPinboardCardRects(aspect);
+      const c2 = cards[2];
+      const c3 = cards[3];
+      return [
+        {
+          id: "title",
+          label: "Card Note",
+          placeholder: "GOLDEN HOUR",
+          defaultText: "GOLDEN HOUR",
+          maxLength: 24,
+          x: Math.max(0.02, c2.x),
+          y: Math.min(0.92, c2.y + c2.h * 0.77),
+          w: c2.w,
+          h: Math.min(0.08, c2.h * 0.22),
+        },
+        {
+          id: "subtitle",
+          label: "Date Stamp",
+          placeholder: "30.11.2026",
+          defaultText: "30.11.2026",
+          maxLength: 24,
+          x: Math.max(0.02, c3.x),
+          y: Math.min(0.92, c3.y + c3.h * 0.77),
+          w: c3.w,
+          h: Math.min(0.08, c3.h * 0.22),
+        },
+      ];
+    }
+    case "film-top-sprocket":
+      return [{
+        id: "title",
+        label: "Film Edge Code",
+        placeholder: "e.g. 400TX  ·  FRAME 24",
+        defaultText: "400TX  ·  FRAME 24",
+        maxLength: 36,
+        x: 0.06,
+        y: 0.095,
+        w: 0.88,
+        h: 0.07,
+      }];
+    case "cinema-poster":
+      return [
+        {
+          id: "kicker",
+          label: "Top Eyebrow",
+          placeholder: "AN ORIGINAL PHOTO SERIES",
+          defaultText: "AN ORIGINAL PHOTO SERIES",
+          maxLength: 38,
+          x: 0.14,
+          y: 0.06,
+          w: 0.72,
+          h: 0.065,
+        },
+        {
+          id: "title",
+          label: "Poster Title",
+          placeholder: "SOLSTICE",
+          defaultText: "SOLSTICE",
+          maxLength: 26,
+          x: 0.08,
+          y: 0.125,
+          w: 0.84,
+          h: 0.11,
+        },
+        {
+          id: "subtitle",
+          label: "Tagline",
+          placeholder: "LIGHT AFTER MIDNIGHT",
+          defaultText: "LIGHT AFTER MIDNIGHT",
+          maxLength: 42,
+          x: 0.12,
+          y: 0.235,
+          w: 0.76,
+          h: 0.06,
+        },
+        {
+          id: "credits",
+          label: "Billing Credits",
+          placeholder: "Credits or synopsis…",
+          defaultText: "A VISUAL STUDY OF LATE AFTERNOON STILLNESS\nSHOT ON 35MM ANALOG EMULSION",
+          multiline: true,
+          maxLength: 140,
+          x: 0.12,
+          y: 0.295,
+          w: 0.76,
+          h: 0.1,
+        },
+        {
+          id: "releaseDate",
+          label: "Release Date / Footer",
+          placeholder: "30  11  2026",
+          defaultText: "30  11  2026",
+          maxLength: 28,
+          x: 0.16,
+          y: 0.84,
+          w: 0.68,
+          h: 0.1,
+        },
+      ];
+    case "cinema-review":
+      return [
+        {
+          id: "eyebrow",
+          label: "Top Eyebrow",
+          placeholder: "STILLNESS ON 35MM",
+          defaultText: "STILLNESS ON 35MM",
+          maxLength: 36,
+          x: 0.2,
+          y: 0.025,
+          w: 0.6,
+          h: 0.055,
+        },
+        {
+          id: "title",
+          label: "Film Title",
+          placeholder: "QUIET HOURS",
+          defaultText: "QUIET HOURS",
+          maxLength: 30,
+          x: 0.05,
+          y: 0.115,
+          w: 0.56,
+          h: 0.07,
+        },
+        {
+          id: "subtitle",
+          label: "Roll & Year",
+          placeholder: "ROLL 04  |  2026",
+          defaultText: "ROLL 04  |  2026",
+          maxLength: 36,
+          x: 0.05,
+          y: 0.185,
+          w: 0.56,
+          h: 0.045,
+        },
+        {
+          id: "body",
+          label: "Review / Notes",
+          placeholder: "Write your study notes…",
+          defaultText: "Quiet not because it lacks detail, but because it holds light gently. Every frame slows the afternoon down until only color and stillness remain.",
+          multiline: true,
+          maxLength: 210,
+          x: 0.05,
+          y: 0.285,
+          w: 0.56,
+          h: 0.155,
+        },
+        {
+          id: "footer",
+          label: "Bottom Credit",
+          placeholder: "AN ANALOG FRAME STUDY",
+          defaultText: "AN ANALOG FRAME STUDY",
+          maxLength: 36,
+          x: 0.2,
+          y: 0.915,
+          w: 0.6,
+          h: 0.06,
+        },
+      ];
+    case "cinema-cutout":
+      return [
+        {
+          id: "title",
+          label: "Top Caption",
+          placeholder: "Optional top caption",
+          maxLength: 36,
+          x: 0.16,
+          y: 0.04,
+          w: 0.68,
+          h: 0.08,
+        },
+        {
+          id: "subtitle",
+          label: "Bottom Caption",
+          placeholder: "Optional bottom caption",
+          maxLength: 36,
+          x: 0.16,
+          y: 0.88,
+          w: 0.68,
+          h: 0.08,
+        },
+      ];
+    case "editorial-letter":
+      return [
+        {
+          id: "subtitle",
+          label: "Top Eyebrow",
+          placeholder: "in the eyes of",
+          defaultText: "in the eyes of",
+          maxLength: 32,
+          x: 0.2,
+          y: 0.14,
+          w: 0.6,
+          h: 0.075,
+        },
+        {
+          id: "line1",
+          label: "First Row Word",
+          placeholder: "The",
+          defaultText: "The",
+          maxLength: 18,
+          x: 0.05,
+          y: 0.26,
+          w: 0.17,
+          h: 0.13,
+        },
+        {
+          id: "line2",
+          label: "Second Row Word",
+          placeholder: "best",
+          defaultText: "best",
+          maxLength: 18,
+          x: 0.05,
+          y: 0.455,
+          w: 0.19,
+          h: 0.13,
+        },
+        {
+          id: "title",
+          label: "Bottom Phrase",
+          placeholder: "of (november)",
+          defaultText: "of (november)",
+          maxLength: 30,
+          x: 0.47,
+          y: 0.65,
+          w: 0.48,
+          h: 0.14,
+        },
+      ];
+    case "editorial-poster":
+      return [
+        {
+          id: "topTags",
+          label: "Top 3 Keywords",
+          placeholder: "Light. | Direction. | Stillness.",
+          defaultText: "Light. | Direction. | Stillness.",
+          maxLength: 54,
+          x: 0.06,
+          y: 0.07,
+          w: 0.88,
+          h: 0.085,
+        },
+        {
+          id: "title",
+          label: "Main Statement",
+          placeholder: "No spoilers.\nJust light.",
+          defaultText: "No spoilers.\nJust light.",
+          multiline: true,
+          maxLength: 48,
+          x: 0.08,
+          y: 0.57,
+          w: 0.56,
+          h: 0.21,
+        },
+        {
+          id: "subtitle",
+          label: "Bottom-Left Label",
+          placeholder: "TEN FRAMES ON CULTURE",
+          defaultText: "TEN FRAMES ON CULTURE",
+          maxLength: 38,
+          x: 0.08,
+          y: 0.8,
+          w: 0.46,
+          h: 0.11,
+        },
+        {
+          id: "colophon",
+          label: "Right Colophon",
+          placeholder: "ATELIER\nFraming stillness tells what words leave unsaid.",
+          defaultText: "ATELIER\nFraming stillness is also a way of telling what words leave unsaid.",
+          multiline: true,
+          maxLength: 110,
+          x: 0.55,
+          y: 0.67,
+          w: 0.37,
+          h: 0.24,
+        },
+      ];
+    case "editorial-scribble":
+      return [
+        {
+          id: "noteTop",
+          label: "Top Handwritten Note",
+          placeholder: "Write a top margin note…",
+          defaultText: "hold onto this light\nbefore the afternoon fades\nand turns into memory",
+          multiline: true,
+          maxLength: 110,
+          x: 0.12,
+          y: 0.09,
+          w: 0.56,
+          h: 0.18,
+        },
+        {
+          id: "noteBottom",
+          label: "Bottom Handwritten Note",
+          placeholder: "Write a bottom margin note…",
+          defaultText: "stay a little longer,\nquiet days pass too fast",
+          multiline: true,
+          maxLength: 110,
+          x: 0.42,
+          y: 0.72,
+          w: 0.5,
+          h: 0.17,
+        },
+        {
+          id: "subtitle",
+          label: "Bottom Credit",
+          placeholder: "archive 2026",
+          defaultText: "archive 2026",
+          maxLength: 32,
+          x: 0.26,
+          y: 0.9,
+          w: 0.48,
+          h: 0.075,
+        },
+      ];
+    case "editorial-scale":
+      return [
+        {
+          id: "title",
+          label: "Top Header",
+          placeholder: "LIGHT METER · 01",
+          defaultText: "LIGHT METER · 01",
+          maxLength: 32,
+          x: 0.2,
+          y: 0.025,
+          w: 0.6,
+          h: 0.075,
+        },
+        {
+          id: "subtitle",
+          label: "Center Overlay Note",
+          placeholder: "Optional minimal note",
+          maxLength: 32,
+          x: 0.24,
+          y: 0.895,
+          w: 0.52,
+          h: 0.08,
+        },
+      ];
+    case "diptych-notes": {
+      const slots = getComposedSlotRects("diptych-notes", aspect);
+      return [
+        {
+          id: "title",
+          label: "Top Caption",
+          placeholder: "Every moment matters",
+          defaultText: "Every moment matters",
+          maxLength: 48,
+          x: 0.14,
+          y: Math.max(0.03, slots[0].y - 0.09),
+          w: 0.78,
+          h: 0.08,
+        },
+        {
+          id: "tag1",
+          label: "Top Frame Index",
+          placeholder: "(1)",
+          defaultText: "(1)",
+          maxLength: 12,
+          x: 0.02,
+          y: slots[0].y + slots[0].h * 0.28,
+          w: 0.125,
+          h: 0.12,
+        },
+        {
+          id: "tag2",
+          label: "Bottom Frame Index",
+          placeholder: "(2)",
+          defaultText: "(2)",
+          maxLength: 12,
+          x: 0.02,
+          y: slots[1].y + slots[1].h * 0.28,
+          w: 0.125,
+          h: 0.12,
+        },
+        {
+          id: "subtitle",
+          label: "Bottom Caption",
+          placeholder: "Quiet afternoon light",
+          defaultText: "Quiet afternoon light",
+          maxLength: 48,
+          x: 0.14,
+          y: Math.min(0.9, slots[1].y + slots[1].h + 0.012),
+          w: 0.78,
+          h: 0.085,
+        },
+      ];
+    }
+    case "quad-strip": {
+      const slots = getComposedSlotRects("quad-strip", aspect);
+      return [{
+        id: "title",
+        label: "Strip Note",
+        placeholder: "frames from my camera.",
+        defaultText: "frames from my camera.",
+        maxLength: 48,
+        x: 0.07,
+        y: Math.min(0.86, slots[0].y + slots[0].h + 0.025),
+        w: 0.65,
+        h: 0.12,
+      }];
+    }
+    case "calendar-recap": {
+      const slots = getComposedSlotRects("calendar-recap", aspect);
+      return [
+        {
+          id: "title",
+          label: "Month Header",
+          placeholder: "november recap",
+          defaultText: "november recap",
+          maxLength: 32,
+          x: 0.16,
+          y: Math.max(0.11, slots[0].y - 0.145),
+          w: 0.68,
+          h: 0.085,
+        },
+        {
+          id: "subtitle",
+          label: "Bottom Reflection",
+          placeholder: "small moments worth keeping from this month.",
+          defaultText: "small moments worth keeping from this month.",
+          multiline: true,
+          maxLength: 96,
+          x: 0.14,
+          y: Math.min(0.86, slots[5].y + slots[5].h + 0.07),
+          w: 0.72,
+          h: 0.11,
+        },
+      ];
+    }
     default:
       return [{
         id: "title",
@@ -2278,6 +3156,19 @@ const presetSamples: Partial<Record<CameraFramePreset, readonly (typeof STUDIO_R
   letterbox: [STUDIO_ROLL_PHOTOS[2]],
   "contact-6": [STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[5], STUDIO_ROLL_PHOTOS[7], STUDIO_ROLL_PHOTOS[9], STUDIO_ROLL_PHOTOS[11]],
   "contact-sheet": [STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[4], STUDIO_ROLL_PHOTOS[5], STUDIO_ROLL_PHOTOS[9], STUDIO_ROLL_PHOTOS[11]],
+  "film-diary": [STUDIO_ROLL_PHOTOS[5]],
+  "polaroid-pinboard": [STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[8], STUDIO_ROLL_PHOTOS[7], STUDIO_ROLL_PHOTOS[10]],
+  "film-top-sprocket": [STUDIO_ROLL_PHOTOS[8]],
+  "cinema-poster": [STUDIO_ROLL_PHOTOS[10]],
+  "cinema-review": [STUDIO_ROLL_PHOTOS[4], STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[11]],
+  "cinema-cutout": [STUDIO_ROLL_PHOTOS[10], STUDIO_ROLL_PHOTOS[4]],
+  "editorial-letter": [STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[2], STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[8], STUDIO_ROLL_PHOTOS[11]],
+  "editorial-poster": [STUDIO_ROLL_PHOTOS[9]],
+  "editorial-scribble": [STUDIO_ROLL_PHOTOS[1]],
+  "editorial-scale": [STUDIO_ROLL_PHOTOS[3]],
+  "diptych-notes": [STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[11]],
+  "quad-strip": [STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[5], STUDIO_ROLL_PHOTOS[7], STUDIO_ROLL_PHOTOS[9]],
+  "calendar-recap": [STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[2], STUDIO_ROLL_PHOTOS[4], STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[8], STUDIO_ROLL_PHOTOS[11]],
 };
 const samplePath = (file: string) => `/studio-roll/${file}.jpg`;
 

@@ -15,9 +15,9 @@ import {
 } from "../framePresets";
 import { VIDEO_CADENCES, VIDEO_PRESETS, createVideoPresetRecipe } from "../videoPresets";
 
-describe("framePresets v1.5 unified catalog, multi-format geometry & tap-on-text zones", () => {
-  it("exposes 31 unified frame presets across Film, Cinema, Editorial, Strip, and Archive", () => {
-    expect(CAMERA_FRAME_PRESETS).toHaveLength(31);
+describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text zones", () => {
+  it("exposes 44 unified frame presets across Film, Cinema, Editorial, Strip, and Archive", () => {
+    expect(CAMERA_FRAME_PRESETS).toHaveLength(44);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "film").map((p) => p.id)).toEqual([
       "sprocket-135",
       "over-sprocket",
@@ -31,12 +31,18 @@ describe("framePresets v1.5 unified catalog, multi-format geometry & tap-on-text
       "medium-67",
       "super-8",
       "film-trio",
+      "film-diary",
+      "polaroid-pinboard",
+      "film-top-sprocket",
     ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "cinema").map((p) => p.id)).toEqual([
       "cinema",
       "cinephile",
       "cinema-rail",
       "viewfinder",
+      "cinema-poster",
+      "cinema-review",
+      "cinema-cutout",
     ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "editorial").map((p) => p.id)).toEqual([
       "chroniques",
@@ -46,22 +52,29 @@ describe("framePresets v1.5 unified catalog, multi-format geometry & tap-on-text
       "spiral-journal",
       "glass-mount",
       "monograph",
+      "editorial-letter",
+      "editorial-poster",
+      "editorial-scribble",
+      "editorial-scale",
     ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "strip").map((p) => p.id)).toEqual([
       "photobooth-4",
       "photo-dump",
       "staircase-4",
       "poetry-frames",
+      "diptych-notes",
+      "quad-strip",
     ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "archive").map((p) => p.id)).toEqual([
       "monolith",
       "contact-sheet",
       "mosaic-6",
       "binder-9",
+      "calendar-recap",
     ]);
 
     // Zero hardcoded placeholder titles on preset metadata & zero banned third-party brands in starter copy
-    const bannedBrands = /\b(pantone|kodak|polaroid|dot\s*studio|swipe)\b/i;
+    const bannedBrands = /\b(pantone|kodak|polaroid|dot\s*studio|swipe|netflix|letterboxd|fujifilm|ilford)\b/i;
     for (const preset of CAMERA_FRAME_PRESETS) {
       expect(preset.title).toBe("");
       expect(preset.subtitle).toBe("");

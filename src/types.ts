@@ -94,7 +94,7 @@ export type FilmToneId =
   | "soft-daylight"
   | "cool-print";
 
-export type DateStampStyle = "classic" | "editorial" | "iso" | "numeric" | "short" | "time" | "kanji" | "dot";
+export type DateStampStyle = "classic" | "editorial" | "iso" | "numeric" | "short" | "time" | "kanji" | "dot" | "month-year";
 export type DateStampColor = "amber" | "red" | "ivory" | "white" | "ink";
 export type DateStampPosition = "bottom-right" | "bottom-left" | "top-right" | "top-left" | "vertical-left";
 export interface DateStampSettings {
@@ -104,11 +104,22 @@ export interface DateStampSettings {
   datePosition?: DateStampPosition;
 }
 export type ExportQuality = "standard" | "high";
-export type CropAspect = "free" | "4:5" | "1:1" | "3:4" | "16:9";
+export type CropAspect = "free" | "original" | "4:5" | "1:1" | "3:4" | "3:2" | "16:9" | "9:16";
+
+export interface CropRect {
+  /** Normalized 0..1 sub-rectangle inside the rotated/flipped/straightened photo */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 
 export interface RecipeCrop {
   aspect?: CropAspect;
   angle?: number; // -15..15 degrees straighten
+  rect?: CropRect;
+  rotation?: 0 | 90 | 180 | 270;
+  flipX?: boolean;
 }
 
 export interface AutoTone {
@@ -170,6 +181,7 @@ export interface RecipeValues extends DateStampSettings {
   vibrance?: number; // 0..100 adaptive chroma lift (skin & saturated hues protected)
   sharpen?: number; // 0..100 edge-aware micro-detail crispness
   dualMix?: number; // 0..100 secondary layer blend when dualPreset is active
+  lookIntensity?: number; // 0..100 overall film grade blend with ungraded photo (default 100)
   skinFinish?: number; // 0..100 subtle edge-preserving skin smoothing when subject mask is present
   flashFired?: boolean;
   autoTone?: AutoTone;
@@ -295,7 +307,20 @@ export type CameraFramePreset =
   | "staircase-4"
   | "poetry-frames"
   | "mosaic-6"
-  | "binder-9";
+  | "binder-9"
+  | "film-diary"
+  | "polaroid-pinboard"
+  | "film-top-sprocket"
+  | "cinema-poster"
+  | "cinema-review"
+  | "cinema-cutout"
+  | "editorial-letter"
+  | "editorial-poster"
+  | "editorial-scribble"
+  | "editorial-scale"
+  | "diptych-notes"
+  | "quad-strip"
+  | "calendar-recap";
 
 export type TemplateCategory = "all" | "film" | "cinema" | "editorial" | "strip" | "archive";
 

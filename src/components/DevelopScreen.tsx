@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import { Aperture, BookmarkPlus, CalendarDays, Check, ChevronDown, ChevronLeft, CircleDot, Contrast, Copy, Crop, Download, Droplet, Focus, Layers2, Palette, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Trash2, Upload } from "lucide-react";
-import type { CropAspect, FilmStockId, RecipeValues, RollPhotoItem, SavedLookPreset } from "@/types";
+import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, CircleDot, Contrast, Crop, Download, Droplet, Focus, Layers2, Maximize2, Minimize2, Palette, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload } from "lucide-react";
+import type { FilmStockId, RecipeCrop, RecipeValues, RollPhotoItem, SavedLookPreset } from "@/types";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
 import { getFilmMood } from "@/lib/filmMoods";
 import {
@@ -15,7 +15,7 @@ import {
   updateLookLayers,
   type CameraLook,
 } from "@/lib/cameraLooks";
-import { renderPhotoForExport, STANDARD_PHOTO_EXPORT_EDGE } from "@/lib/filmEngine";
+import { isFullCropRect, renderPhotoForExport, STANDARD_PHOTO_EXPORT_EDGE } from "@/lib/filmEngine";
 import { saveImageToGallery } from "@/lib/saveToGallery";
 import { encodeLut33ToBase64, parseCubeLutFile } from "@/lib/cubeLutParser";
 import { DEFAULT_OPTICS_INTENSITY, FILM_OPTIC_GROUPS, getOpticsSeed, NEW_OPTICS_INTENSITY, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
@@ -27,6 +27,7 @@ import { FilmTonePicker } from "./FilmTonePicker";
 import { OpticPresetPicker } from "./OpticPresetPicker";
 import { GlassSheet } from "./GlassSheet";
 import { DateStampControls } from "./DateStampControls";
+import { InteractiveCropStage } from "./InteractiveCropStage";
 
 const toolGroups = ["Light", "Color", "Effects"] as const;
 type ToolGroup = (typeof toolGroups)[number];
@@ -37,6 +38,7 @@ const tools = [
   { id: "highlights", group: "Light" as ToolGroup, label: "High", fullLabel: "Highlights", centered: true, Icon: SunDim },
   { id: "shadows", group: "Light" as ToolGroup, label: "Shadow", fullLabel: "Shadows", centered: true, Icon: SlidersHorizontal },
   { id: "fade", group: "Light" as ToolGroup, label: "Fade", fullLabel: "Fade", centered: false, Icon: Contrast },
+  { id: "lookIntensity", group: "Color" as ToolGroup, label: "Strength", fullLabel: "Look Strength", centered: false, Icon: SlidersHorizontal },
   { id: "temp", group: "Color" as ToolGroup, label: "Temp", fullLabel: "Temperature", centered: true, Icon: Thermometer },
   { id: "tint", group: "Color" as ToolGroup, label: "Tint", fullLabel: "Tint", centered: true, Icon: Palette },
   { id: "color", group: "Color" as ToolGroup, label: "Sat", fullLabel: "Saturation", centered: true, Icon: Droplet },
@@ -58,15 +60,8 @@ function grainSizeToSlider(scale: number): number {
 
 const stockPreviews = FILM_STOCKS.map((film) => createDefaultRecipe(film.id, false));
 const originalPreview = createLookRecipe("aster-400", { kind: "original" }, false);
-const filmSections = ["Emulsion", "Mood", "Hues", "Saved"] as const;
-
-const cropAspects: { id: CropAspect; label: string }[] = [
-  { id: "free", label: "Original" },
-  { id: "4:5", label: "4:5" },
-  { id: "1:1", label: "1:1" },
-  { id: "3:4", label: "3:4" },
-  { id: "16:9", label: "16:9" },
-];
+const filmSections = ["Emulsion", "Mood", "Hues", "LUTs"] as const;
+const MAX_HISTORY = 25;
 
 export function DevelopScreen({
   photo,
@@ -75,13 +70,11 @@ export function DevelopScreen({
   savedLooks = [],
   onSaveLook,
   onOpenPro,
-  onCopyRecipe,
   onUpdateRecipe,
   onBack,
   onCompose,
   onPrevPhoto,
   onNextPhoto,
-  onDeletePhoto,
 }: {
   photo: RollPhotoItem;
   dualPreset?: boolean;
@@ -102,14 +95,71 @@ export function DevelopScreen({
   const [savedDirectNotice, setSavedDirectNotice] = useState("");
   const [exportOpen, setExportOpen] = useState(false);
   const [exportError, setExportError] = useState("");
-  const [lookSavedNotice, setLookSavedNotice] = useState(false);
-  const savedNoticeTimer = useRef<number>(undefined);
+  const [hudMinimized, setHudMinimized] = useState(false);
+  const [past, setPast] = useState<RecipeValues[]>([]);
+  const [future, setFuture] = useState<RecipeValues[]>([]);
+  const sliderBatchRef = useRef(false);
+  const sliderBatchTimer = useRef<number>(undefined);
   const directSaveTimer = useRef<number>(undefined);
-  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const prevPhotoIdRef = useRef(photo.id);
+
+  useEffect(() => {
+    if (prevPhotoIdRef.current !== photo.id) {
+      prevPhotoIdRef.current = photo.id;
+      setPast([]);
+      setFuture([]);
+      setHudMinimized(false);
+      sliderBatchRef.current = false;
+    }
+  }, [photo.id]);
+
   useEffect(() => () => {
-    window.clearTimeout(savedNoticeTimer.current);
     window.clearTimeout(directSaveTimer.current);
+    window.clearTimeout(sliderBatchTimer.current);
   }, []);
+
+  const commitRecipe = (nextRecipe: RecipeValues, continuous = false) => {
+    if (continuous) {
+      if (!sliderBatchRef.current) {
+        sliderBatchRef.current = true;
+        setPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), photo.recipe]);
+        setFuture([]);
+      }
+      window.clearTimeout(sliderBatchTimer.current);
+      sliderBatchTimer.current = window.setTimeout(() => {
+        sliderBatchRef.current = false;
+      }, 650);
+    } else {
+      sliderBatchRef.current = false;
+      window.clearTimeout(sliderBatchTimer.current);
+      setPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), photo.recipe]);
+      setFuture([]);
+    }
+    onUpdateRecipe(nextRecipe);
+  };
+
+  const handleUndo = () => {
+    if (past.length === 0) return;
+    sliderBatchRef.current = false;
+    const previous = past[past.length - 1];
+    setPast((prev) => prev.slice(0, -1));
+    setFuture((prev) => [...prev.slice(-(MAX_HISTORY - 1)), photo.recipe]);
+    setOriginal(false);
+    onUpdateRecipe(previous);
+    void triggerSelectionHaptic();
+  };
+
+  const handleRedo = () => {
+    if (future.length === 0) return;
+    sliderBatchRef.current = false;
+    const next = future[future.length - 1];
+    setFuture((prev) => prev.slice(0, -1));
+    setPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), photo.recipe]);
+    setOriginal(false);
+    onUpdateRecipe(next);
+    void triggerSelectionHaptic();
+  };
 
   const saveDirectToPhotos = async () => {
     if (savingDirect || exporting) return;
@@ -194,6 +244,7 @@ export function DevelopScreen({
         case "vibrance":
         case "sharpen":
         case "skinFinish": return 0;
+        case "lookIntensity":
         case "dualMix": return 100;
         default: return 50;
       }
@@ -215,6 +266,7 @@ export function DevelopScreen({
         case "vibrance":
         case "sharpen":
         case "skinFinish": return 0;
+        case "lookIntensity":
         case "dualMix": return 100;
       }
     }
@@ -229,6 +281,7 @@ export function DevelopScreen({
       case "vibrance":
       case "sharpen":
       case "skinFinish": return 0;
+      case "lookIntensity":
       case "dualMix": return 100;
       default: return 50;
     }
@@ -241,6 +294,7 @@ export function DevelopScreen({
     return typeof v === "number" ? v : getToolDefault(id);
   };
   const formatToolValue = (spec: (typeof tools)[number], value: number): string => {
+    if (spec.id === "lookIntensity") return `${value}%`;
     if (!spec.centered) return String(value);
     const delta = value - 50;
     return delta > 0 ? `+${delta}` : String(delta);
@@ -248,7 +302,13 @@ export function DevelopScreen({
   const currentToolValue = getToolValue(tool);
   const currentToolDefault = getToolDefault(tool);
   const cubeInputRef = useRef<HTMLInputElement>(null);
-  const hasActiveCrop = Boolean((recipe.crop?.aspect && recipe.crop.aspect !== "free") || Math.abs(recipe.crop?.angle ?? 0) > 0.05);
+  const hasActiveCrop = Boolean(
+    (recipe.crop?.aspect && recipe.crop.aspect !== "free") ||
+    (recipe.crop?.rect && !isFullCropRect(recipe.crop.rect)) ||
+    Math.abs(recipe.crop?.angle ?? 0) > 0.05 ||
+    recipe.crop?.rotation ||
+    recipe.crop?.flipX,
+  );
   const hasActiveOptics = Boolean(recipe.optics?.leak || recipe.optics?.flare || recipe.optics?.lens);
   const hasDateStamp = Boolean(recipe.dateStamp);
   const isV3Tool = (id: ToolId) =>
@@ -259,41 +319,61 @@ export function DevelopScreen({
   const applyToolValue = (id: ToolId, value: number) => {
     const nextVersion = isV3Tool(id) ? 3 : recipe.engineVersion;
     if (id === "glow") {
-      onUpdateRecipe({ ...recipe, engineVersion: 3, halation: value, bloom: Math.round(value * 0.8) });
+      commitRecipe({ ...recipe, engineVersion: 3, halation: value, bloom: Math.round(value * 0.8) }, true);
       return;
     }
-    onUpdateRecipe({ ...recipe, engineVersion: nextVersion, [id]: value });
+    commitRecipe({ ...recipe, engineVersion: nextVersion, [id]: value }, true);
   };
   const resetTool = (id: ToolId) => {
     const def = getToolDefault(id);
     if (id === "glow") {
       if (moodSpec) {
-        onUpdateRecipe({ ...recipe, halation: moodSpec.halation, bloom: moodSpec.bloom });
+        commitRecipe({ ...recipe, halation: moodSpec.halation, bloom: moodSpec.bloom });
       } else {
         const next: RecipeValues = { ...recipe };
         delete next.halation;
         delete next.bloom;
-        onUpdateRecipe(next);
+        commitRecipe(next);
       }
       return;
     }
     if (id === "light" || id === "color" || id === "grain" || id === "fade") {
-      onUpdateRecipe({ ...recipe, [id]: def });
+      commitRecipe({ ...recipe, [id]: def });
       return;
     }
     if (moodSpec && (id === "temp" || id === "tint" || id === "contrast" || id === "highlights" || id === "shadows" || id === "vignette")) {
-      onUpdateRecipe({ ...recipe, [id]: def });
+      commitRecipe({ ...recipe, [id]: def });
       return;
     }
     const next: RecipeValues = { ...recipe };
     delete next[id];
-    onUpdateRecipe(next);
+    commitRecipe(next);
   };
   const visibleTools = tools.filter(({ id }) => {
     if (id === "dualMix") return dualPreset && activeLayers.length > 1;
     if (id === "skinFinish") return Boolean(photo.subjectMaskDataUrl);
     return true;
   });
+  const hasAnyModifiedAdjustment =
+    hasActiveCrop ||
+    hasActiveOptics ||
+    visibleTools.some((item) => getToolValue(item.id) !== getToolDefault(item.id));
+  const resetAllEdits = () => {
+    setOriginal(false);
+    const baseReset = recipe.base === "original"
+      ? createLookRecipe(recipe.stock, { kind: "original" }, recipe.dateStamp)
+      : createDefaultRecipe(recipe.stock, recipe.dateStamp);
+    commitRecipe({
+      ...baseReset,
+      dateStamp: recipe.dateStamp,
+      dateStyle: recipe.dateStyle,
+      dateColor: recipe.dateColor,
+      datePosition: recipe.datePosition,
+      flashFired: recipe.flashFired,
+      autoTone: recipe.autoTone,
+    });
+    void triggerSelectionHaptic();
+  };
 
   const withPreservedMetadata = (nextRecipe: RecipeValues): RecipeValues => ({
     ...nextRecipe,
@@ -320,7 +400,7 @@ export function DevelopScreen({
         customLutName,
       };
       setOriginal(false);
-      onUpdateRecipe(nextRecipe);
+      commitRecipe(nextRecipe);
       onSaveLook?.(customLutName, nextRecipe);
       void triggerSelectionHaptic();
     } catch {
@@ -333,7 +413,7 @@ export function DevelopScreen({
     if (!dualPreset) {
       if (recipe.engineVersion !== 3 || id !== recipe.stock || !stockLook || recipe.mood || recipe.tone || recipe.customLutData) {
         const nextBase = createDefaultRecipe(id, recipe.dateStamp);
-        onUpdateRecipe(withPreservedMetadata({
+        commitRecipe(withPreservedMetadata({
           ...nextBase,
           optics: recipe.optics,
           opticsIntensity: recipe.opticsIntensity,
@@ -343,17 +423,17 @@ export function DevelopScreen({
       return;
     }
     const nextLayers = updateLookLayers(activeLayers, { kind: "stock" }, true, { keepIfSameStock: id !== recipe.stock });
-    onUpdateRecipe(withPreservedMetadata(createLayeredLookRecipe(id, nextLayers, recipe.dateStamp, opticsIntensity)));
+    commitRecipe(withPreservedMetadata(createLayeredLookRecipe(id, nextLayers, recipe.dateStamp, opticsIntensity)));
     void triggerSelectionHaptic();
   };
 
   const changeLook = (look: CameraLook) => {
     setOriginal(false);
     if (!dualPreset) {
-      onUpdateRecipe(withPreservedMetadata(createLookRecipe(recipe.stock, look, recipe.dateStamp)));
+      commitRecipe(withPreservedMetadata(createLookRecipe(recipe.stock, look, recipe.dateStamp)));
     } else {
       const nextLayers = updateLookLayers(activeLayers, look, true);
-      onUpdateRecipe(withPreservedMetadata(createLayeredLookRecipe(recipe.stock, nextLayers, recipe.dateStamp, opticsIntensity)));
+      commitRecipe(withPreservedMetadata(createLayeredLookRecipe(recipe.stock, nextLayers, recipe.dateStamp, opticsIntensity)));
     }
     void triggerSelectionHaptic();
   };
@@ -376,8 +456,17 @@ export function DevelopScreen({
 
   const applySaved = (saved: SavedLookPreset) => {
     setOriginal(false);
-    onUpdateRecipe(withPreservedMetadata(saved.recipe));
+    commitRecipe(withPreservedMetadata(saved.recipe));
     void triggerSelectionHaptic();
+  };
+
+  const handleApplyCrop = (nextCrop: RecipeCrop | undefined) => {
+    setOriginal(false);
+    const next: RecipeValues = { ...recipe };
+    if (nextCrop) next.crop = nextCrop;
+    else delete next.crop;
+    commitRecipe(next);
+    setCropOpen(false);
   };
 
   const getLayerBadge = (matcher: (layer: (typeof activeLayers)[number]) => boolean) => {
@@ -387,7 +476,7 @@ export function DevelopScreen({
   };
 
   return (
-    <main className="screen-dark-locked editor-screen develop-screen">
+    <main className="screen-dark-locked editor-screen develop-screen" data-minimized={hudMinimized ? "" : undefined}>
       <div className="editor-content">
         <img className="develop-backdrop" src={photo.originalDataUrl} alt="" />
         <FilmCanvas
@@ -400,35 +489,48 @@ export function DevelopScreen({
           className="develop-photo"
         />
         <div className="develop-shade" aria-hidden="true" />
-        {(onPrevPhoto || onNextPhoto) && (
-          <div
-            className="develop-swipe-zone"
-            aria-hidden="true"
-            onPointerDown={(event) => {
-              swipeStartRef.current = { x: event.clientX, y: event.clientY };
-            }}
-            onPointerUp={(event) => {
-              const start = swipeStartRef.current;
-              swipeStartRef.current = null;
-              if (!start) return;
-              const dx = event.clientX - start.x;
-              const dy = event.clientY - start.y;
-              if (Math.abs(dx) < 52 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
-              if (dx > 0 && onPrevPhoto) {
-                onPrevPhoto();
-                void triggerSelectionHaptic();
-              } else if (dx < 0 && onNextPhoto) {
-                onNextPhoto();
-                void triggerSelectionHaptic();
-              }
-            }}
-            onPointerCancel={() => { swipeStartRef.current = null; }}
-          />
-        )}
+        <div
+          className="develop-swipe-zone"
+          aria-hidden="true"
+          onPointerDown={(event) => {
+            swipeStartRef.current = { x: event.clientX, y: event.clientY, time: Date.now() };
+          }}
+          onPointerUp={(event) => {
+            const start = swipeStartRef.current;
+            swipeStartRef.current = null;
+            if (!start) return;
+            const dx = event.clientX - start.x;
+            const dy = event.clientY - start.y;
+            const dt = Date.now() - start.time;
+            if (Math.hypot(dx, dy) < 12 && dt < 320) {
+              setHudMinimized((prev) => !prev);
+              void triggerSelectionHaptic();
+              return;
+            }
+            if (Math.abs(dx) < 52 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+            if (dx > 0 && onPrevPhoto) {
+              onPrevPhoto();
+              void triggerSelectionHaptic();
+            } else if (dx < 0 && onNextPhoto) {
+              onNextPhoto();
+              void triggerSelectionHaptic();
+            }
+          }}
+          onPointerCancel={() => { swipeStartRef.current = null; }}
+        />
         <header className="editor-header">
           <div className="develop-header-side">
             <button type="button" className="liquid-glass liquid-circle" onClick={onBack} aria-label="Back">
               <ChevronLeft size={19} />
+            </button>
+            <button
+              type="button"
+              className="liquid-glass liquid-circle"
+              aria-label={hudMinimized ? "Show controls" : "Minimize controls for full preview"}
+              aria-pressed={hudMinimized}
+              onClick={() => { setHudMinimized((prev) => !prev); void triggerSelectionHaptic(); }}
+            >
+              {hudMinimized ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}
             </button>
           </div>
           <div className="develop-heading">
@@ -466,7 +568,35 @@ export function DevelopScreen({
           </div>
         </header>
 
-        <div className="develop-dock">
+        {hudMinimized && (
+          <div className="hud-restore-bar">
+            {(exportError || savingDirect || savedDirectNotice) && (
+              <p className="editor-note text-center" role={exportError ? "alert" : "status"}>
+                {exportError || (savingDirect ? "Saving to Photos…" : savedDirectNotice)}
+              </p>
+            )}
+            <div className="hud-restore-pills">
+              <button
+                type="button"
+                className="liquid-glass liquid-pill hud-restore-btn"
+                onClick={() => { setHudMinimized(false); void triggerSelectionHaptic(); }}
+              >
+                <SlidersHorizontal size={14} aria-hidden="true" /> Show controls
+              </button>
+              <button
+                type="button"
+                className="liquid-glass liquid-pill hud-restore-save"
+                disabled={savingDirect || exporting}
+                onClick={() => void saveDirectToPhotos()}
+              >
+                {savedDirectNotice ? <Check size={14} aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}
+                {savedDirectNotice ? "Saved" : "Save"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="develop-dock" aria-hidden={hudMinimized || undefined}>
           {photo.parentRecipe && <p className="editor-note">Remix of {photo.parentRecipe.title} by @{photo.parentRecipe.authorHandle}</p>}
           {exportError && <p className="editor-note text-center" role="alert">{exportError}</p>}
           {(exporting || savingDirect) && <p className="editor-note text-center" role="status">{savingDirect ? "Saving to Photos…" : "Preparing photo…"}</p>}
@@ -524,7 +654,27 @@ export function DevelopScreen({
             <div className="develop-value">
               <label htmlFor="develop-adjustment">{label}</label>
               <div className="develop-value-meta">
-                {currentToolValue !== currentToolDefault && (
+                <div className="develop-history-btns" role="group" aria-label="Edit history">
+                  <button
+                    type="button"
+                    className="develop-history-btn"
+                    aria-label="Undo edit"
+                    disabled={past.length === 0}
+                    onClick={handleUndo}
+                  >
+                    <Undo2 size={13} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="develop-history-btn"
+                    aria-label="Redo edit"
+                    disabled={future.length === 0}
+                    onClick={handleRedo}
+                  >
+                    <Redo2 size={13} aria-hidden="true" />
+                  </button>
+                </div>
+                {currentToolValue !== currentToolDefault ? (
                   <button
                     type="button"
                     aria-label={`Reset ${label}`}
@@ -538,7 +688,17 @@ export function DevelopScreen({
                     <RotateCcw size={12} />
                     <span>Reset</span>
                   </button>
-                )}
+                ) : hasAnyModifiedAdjustment ? (
+                  <button
+                    type="button"
+                    aria-label="Reset all edits"
+                    className="develop-reset-btn"
+                    onClick={resetAllEdits}
+                  >
+                    <RotateCcw size={12} />
+                    <span>Reset all</span>
+                  </button>
+                ) : null}
                 <output htmlFor="develop-adjustment">{formatToolValue(activeToolSpec, currentToolValue)}</output>
               </div>
             </div>
@@ -628,67 +788,6 @@ export function DevelopScreen({
           title="Film settings"
           className="develop-film-sheet"
           onClose={() => setStockPicker(false)}
-          footer={
-            <div className="develop-film-footer">
-              <div className="develop-film-tools">
-                <button type="button" className="control-quiet" onClick={() => {
-                  setStockPicker(false);
-                  setStampOpen(true);
-                }}>
-                  <CalendarDays size={15} aria-hidden="true" /> Date stamp
-                </button>
-                <button type="button" className="control-quiet" onClick={() => {
-                  setStockPicker(false);
-                  setOpticCategory("leak");
-                }}>
-                  <Aperture size={15} aria-hidden="true" /> Optics
-                </button>
-                <button type="button" className="control-quiet" onClick={() => {
-                  setStockPicker(false);
-                  setCropOpen(true);
-                }}>
-                  <Crop size={15} aria-hidden="true" /> Crop
-                </button>
-              </div>
-              {(onCopyRecipe || onSaveLook) && (
-                <div className="develop-film-actions">
-                  {onCopyRecipe && (
-                    <button type="button" className="control-quiet" onClick={() => {
-                      onCopyRecipe(recipe);
-                      setStockPicker(false);
-                      void triggerSelectionHaptic();
-                    }}>
-                      <Copy size={15} aria-hidden="true" /> Copy look
-                    </button>
-                  )}
-                  {onSaveLook && (
-                    <button type="button" className="control-primary" onClick={() => {
-                      onSaveLook(getRecipeLookName(recipe, false), recipe);
-                      setLookSavedNotice(true);
-                      window.clearTimeout(savedNoticeTimer.current);
-                      savedNoticeTimer.current = window.setTimeout(() => setLookSavedNotice(false), 1600);
-                      void triggerSelectionHaptic();
-                    }}>
-                      <BookmarkPlus size={15} aria-hidden="true" /> {lookSavedNotice ? "Look saved" : "Save look"}
-                    </button>
-                  )}
-                  <span className="sr-only" role="status">{lookSavedNotice ? "Saved to your looks" : ""}</span>
-                </div>
-              )}
-              {onDeletePhoto && (
-                <button
-                  type="button"
-                  className="control-quiet develop-delete-btn w-full"
-                  onClick={() => {
-                    setStockPicker(false);
-                    onDeletePhoto();
-                  }}
-                >
-                  <Trash2 size={14} aria-hidden="true" /> Delete photo
-                </button>
-              )}
-            </div>
-          }
         >
           <div className="develop-film-sections" role="group" aria-label="Film settings categories">
             {filmSections.map((section) => (
@@ -742,8 +841,8 @@ export function DevelopScreen({
             layerBadge={getLayerBadge((layer) => layer.kind === "tone")}
             onSelect={(id) => changeLook(id ? { kind: "tone", id } : { kind: "stock" })} />}
 
-          {filmSection === "Saved" && (
-              <div className="capture-film-picker capture-stock-strip" role="group" aria-label="Saved custom looks">
+          {filmSection === "LUTs" && (
+              <div className="capture-film-picker capture-stock-strip" role="group" aria-label="Custom LUTs and saved looks">
                 <input
                   ref={cubeInputRef}
                   type="file"
@@ -776,7 +875,7 @@ export function DevelopScreen({
       {opticCategory && (
         <GlassSheet title="Optics" onClose={() => setOpticCategory(undefined)}>
           <div className="capture-panel-heading mt-2">
-            <div className="capture-preset-tabs" role="group" aria-label="Optics categories">
+            <div className="capture-preset-tabs develop-optics-tabs" role="group" aria-label="Optics categories">
               {FILM_OPTIC_GROUPS.map(({ id, label }) => (
                 <button key={id} type="button" aria-pressed={opticCategory === id}
                   data-active-layer={recipe.optics?.[id] ? "" : undefined}
@@ -787,80 +886,28 @@ export function DevelopScreen({
           <OpticPresetPicker category={opticCategory} source={photo.originalDataUrl}
             selected={recipe.optics?.[opticCategory]}
             strength={recipe.optics?.[opticCategory] ? opticsIntensity : undefined}
-            onStrengthChange={(value) => { setOriginal(false); onUpdateRecipe({ ...recipe, opticsIntensity: value }); }}
+            onStrengthChange={(value) => { setOriginal(false); commitRecipe({ ...recipe, opticsIntensity: value }, true); }}
             layerBadge={getLayerBadge((layer) => layer.kind === "optic" && layer.category === opticCategory)}
             getPreviewRecipe={previewOptic}
             onSelect={(id) => {
               setOriginal(false);
-              onUpdateRecipe(previewOptic(id));
+              commitRecipe(previewOptic(id));
               void triggerSelectionHaptic();
             }} />
         </GlassSheet>
       )}
       {cropOpen && (
-        <GlassSheet title="Crop & straighten" onClose={() => setCropOpen(false)}>
-          <div className="compose-look-strip mt-3" role="group" aria-label="Crop aspect ratio">
-            {cropAspects.map(({ id, label: aspectLabel }) => (
-              <button
-                key={id}
-                type="button"
-                className="compose-look-pill"
-                aria-pressed={(recipe.crop?.aspect ?? "free") === id}
-                onClick={() => {
-                  setOriginal(false);
-                  onUpdateRecipe({ ...recipe, crop: { ...recipe.crop, aspect: id } });
-                  void triggerSelectionHaptic();
-                }}
-              >
-                {aspectLabel}
-              </button>
-            ))}
-          </div>
-          <div className="capture-light mt-3">
-            <div className="develop-value">
-              <label htmlFor="develop-straighten">Straighten</label>
-              <output htmlFor="develop-straighten">{(recipe.crop?.angle ?? 0) > 0 ? "+" : ""}{(recipe.crop?.angle ?? 0).toFixed(1)}°</output>
-            </div>
-            <div className="develop-ticks">
-              <input
-                id="develop-straighten"
-                className="develop-range"
-                type="range"
-                min={-15}
-                max={15}
-                step={0.5}
-                value={recipe.crop?.angle ?? 0}
-                onChange={(event) => {
-                  const angle = Number(event.target.value);
-                  if (Math.round(angle) !== Math.round(recipe.crop?.angle ?? 0)) {
-                    void triggerSelectionHaptic();
-                    playDialTick();
-                  }
-                  setOriginal(false);
-                  onUpdateRecipe({ ...recipe, crop: { ...recipe.crop, angle } });
-                }}
-              />
-            </div>
-          </div>
-          {(recipe.crop?.aspect && recipe.crop.aspect !== "free") || Math.abs(recipe.crop?.angle ?? 0) > 0.05 ? (
-            <button
-              type="button"
-              className="control-quiet mt-3 w-full"
-              onClick={() => {
-                setOriginal(false);
-                onUpdateRecipe({ ...recipe, crop: undefined });
-                void triggerSelectionHaptic();
-              }}
-            >
-              Reset crop &amp; angle
-            </button>
-          ) : null}
-        </GlassSheet>
+        <InteractiveCropStage
+          photo={photo}
+          initialCrop={recipe.crop}
+          onCancel={() => setCropOpen(false)}
+          onApply={handleApplyCrop}
+        />
       )}
       {stampOpen && (
         <GlassSheet title="Date stamp" onClose={() => setStampOpen(false)}>
           <DateStampControls settings={recipe} date={photo.createdAt}
-            onChange={(changes) => { setOriginal(false); onUpdateRecipe({ ...recipe, ...changes }); }} />
+            onChange={(changes) => { setOriginal(false); commitRecipe({ ...recipe, ...changes }); }} />
         </GlassSheet>
       )}
       {exportOpen && (

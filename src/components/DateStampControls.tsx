@@ -2,7 +2,7 @@ import type { DateStampColor, DateStampPosition, DateStampSettings, DateStampSty
 import { DATE_STAMP_COLORS, formatFilmDateStamp } from "@/lib/filmEngine";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 
-const styles: DateStampStyle[] = ["classic", "dot", "kanji", "editorial", "iso", "numeric", "short", "time"];
+const styles: DateStampStyle[] = ["classic", "dot", "month-year", "editorial", "iso", "numeric", "short", "time"];
 const STAMP_PICKER_COLORS: readonly DateStampColor[] = ["white", "ink", "amber"];
 const positions: [DateStampPosition, string][] = [
   ["top-left", "Top left"],

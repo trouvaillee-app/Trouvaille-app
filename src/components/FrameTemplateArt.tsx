@@ -2,8 +2,10 @@ import type { CSSProperties } from "react";
 import type { CameraFrameSpec } from "@/lib/framePresets";
 import {
   getComposedSlotRects,
+  getFilmDiaryCardRect,
   getInstantCardRect,
   getPaperHex,
+  getPinboardCardRects,
   getPolaroidStackFrontCard,
   getPosterRatio,
   getSpecimenCardRect,
@@ -37,7 +39,10 @@ function getBackdropStyle(preset: CameraFrameSpec, paperTone: TemplatePaperTone)
       : "radial-gradient(circle at 50% 42%, #3a352f, #111215 80%)";
   }
   if (preset.id === "viewfinder") return "radial-gradient(circle at 50% 50%, #1d211f, #0d0f0e 85%)";
-  if (preset.id === "cinephile" || preset.id === "cinema-rail") return "#0b0b0c";
+  if (preset.id === "cinephile" || preset.id === "cinema-rail" || preset.id === "cinema-poster" || preset.id === "cinema-review" || preset.id === "cinema-cutout") return "#0b0b0c";
+  if (preset.id === "polaroid-pinboard") return "linear-gradient(160deg, #323e46 0%, #1d242a 60%, #101417 100%)";
+  if (preset.id === "calendar-recap") return "linear-gradient(180deg, #3b3732 0%, #1f1d1b 100%)";
+  if (preset.id === "film-top-sprocket") return "#060607";
   if (preset.supportsPaper) {
     if (paperTone === "burgundy") return "radial-gradient(circle at 50% 40%, #5c1c24, #3b1015 86%)";
     if (paperTone === "royal-blue") return "radial-gradient(circle at 50% 40%, #1e46a0, #10265c 86%)";
@@ -81,6 +86,8 @@ export function FrameTemplateArt({
   const swatchCard = preset.id === "swatch-card" ? getSwatchCardRect(aspect) : undefined;
   const specimenCard = preset.id === "specimen-card" ? getSpecimenCardRect(aspect) : undefined;
   const polaroidStackFront = preset.id === "polaroid-stack" ? getPolaroidStackFrontCard(aspect) : undefined;
+  const filmDiaryCard = preset.id === "film-diary" ? getFilmDiaryCardRect(aspect) : undefined;
+  const pinboardCards = preset.id === "polaroid-pinboard" ? getPinboardCardRects(aspect) : undefined;
   const slot0 = slots[0];
   const isHorizontalFilmTrio = preset.id === "film-trio" && aspectRatio >= 0.95;
 
@@ -180,6 +187,34 @@ export function FrameTemplateArt({
         </span>
       )}
       {preset.id === "polaroid-stack" && <span className="tpl-art-folded-sheet" />}
+      {preset.id === "film-diary" && filmDiaryCard && (
+        <>
+          <span className="tpl-art-diary-book" />
+          <span
+            className="tpl-art-diary-card"
+            style={{
+              left: `${filmDiaryCard.x * 100}%`,
+              top: `${filmDiaryCard.y * 100}%`,
+              width: `${filmDiaryCard.w * 100}%`,
+              height: `${filmDiaryCard.h * 100}%`,
+            }}
+          />
+        </>
+      )}
+      {pinboardCards && pinboardCards.map((c, idx) => (
+        <span
+          key={`pin-${idx}`}
+          className="tpl-art-pin-card"
+          style={{
+            left: `${c.x * 100}%`,
+            top: `${c.y * 100}%`,
+            width: `${c.w * 100}%`,
+            height: `${c.h * 100}%`,
+            transform: `rotate(${(c.angle * 180) / Math.PI}deg)`,
+          }}
+        />
+      ))}
+      {preset.id === "film-top-sprocket" && <span className="tpl-art-top-sprocket" />}
       {preset.id === "darkroom-carrier" && <span className="tpl-art-darkroom" />}
       {preset.id === "contact-6" && <span className="tpl-art-darkroom" style={{ inset: "11% 6.75% auto", height: "1px", border: 0, background: "rgba(38,33,27,0.16)" }} />}
       {preset.id === "glass-mount" && <span className="tpl-art-glass-slab" />}
@@ -188,6 +223,8 @@ export function FrameTemplateArt({
         const src = images[index] ?? images[0];
         if (!src) return null;
         const isStackFrontPhoto = preset.id === "polaroid-stack" && index === 1;
+        const pinAngle = pinboardCards?.[index]?.angle;
+        const isReviewInset = preset.id === "cinema-review" && index > 0;
         return (
           <img
             key={`${preset.id}-slot-${index}`}
@@ -201,7 +238,9 @@ export function FrameTemplateArt({
               width: `${slot.w * 100}%`,
               height: `${slot.h * 100}%`,
               borderRadius: slot.radius ? `${Math.max(1, Math.round(slot.radius * 100))}px` : undefined,
-              zIndex: isStackFrontPhoto ? 3 : 1,
+              transform: pinAngle ? `rotate(${(pinAngle * 180) / Math.PI}deg)` : undefined,
+              border: isReviewInset ? "1px solid rgba(255,255,255,0.85)" : undefined,
+              zIndex: isStackFrontPhoto || isReviewInset ? 3 : 1,
             }}
           />
         );
@@ -242,6 +281,60 @@ export function FrameTemplateArt({
           <strong />
           <small />
         </span>
+      )}
+      {preset.id === "cinema-poster" && (
+        <span className="tpl-art-cinema-poster">
+          <strong />
+          <small />
+        </span>
+      )}
+      {preset.id === "cinema-review" && (
+        <span className="tpl-art-cinema-review">
+          <i className="tpl-art-review-swatches" />
+        </span>
+      )}
+      {preset.id === "cinema-cutout" && images[0] && (
+        <span className="tpl-art-cutout-pair">
+          <img src={images[1] ?? images[0]} alt="" loading="lazy" />
+          <img src={images[0]} alt="" loading="lazy" />
+        </span>
+      )}
+      {preset.id === "editorial-poster" && (
+        <span
+          className="tpl-art-ed-poster"
+          style={{
+            "--ed-frame-bg":
+              paperTone === "burgundy"
+                ? "#720d14"
+                : paperTone === "royal-blue"
+                  ? "#16357d"
+                  : paperTone === "white"
+                    ? "#ffffff"
+                    : paperTone === "ivory"
+                      ? "#efeae0"
+                      : "#0f0f11",
+          } as CSSProperties}
+        >
+          <i />
+        </span>
+      )}
+      {preset.id === "editorial-scribble" && (
+        <span className="tpl-art-scribble" data-dark={darkPaper ? "" : undefined} />
+      )}
+      {preset.id === "editorial-scale" && (
+        <span className="tpl-art-scale" data-dark={darkPaper ? "" : undefined} />
+      )}
+      {preset.id === "editorial-letter" && (
+        <span className="tpl-art-letter-mark" data-dark={darkPaper ? "" : undefined}>Th · e</span>
+      )}
+      {preset.id === "diptych-notes" && (
+        <span className="tpl-art-stanza-idx">
+          <span>(1)</span>
+          <span>(2)</span>
+        </span>
+      )}
+      {preset.id === "calendar-recap" && (
+        <span className="tpl-art-cal-head">november</span>
       )}
       {preset.id === "magazine-cover" && (
         <span className="tpl-art-mag-header" data-dark={darkPaper ? "" : undefined}>

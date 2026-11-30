@@ -299,8 +299,12 @@ export default function App() {
   );
 
   const activePhoto = useMemo(
-    () => studioPhoto?.id === activePhotoId ? studioPhoto : state.photos.find((p) => p.id === activePhotoId),
-    [state.photos, activePhotoId, studioPhoto],
+    () =>
+      studioPhoto?.id === activePhotoId
+        ? studioPhoto
+        : state.photos.find((p) => p.id === activePhotoId)
+          ?? draftSamplePhotos.find((p) => p.id === activePhotoId),
+    [state.photos, activePhotoId, studioPhoto, draftSamplePhotos],
   );
 
   const composeSources = useMemo(() => {
@@ -439,8 +443,13 @@ export default function App() {
 
   const handleUpdateActiveRecipe = (recipe: RecipeValues) => {
     if (!activePhoto) return;
-    if (activePhoto.id === studioPhoto?.id) setStudioPhoto({ ...studioPhoto, recipe });
-    else void updateState((prev) => updatePhotoRecipe(prev, activePhoto.id, recipe));
+    if (activePhoto.id === studioPhoto?.id) {
+      setStudioPhoto({ ...studioPhoto, recipe });
+    } else if (draftSamplePhotos.some((p) => p.id === activePhoto.id)) {
+      setDraftSamplePhotos((prev) => prev.map((p) => (p.id === activePhoto.id ? { ...p, recipe } : p)));
+    } else {
+      void updateState((prev) => updatePhotoRecipe(prev, activePhoto.id, recipe));
+    }
   };
 
   const handleCreatePieceFromPhotos = (
@@ -742,7 +751,7 @@ export default function App() {
             }}
             onUpdateRecipe={handleUpdateActiveRecipe}
             onBack={() => setScreen(developFrom)}
-            onCompose={() => handleCreatePieceFromPhotos("sprocket-135", [activePhoto])}
+            onCompose={() => developFrom === "compose" && draft ? setScreen("compose") : handleCreatePieceFromPhotos("sprocket-135", [activePhoto])}
             onPrevPhoto={photoIdx > 0 ? () => setActivePhotoId(state.photos[photoIdx - 1].id) : undefined}
             onNextPhoto={photoIdx >= 0 && photoIdx < state.photos.length - 1 ? () => setActivePhotoId(state.photos[photoIdx + 1].id) : undefined}
             onDeletePhoto={photoIdx >= 0 ? () => {
@@ -772,6 +781,11 @@ export default function App() {
           onRemovePhoto={(photoId) => setDraft((current) => current && { ...current, photoIds: current.photoIds.filter((id) => id !== photoId) })}
           onSwapPhotos={swapDraftPhotos}
           onImportPhoto={(url) => importDraftPhoto(draft.id, url)}
+          onEditPhoto={(photoId) => {
+            setActivePhotoId(photoId);
+            setDevelopFrom("compose");
+            setScreen("develop");
+          }}
           onBack={() => {
             if (composeFrom === "share") {
               draftSession.current = undefined;

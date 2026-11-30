@@ -1,4 +1,4 @@
-import type { CropAspect, DateStampColor, DateStampSettings, DateStampStyle, FilmStockSpec, RecipeValues } from "@/types";
+import type { CropAspect, CropRect, DateStampColor, DateStampSettings, DateStampStyle, FilmStockSpec, RecipeCrop, RecipeValues } from "@/types";
 import { getFilmStock } from "./filmStocks";
 import { applyFilmMood } from "./filmMoods";
 import { applyFilmTone } from "./filmTones";
@@ -206,6 +206,14 @@ export function computeFilmPixelTransform(
       effectiveStock.monochrome ? 0 : (effectiveStock.colorGrain ?? 0.26),
       seed,
     );
+    const lookMix = typeof recipe.lookIntensity === "number" ? clamp01(recipe.lookIntensity / 100) : 1;
+    if (lookMix < 0.999) {
+      return [
+        clamp255(r + (rgbTuple[0] - r) * lookMix),
+        clamp255(g + (rgbTuple[1] - g) * lookMix),
+        clamp255(b + (rgbTuple[2] - b) * lookMix),
+      ];
+    }
     return [clamp255(rgbTuple[0]), clamp255(rgbTuple[1]), clamp255(rgbTuple[2])];
   }
 
@@ -296,6 +304,14 @@ export function computeFilmPixelTransform(
     nb += delta;
   }
 
+  const lookMix = typeof recipe.lookIntensity === "number" ? clamp01(recipe.lookIntensity / 100) : 1;
+  if (lookMix < 0.999) {
+    return [
+      clamp255(r + (nr * 255 - r) * lookMix),
+      clamp255(g + (ng * 255 - g) * lookMix),
+      clamp255(b + (nb * 255 - b) * lookMix),
+    ];
+  }
   return [clamp255(nr * 255), clamp255(ng * 255), clamp255(nb * 255)];
 }
 
@@ -308,10 +324,55 @@ export const DATE_STAMP_COLORS: Record<DateStampColor, { label: string; ink: str
   white: { label: "White", ink: "#ffffff", shadow: "#202020" },
   ink: { label: "Ink", ink: "#211f1c", shadow: "#e5dac8" },
 };
-const filmCropRatios: Record<Exclude<CropAspect, "free">, number> = { "4:5": 4 / 5, "1:1": 1, "3:4": 3 / 4, "16:9": 16 / 9 };
+const filmCropRatios: Record<Exclude<CropAspect, "free" | "original">, number> = {
+  "4:5": 4 / 5,
+  "1:1": 1,
+  "3:4": 3 / 4,
+  "3:2": 3 / 2,
+  "16:9": 16 / 9,
+  "9:16": 9 / 16,
+};
 
 export function getFilmCropRatio(aspect: CropAspect | undefined) {
-  return aspect && aspect !== "free" ? filmCropRatios[aspect] : undefined;
+  return aspect && aspect !== "free" && aspect !== "original" ? filmCropRatios[aspect] : undefined;
+}
+
+export function normalizeCropRect(rect?: CropRect): CropRect {
+  if (!rect) return { x: 0, y: 0, w: 1, h: 1 };
+  const w = Math.max(0.08, Math.min(1, Number.isFinite(rect.w) ? rect.w : 1));
+  const h = Math.max(0.08, Math.min(1, Number.isFinite(rect.h) ? rect.h : 1));
+  const x = Math.max(0, Math.min(1 - w, Number.isFinite(rect.x) ? rect.x : 0));
+  const y = Math.max(0, Math.min(1 - h, Number.isFinite(rect.y) ? rect.y : 0));
+  return { x, y, w, h };
+}
+
+export function isFullCropRect(rect?: CropRect): boolean {
+  if (!rect) return true;
+  const nr = normalizeCropRect(rect);
+  return nr.x <= 0.001 && nr.y <= 0.001 && nr.w >= 0.999 && nr.h >= 0.999;
+}
+
+export function getEffectiveCropDimensions(
+  srcW: number,
+  srcH: number,
+  crop?: RecipeCrop,
+): { width: number; height: number; ratio: number } {
+  const rot90 = crop?.rotation === 90 || crop?.rotation === 270;
+  const rotW = Math.max(1, rot90 ? srcH : srcW);
+  const rotH = Math.max(1, rot90 ? srcW : srcH);
+  if (crop?.rect && !isFullCropRect(crop.rect)) {
+    const nr = normalizeCropRect(crop.rect);
+    const width = Math.max(1, Math.round(rotW * nr.w));
+    const height = Math.max(1, Math.round(rotH * nr.h));
+    return { width, height, ratio: (rotW * nr.w) / (rotH * nr.h) };
+  }
+  const desiredRatio = getFilmCropRatio(crop?.aspect);
+  if (desiredRatio) {
+    const width = Math.max(1, Math.floor(Math.min(rotW, rotH * desiredRatio)));
+    const height = Math.max(1, Math.round(width / desiredRatio));
+    return { width, height, ratio: desiredRatio };
+  }
+  return { width: rotW, height: rotH, ratio: rotW / rotH };
 }
 
 export function formatFilmDateStamp(isoDate: string, style: DateStampStyle = "classic"): string {
@@ -322,6 +383,7 @@ export function formatFilmDateStamp(isoDate: string, style: DateStampStyle = "cl
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const dd = String(d.getDate()).padStart(2, "0");
   if (style === "editorial") return `${dd} ${MONTHS[d.getMonth()]} '${yy}`;
+  if (style === "month-year") return `${MONTHS[d.getMonth()]} '${yy}`;
   if (style === "iso") return `${yyyy}·${mm}·${dd}`;
   if (style === "numeric") return `${dd}/${mm}/${yyyy}`;
   if (style === "short") return `${dd} ${MONTHS[d.getMonth()]}`;
@@ -687,38 +749,69 @@ export function renderFilmFrameToCanvas(
           ? Number(source.height) || 960
           : 960;
 
-  const cropAspect = !showOriginal ? recipe.crop?.aspect : undefined;
-  const cropAngle = !showOriginal ? (recipe.crop?.angle ?? 0) : 0;
+  const crop = !showOriginal ? recipe.crop : undefined;
+  const cropAspect = crop?.aspect;
+  const cropAngle = crop?.angle ?? 0;
+  const cropRotation = crop?.rotation ?? 0;
+  const cropFlipX = Boolean(crop?.flipX);
+  const hasRectCrop = Boolean(crop?.rect && !isFullCropRect(crop.rect));
+  const hasAspectCrop = Boolean(getFilmCropRatio(cropAspect));
   let effectiveSource: FilmSourceImage = source;
   let effectiveMask: TexImageSource | undefined = options.subjectMask;
   let effSrcW = srcW;
   let effSrcH = srcH;
 
-  if ((cropAspect && cropAspect !== "free") || Math.abs(cropAngle) > 0.05) {
-    const desiredRatio = getFilmCropRatio(cropAspect) ?? (srcW / srcH);
+  if (hasRectCrop || hasAspectCrop || Math.abs(cropAngle) > 0.05 || cropRotation !== 0 || cropFlipX) {
+    const rot90 = cropRotation === 90 || cropRotation === 270;
+    const rotW = rot90 ? srcH : srcW;
+    const rotH = rot90 ? srcW : srcH;
+
+    let nr: CropRect;
+    if (hasRectCrop && crop?.rect) {
+      nr = normalizeCropRect(crop.rect);
+    } else if (hasAspectCrop) {
+      const desiredRatio = getFilmCropRatio(cropAspect)!;
+      const curRatio = rotW / rotH;
+      if (desiredRatio < curRatio) {
+        const wNorm = desiredRatio / curRatio;
+        nr = { x: (1 - wNorm) / 2, y: 0, w: wNorm, h: 1 };
+      } else {
+        const hNorm = curRatio / desiredRatio;
+        nr = { x: 0, y: (1 - hNorm) / 2, w: 1, h: hNorm };
+      }
+    } else {
+      nr = { x: 0, y: 0, w: 1, h: 1 };
+    }
+
+    const rawOutW = Math.max(1, Math.round(rotW * nr.w));
+    const rawOutH = Math.max(1, Math.round(rotH * nr.h));
+    const capEdge = options.originalResolution ? (options.maxEdge ?? Infinity) : 1440;
+    const prepScale = Math.min(1, capEdge / Math.max(rawOutW, rawOutH));
+    const baseW = Math.max(1, Math.round(rawOutW * prepScale));
+    const baseH = Math.max(1, Math.round(rawOutH * prepScale));
     const prep = canvas.ownerDocument.createElement("canvas");
-    const maxEdge = options.maxEdge ?? Infinity;
-    const baseW = options.originalResolution
-      ? Math.max(1, Math.floor(Math.min(srcW, srcH * desiredRatio, maxEdge, maxEdge * desiredRatio)))
-      : Math.min(1440, srcW);
-    const baseH = Math.max(1, Math.round(baseW / desiredRatio));
     prep.width = baseW;
     prep.height = baseH;
     const pctx = prep.getContext("2d");
     if (pctx) {
-      const rad = (cropAngle * Math.PI) / 180;
-      const cosA = Math.abs(Math.cos(rad));
-      const sinA = Math.abs(Math.sin(rad));
-      const fillScale = Math.max(baseW / srcW, baseH / srcH);
+      const fullW = baseW / nr.w;
+      const fullH = baseH / nr.h;
+      const angleRad = (cropAngle * Math.PI) / 180;
+      const rot90Rad = (cropRotation * Math.PI) / 180;
+      const cosA = Math.abs(Math.cos(angleRad));
+      const sinA = Math.abs(Math.sin(angleRad));
+      const fillScale = Math.max(fullW / rotW, fullH / rotH);
       const rotScale = Math.max(
-        (baseW * cosA + baseH * sinA) / baseW,
-        (baseH * cosA + baseW * sinA) / baseH,
+        (fullW * cosA + fullH * sinA) / fullW,
+        (fullH * cosA + fullW * sinA) / fullH,
       );
       const drawW = srcW * fillScale * rotScale;
       const drawH = srcH * fillScale * rotScale;
       pctx.save();
-      pctx.translate(baseW / 2, baseH / 2);
-      pctx.rotate(rad);
+      pctx.translate(-nr.x * fullW + fullW / 2, -nr.y * fullH + fullH / 2);
+      pctx.rotate(angleRad);
+      if (cropFlipX) pctx.scale(-1, 1);
+      if (cropRotation) pctx.rotate(rot90Rad);
       pctx.drawImage(source, -drawW / 2, -drawH / 2, drawW, drawH);
       pctx.restore();
       effectiveSource = prep;
@@ -732,10 +825,14 @@ export function renderFilmFrameToCanvas(
         mPrep.height = mH;
         const mctx = mPrep.getContext("2d");
         if (mctx) {
+          const sx = mW / baseW;
+          const sy = mH / baseH;
           mctx.save();
-          mctx.translate(mW / 2, mH / 2);
-          mctx.rotate(rad);
-          mctx.drawImage(effectiveMask, -(drawW * mW) / (2 * baseW), -(drawH * mH) / (2 * baseH), (drawW * mW) / baseW, (drawH * mH) / baseH);
+          mctx.translate((-nr.x * fullW + fullW / 2) * sx, (-nr.y * fullH + fullH / 2) * sy);
+          mctx.rotate(angleRad);
+          if (cropFlipX) mctx.scale(-1, 1);
+          if (cropRotation) mctx.rotate(rot90Rad);
+          mctx.drawImage(effectiveMask, (-drawW * sx) / 2, (-drawH * sy) / 2, drawW * sx, drawH * sy);
           mctx.restore();
           effectiveMask = mPrep;
         }
@@ -760,7 +857,28 @@ export function renderFilmFrameToCanvas(
   const cropHeight = effSrcH * cropY;
   const dateText = !showOriginal && recipe.dateStamp ? options.dateText : undefined;
 
+  const lookIntensity = typeof recipe.lookIntensity === "number" ? clamp01(recipe.lookIntensity / 100) : 1;
+
+  const blendLookIntensity = () => {
+    if (showOriginal || !needsFilmProcessing || lookIntensity >= 0.999) return;
+    ctx.save();
+    ctx.globalAlpha = 1 - lookIntensity;
+    ctx.drawImage(
+      effectiveSource,
+      (effSrcW - cropWidth) / 2,
+      (effSrcH - cropHeight) / 2,
+      cropWidth,
+      cropHeight,
+      0,
+      0,
+      w,
+      h,
+    );
+    ctx.restore();
+  };
+
   const finishFrame = (activeOptics?: FilmOptics) => {
+    blendLookIntensity();
     if (activeOptics && Object.keys(activeOptics).length > 0) {
       const frame = options.opticsFrame ?? { x: 0, y: 0, width: w, height: h };
       drawFilmOptics(ctx, frame, activeOptics, recipe.opticsIntensity, {
@@ -988,7 +1106,8 @@ export function renderFilmFrameToCanvas(
           data[idx + 2] = rgb[2];
           continue;
         }
-        const [nr, ng, nb] = computeFilmPixelTransform(data[idx], data[idx + 1], data[idx + 2], x / w, v, recipe, stockSpec, seed, false);
+        const fullStrengthRecipe = lookIntensity < 0.999 ? { ...recipe, lookIntensity: 100 } : recipe;
+        const [nr, ng, nb] = computeFilmPixelTransform(data[idx], data[idx + 1], data[idx + 2], x / w, v, fullStrengthRecipe, stockSpec, seed, false);
         data[idx] = nr;
         data[idx + 1] = ng;
         data[idx + 2] = nb;
@@ -1079,6 +1198,7 @@ export function bakeNativePreviewLook(recipe: RecipeValues): {
     recipe.tone ?? "",
     recipe.color,
     recipe.dualMix ?? 100,
+    recipe.lookIntensity ?? 100,
     recipe.light,
     recipe.temp ?? 50,
     recipe.tint ?? 50,
@@ -1115,6 +1235,7 @@ export function bakeNativePreviewLook(recipe: RecipeValues): {
   const contrastAmt = userContrast * 0.9;
   const fade = clamp01(recipe.fade / 100) * 0.17;
   const hasFade = fade > 0.001;
+  const lookMix = typeof recipe.lookIntensity === "number" ? clamp01(recipe.lookIntensity / 100) : 1;
 
   const size = 33;
   const last = size - 1;
@@ -1178,6 +1299,15 @@ export function bakeNativePreviewLook(recipe: RecipeValues): {
           sr = clamp01(sr + fade * (1 - sr) ** 2);
           sg = clamp01(sg + fade * (1 - sg) ** 2);
           sb = clamp01(sb + fade * (1 - sb) ** 2);
+        }
+
+        if (lookMix < 0.999) {
+          const or = r / last;
+          const og = g / last;
+          const ob = b / last;
+          sr = or + (sr - or) * lookMix;
+          sg = og + (sg - og) * lookMix;
+          sb = ob + (sb - ob) * lookMix;
         }
 
         const at = ((g * size + b) * size + r) * 4;

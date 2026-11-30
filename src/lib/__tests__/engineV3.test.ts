@@ -7,7 +7,13 @@ import { createDefaultRecipe, FILM_STOCKS, getFilmStock, LEGACY_FILM_STOCKS } fr
 import { FILM_MOODS, getFilmMood } from "@/lib/filmMoods";
 import { FILM_TONES, getFilmTone, LEGACY_FILM_TONES } from "@/lib/filmTones";
 import { createLookRecipe } from "@/lib/cameraLooks";
-import { computeFilmPixelTransform, formatFilmDateStamp } from "@/lib/filmEngine";
+import {
+  computeFilmPixelTransform,
+  formatFilmDateStamp,
+  getEffectiveCropDimensions,
+  isFullCropRect,
+  normalizeCropRect,
+} from "@/lib/filmEngine";
 import { CAMERA_FRAME_PRESETS, getCameraFramePreset, LEGACY_CAMERA_FRAME_PRESETS } from "@/lib/framePresets";
 
 describe("Trouvaille Engine v3", () => {
@@ -169,9 +175,48 @@ describe("Trouvaille Engine v3", () => {
     expect(mapLensIdToGpuMode("flash-gel-cyber")).toBe(7);
   });
 
-  it("formats quartz dot and kanji Japanese date stamps accurately", () => {
+  it("formats quartz dot, month-year editorial, and legacy kanji date stamps accurately", () => {
     expect(formatFilmDateStamp("2026-04-21T12:00:00.000Z", "dot")).toBe("'26.04.21");
+    expect(formatFilmDateStamp("2026-04-21T12:00:00.000Z", "month-year")).toBe("APR '26");
     expect(formatFilmDateStamp("2026-04-21T12:00:00.000Z", "kanji")).toBe("2026年04月21日");
+  });
+
+  it("clamps custom crop rects and computes oriented dimensions for rotation and freeform crops", () => {
+    expect(isFullCropRect(undefined)).toBe(true);
+    expect(isFullCropRect({ x: 0, y: 0, w: 1, h: 1 })).toBe(true);
+    expect(isFullCropRect({ x: 0.1, y: 0.1, w: 0.5, h: 0.5 })).toBe(false);
+
+    const clamped = normalizeCropRect({ x: 0.95, y: -0.2, w: 0.4, h: 0.02 });
+    expect(clamped.x + clamped.w).toBeLessThanOrEqual(1.0001);
+    expect(clamped.y).toBe(0);
+    expect(clamped.h).toBeCloseTo(0.08, 4);
+
+    const rot = getEffectiveCropDimensions(1000, 2000, { rotation: 90 });
+    expect(rot.width).toBe(2000);
+    expect(rot.height).toBe(1000);
+    expect(rot.ratio).toBeCloseTo(2, 4);
+
+    const custom = getEffectiveCropDimensions(1000, 2000, {
+      rotation: 90,
+      rect: { x: 0.1, y: 0.2, w: 0.5, h: 0.5 },
+    });
+    expect(custom.width).toBe(1000);
+    expect(custom.height).toBe(500);
+    expect(custom.ratio).toBeCloseTo(2, 4);
+  });
+
+  it("blends overall film grade smoothly via lookIntensity (0..100)", () => {
+    const stock = getFilmStock("sunset-400");
+    const full = { ...createDefaultRecipe("sunset-400", false), grain: 0, lookIntensity: 100 };
+    const half = { ...full, lookIntensity: 50 };
+    const zero = { ...full, lookIntensity: 0 };
+
+    const [r0, g0, b0] = computeFilmPixelTransform(120, 140, 160, 0.5, 0.5, zero, stock, 1, false);
+    expect([r0, g0, b0]).toEqual([120, 140, 160]);
+
+    const [rFull] = computeFilmPixelTransform(120, 140, 160, 0.5, 0.5, full, stock, 1, false);
+    const [rHalf] = computeFilmPixelTransform(120, 140, 160, 0.5, 0.5, half, stock, 1, false);
+    expect(Math.abs(rHalf - (120 + rFull) / 2)).toBeLessThanOrEqual(2);
   });
 
   it("responds to v3 white balance temperature in CPU parity transform", () => {
@@ -183,7 +228,7 @@ describe("Trouvaille Engine v3", () => {
     expect(rWarm - bWarm).toBeGreaterThan(rCool - bCool);
   });
 
-  it("curates 31 active unified templates with slot-accurate geometry and preserves all 27 legacy frames", () => {
+  it("curates 44 active unified templates with slot-accurate geometry and preserves all 27 legacy frames", () => {
     const heroFrames = [
       "sprocket-135",
       "over-sprocket",
@@ -197,10 +242,16 @@ describe("Trouvaille Engine v3", () => {
       "medium-67",
       "super-8",
       "film-trio",
+      "film-diary",
+      "polaroid-pinboard",
+      "film-top-sprocket",
       "cinema",
       "cinephile",
       "cinema-rail",
       "viewfinder",
+      "cinema-poster",
+      "cinema-review",
+      "cinema-cutout",
       "magazine-cover",
       "swatch-card",
       "specimen-card",
@@ -208,19 +259,26 @@ describe("Trouvaille Engine v3", () => {
       "glass-mount",
       "monograph",
       "chroniques",
+      "editorial-letter",
+      "editorial-poster",
+      "editorial-scribble",
+      "editorial-scale",
       "photobooth-4",
       "photo-dump",
       "staircase-4",
       "poetry-frames",
+      "diptych-notes",
+      "quad-strip",
       "monolith",
       "contact-sheet",
       "mosaic-6",
       "binder-9",
+      "calendar-recap",
     ] as const;
     for (const id of heroFrames) {
       expect(CAMERA_FRAME_PRESETS.some((p) => p.id === id)).toBe(true);
     }
-    expect(CAMERA_FRAME_PRESETS).toHaveLength(31);
+    expect(CAMERA_FRAME_PRESETS).toHaveLength(44);
     for (const preset of CAMERA_FRAME_PRESETS) {
       expect(preset.slots).toHaveLength(preset.count);
       for (const slot of preset.slots) {

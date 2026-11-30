@@ -29,6 +29,15 @@ export function LiveTemplateOverlay({
     || id === "polaroid-aura"
     || id === "cinephile"
     || id === "cinema-rail"
+    || id === "cinema-poster"
+    || id === "cinema-review"
+    || id === "cinema-cutout"
+    || id === "film-diary"
+    || id === "polaroid-pinboard"
+    || id === "film-top-sprocket"
+    || id === "editorial-poster"
+    || id === "editorial-scale"
+    || id === "calendar-recap"
     || id === "glass-mount"
     || id === "slide-mount"
     || id === "darkroom-carrier"
@@ -173,7 +182,7 @@ export function LiveTemplateOverlay({
 
       {id === "monograph" && <span className="live-tpl-monograph-rule" />}
 
-      {id === "stanza" && (
+      {(id === "stanza" || id === "diptych-notes") && (
         <>
           <span className="live-tpl-stanza-num" style={{ top: "29%" }}>(1)</span>
           <span className="live-tpl-stanza-num" style={{ top: "65%" }}>(2)</span>
