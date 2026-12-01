@@ -1,13 +1,28 @@
 import { useMemo, useRef, useState } from "react";
-import { ArrowDownUp, Check, ChevronLeft, ClipboardPaste, Copy, Film, ImagePlus, Layers2, Sparkles, Trash2, X } from "lucide-react";
-import type { ComposeLayout, ComposedPosterItem, FilmRollSession, RecipeValues, RollPhotoItem } from "@/types";
+import { ArrowDownUp, Check, ChevronLeft, ClipboardPaste, Copy, Film, ImagePlus, Layers2, Play, Sparkles, Trash2, Video, X } from "lucide-react";
+import type { ComposeLayout, ComposedPosterItem, FilmRollSession, RecipeValues, RollPhotoItem, VideoMediaMeta } from "@/types";
 import { getRecipeLookName } from "@/lib/cameraLooks";
 import { getFilmStock } from "@/lib/filmStocks";
 import { getCameraFramePreset } from "@/lib/framePresets";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import { useTranslation } from "@/lib/i18n";
+import { isNativeIosCameraSupported, pickNativeVideo } from "@/lib/nativeCamera";
+import { formatVideoDuration } from "@/lib/videoExposure";
+import { extractVideoPosterAndMeta, saveWebVideoBlob } from "@/lib/videoStorage";
 import { FilmCanvas } from "./FilmCanvas";
 import { GlassSheet } from "./GlassSheet";
+
+export interface ImportedVideoPayload {
+  posterDataUrl: string;
+  videoUri?: string;
+  videoFilePath?: string;
+  videoMeta: VideoMediaMeta;
+  caption?: string;
+}
+
+function isVideoFile(file: File): boolean {
+  return file.type.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv)$/i.test(file.name);
+}
 
 async function normalizeImportedImage(file: File, maxEdge = 3200): Promise<string> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -40,6 +55,7 @@ interface RollScreenProps {
   onSelectPhoto: (photoId: string) => void;
   onComposeSelected: (layout: ComposeLayout, photos: RollPhotoItem[]) => void;
   onImportPhotos: (originalDataUrls: string[], openSingle: boolean) => void | Promise<void>;
+  onImportVideos?: (videos: ImportedVideoPayload[], openSingle: boolean) => void | Promise<void>;
   onLoadSamplePhotos: () => void;
   onOpenContactSheet: () => void;
   onResumeParkedRoll: (stock: FilmRollSession["stock"]) => void;
@@ -57,10 +73,11 @@ const coverDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "sho
 const rollCount = new Intl.NumberFormat("en");
 
 export function RollScreen({
-  photos, posters, activeRoll, parkedRolls, dark, onSelectPhoto, onComposeSelected, onImportPhotos, onLoadSamplePhotos,
+  photos, posters, activeRoll, parkedRolls, dark, onSelectPhoto, onComposeSelected, onImportPhotos, onImportVideos, onLoadSamplePhotos,
   onOpenContactSheet, onResumeParkedRoll, onGoToCapture, onOpenPiece, copiedRecipe, onCopyRecipe, onPasteRecipe, onDeletePhotos, onDeletePieces,
 }: RollScreenProps) {
   const { t } = useTranslation();
+  const isNativeIos = isNativeIosCameraSupported();
   const fileInput = useRef<HTMLInputElement>(null);
   const library = useRef<HTMLElement>(null);
   const [tab, setTab] = useState<"photos" | "pieces">("photos");
@@ -127,12 +144,43 @@ export function RollScreen({
     setSelectedIds([]);
   }
 
+  const handlePickNativeVideo = async () => {
+    if (importing || !onImportVideos) return;
+    setImporting(true);
+    setImportMessage("");
+    try {
+      const picked = await pickNativeVideo();
+      if (picked.cancelled || !picked.filePath) return;
+      await onImportVideos(
+        [
+          {
+            posterDataUrl: picked.posterDataUrl || "",
+            videoUri: picked.webPath,
+            videoFilePath: picked.filePath,
+            videoMeta: {
+              durationSec: picked.durationSec ?? 0,
+              width: picked.width ?? 1080,
+              height: picked.height ?? 1920,
+              fps: picked.fps ?? 24,
+              hasAudio: picked.hasAudio ?? true,
+            },
+          },
+        ],
+        true,
+      );
+    } catch {
+      setImportMessage("Couldn’t import the selected video.");
+    } finally {
+      setImporting(false);
+    }
+  };
+
   return (
     <main ref={library} className="library-screen" aria-label="Roll" data-appearance={dark ? "dark" : "light"}>
       <input
         ref={fileInput}
         type="file"
-        accept="image/*"
+        accept={isNativeIos ? "image/*" : "image/*,video/*"}
         multiple
         disabled={importing}
         hidden
@@ -143,21 +191,44 @@ export function RollScreen({
           setImporting(true);
           setImportMessage("");
           const urls: string[] = [];
+          const videos: ImportedVideoPayload[] = [];
           for (const file of selected) {
             try {
-              const url = await normalizeImportedImage(file);
-              urls.push(url);
+              if (isVideoFile(file)) {
+                const clipId = `vid_${crypto.randomUUID?.().slice(0, 8) ?? Math.random().toString(36).slice(2, 10)}`;
+                const [videoUri, extracted] = await Promise.all([
+                  saveWebVideoBlob(clipId, file),
+                  extractVideoPosterAndMeta(file, 24),
+                ]);
+                videos.push({
+                  posterDataUrl: extracted.posterDataUrl,
+                  videoUri,
+                  videoMeta: {
+                    durationSec: extracted.durationSec,
+                    width: extracted.width,
+                    height: extracted.height,
+                    fps: extracted.fps,
+                    hasAudio: extracted.hasAudio,
+                  },
+                  caption: file.name.replace(/\.[^.]+$/, "") || "Imported clip",
+                });
+              } else {
+                const url = await normalizeImportedImage(file);
+                urls.push(url);
+              }
             } catch {
               // Keep readable files when the picker also returned an unsupported item.
             }
           }
           try {
-            await onImportPhotos(urls, selected.length === 1);
-            const skipped = selected.length - urls.length;
-            if (skipped) setImportMessage(urls.length ? `Imported ${urls.length}. Couldn’t open ${skipped}.` : "Couldn’t open the selected photos.");
-            else if (urls.length > 1) setImportMessage(`Imported ${urls.length} photos.`);
+            const totalImported = urls.length + videos.length;
+            if (urls.length) await onImportPhotos(urls, selected.length === 1 && videos.length === 0);
+            if (videos.length) await onImportVideos?.(videos, selected.length === 1 && urls.length === 0);
+            const skipped = selected.length - totalImported;
+            if (skipped) setImportMessage(totalImported ? `Imported ${totalImported}. Couldn’t open ${skipped}.` : "Couldn’t open the selected items.");
+            else if (totalImported > 1) setImportMessage(`Imported ${totalImported} items.`);
           } catch {
-            setImportMessage("Couldn’t save the imported photos to this device.");
+            setImportMessage("Couldn’t save the imported media to this device.");
           } finally {
             setImporting(false);
           }
@@ -325,6 +396,15 @@ export function RollScreen({
                       }}
                     >
                       <FilmCanvas sourceUrl={photo.originalDataUrl} subjectMaskUrl={photo.subjectMaskDataUrl} recipe={photo.recipe} createdAt={photo.createdAt} className="library-tile" targetWidth={250} targetHeight={344} />
+                      {photo.mediaType === "video" && (
+                        <span
+                          className="pointer-events-none absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-full bg-black/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none tabular-nums text-white backdrop-blur-sm"
+                          aria-label={`Video, ${formatVideoDuration(photo.videoMeta?.durationSec)}`}
+                        >
+                          <Play size={8} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+                          <span>{formatVideoDuration(photo.videoMeta?.durationSec)}</span>
+                        </span>
+                      )}
                       {!clean && <span className="liquid-glass library-stock">{getRecipeLookName(photo.recipe, false)}</span>}
                       {isSelected && <span className="liquid-glass-light library-selected" aria-hidden="true"><Check size={13} strokeWidth={2.4} />{selectedIndex + 1}</span>}
                     </button>
@@ -337,8 +417,15 @@ export function RollScreen({
           <div className="library-empty">
             <Film size={24} strokeWidth={1.3} />
             <h2>First frame</h2>
-            <p>Import a photograph or shoot a frame to begin.</p>
-            <button type="button" className="control-primary" disabled={importing} onClick={() => fileInput.current?.click()}>Import photos</button>
+            <p>Import a photograph or video, or shoot a frame to begin.</p>
+            <button type="button" className="control-primary" disabled={importing} onClick={() => fileInput.current?.click()}>
+              {isNativeIos ? "Import photos" : "Import photos & videos"}
+            </button>
+            {isNativeIos && onImportVideos && (
+              <button type="button" className={`${glass} liquid-pill`} disabled={importing} onClick={() => void handlePickNativeVideo()}>
+                <Video size={14} aria-hidden="true" /> Import video
+              </button>
+            )}
             <button type="button" className={`${glass} liquid-pill`} onClick={onLoadSamplePhotos}>Load sample photos</button>
           </div>
         ))}
@@ -363,6 +450,15 @@ export function RollScreen({
                   }}
                 >
                   <img src={piece.renderedDataUrl} alt="" loading="lazy" />
+                  {piece.mediaType === "video" && (
+                    <span
+                      className="pointer-events-none absolute top-2 left-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 font-mono text-[10px] font-semibold leading-none tabular-nums text-white backdrop-blur-sm"
+                      aria-label={`Video piece, ${formatVideoDuration(piece.videoDuration)}`}
+                    >
+                      <Play size={8} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+                      <span>{formatVideoDuration(piece.videoDuration)}</span>
+                    </span>
+                  )}
                   <span>{piece.title || getCameraFramePreset(piece.layout)?.name || "Piece"}</span>
                   {isSelected && <em className="liquid-glass-light library-selected" aria-hidden="true"><Check size={13} strokeWidth={2.4} />{selectedIndex + 1}</em>}
                 </button>
@@ -421,8 +517,13 @@ export function RollScreen({
               </button>
             )}
             <button type="button" disabled={importing} onClick={() => { setOptions(false); fileInput.current?.click(); }}>
-              <span>Import photos</span><ImagePlus size={18} />
+              <span>{isNativeIos ? "Import photos" : "Import photos & videos"}</span><ImagePlus size={18} />
             </button>
+            {isNativeIos && onImportVideos && (
+              <button type="button" disabled={importing} onClick={() => { setOptions(false); void handlePickNativeVideo(); }}>
+                <span>Import video</span><Video size={18} />
+              </button>
+            )}
             {!hasSamplePhotos && (
               <button type="button" onClick={() => { setOptions(false); cancelSelection(); setTab("photos"); onLoadSamplePhotos(); library.current?.scrollTo(0, 0); }}>
                 <span>Load sample photos</span><Sparkles size={16} />

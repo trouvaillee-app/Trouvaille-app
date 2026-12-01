@@ -24,13 +24,20 @@ import {
   getSwatchCardRect,
   isDarkPaper,
 } from "./framePresets";
-import { extractPhotoPalette, extractPhotoSwatches } from "./colorExtract";
+import { extractPhotoPalette, extractPhotoSwatches, type PhotoPalette } from "./colorExtract";
 
-function loadImage(src: string): Promise<HTMLImageElement> {
+function loadImage(src: string, cache?: Map<string, HTMLImageElement>): Promise<HTMLImageElement> {
+  const cached = cache?.get(src);
+  if (cached && cached.complete && cached.naturalWidth > 0) {
+    return Promise.resolve(cached);
+  }
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
+    img.onload = () => {
+      cache?.set(src, img);
+      resolve(img);
+    };
     img.onerror = (err) => reject(err);
     img.src = src;
   });
@@ -48,15 +55,147 @@ function getLogoMarkDark(): Promise<HTMLImageElement | null> {
   return logoMarkDarkPromise;
 }
 
-interface RenderEnv {
+export interface RenderEnv {
   scale: number;
   photoOffsets?: Record<string, PhotoCropOffset>;
+  /** Single-pass pre-graded unique video canvases keyed by photo.id */
+  gradedVideoFrames?: Map<string, HTMLCanvasElement>;
+  /** Optional live video elements keyed by photo.id (lazily graded once per frame) */
+  videoElements?: Map<string, HTMLVideoElement>;
+  /** Pooled per-slot cropped video canvases keyed by `${photo.id}|${targetW}x${targetH}` */
+  slotCanvasPool?: Map<string, HTMLCanvasElement>;
+  /** Cached extracted palettes keyed by `${photo.id}|${recipeKey}` */
+  paletteCache?: Map<string, PhotoPalette>;
+  /** Cached extracted swatches keyed by `${photo.id}|${recipeKey}|${count}` */
+  swatchesCache?: Map<string, string[]>;
+  /** Pooled small blur canvas for drawSoftBackdrop */
+  softBackdropCanvas?: HTMLCanvasElement;
+  /** Cached feathered aperture mask for viewfinder */
+  viewfinderMaskCache?: { key: string; canvas: HTMLCanvasElement };
+  /** Pooled photo layer canvas for viewfinder */
+  viewfinderPhotoLayer?: HTMLCanvasElement;
+  /** Cached static mat canvas for knockout-poster */
+  knockoutMatCache?: { key: string; canvas: HTMLCanvasElement };
+  /** Monotonic frame index for animated film grain & Super-8 weave/flicker */
+  frameIndex?: number;
+  /** Optional decoded HTMLImageElement cache for zero-await repeat frames */
+  imageCache?: Map<string, HTMLImageElement>;
+}
+
+export function alignEvenDimension(value: number): number {
+  return Math.max(2, 2 * Math.round(value / 2));
+}
+
+export function computeComposedDimensions(
+  layout: ComposeLayout,
+  aspect: PosterAspect,
+  targetWidth = 1080,
+): { width: number; height: number; effectiveAspect: PosterAspect } {
+  const framePreset = getCameraFramePreset(layout);
+  const effectiveAspect = framePreset?.fixedAspect ? framePreset.aspect : aspect;
+  const width = alignEvenDimension(targetWidth);
+  const height = alignEvenDimension(width / getPosterRatio(effectiveAspect));
+  return { width, height, effectiveAspect };
 }
 
 const TILE_CACHE_MAX = 36;
+const SLOT_POOL_MAX = 48;
+const PALETTE_CACHE_MAX = 32;
 const tileCache = new Map<string, HTMLCanvasElement>();
+const sharedSlotCanvasPool = new Map<string, HTMLCanvasElement>();
+const modulePaletteCache = new Map<string, PhotoPalette>();
+const moduleSwatchesCache = new Map<string, string[]>();
+let sharedSoftBackdropCanvas: HTMLCanvasElement | undefined;
+let sharedViewfinderMaskCache: { key: string; canvas: HTMLCanvasElement } | undefined;
+let sharedViewfinderPhotoLayer: HTMLCanvasElement | undefined;
+let sharedKnockoutMatCache: { key: string; canvas: HTMLCanvasElement } | undefined;
 let lightPaperPatternCanvas: HTMLCanvasElement | undefined;
 let darkPaperPatternCanvas: HTMLCanvasElement | undefined;
+
+function getRecipePaletteKey(photo: RollPhotoItem): string {
+  const r = photo.recipe;
+  return [
+    r.stock,
+    r.base ?? "",
+    r.mood ?? "",
+    r.tone ?? "",
+    r.light,
+    r.color,
+    r.fade,
+    r.temp ?? 50,
+    r.tint ?? 50,
+    r.contrast ?? 50,
+    r.highlights ?? 50,
+    r.shadows ?? 50,
+    r.vibrance ?? 0,
+    r.lookIntensity ?? 100,
+    r.customLutName ?? "",
+  ].join(":");
+}
+
+function getCachedPhotoPalette(
+  photo: RollPhotoItem,
+  tile: HTMLCanvasElement,
+  env: RenderEnv,
+): PhotoPalette {
+  const cache = env.paletteCache ?? modulePaletteCache;
+  const key = `${photo.id}|${getRecipePaletteKey(photo)}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const palette = extractPhotoPalette(tile);
+  cache.set(key, palette);
+  if (!env.paletteCache && cache.size > PALETTE_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest) cache.delete(oldest);
+  }
+  return palette;
+}
+
+function getCachedPhotoSwatches(
+  photo: RollPhotoItem,
+  tile: HTMLCanvasElement,
+  count: number,
+  env: RenderEnv,
+): string[] {
+  const cache = env.swatchesCache ?? moduleSwatchesCache;
+  const key = `${photo.id}|${getRecipePaletteKey(photo)}|${count}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const swatches = extractPhotoSwatches(tile, count);
+  cache.set(key, swatches);
+  if (!env.swatchesCache && cache.size > PALETTE_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest) cache.delete(oldest);
+  }
+  return swatches;
+}
+
+export function gradeVideoSourceToCanvas(
+  dest: HTMLCanvasElement,
+  source: HTMLVideoElement | HTMLCanvasElement,
+  photo: RollPhotoItem,
+  maxEdge: number,
+  frameIndex = 0,
+): HTMLCanvasElement {
+  const srcW = "videoWidth" in source && source.videoWidth > 0 ? source.videoWidth : (source.width || 720);
+  const srcH = "videoHeight" in source && source.videoHeight > 0 ? source.videoHeight : (source.height || 960);
+  const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
+  const outW = alignEvenDimension(srcW * scale);
+  const outH = alignEvenDimension(srcH * scale);
+  const flicker = photo.videoMeta?.shutterFlicker
+    ? Math.sin(frameIndex * 2.39996 + 0.7) * 0.9 + Math.sin(frameIndex * 5.17) * 0.5
+    : 0;
+  const effectiveRecipe = flicker !== 0
+    ? { ...photo.recipe, light: Math.max(0, Math.min(100, photo.recipe.light + flicker)) }
+    : photo.recipe;
+  renderFilmFrameToCanvas(dest, source, effectiveRecipe, {
+    targetWidth: outW,
+    targetHeight: outH,
+    seed: (photo.recipe.opticsSeed ?? 73) + frameIndex * 17,
+    dateText: formatFilmDateStamp(photo.createdAt, photo.recipe.dateStyle),
+  });
+  return dest;
+}
 
 function getPaperGrainCanvas(dark: boolean): HTMLCanvasElement {
   const existing = dark ? darkPaperPatternCanvas : lightPaperPatternCanvas;
@@ -97,15 +236,20 @@ function drawSoftBackdrop(
   W: number,
   H: number,
   darkenAlpha = 0.36,
+  env?: RenderEnv,
 ) {
-  const blurCanvas = document.createElement("canvas");
-  blurCanvas.width = 48;
-  blurCanvas.height = Math.max(32, Math.round((48 * H) / Math.max(1, W)));
+  const blurCanvas = env?.softBackdropCanvas ?? (sharedSoftBackdropCanvas ??= document.createElement("canvas"));
+  if (env && !env.softBackdropCanvas) env.softBackdropCanvas = blurCanvas;
+  const bw = 48;
+  const bh = Math.max(32, Math.round((48 * H) / Math.max(1, W)));
+  if (blurCanvas.width !== bw) blurCanvas.width = bw;
+  if (blurCanvas.height !== bh) blurCanvas.height = bh;
   const bctx = blurCanvas.getContext("2d");
   if (bctx) {
     bctx.imageSmoothingEnabled = true;
     bctx.imageSmoothingQuality = "high";
-    bctx.drawImage(tile, 0, 0, blurCanvas.width, blurCanvas.height);
+    bctx.clearRect(0, 0, bw, bh);
+    bctx.drawImage(tile, 0, 0, bw, bh);
     ctx.save();
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
@@ -130,6 +274,73 @@ async function renderDevelopedTile(
   const targetW = Math.max(1, Math.round(width * s));
   const targetH = Math.max(1, Math.round(height * s));
   const offset = env.photoOffsets?.[photo.id];
+
+  // Single-pass unique video path: reuse pre-graded video canvas & pool slot crops (zero GC per tick)
+  let gradedVideo = env.gradedVideoFrames?.get(photo.id);
+  if (!gradedVideo && env.videoElements?.has(photo.id)) {
+    const videoEl = env.videoElements.get(photo.id)!;
+    if (videoEl.readyState >= 2 && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+      env.gradedVideoFrames ??= new Map();
+      const poolKey = `__graded__|${photo.id}`;
+      const pool = env.slotCanvasPool ?? sharedSlotCanvasPool;
+      let dest = pool.get(poolKey);
+      if (!dest) {
+        dest = document.createElement("canvas");
+        pool.set(poolKey, dest);
+      }
+      const maxEdge = Math.max(720, Math.round(1080 * s));
+      gradedVideo = gradeVideoSourceToCanvas(dest, videoEl, photo, maxEdge, env.frameIndex ?? 0);
+      env.gradedVideoFrames.set(photo.id, gradedVideo);
+    }
+  }
+
+  if (gradedVideo) {
+    const srcW = gradedVideo.width || width;
+    const srcH = gradedVideo.height || height;
+    const weave = Boolean(photo.videoMeta?.gateWeave);
+    const hasOffset = Boolean(offset && (offset.x !== 0 || offset.y !== 0 || offset.zoom > 1.01));
+    if (!hasOffset && !weave && srcW === targetW && srcH === targetH) {
+      return gradedVideo;
+    }
+
+    const pool = env.slotCanvasPool ?? sharedSlotCanvasPool;
+    const poolKey = `${photo.id}|${targetW}x${targetH}`;
+    let slotCanvas = pool.get(poolKey);
+    if (!slotCanvas) {
+      slotCanvas = document.createElement("canvas");
+      pool.set(poolKey, slotCanvas);
+      if (pool.size > SLOT_POOL_MAX) {
+        const oldest = pool.keys().next().value;
+        if (oldest) pool.delete(oldest);
+      }
+    }
+    if (slotCanvas.width !== targetW) slotCanvas.width = targetW;
+    if (slotCanvas.height !== targetH) slotCanvas.height = targetH;
+    const sctx = slotCanvas.getContext("2d");
+    if (sctx) {
+      const dstRatio = targetW / targetH;
+      const srcRatio = srcW / srcH;
+      const baseCropW = srcRatio > dstRatio ? srcH * dstRatio : srcW;
+      const baseCropH = srcRatio > dstRatio ? srcH : srcW / dstRatio;
+      const baseZoom = Math.max(1, Math.min(2.5, offset?.zoom || 1));
+      const zoom = weave ? Math.max(1.008, baseZoom) : baseZoom;
+      const cropW = baseCropW / zoom;
+      const cropH = baseCropH / zoom;
+      const maxShiftX = Math.max(0, (srcW - cropW) / 2);
+      const maxShiftY = Math.max(0, (srcH - cropH) / 2);
+      const fi = env.frameIndex ?? 0;
+      const weaveX = weave ? Math.sin(fi * 1.73 + 0.4) * Math.min(maxShiftX, srcW * 0.0022) : 0;
+      const weaveY = weave ? Math.cos(fi * 2.19 + 1.1) * Math.min(maxShiftY, srcH * 0.0022) : 0;
+      const sx = Math.max(0, Math.min(srcW - cropW, (srcW - cropW) / 2 + Math.max(-1, Math.min(1, offset?.x ?? 0)) * maxShiftX + weaveX));
+      const sy = Math.max(0, Math.min(srcH - cropH, (srcH - cropH) / 2 + Math.max(-1, Math.min(1, offset?.y ?? 0)) * maxShiftY + weaveY));
+      sctx.imageSmoothingEnabled = true;
+      sctx.imageSmoothingQuality = "high";
+      sctx.clearRect(0, 0, targetW, targetH);
+      sctx.drawImage(gradedVideo, sx, sy, cropW, cropH, 0, 0, targetW, targetH);
+    }
+    return slotCanvas;
+  }
+
   const cacheKey = `${photo.id}|${photo.subjectMaskDataUrl ? "m1" : "m0"}|${targetW}x${targetH}|${JSON.stringify(offset ?? null)}|${JSON.stringify(photo.recipe)}`;
   const hit = tileCache.get(cacheKey);
   if (hit) {
@@ -142,7 +353,7 @@ async function renderDevelopedTile(
   canvas.width = targetW;
   canvas.height = targetH;
   const [img, loadedMask] = await Promise.all([
-    loadImage(photo.originalDataUrl),
+    loadImage(photo.originalDataUrl, env.imageCache),
     loadSubjectMaskImage(photo.subjectMaskDataUrl),
   ]);
   let source: HTMLImageElement | HTMLCanvasElement = img;
@@ -1967,15 +2178,11 @@ async function drawFramePreset(
       ctx.fillRect(0, 0, W, H);
       ctx.save();
       ctx.globalAlpha = 0.14;
-      ctx.filter = "blur(48px) saturate(0.85)";
-      ctx.drawImage(bgTile, -48, -48, W + 96, H + 96);
+      drawSoftBackdrop(ctx, bgTile, W, H, 0, env);
       ctx.restore();
       paintPaperMicroTexture(ctx, W, H, false);
     } else {
-      ctx.save();
-      ctx.filter = "blur(40px) brightness(0.42) saturate(1.12)";
-      ctx.drawImage(bgTile, -48, -48, W + 96, H + 96);
-      ctx.restore();
+      drawSoftBackdrop(ctx, bgTile, W, H, 0.56, env);
     }
 
     const cardRect = getInstantCardRect("polaroid-float", options.aspect);
@@ -2069,35 +2276,48 @@ async function drawFramePreset(
     // Very subtle ambient prism tone on dark ground-glass surround
     ctx.save();
     ctx.globalAlpha = 0.035;
-    drawSoftBackdrop(ctx, innerTile, W, H, 0);
+    drawSoftBackdrop(ctx, innerTile, W, H, 0, env);
     ctx.restore();
 
-    // Smooth Gaussian-feathered optical aperture mask (blurs inward & outward cleanly)
-    const maskCanvas = document.createElement("canvas");
-    maskCanvas.width = W;
-    maskCanvas.height = H;
-    const mctx = maskCanvas.getContext("2d");
-    const photoLayer = document.createElement("canvas");
-    photoLayer.width = W;
-    photoLayer.height = H;
+    // Smooth Gaussian-feathered optical aperture mask (cached by W|H|slot so zero per-frame blur!)
+    const maskKey = `${W}|${H}|${px}|${py}|${pw}|${ph}|${feather}`;
+    let maskEntry = env.viewfinderMaskCache ?? sharedViewfinderMaskCache;
+    if (!maskEntry || maskEntry.key !== maskKey) {
+      const maskCanvas = document.createElement("canvas");
+      maskCanvas.width = W;
+      maskCanvas.height = H;
+      const mctx = maskCanvas.getContext("2d");
+      if (mctx) {
+        const inset = Math.round(feather * 0.44);
+        const rad = Math.max(16, Math.round(Math.min(pw, ph) * 0.072));
+        mctx.save();
+        mctx.filter = `blur(${Math.max(10, Math.round(feather * 0.44))}px)`;
+        mctx.fillStyle = "#000000";
+        mctx.shadowColor = "#000000";
+        mctx.shadowBlur = Math.round(feather * 0.55);
+        mctx.beginPath();
+        mctx.roundRect(px + inset, py + inset, Math.max(1, pw - inset * 2), Math.max(1, ph - inset * 2), rad);
+        mctx.fill();
+        mctx.restore();
+      }
+      maskEntry = { key: maskKey, canvas: maskCanvas };
+      env.viewfinderMaskCache = maskEntry;
+      sharedViewfinderMaskCache = maskEntry;
+    }
+
+    const photoLayer = env.viewfinderPhotoLayer ?? (sharedViewfinderPhotoLayer ??= document.createElement("canvas"));
+    if (!env.viewfinderPhotoLayer) env.viewfinderPhotoLayer = photoLayer;
+    if (photoLayer.width !== W) photoLayer.width = W;
+    if (photoLayer.height !== H) photoLayer.height = H;
     const pctx = photoLayer.getContext("2d");
 
-    if (mctx && pctx) {
-      const inset = Math.round(feather * 0.44);
-      const rad = Math.max(16, Math.round(Math.min(pw, ph) * 0.072));
-      mctx.save();
-      mctx.filter = `blur(${Math.max(10, Math.round(feather * 0.44))}px)`;
-      mctx.fillStyle = "#000000";
-      mctx.shadowColor = "#000000";
-      mctx.shadowBlur = Math.round(feather * 0.55);
-      mctx.beginPath();
-      mctx.roundRect(px + inset, py + inset, Math.max(1, pw - inset * 2), Math.max(1, ph - inset * 2), rad);
-      mctx.fill();
-      mctx.restore();
-
+    if (pctx) {
+      pctx.globalCompositeOperation = "source-over";
+      pctx.clearRect(0, 0, W, H);
       pctx.drawImage(innerTile, px - overscan, py - overscan, pw + overscan * 2, ph + overscan * 2);
       pctx.globalCompositeOperation = "destination-in";
-      pctx.drawImage(maskCanvas, 0, 0);
+      pctx.drawImage(maskEntry.canvas, 0, 0);
+      pctx.globalCompositeOperation = "source-over";
       ctx.drawImage(photoLayer, 0, 0, W, H);
     } else {
       ctx.drawImage(innerTile, px, py, pw, ph);
@@ -2802,7 +3022,7 @@ async function drawFramePreset(
       pw = Math.round(W * slot.w);
       ph = Math.round(H * slot.h);
       tile = await renderDevelopedTile(photos[0], pw, ph, env);
-      const palette = extractPhotoPalette(tile);
+      const palette = getCachedPhotoPalette(photos[0], tile, env);
 
       const auraGrad = ctx.createLinearGradient(0, 0, 0, H);
       if (resolvedTone === "royal-blue") {
@@ -3998,7 +4218,7 @@ async function drawFramePreset(
     const pw = Math.round(W * slot.w);
     const ph = Math.round(H * slot.h);
     const tile = await renderDevelopedTile(photos[0], pw, ph, env);
-    const palette = extractPhotoPalette(tile);
+    const palette = getCachedPhotoPalette(photos[0], tile, env);
 
     const cardRect = getSwatchCardRect(options.aspect);
     const cx = Math.round(W * cardRect.x);
@@ -5143,7 +5363,7 @@ async function drawFramePreset(
   if (preset.id === "polaroid-pinboard") {
     // 4 organically tilted Polaroid prints pinned & taped over soft atmospheric backdrop
     const backdropTile = await renderDevelopedTile(photos[0], Math.round(W * 0.5), Math.round(H * 0.5), env);
-    drawSoftBackdrop(ctx, backdropTile, W, H, 0.32);
+    drawSoftBackdrop(ctx, backdropTile, W, H, 0.32, env);
 
     const cards = getPinboardCardRects(options.aspect);
     const noteCard2 = getFieldText(options, "title");
@@ -5351,7 +5571,7 @@ async function drawFramePreset(
     // Editorial cinema study: full-bleed hero + dark left scrim + auto 5-swatch palette bar + review + 3 inset stills
     const heroTile = await renderDevelopedTile(photos[0], W, H, env);
     ctx.drawImage(heroTile, 0, 0, W, H);
-    const swatches = extractPhotoSwatches(heroTile, 5);
+    const swatches = getCachedPhotoSwatches(photos[0], heroTile, 5, env);
 
     const sideScrim = ctx.createLinearGradient(0, 0, W * 0.78, 0);
     sideScrim.addColorStop(0, "rgba(8, 6, 7, 0.86)");
@@ -7639,96 +7859,115 @@ async function drawFramePreset(
     const mu = darkPaper ? "rgba(244,239,230,0.84)" : "#262522";
 
     const s = env.scale || 1;
-    const matCanvas = document.createElement("canvas");
-    matCanvas.width = Math.max(1, Math.round(W * s));
-    matCanvas.height = Math.max(1, Math.round(H * s));
-    const mctx = matCanvas.getContext("2d");
+    const matPxW = Math.max(1, Math.round(W * s));
+    const matPxH = Math.max(1, Math.round(H * s));
+    const headline = getFieldText(options, "title");
+    const studio = getFieldText(options, "studio");
+    const tagline = getFieldText(options, "tagline");
+    const footer = getFieldText(options, "subtitle");
+    const matKey = [
+      W, H, matPxW, matPxH,
+      options.aspect,
+      resolvedTone,
+      options.titleFont,
+      options.showTitle === false ? "0" : "1",
+      headline,
+      studio,
+      tagline,
+      footer,
+    ].join("|");
 
-    if (mctx) {
-      if (s !== 1) mctx.scale(s, s);
+    let matEntry = env.knockoutMatCache ?? sharedKnockoutMatCache;
+    if (!matEntry || matEntry.key !== matKey) {
+      const matCanvas = document.createElement("canvas");
+      matCanvas.width = matPxW;
+      matCanvas.height = matPxH;
+      const mctx = matCanvas.getContext("2d");
 
-      // 1. Floating textured cardstock mat surface
-      mctx.save();
-      mctx.fillStyle = matFill;
-      mctx.fillRect(mX, mY, matW, matH);
-      mctx.beginPath();
-      mctx.rect(mX, mY, matW, matH);
-      mctx.clip();
-      paintPaperMicroTexture(mctx, W, H, darkPaper, pureBlack);
-      if (!darkPaper) {
-        mctx.translate(17, 13);
-        paintPaperMicroTexture(mctx, W, H, false, false);
+      if (mctx) {
+        if (s !== 1) mctx.scale(s, s);
+
+        // 1. Floating textured cardstock mat surface
+        mctx.save();
+        mctx.fillStyle = matFill;
+        mctx.fillRect(mX, mY, matW, matH);
+        mctx.beginPath();
+        mctx.rect(mX, mY, matW, matH);
+        mctx.clip();
+        paintPaperMicroTexture(mctx, W, H, darkPaper, pureBlack);
+        if (!darkPaper) {
+          mctx.translate(17, 13);
+          paintPaperMicroTexture(mctx, W, H, false, false);
+        }
+        mctx.restore();
+
+        // 2. Real destination-out knockout: lower photo aperture + high-contrast serif display headline
+        mctx.save();
+        mctx.globalCompositeOperation = "destination-out";
+        mctx.fillStyle = "#000000";
+        mctx.fillRect(innerX, apertureTop, innerW, apertureH);
+
+        if (headline) {
+          const makeHeadFont = (sz: number) =>
+            options.titleFont === "instrument-italic"
+              ? `700 ${sz}px "Didot", "Bodoni 72", "New York", Georgia, "Instrument Serif", serif`
+              : getTitleFontCss(options.titleFont, sz);
+          mctx.font = makeHeadFont(100);
+          const refW = Math.max(1, mctx.measureText(headline).width);
+          const maxHeadSize = Math.min(196, Math.round(matH * 0.155));
+          const headSize = Math.max(64, Math.min(maxHeadSize, Math.round(((innerW * 0.99) / refW) * 100)));
+          mctx.font = makeHeadFont(headSize);
+          mctx.textAlign = "center";
+          mctx.textBaseline = "alphabetic";
+          const baselineY = apertureTop + Math.max(2, Math.round(headSize * 0.018));
+          mctx.fillText(headline, W / 2, baselineY, innerW * 1.01);
+        }
+        mctx.restore();
+
+        // 3. Crisp mat surface typography & EAN barcode
+        mctx.save();
+        mctx.globalCompositeOperation = "source-over";
+        const studioSize = Math.round(Math.min(36, Math.max(28, matW * 0.041)));
+        const studioLH = Math.round(studioSize * 1.06);
+        const studioTopY = mY + Math.round(matH * 0.056);
+        let studioLines = 0;
+        if (studio) {
+          mctx.fillStyle = fg;
+          mctx.font = `500 ${studioSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif`;
+          studioLines = drawWrappedText(mctx, studio, innerX, studioTopY, matW * 0.36, studioLH, 2, "left");
+        }
+        if (options.showTitle !== false && (studio || headline)) {
+          const barY = studioTopY + Math.max(1, studioLines) * studioLH - Math.round(studioSize * 0.25) + 18;
+          drawCompactBarcode(mctx, innerX, barY, Math.round(matW * 0.145), Math.round(matH * 0.032), fg);
+        }
+        if (tagline) {
+          const tagSize = Math.round(Math.min(26, Math.max(20, matW * 0.029)));
+          mctx.fillStyle = mu;
+          mctx.font = `400 ${tagSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif`;
+          drawWrappedText(mctx, tagline, innerX + innerW, mY + Math.round(matH * 0.068), matW * 0.54, Math.round(tagSize * 1.28), 3, "right");
+        }
+        if (footer) {
+          const footSize = Math.round(Math.min(23, Math.max(18, bottomBarH * 0.42)));
+          mctx.fillStyle = fg;
+          mctx.textAlign = "right";
+          mctx.textBaseline = "middle";
+          mctx.font = `400 ${footSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif`;
+          mctx.fillText(footer, innerX + innerW, mY + matH - bottomBarH / 2, innerW * 0.85);
+        }
+        mctx.restore();
       }
-      mctx.restore();
-
-      // 2. Real destination-out knockout: lower photo aperture + high-contrast serif display headline
-      const headline = getFieldText(options, "title");
-      mctx.save();
-      mctx.globalCompositeOperation = "destination-out";
-      mctx.fillStyle = "#000000";
-      mctx.fillRect(innerX, apertureTop, innerW, apertureH);
-
-      if (headline) {
-        const makeHeadFont = (sz: number) =>
-          options.titleFont === "instrument-italic"
-            ? `700 ${sz}px "Didot", "Bodoni 72", "New York", Georgia, "Instrument Serif", serif`
-            : getTitleFontCss(options.titleFont, sz);
-        mctx.font = makeHeadFont(100);
-        const refW = Math.max(1, mctx.measureText(headline).width);
-        const maxHeadSize = Math.min(196, Math.round(matH * 0.155));
-        const headSize = Math.max(64, Math.min(maxHeadSize, Math.round(((innerW * 0.99) / refW) * 100)));
-        mctx.font = makeHeadFont(headSize);
-        mctx.textAlign = "center";
-        mctx.textBaseline = "alphabetic";
-        const baselineY = apertureTop + Math.max(2, Math.round(headSize * 0.018));
-        mctx.fillText(headline, W / 2, baselineY, innerW * 1.01);
-      }
-      mctx.restore();
-
-      // 3. Crisp mat surface typography & EAN barcode
-      const studio = getFieldText(options, "studio");
-      const tagline = getFieldText(options, "tagline");
-      const footer = getFieldText(options, "subtitle");
-
-      mctx.save();
-      mctx.globalCompositeOperation = "source-over";
-      const studioSize = Math.round(Math.min(36, Math.max(28, matW * 0.041)));
-      const studioLH = Math.round(studioSize * 1.06);
-      const studioTopY = mY + Math.round(matH * 0.056);
-      let studioLines = 0;
-      if (studio) {
-        mctx.fillStyle = fg;
-        mctx.font = `500 ${studioSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif`;
-        studioLines = drawWrappedText(mctx, studio, innerX, studioTopY, matW * 0.36, studioLH, 2, "left");
-      }
-      if (options.showTitle !== false && (studio || headline)) {
-        const barY = studioTopY + Math.max(1, studioLines) * studioLH - Math.round(studioSize * 0.25) + 18;
-        drawCompactBarcode(mctx, innerX, barY, Math.round(matW * 0.145), Math.round(matH * 0.032), fg);
-      }
-      if (tagline) {
-        const tagSize = Math.round(Math.min(26, Math.max(20, matW * 0.029)));
-        mctx.fillStyle = mu;
-        mctx.font = `400 ${tagSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif`;
-        drawWrappedText(mctx, tagline, innerX + innerW, mY + Math.round(matH * 0.068), matW * 0.54, Math.round(tagSize * 1.28), 3, "right");
-      }
-      if (footer) {
-        const footSize = Math.round(Math.min(23, Math.max(18, bottomBarH * 0.42)));
-        mctx.fillStyle = fg;
-        mctx.textAlign = "right";
-        mctx.textBaseline = "middle";
-        mctx.font = `400 ${footSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif`;
-        mctx.fillText(footer, innerX + innerW, mY + matH - bottomBarH / 2, innerW * 0.85);
-      }
-      mctx.restore();
-
-      // Composite floating knockout mat cleanly over full-bleed background photo
-      ctx.save();
-      ctx.shadowColor = "rgba(0, 0, 0, 0.22)";
-      ctx.shadowBlur = 18;
-      ctx.shadowOffsetY = 5;
-      ctx.drawImage(matCanvas, 0, 0, W, H);
-      ctx.restore();
+      matEntry = { key: matKey, canvas: matCanvas };
+      env.knockoutMatCache = matEntry;
+      sharedKnockoutMatCache = matEntry;
     }
+
+    // Composite cached floating knockout mat cleanly over full-bleed background photo/video
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.22)";
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 5;
+    ctx.drawImage(matEntry.canvas, 0, 0, W, H);
+    ctx.restore();
 
     drawCreditMark(ctx, W / 2, H - 18, creditsText, "rgba(255,252,246,0.62)", logoDark);
     return;
@@ -8310,10 +8549,7 @@ async function drawFramePreset(
   if (preset.id === "glass-mount") {
     // Archival Liquid Glass Mount adapting proportionally across 4:5, 9:16, 3:4, and 1:1
     const bgTile = await renderDevelopedTile(photos[0], W, H, env);
-    ctx.save();
-    ctx.filter = "blur(42px) saturate(1.15) brightness(0.55)";
-    ctx.drawImage(bgTile, -48, -48, W + 96, H + 96);
-    ctx.restore();
+    drawSoftBackdrop(ctx, bgTile, W, H, 0.44, env);
 
     const slot = activeSlots[0];
     const px = Math.round(W * slot.x);
@@ -8621,26 +8857,39 @@ function rotateCanvasCCW(source: HTMLCanvasElement, degreesCCW: 90 | 270): HTMLC
   return out;
 }
 
-export async function renderComposedPieceToDataUrl(
+export async function renderComposedPieceToCanvas(
+  canvas: HTMLCanvasElement,
   options: ComposeRenderOptions,
-): Promise<string> {
-  const scale = options.highRes ? 2 : 1;
-  const env: RenderEnv = { scale, photoOffsets: options.photoOffsets };
+  env?: Partial<RenderEnv>,
+): Promise<{ width: number; height: number }> {
+  const scale = env?.scale ?? (options.highRes ? 2 : 1);
+  const renderEnv: RenderEnv = {
+    ...env,
+    scale,
+    photoOffsets: env?.photoOffsets ?? options.photoOffsets,
+  };
   const { layout, aspect, title, titleFont, logoDark, logoLight } = options;
   const framePreset = getCameraFramePreset(layout);
   let photos = options.photos;
   let primary = photos[0];
-  if (!primary) return "";
-  if ((layout === "diptych" && photos.length < 2) || (layout === "strip" && photos.length < 3)) return "";
+  if (!primary) return { width: 0, height: 0 };
+  if ((layout === "diptych" && photos.length < 2) || (layout === "strip" && photos.length < 3)) {
+    return { width: 0, height: 0 };
+  }
   const cyclesPhotos =
     framePreset?.id === "grid-15"
     || framePreset?.id === "masonry-9"
     || framePreset?.id === "sonder-collage"
     || framePreset?.id === "film-roll-4";
-  if (framePreset && !cyclesPhotos && photos.length < framePreset.count) return "";
+  if (framePreset && !cyclesPhotos && photos.length < framePreset.count) {
+    return { width: 0, height: 0 };
+  }
 
+  // Video-safe rotation: skip rotateDataUrlCCW when primary is a video
   const landscapeRot: 90 | 270 | 0 =
-    framePreset?.count === 1 && (primary.captureRotation === 90 || primary.captureRotation === 270)
+    framePreset?.count === 1
+    && primary.mediaType !== "video"
+    && (primary.captureRotation === 90 || primary.captureRotation === 270)
       ? primary.captureRotation
       : 0;
   if (landscapeRot !== 0) {
@@ -8671,15 +8920,29 @@ export async function renderComposedPieceToDataUrl(
     textFields: effectiveTextFields,
   };
 
-  const W = 1080;
-  const H = Math.round(W / getPosterRatio(effectiveAspect));
+  // Even-pixel H.264 alignment so VideoToolbox YUV420p never rejects odd dimensions
+  const logicalW = 1080;
+  const logicalH = alignEvenDimension(logicalW / getPosterRatio(effectiveAspect));
+  const outW = alignEvenDimension(logicalW * scale);
+  const outH = alignEvenDimension(logicalH * scale);
 
-  const canvas = document.createElement("canvas");
-  canvas.width = W * scale;
-  canvas.height = H * scale;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return "";
-  if (scale !== 1) ctx.scale(scale, scale);
+  const drawTarget = landscapeRot !== 0 ? document.createElement("canvas") : canvas;
+  if (drawTarget.width !== outW) drawTarget.width = outW;
+  if (drawTarget.height !== outH) drawTarget.height = outH;
+  const ctx = drawTarget.getContext("2d");
+  if (!ctx) return { width: 0, height: 0 };
+
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+  ctx.filter = "none";
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = "transparent";
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 0;
+
+  const { width: W, height: H } = canvasSize(ctx, scale);
+  ctx.clearRect(0, 0, W, H);
 
   const presetName = getRecipeLookName(primary.recipe).toUpperCase();
   const presetCredit = primary.recipe.base === "original" ? presetName : `SHOT ON ${presetName}`;
@@ -8697,7 +8960,7 @@ export async function renderComposedPieceToDataUrl(
   const legacyDark = isDarkPaper(legacyTone);
 
   if (framePreset) {
-    await drawFramePreset(ctx, framePreset, activeOptions, creditsText, env);
+    await drawFramePreset(ctx, framePreset, activeOptions, creditsText, renderEnv);
   } else if (layout === "poster") {
     ctx.fillStyle = getPaperColor(legacyTone);
     ctx.fillRect(0, 0, W, H);
@@ -8705,7 +8968,7 @@ export async function renderComposedPieceToDataUrl(
     const margin = 38;
     const frameWidth = W - margin * 2;
     const frameHeight = H - 265;
-    const tile = await renderDevelopedTile(primary, frameWidth, frameHeight, env);
+    const tile = await renderDevelopedTile(primary, frameWidth, frameHeight, renderEnv);
     ctx.drawImage(tile, margin, margin, frameWidth, frameHeight);
 
     if (effectiveTitle) {
@@ -8743,7 +9006,7 @@ export async function renderComposedPieceToDataUrl(
 
     for (let i = 0; i < 3; i++) {
       const y = 48 + i * (slotH + 16);
-      const tile = await renderDevelopedTile(frames[i], slotW, slotH, env);
+      const tile = await renderDevelopedTile(frames[i], slotW, slotH, renderEnv);
       ctx.drawImage(tile, 90, y, slotW, slotH);
 
       ctx.fillStyle = "rgba(246, 245, 242, 0.45)";
@@ -8772,8 +9035,8 @@ export async function renderComposedPieceToDataUrl(
     const imgW = Math.floor((W - padX * 2 - gap) / 2);
     const imgH = H - 320;
 
-    const tileA = await renderDevelopedTile(frameA, imgW, imgH, env);
-    const tileB = await renderDevelopedTile(frameB, imgW, imgH, env);
+    const tileA = await renderDevelopedTile(frameA, imgW, imgH, renderEnv);
+    const tileB = await renderDevelopedTile(frameB, imgW, imgH, renderEnv);
     ctx.drawImage(tileA, padX, 74, imgW, imgH);
     ctx.drawImage(tileB, padX + imgW + gap, 74, imgW, imgH);
 
@@ -8834,7 +9097,7 @@ export async function renderComposedPieceToDataUrl(
       ctx.textAlign = "left";
       ctx.fillText(String(idx + 1).padStart(2, "0"), x, y - 6);
 
-      const tile = await renderDevelopedTile(items[idx], cellW, cellH, env);
+      const tile = await renderDevelopedTile(items[idx], cellW, cellH, renderEnv);
       ctx.drawImage(tile, x, y, cellW, cellH);
     }
 
@@ -8848,6 +9111,38 @@ export async function renderComposedPieceToDataUrl(
     );
   }
 
-  const finalCanvas = landscapeRot !== 0 ? rotateCanvasCCW(canvas, landscapeRot) : canvas;
-  return finalCanvas.toDataURL("image/jpeg", options.highRes ? 0.95 : 0.92);
+  // Persist lazily initialized caches back onto caller's env object for subsequent ticks
+  if (env) {
+    if (renderEnv.softBackdropCanvas) env.softBackdropCanvas = renderEnv.softBackdropCanvas;
+    if (renderEnv.viewfinderMaskCache) env.viewfinderMaskCache = renderEnv.viewfinderMaskCache;
+    if (renderEnv.viewfinderPhotoLayer) env.viewfinderPhotoLayer = renderEnv.viewfinderPhotoLayer;
+    if (renderEnv.knockoutMatCache) env.knockoutMatCache = renderEnv.knockoutMatCache;
+    if (renderEnv.gradedVideoFrames) env.gradedVideoFrames = renderEnv.gradedVideoFrames;
+  }
+
+  if (landscapeRot !== 0) {
+    const rotated = rotateCanvasCCW(drawTarget, landscapeRot);
+    const rotW = alignEvenDimension(rotated.width);
+    const rotH = alignEvenDimension(rotated.height);
+    if (canvas.width !== rotW) canvas.width = rotW;
+    if (canvas.height !== rotH) canvas.height = rotH;
+    const outCtx = canvas.getContext("2d");
+    if (outCtx) {
+      outCtx.setTransform(1, 0, 0, 1, 0, 0);
+      outCtx.clearRect(0, 0, rotW, rotH);
+      outCtx.drawImage(rotated, 0, 0, rotW, rotH);
+    }
+    return { width: rotW, height: rotH };
+  }
+
+  return { width: outW, height: outH };
+}
+
+export async function renderComposedPieceToDataUrl(
+  options: ComposeRenderOptions,
+): Promise<string> {
+  const canvas = document.createElement("canvas");
+  const { width, height } = await renderComposedPieceToCanvas(canvas, options);
+  if (!width || !height) return "";
+  return canvas.toDataURL("image/jpeg", options.highRes ? 0.95 : 0.92);
 }

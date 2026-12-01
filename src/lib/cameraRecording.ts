@@ -1,3 +1,84 @@
+/** Preferred H.264 High Profile -> Baseline -> VP9/WebM codecs for video recording & web export. */
+export const VIDEO_RECORDING_BITRATE_BPS = 12_000_000;
+
+export const PREFERRED_VIDEO_MIME_TYPES: readonly string[] = [
+  "video/mp4;codecs=avc1.640028,mp4a.40.2",
+  "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+  "video/mp4;codecs=h264",
+  "video/mp4",
+  "video/webm;codecs=vp9,opus",
+  "video/webm;codecs=vp9",
+  "video/webm;codecs=vp8,opus",
+  "video/webm",
+];
+
+export function getSupportedVideoMimeTypes(): string[] {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+    return [];
+  }
+  return PREFERRED_VIDEO_MIME_TYPES.filter((type) => MediaRecorder.isTypeSupported(type));
+}
+
+export function pickPreferredVideoMimeType(): string | undefined {
+  return getSupportedVideoMimeTypes()[0];
+}
+
+export interface CapturedVideoAudioStream {
+  stream: MediaStream;
+  dispose: () => void;
+}
+
+/**
+ * Captures the decoded audio output of an HTMLVideoElement into a MediaStream
+ * via WebAudio so Web Develop export can mux original audio with MediaRecorder.
+ */
+export function captureAudioStreamFromVideo(
+  video: HTMLVideoElement,
+): CapturedVideoAudioStream | null {
+  const AudioCtx =
+    typeof window !== "undefined"
+      ? (window.AudioContext ||
+          (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
+      : undefined;
+  if (!AudioCtx) return null;
+
+  let ctx: AudioContext | null = null;
+  let source: MediaElementAudioSourceNode | null = null;
+  let destination: MediaStreamAudioDestinationNode | null = null;
+  try {
+    ctx = new AudioCtx();
+    source = ctx.createMediaElementSource(video);
+    destination = ctx.createMediaStreamDestination();
+    source.connect(destination);
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => undefined);
+    }
+    return {
+      stream: destination.stream,
+      dispose: () => {
+        try {
+          source?.disconnect();
+        } catch {
+          // Already disconnected.
+        }
+        try {
+          destination?.stream.getTracks().forEach((track) => track.stop());
+        } catch {
+          // Ignore track stop errors.
+        }
+        if (ctx && ctx.state !== "closed") {
+          void ctx.close().catch(() => undefined);
+        }
+      },
+    };
+  } catch {
+    if (ctx && ctx.state !== "closed") {
+      void ctx.close().catch(() => undefined);
+    }
+    return null;
+  }
+}
+
 /** Record one canvas session. Each invocation owns and releases only its own tracks. */
 export async function recordCameraClip(
   canvas: HTMLCanvasElement,
@@ -10,13 +91,7 @@ export async function recordCameraClip(
   if (typeof MediaRecorder === "undefined" || typeof canvas.captureStream !== "function") {
     throw new Error("Video recording unavailable.");
   }
-  const formats = [
-    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
-    "video/mp4;codecs=h264",
-    "video/mp4",
-    "video/webm;codecs=vp9",
-    "video/webm",
-  ].filter((type) => MediaRecorder.isTypeSupported(type));
+  const formats = getSupportedVideoMimeTypes();
   if (!formats.length) throw new Error("Video encoding unavailable.");
 
   const tracks: MediaStreamTrack[] = [];
@@ -43,7 +118,10 @@ export async function recordCameraClip(
     let encoder: MediaRecorder | undefined;
     for (const mimeType of formats) {
       try {
-        encoder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 8_000_000 });
+        encoder = new MediaRecorder(stream, {
+          mimeType,
+          videoBitsPerSecond: VIDEO_RECORDING_BITRATE_BPS,
+        });
         break;
       } catch (error) {
         if (!(error instanceof DOMException && error.name === "NotSupportedError")) throw error;

@@ -8,14 +8,17 @@ import type {
   FilmStockId,
   FinderStyle,
   LineageRef,
+  MediaKind,
   RecipeValues,
   RollPhotoItem,
   SavedLookPreset,
   SharedRecipeRecord,
   ThemePreference,
+  VideoMediaMeta,
 } from "@/types";
 import { createDefaultRecipe } from "./filmStocks";
 import { STUDIO_ROLL_PHOTOS } from "./samplePhotos";
+import { deleteStoredVideo } from "./videoStorage";
 
 const STORAGE_KEY = "trouvaille_app_state_v2";
 
@@ -169,8 +172,77 @@ function loadLegacyAppState(): AppStorageState {
 }
 
 const ASSET_REF_PREFIX = "__idb_asset__:";
+const VIDEO_PURGE_DELAY_MS = 6500;
 let dbPromise: Promise<IDBDatabase> | null = null;
 const persistedAssets = new Map<string, string>();
+const persistedVideos = new Map<string, { videoUri?: string; videoFilePath?: string }>();
+const pendingVideoPurges = new Map<string, ReturnType<typeof setTimeout>>();
+
+function videoRefKey(item: { videoUri?: string; videoFilePath?: string }): string | null {
+  if (!item.videoUri && !item.videoFilePath) return null;
+  return `${item.videoUri ?? ""}|${item.videoFilePath ?? ""}`;
+}
+
+function collectVideoRefs(state: AppStorageState): Map<string, { videoUri?: string; videoFilePath?: string }> {
+  const refs = new Map<string, { videoUri?: string; videoFilePath?: string }>();
+  for (const item of state.photos) {
+    const key = videoRefKey(item);
+    if (key) refs.set(key, { videoUri: item.videoUri, videoFilePath: item.videoFilePath });
+  }
+  for (const piece of state.posters) {
+    const key = videoRefKey(piece);
+    if (key) refs.set(key, { videoUri: piece.videoUri, videoFilePath: piece.videoFilePath });
+  }
+  return refs;
+}
+
+function syncPersistedVideos(state: AppStorageState, schedulePurge: boolean): void {
+  const active = collectVideoRefs(state);
+
+  // Cancel any scheduled purge if Undo restored the item before purge ran.
+  for (const key of active.keys()) {
+    const timer = pendingVideoPurges.get(key);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      pendingVideoPurges.delete(key);
+    }
+  }
+
+  if (schedulePurge) {
+    for (const [key, ref] of persistedVideos) {
+      if (active.has(key) || pendingVideoPurges.has(key)) continue;
+      const timer = setTimeout(() => {
+        pendingVideoPurges.delete(key);
+        if (!persistedVideos.has(key)) {
+          void deleteStoredVideo(ref.videoUri, ref.videoFilePath);
+        }
+      }, VIDEO_PURGE_DELAY_MS);
+      pendingVideoPurges.set(key, timer);
+    }
+  }
+
+  persistedVideos.clear();
+  for (const [key, ref] of active) {
+    persistedVideos.set(key, ref);
+  }
+}
+
+export function purgeStoredVideos(
+  items: readonly { videoUri?: string; videoFilePath?: string }[],
+): void {
+  for (const item of items) {
+    const key = videoRefKey(item);
+    if (!key) continue;
+    const timer = pendingVideoPurges.get(key);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      pendingVideoPurges.delete(key);
+    }
+    if (!persistedVideos.has(key)) {
+      void deleteStoredVideo(item.videoUri, item.videoFilePath);
+    }
+  }
+}
 
 function openLibrary(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
@@ -346,6 +418,7 @@ export async function loadAppState(): Promise<AppStorageState> {
   if (typeof indexedDB === "undefined") {
     const previous = loadLegacyAppState();
     const updated = migrateLegacyPhotos(previous);
+    syncPersistedVideos(updated, false);
     if (updated !== previous) await saveAppState(updated).catch(() => undefined);
     return updated;
   }
@@ -370,6 +443,7 @@ export async function loadAppState(): Promise<AppStorageState> {
       finderStyle: hydrated.finderStyle ?? "glass",
       mirrorCamera: hydrated.mirrorCamera !== false,
     });
+    syncPersistedVideos(updated, false);
     const needsAssetMigration = updated.photos.some(
       (p) => isInlineImageData(p.originalDataUrl) || isInlineImageData(p.previewDataUrl) || isInlineImageData(p.subjectMaskDataUrl),
     ) || updated.posters.some((p) => isInlineImageData(p.renderedDataUrl));
@@ -378,13 +452,16 @@ export async function loadAppState(): Promise<AppStorageState> {
     }
     return updated;
   } catch {
-    return loaded ?? migrateLegacyPhotos(loadLegacyAppState());
+    const fallback = loaded ?? migrateLegacyPhotos(loadLegacyAppState());
+    syncPersistedVideos(fallback, false);
+    return fallback;
   }
 }
 
 export async function saveAppState(state: AppStorageState): Promise<void> {
   if (typeof indexedDB === "undefined") {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    syncPersistedVideos(state, true);
     return;
   }
   const database = await openLibrary();
@@ -396,6 +473,7 @@ export async function saveAppState(state: AppStorageState): Promise<void> {
       transaction.onabort = () => reject(transaction.error);
       transaction.objectStore("library").put(state, "current");
     });
+    syncPersistedVideos(state, true);
     return;
   }
 
@@ -423,6 +501,7 @@ export async function saveAppState(state: AppStorageState): Promise<void> {
     };
     transaction.onabort = () => reject(transaction.error);
   });
+  syncPersistedVideos(state, true);
 }
 
 export function clearLocalCreatorSession(state: AppStorageState): AppStorageState {
@@ -603,6 +682,10 @@ export function captureFrameToActiveRoll(
         flashFired?: boolean;
         captureRotation?: 0 | 90 | 180 | 270;
         subjectMaskDataUrl?: string;
+        mediaType?: MediaKind;
+        videoUri?: string;
+        videoFilePath?: string;
+        videoMeta?: VideoMediaMeta;
       },
 ): { nextState: AppStorageState; photo: RollPhotoItem; rollCompleted: boolean } {
   const active = getActiveRoll(state);
@@ -628,6 +711,10 @@ export function captureFrameToActiveRoll(
     id: uid("ph"),
     originalDataUrl,
     ...(meta.previewDataUrl ? { previewDataUrl: meta.previewDataUrl } : {}),
+    ...(meta.mediaType ? { mediaType: meta.mediaType } : {}),
+    ...(meta.videoUri ? { videoUri: meta.videoUri } : {}),
+    ...(meta.videoFilePath ? { videoFilePath: meta.videoFilePath } : {}),
+    ...(meta.videoMeta ? { videoMeta: meta.videoMeta } : {}),
     ...(flashFired ? { flashFired: true } : {}),
     ...(autoTone ? { autoTone } : {}),
     ...(meta.captureRotation ? { captureRotation: meta.captureRotation } : {}),
@@ -677,12 +764,22 @@ export function importPhotoToRoll(
   presetRecipe?: RecipeValues,
   parentRecipe?: LineageRef,
   caption?: string,
+  media?: {
+    mediaType?: MediaKind;
+    videoUri?: string;
+    videoFilePath?: string;
+    videoMeta?: VideoMediaMeta;
+  },
 ): { nextState: AppStorageState; photo: RollPhotoItem } {
   const now = new Date().toISOString();
   const photo: RollPhotoItem = {
     id: uid("ph"),
     originalDataUrl,
-    caption: caption ?? "Imported frame",
+    ...(media?.mediaType ? { mediaType: media.mediaType } : {}),
+    ...(media?.videoUri ? { videoUri: media.videoUri } : {}),
+    ...(media?.videoFilePath ? { videoFilePath: media.videoFilePath } : {}),
+    ...(media?.videoMeta ? { videoMeta: media.videoMeta } : {}),
+    caption: caption ?? (media?.mediaType === "video" ? "Imported clip" : "Imported frame"),
     createdAt: now,
     source: "import",
     recipe: presetRecipe
@@ -715,6 +812,23 @@ export function updatePhotoRecipe(
         previewDataUrl: undefined,
         recipe: { ...recipe },
         parentRecipe: parentRecipe !== undefined ? parentRecipe : p.parentRecipe,
+      };
+    }),
+  };
+}
+
+export function updatePhotoVideoMeta(
+  state: AppStorageState,
+  photoId: string,
+  patch: Partial<VideoMediaMeta>,
+): AppStorageState {
+  return {
+    ...state,
+    photos: state.photos.map((p) => {
+      if (p.id !== photoId || !p.videoMeta) return p;
+      return {
+        ...p,
+        videoMeta: { ...p.videoMeta, ...patch },
       };
     }),
   };

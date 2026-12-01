@@ -28,6 +28,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 private class TrouvailleBridgeViewController: CAPBridgeViewController {
     override func webViewConfiguration(for instanceConfiguration: InstanceConfiguration) -> WKWebViewConfiguration {
         let config = super.webViewConfiguration(for: instanceConfiguration)
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
         config.setURLSchemeHandler(TrouvailleCameraFrameSchemeHandler(), forURLScheme: "trouvaille-cam")
         return config
     }
@@ -36,6 +38,7 @@ private class TrouvailleBridgeViewController: CAPBridgeViewController {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(TrouvailleAppleAccountPlugin())
         bridge?.registerPluginInstance(TrouvailleCameraPlugin())
+        bridge?.registerPluginInstance(TrouvailleVideoExportPlugin())
     }
 }
 

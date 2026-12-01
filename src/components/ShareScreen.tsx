@@ -1,27 +1,88 @@
-import { useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
 import { Check, ChevronLeft, Download, Share2 } from "lucide-react";
 import type { ComposedPosterItem } from "@/types";
 import { getPosterRatio } from "@/lib/framePresets";
-import { saveImageToGallery } from "@/lib/saveToGallery";
+import { saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
+import { getWebVideoBlob, resolveVideoPlaybackUrl } from "@/lib/videoStorage";
 
 export function ShareScreen({ piece, onBack, onEditInCompose }: {
   piece: ComposedPosterItem;
   onBack: () => void;
   onEditInCompose?: () => void;
 }) {
+  const isVideo = piece.mediaType === "video" && Boolean(piece.videoUri || piece.videoFilePath);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const [savingToPhotos, setSavingToPhotos] = useState(false);
   const [savedToPhotos, setSavedToPhotos] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
+  const videoRef = useRef<HTMLVideoElement>(null);
+
   const slug = piece.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "trouvaille";
   const stamp = new Date(piece.createdAt || Date.now()).toISOString().replace(/[:.]/g, "").slice(0, 15);
-  const fileName = `${slug}-${stamp}.jpg`;
+  const imageFileName = `${slug}-${stamp}.jpg`;
+  const videoFileName = `${slug}-${stamp}.mp4`;
   const native = Capacitor.isNativePlatform();
   const artStyle = { "--art-ratio": getPosterRatio(piece.aspect) } as CSSProperties;
+
+  useEffect(() => {
+    if (!isVideo) {
+      setVideoUrl(null);
+      return;
+    }
+    let cancelled = false;
+    let revokeFn: (() => void) | undefined;
+
+    void resolveVideoPlaybackUrl(piece.videoUri, piece.videoFilePath).then((resolved) => {
+      if (cancelled) {
+        resolved.revoke?.();
+        return;
+      }
+      revokeFn = resolved.revoke;
+      setVideoUrl(resolved.url);
+    });
+
+    return () => {
+      cancelled = true;
+      const v = videoRef.current;
+      if (v) {
+        v.pause();
+        v.removeAttribute("src");
+        v.load();
+      }
+      revokeFn?.();
+    };
+  }, [isVideo, piece.videoUri, piece.videoFilePath]);
+
+  // Pause video cleanly when ShareScreen is hidden in DOM (e.g. returning to Compose) or backgrounded
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!isVideo || !video) return;
+    const pauseVideo = () => {
+      if (!video.paused) video.pause();
+    };
+    const onVisibility = () => {
+      if (document.hidden) pauseVideo();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    let observer: IntersectionObserver | undefined;
+    if (typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver((entries) => {
+        if (entries.some((e) => !e.isIntersecting)) pauseVideo();
+      });
+      observer.observe(video);
+    }
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      observer?.disconnect();
+    };
+  }, [isVideo, videoUrl]);
 
   const saveToPhotos = async () => {
     if (savingToPhotos) return;
@@ -29,7 +90,17 @@ export function ShareScreen({ piece, onBack, onEditInCompose }: {
     setFeedback("");
     setSavingToPhotos(true);
     try {
-      const result = await saveImageToGallery(piece.renderedDataUrl, fileName);
+      if (isVideo) {
+        const result = await saveVideoToLibrary({
+          filePath: piece.videoFilePath,
+          videoUri: piece.videoUri,
+          filename: videoFileName,
+        });
+        setSavedToPhotos(true);
+        setFeedback(result.destination === "photos" ? "Saved to Photos." : "Download started.");
+        return;
+      }
+      const result = await saveImageToGallery(piece.renderedDataUrl, imageFileName);
       setSavedToPhotos(true);
       setFeedback(result.target === "photos" ? "Saved to Photos." : "Download started.");
     } catch (err) {
@@ -37,7 +108,7 @@ export function ShareScreen({ piece, onBack, onEditInCompose }: {
       if (/PERMISSION_DENIED/i.test(msg)) {
         setError("Allow Photos access in Settings to save directly.");
       } else {
-        setError("Couldn’t save this image. Try again.");
+        setError(isVideo ? "Couldn’t save this video. Try again." : "Couldn’t save this image. Try again.");
       }
     } finally {
       setSavingToPhotos(false);
@@ -50,10 +121,44 @@ export function ShareScreen({ piece, onBack, onEditInCompose }: {
     setFeedback("");
     setSharing(true);
     try {
+      if (isVideo) {
+        if (native) {
+          // Pass local file path / file:// URI directly to Capacitor Share with ZERO base64 copy
+          const rawPath = piece.videoFilePath || piece.videoUri;
+          if (!rawPath) throw new Error("Video could not be opened");
+          const shareUri = rawPath.startsWith("file://")
+            ? rawPath
+            : rawPath.startsWith("/")
+              ? `file://${rawPath}`
+              : rawPath;
+          await Share.share({ title: piece.title || "Trouvaille", files: [shareUri] });
+          return;
+        }
+        // On Web, prefer native navigator.share with File when available, else clean download
+        if (typeof navigator !== "undefined" && typeof navigator.share === "function" && typeof navigator.canShare === "function") {
+          const blob = piece.videoUri ? await getWebVideoBlob(piece.videoUri) : null;
+          if (blob) {
+            const ext = blob.type.includes("webm") ? "webm" : "mp4";
+            const file = new File([blob], `${slug}-${stamp}.${ext}`, { type: blob.type || "video/mp4" });
+            if (navigator.canShare({ files: [file] })) {
+              await navigator.share({ title: piece.title || "Trouvaille", files: [file] });
+              return;
+            }
+          }
+        }
+        await saveVideoToLibrary({
+          filePath: piece.videoFilePath,
+          videoUri: piece.videoUri,
+          filename: videoFileName,
+        });
+        setFeedback("Download started.");
+        return;
+      }
+
       if (native) {
         const encoded = piece.renderedDataUrl.split(",")[1];
         if (!encoded) throw new Error("Image could not be opened");
-        const path = `trouvaille-share/${fileName}`;
+        const path = `trouvaille-share/${imageFileName}`;
         const { uri } = await Filesystem.writeFile({ path, data: encoded, directory: Directory.Cache, recursive: true });
         try {
           await Share.share({ title: piece.title, files: [uri] });
@@ -62,11 +167,11 @@ export function ShareScreen({ piece, onBack, onEditInCompose }: {
         }
         return;
       }
-      await saveImageToGallery(piece.renderedDataUrl, fileName);
+      await saveImageToGallery(piece.renderedDataUrl, imageFileName);
       setFeedback("Download started.");
     } catch (err) {
       if (err instanceof Error && /abort|cancel/i.test(`${err.name} ${err.message}`)) return;
-      setError("Couldn’t share this image. Try again.");
+      setError(isVideo ? "Couldn’t share this video. Try again." : "Couldn’t share this image. Try again.");
     } finally {
       setSharing(false);
     }
@@ -87,7 +192,20 @@ export function ShareScreen({ piece, onBack, onEditInCompose }: {
         </header>
 
         <div className="editor-stage">
-          <img className="editor-art share-paper" src={piece.renderedDataUrl} alt={piece.title || "Composed print"} style={artStyle} />
+          {isVideo && videoUrl ? (
+            <video
+              ref={videoRef}
+              className="editor-art share-paper"
+              src={videoUrl}
+              poster={piece.renderedDataUrl}
+              playsInline
+              loop
+              controls
+              style={artStyle}
+            />
+          ) : (
+            <img className="editor-art share-paper" src={piece.renderedDataUrl} alt={piece.title || "Composed print"} style={artStyle} />
+          )}
         </div>
         <div className="editor-actions mb-3">
           <button type="button" className="control-primary" disabled={savingToPhotos} onClick={() => void saveToPhotos()}>

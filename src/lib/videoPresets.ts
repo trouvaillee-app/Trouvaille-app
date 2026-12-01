@@ -1,7 +1,7 @@
-import type { FilmStockId, RecipeValues } from "@/types";
+import type { FilmStockId, RecipeValues, VideoFps } from "@/types";
 import { createDefaultRecipe } from "./filmStocks";
 
-export type VideoCadenceFps = 18 | 24 | 30;
+export type VideoCadenceFps = VideoFps;
 
 export interface VideoPreset {
   id: string;
@@ -10,9 +10,11 @@ export interface VideoPreset {
   description: string;
   stock: FilmStockId;
   defaultFps: VideoCadenceFps;
+  gateWeave?: boolean;
+  shutterFlicker?: boolean;
 }
 
-/** Curated motion presets built on Engine v3.5 film stocks. */
+/** Curated analog cinema motion presets built on Engine v3.5 film stocks. */
 export const VIDEO_PRESETS: readonly VideoPreset[] = [
   {
     id: "daylight",
@@ -21,6 +23,8 @@ export const VIDEO_PRESETS: readonly VideoPreset[] = [
     description: "Balanced filmic roll-off for everyday daylight reels.",
     stock: "aster-400",
     defaultFps: 24,
+    gateWeave: false,
+    shutterFlicker: false,
   },
   {
     id: "cinema",
@@ -29,14 +33,18 @@ export const VIDEO_PRESETS: readonly VideoPreset[] = [
     description: "Cool sapphire night tungsten balance with subtle halation.",
     stock: "cobalt-200",
     defaultFps: 24,
+    gateWeave: false,
+    shutterFlicker: false,
   },
   {
     id: "super8",
-    name: "Super-8 Warm",
-    shortName: "Super 8",
-    description: "Sun-drenched amber highlights and 18fps home-movie cadence.",
+    name: "Super-8",
+    shortName: "Super-8",
+    description: "Sun-drenched amber highlights, 18fps cadence, organic gate weave & flicker.",
     stock: "sunset-400",
     defaultFps: 18,
+    gateWeave: true,
+    shutterFlicker: true,
   },
   {
     id: "compact",
@@ -45,6 +53,8 @@ export const VIDEO_PRESETS: readonly VideoPreset[] = [
     description: "Punchy night street contrast with crisp 35mm grain.",
     stock: "flash-35",
     defaultFps: 30,
+    gateWeave: false,
+    shutterFlicker: false,
   },
   {
     id: "noir",
@@ -53,6 +63,8 @@ export const VIDEO_PRESETS: readonly VideoPreset[] = [
     description: "High-acutance silver-halide monochrome motion reel.",
     stock: "noir-800",
     defaultFps: 24,
+    gateWeave: false,
+    shutterFlicker: false,
   },
 ] as const;
 

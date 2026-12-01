@@ -13,6 +13,7 @@ import type {
   RecipeValues,
   RollPhotoItem,
   ScreenId,
+  VideoMediaMeta,
 } from "@/types";
 import {
   addComposedPoster,
@@ -49,6 +50,7 @@ import {
   switchRollStock,
   togglePinnedStock,
   updatePhotoRecipe,
+  updatePhotoVideoMeta,
 } from "@/lib/rollStorage";
 import { getSupabaseClient, signOutCreator } from "@/lib/supabase";
 import { AppleCredential } from "@/lib/appleCredential";
@@ -61,7 +63,7 @@ import { trimLookLayersToSingle, type CameraLookLayer } from "@/lib/cameraLooks"
 import { playFilmAdvance, setCameraSoundEnabled } from "@/lib/soundEffects";
 import { setHapticsEnabled } from "@/lib/haptics";
 import { CaptureScreen } from "./components/CaptureScreen";
-import { RollScreen } from "./components/RollScreen";
+import { RollScreen, type ImportedVideoPayload } from "./components/RollScreen";
 import { TemplatesScreen, type TemplateLaunchOptions } from "./components/TemplatesScreen";
 import { DevelopScreen } from "./components/DevelopScreen";
 import { ComposeScreen } from "./components/ComposeScreen";
@@ -389,6 +391,57 @@ export default function App() {
       .catch(() => undefined);
   };
 
+  const handleCaptureVideo = (payload: {
+    posterDataUrl: string;
+    recipe: RecipeValues;
+    videoUri?: string;
+    videoFilePath?: string;
+    videoMeta: VideoMediaMeta;
+  }): RollPhotoItem => {
+    const res = captureFrameToActiveRoll(latestState.current, payload.posterDataUrl, payload.recipe, {
+      mediaType: "video",
+      videoUri: payload.videoUri,
+      videoFilePath: payload.videoFilePath,
+      videoMeta: payload.videoMeta,
+    });
+    void updateState(() => res.nextState, true);
+    setActivePhotoId(res.photo.id);
+    if (res.rollCompleted) {
+      playFilmAdvance();
+      setContactSheetRollId(res.photo.rollId ?? activeRoll.id);
+    }
+    return res.photo;
+  };
+
+  const handleImportVideos = (videos: ImportedVideoPayload[], openSingle: boolean) => {
+    if (!videos.length) return;
+    let firstImported: RollPhotoItem | undefined;
+    const promise = updateState((current) => videos.reduceRight((next, item) => {
+      const res = importPhotoToRoll(
+        next,
+        item.posterDataUrl,
+        activeRoll.stock,
+        undefined,
+        undefined,
+        item.caption,
+        {
+          mediaType: "video",
+          videoUri: item.videoUri,
+          videoFilePath: item.videoFilePath,
+          videoMeta: item.videoMeta,
+        },
+      );
+      firstImported = res.photo;
+      return res.nextState;
+    }, current), true);
+    if (openSingle && videos.length === 1 && firstImported) {
+      setActivePhotoId(firstImported.id);
+      setDevelopFrom(previousTab);
+      setScreen("develop");
+    }
+    return promise;
+  };
+
   const handleImportPhoto = (
     originalDataUrl: string,
     stock: FilmStockId = activeRoll.stock,
@@ -452,6 +505,11 @@ export default function App() {
     }
   };
 
+  const handleUpdateActiveVideoMeta = (patch: Partial<VideoMediaMeta>) => {
+    if (!activePhoto) return;
+    void updateState((prev) => updatePhotoVideoMeta(prev, activePhoto.id, patch));
+  };
+
   const handleCreatePieceFromPhotos = (
     layout: ComposeLayout,
     photos: RollPhotoItem[],
@@ -468,6 +526,7 @@ export default function App() {
     const preset = getCameraFramePreset(layout);
     const defaults = getDefaultTextFields(layout);
     const id = `piece_${crypto.randomUUID?.() ?? Date.now().toString(36)}`;
+    const firstVideo = photos.find((p) => p.mediaType === "video");
     draftSession.current = id;
     draftAnchor.current = photos[0].id;
     setDraftSamplePhotos(sample ? photos : []);
@@ -488,9 +547,25 @@ export default function App() {
       paperTone: overrides?.paperTone ?? preset?.defaultTone,
       stockOverride: overrides?.stockOverride,
       photoIds: photos.map((photo) => photo.id),
+      ...(firstVideo ? {
+        mediaType: "video" as const,
+        videoAudioMode: "primary" as const,
+        videoAudioSlot: 0,
+        videoDurationMode: "longest" as const,
+        videoFps: firstVideo.videoMeta?.fps ?? 24,
+      } : {}),
     });
     setSharePiece(null);
     setScreen("compose");
+  };
+
+  const handleOpenVideoInCompose = (videoPhoto: RollPhotoItem) => {
+    const layout: ComposeLayout = videoPhoto.videoMeta?.gateWeave
+      ? "super-8"
+      : (videoPhoto.videoMeta?.width ?? 0) > (videoPhoto.videoMeta?.height ?? 0)
+        ? "cinema"
+        : "sprocket-135";
+    handleCreatePieceFromPhotos(layout, [videoPhoto]);
   };
 
   const handleUseTemplate = (options: TemplateLaunchOptions) => {
@@ -555,6 +630,33 @@ export default function App() {
     addDraftPhoto(input.photo.id);
   };
 
+  const importDraftVideo = (
+    expectedDraftId: string,
+    payload: ImportedVideoPayload & { replaceSlotIndex?: number },
+  ) => {
+    if (draftSession.current !== expectedDraftId) return;
+    const input = importPhotoToRoll(
+      latestState.current,
+      payload.posterDataUrl,
+      composePhotos[0]?.recipe.stock ?? activeRoll.stock,
+      undefined,
+      undefined,
+      payload.caption,
+      {
+        mediaType: "video",
+        videoUri: payload.videoUri,
+        videoFilePath: payload.videoFilePath,
+        videoMeta: payload.videoMeta,
+      },
+    );
+    void updateState(() => input.nextState, true);
+    if (typeof payload.replaceSlotIndex === "number") {
+      replaceDraftPhoto(payload.replaceSlotIndex, input.photo.id);
+    } else {
+      addDraftPhoto(input.photo.id);
+    }
+  };
+
   const finalizePiece = (piece: ComposedPosterItem) => {
     const samples = [...draftSamplePhotos, ...(studioPhoto ? [studioPhoto] : [])];
     const sampleSources = samples.filter((photo) => piece.photoIds.includes(photo.id));
@@ -571,6 +673,9 @@ export default function App() {
     const linked = finalizePiece(piece);
     setSharePiece((current) => current?.id === piece.id &&
       current.renderedDataUrl === piece.renderedDataUrl &&
+      current.mediaType === piece.mediaType &&
+      current.videoUri === piece.videoUri &&
+      current.videoFilePath === piece.videoFilePath &&
       current.layout === piece.layout &&
       JSON.stringify(current.recipe) === JSON.stringify(piece.recipe) ? current : linked);
     setScreen("share");
@@ -600,6 +705,9 @@ export default function App() {
           resumeCamera={resumeCamera}
           onCameraConnected={setResumeCamera}
           onCaptureFrame={handleCaptureFrame}
+          onCaptureVideo={handleCaptureVideo}
+          onDevelopPhoto={handleOpenPhotoInDevelop}
+          onOpenVideoInCompose={handleOpenVideoInCompose}
           framePreset={frameSession.preset}
           capturedForPreset={frameSessionPhotos.filter(Boolean).length}
           capturedSlotPhotos={frameSessionPhotos}
@@ -681,6 +789,7 @@ export default function App() {
               return promise;
             }
           }}
+          onImportVideos={handleImportVideos}
           onLoadSamplePhotos={() => void updateState(addStudioRollPhotos)}
           onOpenContactSheet={() => setContactSheetRollId(activeRoll.id)}
           onResumeParkedRoll={(stock) =>
@@ -750,8 +859,15 @@ export default function App() {
               setNotice("Look copied. Paste onto multiple photos in Roll.");
             }}
             onUpdateRecipe={handleUpdateActiveRecipe}
+            onUpdateVideoMeta={handleUpdateActiveVideoMeta}
             onBack={() => setScreen(developFrom)}
-            onCompose={() => developFrom === "compose" && draft ? setScreen("compose") : handleCreatePieceFromPhotos("sprocket-135", [activePhoto])}
+            onCompose={() =>
+              developFrom === "compose" && draft
+                ? setScreen("compose")
+                : activePhoto.mediaType === "video"
+                  ? handleOpenVideoInCompose(activePhoto)
+                  : handleCreatePieceFromPhotos("sprocket-135", [activePhoto])
+            }
             onPrevPhoto={photoIdx > 0 ? () => setActivePhotoId(state.photos[photoIdx - 1].id) : undefined}
             onNextPhoto={photoIdx >= 0 && photoIdx < state.photos.length - 1 ? () => setActivePhotoId(state.photos[photoIdx + 1].id) : undefined}
             onDeletePhoto={photoIdx >= 0 ? () => {
@@ -781,6 +897,7 @@ export default function App() {
           onRemovePhoto={(photoId) => setDraft((current) => current && { ...current, photoIds: current.photoIds.filter((id) => id !== photoId) })}
           onSwapPhotos={swapDraftPhotos}
           onImportPhoto={(url) => importDraftPhoto(draft.id, url)}
+          onImportVideo={(payload) => importDraftVideo(draft.id, payload)}
           onEditPhoto={(photoId) => {
             setActivePhotoId(photoId);
             setDevelopFrom("compose");
@@ -801,7 +918,7 @@ export default function App() {
       {sharePiece && (
         <div className="h-full" hidden={screen !== "share"}>
           <ShareScreen
-            key={sharePiece.createdAt}
+            key={`${sharePiece.id}-${sharePiece.createdAt}-${sharePiece.videoUri ?? ""}`}
             piece={sharePiece}
             onBack={() => setScreen(draft && composeFrom !== "share" ? "compose" : "roll")}
             onEditInCompose={() => {
@@ -826,6 +943,14 @@ export default function App() {
                 stockOverride: sharePiece.stockOverride,
                 photoOffsets: sharePiece.photoOffsets,
                 photoIds: sharePiece.photoIds,
+                mediaType: sharePiece.mediaType,
+                videoUri: sharePiece.videoUri,
+                videoFilePath: sharePiece.videoFilePath,
+                videoDuration: sharePiece.videoDuration,
+                videoAudioMode: sharePiece.videoAudioMode,
+                videoAudioSlot: sharePiece.videoAudioSlot,
+                videoDurationMode: sharePiece.videoDurationMode,
+                videoFps: sharePiece.videoFps,
               });
               setComposeFrom("share");
               setScreen("compose");

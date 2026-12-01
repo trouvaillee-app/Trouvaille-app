@@ -4,19 +4,25 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
+  Clock,
   Eraser,
+  Film,
   ImagePlus,
   Images,
   Maximize2,
   Minimize2,
   Palette,
+  Pause,
   Pencil,
+  Play,
   Plus,
   Ratio,
   RotateCcw,
   Share,
   SlidersHorizontal,
   Type,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import type {
@@ -29,6 +35,9 @@ import type {
   RollPhotoItem,
   TemplateCategory,
   TemplatePaperTone,
+  VideoAudioMode,
+  VideoDurationMode,
+  VideoMediaMeta,
 } from "@/types";
 import {
   CAMERA_FRAME_PRESETS,
@@ -46,13 +55,90 @@ import {
   TEMPLATE_CATEGORIES,
 } from "@/lib/framePresets";
 import { createDefaultRecipe, FILM_STOCKS } from "@/lib/filmStocks";
-import { renderComposedPieceToDataUrl } from "@/lib/posterComposer";
-import { saveImageToGallery } from "@/lib/saveToGallery";
+import { renderComposedPieceToDataUrl, type ComposeRenderOptions } from "@/lib/posterComposer";
+import {
+  buildAudioPlan,
+  collectUniqueVideos,
+  ComposeVideoSession,
+  computeComposedDuration,
+  exportComposedVideo,
+  getClipTrimBounds,
+  MAX_UNIQUE_VIDEOS_PER_PIECE,
+} from "@/lib/composeVideoEngine";
+import { isNativeIosCameraSupported, pickNativeVideo } from "@/lib/nativeCamera";
+import { extractVideoPosterAndMeta, saveWebVideoBlob } from "@/lib/videoStorage";
+import { saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
 import { triggerSelectionHaptic, triggerSuccessHaptic } from "@/lib/haptics";
 import { FilmCanvas } from "./FilmCanvas";
 import { FrameTemplateArt } from "./FrameTemplateArt";
 import { GlassSheet } from "./GlassSheet";
 import "./ComposeScreen.reform.css";
+
+export interface ComposeImportedVideoPayload {
+  posterDataUrl: string;
+  videoUri?: string;
+  videoFilePath?: string;
+  videoMeta: VideoMediaMeta;
+  caption?: string;
+  replaceSlotIndex?: number;
+}
+
+function formatDurationBadge(sec?: number): string {
+  const safe = Math.max(0, Math.round(Number.isFinite(sec) ? (sec ?? 0) : 0));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+async function ensureComposeFontsLoaded(
+  layout: ComposeLayout,
+  titleFont: ComposeDraft["titleFont"],
+): Promise<void> {
+  if (typeof document === "undefined" || !document.fonts?.load) return;
+  const loads: Promise<FontFace[]>[] = [];
+  if (
+    titleFont === "instrument-italic"
+    || layout === "magazine-cover"
+    || layout === "monograph"
+    || layout === "poetry-frames"
+    || layout === "photo-dump"
+    || layout === "spiral-journal"
+    || layout === "cinema-poster"
+    || layout === "editorial-letter"
+    || layout === "quad-strip"
+    || layout === "layered-note"
+    || layout === "sonder-collage"
+  ) {
+    loads.push(document.fonts.load('italic 16px "Instrument Serif"'));
+  }
+  if (
+    layout === "editorial-essay"
+    || layout === "knockout-poster"
+    || layout === "sonder-collage"
+  ) {
+    loads.push(document.fonts.load('400 24px "Instrument Serif"'));
+  }
+  if (
+    titleFont === "handwritten"
+    || layout === "polaroid-script"
+    || layout === "film-diary"
+    || layout === "polaroid-pinboard"
+    || layout === "editorial-scribble"
+    || layout === "moodboard-4"
+  ) {
+    loads.push(document.fonts.load('500 24px "Caveat"'));
+  }
+  if (
+    titleFont === "condensed"
+    || layout === "cinephile"
+    || layout === "magazine-cover"
+    || layout === "cinema-poster"
+    || layout === "editorial-poster"
+  ) {
+    loads.push(document.fonts.load('400 24px "Bebas Neue"'));
+  }
+  if (loads.length) await Promise.allSettled(loads);
+}
 
 const FONT_OPTIONS: { id: ComposeDraft["titleFont"]; label: string }[] = [
   { id: "instrument-italic", label: "Instrument" },
@@ -129,6 +215,7 @@ export function ComposeScreen({
   onRemovePhoto,
   onSwapPhotos,
   onImportPhoto,
+  onImportVideo,
   onEditPhoto,
   onBack,
   onSavePiece,
@@ -146,6 +233,7 @@ export function ComposeScreen({
   onRemovePhoto: (photoId: string) => void;
   onSwapPhotos: (fromIndex: number, toIndex: number) => void;
   onImportPhoto: (url: string) => void;
+  onImportVideo?: (payload: ComposeImportedVideoPayload) => void;
   onEditPhoto?: (photoId: string) => void;
   onBack: () => void;
   onSavePiece: (piece: ComposedPosterItem) => Promise<void>;
@@ -168,12 +256,23 @@ export function ComposeScreen({
   } | null>(null);
   const [savedNotice, setSavedNotice] = useState("");
   const [saving, setSaving] = useState(false);
+  const [exportProgress, setExportProgress] = useState<number | null>(null);
   const [saveError, setSaveError] = useState("");
   const [importError, setImportError] = useState(false);
+  const [importingVideo, setImportingVideo] = useState(false);
   const [preview, setPreview] = useState<{ key: string; url: string }>();
   const [failedKey, setFailedKey] = useState("");
+  const [liveReady, setLiveReady] = useState(false);
+  const [livePlaying, setLivePlaying] = useState(true);
+  const [liveTime, setLiveTime] = useState(0);
+  const [liveDuration, setLiveDuration] = useState(0);
 
   const fileInput = useRef<HTMLInputElement>(null);
+  const videoFileInput = useRef<HTMLInputElement>(null);
+  const liveCanvasRef = useRef<HTMLCanvasElement>(null);
+  const sessionRef = useRef<ComposeVideoSession | null>(null);
+  const offsetsRef = useRef<Record<string, PhotoCropOffset> | undefined>(draft.photoOffsets);
+  const exportAbortRef = useRef<AbortController | null>(null);
   const quickTextInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const thumbRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
@@ -183,9 +282,14 @@ export function ComposeScreen({
   const savedNoticeTimer = useRef<number>(undefined);
   const textHintTimer = useRef<number>(undefined);
 
+  useEffect(() => {
+    offsetsRef.current = draft.photoOffsets;
+  }, [draft.photoOffsets]);
+
   useEffect(() => () => {
     window.clearTimeout(savedNoticeTimer.current);
     window.clearTimeout(textHintTimer.current);
+    exportAbortRef.current?.abort();
   }, []);
 
   useEffect(() => {
@@ -306,10 +410,41 @@ export function ComposeScreen({
     usedPhotos.map((photo) => [photo.id, photo.recipe]),
   ]);
 
+  const uniqueVideos = useMemo(() => collectUniqueVideos(usedPhotos, Infinity), [usedPhotos]);
+  const hasVideo = uniqueVideos.length > 0;
+  const uniqueVideoIds = useMemo(() => new Set(uniqueVideos.map((v) => v.id)), [uniqueVideos]);
+  const videoLimitReached = uniqueVideos.length >= MAX_UNIQUE_VIDEOS_PER_PIECE;
+  const videoSlotIndices = useMemo(
+    () => usedPhotos.reduce<number[]>((acc, p, idx) => {
+      if (p.mediaType === "video") acc.push(idx);
+      return acc;
+    }, []),
+    [usedPhotos],
+  );
+  const audioMode: VideoAudioMode = draft.videoAudioMode ?? "primary";
+  const durationMode: VideoDurationMode = draft.videoDurationMode ?? "longest";
+  const videoFps = draft.videoFps ?? 24;
+  const activeAudioPlan = useMemo(
+    () => buildAudioPlan(usedPhotos, audioMode, draft.videoAudioSlot),
+    [usedPhotos, audioMode, draft.videoAudioSlot],
+  );
+  const activeAudioSlotIndex = activeAudioPlan.length === 1 ? activeAudioPlan[0].slotIndex : null;
+  const longestDurationSec = useMemo(() => computeComposedDuration(uniqueVideos, "longest"), [uniqueVideos]);
+  const shortestDurationSec = useMemo(() => computeComposedDuration(uniqueVideos, "shortest"), [uniqueVideos]);
+  const durationDiffers = useMemo(() => {
+    if (uniqueVideos.length < 2) return false;
+    const durs = uniqueVideos.map((v) => getClipTrimBounds(v).duration);
+    return Math.max(...durs) - Math.min(...durs) > 1;
+  }, [uniqueVideos]);
+  const rollHasAnyVideos = useMemo(
+    () => hasVideo || rollPhotos.some((p) => p.mediaType === "video"),
+    [hasVideo, rollPhotos],
+  );
+
   const artStyle = { "--art-ratio": getPosterRatio(draft.aspect) } as CSSProperties;
   const waitingForPhotos = missingCount > 0 || needed > 0;
   const canAddPhoto = missingCount > 0 || usedPhotos.length < selectedLayout.maxPhotos;
-  const ready = !waitingForPhotos && preview?.key === renderKey;
+  const ready = !waitingForPhotos && (hasVideo ? liveReady : preview?.key === renderKey);
   const rollCandidates = rollPhotos.filter((photo) => !photos.some((selected) => selected.id === photo.id));
   const missingMessage = missingCount === 1
     ? "One source photo is missing. Choose a replacement to keep editing."
@@ -352,58 +487,15 @@ export function ComposeScreen({
     return () => window.clearTimeout(textHintTimer.current);
   }, [draft.layout, showTitle, textZones]);
 
+  // Static photo-only preview (0% idle CPU when no video is in the piece)
   useEffect(() => {
-    if (waitingForPhotos) return;
+    if (waitingForPhotos || hasVideo) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
         logos ??= Promise.all([loadLogo("/logo-dark.png"), loadLogo("/logo-light.png")]);
         const [logoDark, logoLight] = await logos;
-        if (typeof document !== "undefined" && document.fonts?.load) {
-          const loads: Promise<FontFace[]>[] = [];
-          if (
-            draft.titleFont === "instrument-italic"
-            || draft.layout === "magazine-cover"
-            || draft.layout === "monograph"
-            || draft.layout === "poetry-frames"
-            || draft.layout === "photo-dump"
-            || draft.layout === "spiral-journal"
-            || draft.layout === "cinema-poster"
-            || draft.layout === "editorial-letter"
-            || draft.layout === "quad-strip"
-            || draft.layout === "layered-note"
-            || draft.layout === "sonder-collage"
-          ) {
-            loads.push(document.fonts.load('italic 16px "Instrument Serif"'));
-          }
-          if (
-            draft.layout === "editorial-essay"
-            || draft.layout === "knockout-poster"
-            || draft.layout === "sonder-collage"
-          ) {
-            loads.push(document.fonts.load('400 24px "Instrument Serif"'));
-          }
-          if (
-            draft.titleFont === "handwritten"
-            || draft.layout === "polaroid-script"
-            || draft.layout === "film-diary"
-            || draft.layout === "polaroid-pinboard"
-            || draft.layout === "editorial-scribble"
-            || draft.layout === "moodboard-4"
-          ) {
-            loads.push(document.fonts.load('500 24px "Caveat"'));
-          }
-          if (
-            draft.titleFont === "condensed"
-            || draft.layout === "cinephile"
-            || draft.layout === "magazine-cover"
-            || draft.layout === "cinema-poster"
-            || draft.layout === "editorial-poster"
-          ) {
-            loads.push(document.fonts.load('400 24px "Bebas Neue"'));
-          }
-          if (loads.length) await Promise.allSettled(loads);
-        }
+        await ensureComposeFontsLoaded(draft.layout, draft.titleFont);
         if (cancelled) return;
         const url = await renderComposedPieceToDataUrl({
           layout: draft.layout,
@@ -440,12 +532,147 @@ export function ComposeScreen({
     authorHandle,
     highResExport,
     waitingForPhotos,
+    hasVideo,
     renderKey,
     effectiveTitle,
     effectiveSubtitle,
     effectiveTextFields,
     usedPhotos,
   ]);
+
+  const buildRenderOptions = (
+    logoDark: HTMLImageElement | null,
+    logoLight: HTMLImageElement | null,
+    offsetsOverride?: Record<string, PhotoCropOffset>,
+  ): ComposeRenderOptions => ({
+    layout: draft.layout,
+    aspect: draft.aspect,
+    title: effectiveTitle,
+    subtitle: effectiveSubtitle,
+    textFields: showTitle ? effectiveTextFields : undefined,
+    showTitle,
+    authorHandle,
+    titleFont: draft.titleFont,
+    paperTone: activePaperTone,
+    showCredits,
+    photoOffsets: offsetsOverride ?? draft.photoOffsets,
+    highRes: false,
+    photos: usedPhotos,
+    logoDark,
+    logoLight,
+  });
+
+  // Live 540px mixed photo+video preview session (mounted ONLY when >=1 video is in draft)
+  const latestRenderOptsRef = useRef(buildRenderOptions);
+  latestRenderOptsRef.current = buildRenderOptions;
+
+  useEffect(() => {
+    if (!hasVideo || waitingForPhotos) {
+      sessionRef.current?.dispose();
+      sessionRef.current = null;
+      setLiveReady(false);
+      return;
+    }
+    const canvas = liveCanvasRef.current;
+    if (!canvas) return;
+    let cancelled = false;
+    setLiveReady(false);
+    setLiveDuration(computeComposedDuration(uniqueVideos, durationMode));
+
+    const session = new ComposeVideoSession(
+      canvas,
+      latestRenderOptsRef.current(null, null, offsetsRef.current),
+      {
+        previewWidth: 540,
+        fps: videoFps,
+        audioMode,
+        audioSlotIndex: draft.videoAudioSlot,
+        durationMode,
+        autoPlay: true,
+        onReady: () => {
+          if (!cancelled) setLiveReady(true);
+        },
+        onPlayingChange: (playing) => {
+          if (!cancelled) setLivePlaying(playing);
+        },
+        onTimeUpdate: (t, dur) => {
+          if (!cancelled) {
+            setLiveTime(t);
+            setLiveDuration(dur);
+          }
+        },
+        onError: () => {
+          if (!cancelled) setFailedKey(renderKey);
+        },
+      },
+    );
+    sessionRef.current = session;
+
+    void (async () => {
+      logos ??= Promise.all([loadLogo("/logo-dark.png"), loadLogo("/logo-light.png")]);
+      const [logoDark, logoLight] = await logos;
+      await ensureComposeFontsLoaded(draft.layout, draft.titleFont);
+      if (!cancelled && sessionRef.current === session) {
+        session.updateOptions(latestRenderOptsRef.current(logoDark, logoLight, offsetsRef.current));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      session.dispose();
+      if (sessionRef.current === session) sessionRef.current = null;
+    };
+  // Only recreate decoder session when entering/leaving video stage; options update live below.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasVideo, waitingForPhotos]);
+
+  // Live-update existing ComposeVideoSession without tearing down active <video> decoders
+  useEffect(() => {
+    const session = sessionRef.current;
+    if (!hasVideo || waitingForPhotos || !session) return;
+    let cancelled = false;
+    void (async () => {
+      logos ??= Promise.all([loadLogo("/logo-dark.png"), loadLogo("/logo-light.png")]);
+      const [logoDark, logoLight] = await logos;
+      await ensureComposeFontsLoaded(draft.layout, draft.titleFont);
+      if (cancelled || sessionRef.current !== session) return;
+      session.updateOptions(
+        latestRenderOptsRef.current(logoDark, logoLight, offsetsRef.current),
+        {
+          fps: videoFps,
+          audioMode,
+          audioSlotIndex: draft.videoAudioSlot,
+          durationMode,
+        },
+      );
+      setLiveDuration(session.getDuration());
+    })();
+    return () => { cancelled = true; };
+  }, [
+    hasVideo,
+    waitingForPhotos,
+    draft.layout,
+    draft.aspect,
+    draft.titleFont,
+    activePaperTone,
+    showTitle,
+    showCredits,
+    authorHandle,
+    effectiveTitle,
+    effectiveSubtitle,
+    effectiveTextFields,
+    usedPhotos,
+    draft.photoOffsets,
+    audioMode,
+    draft.videoAudioSlot,
+    durationMode,
+    videoFps,
+  ]);
+
+  // Pause live preview cleanly while modals/sheets/export are active
+  useEffect(() => {
+    sessionRef.current?.setModalPaused(Boolean(sheet || editingTextZoneId || saving));
+  }, [sheet, editingTextZoneId, saving]);
 
   const update = (changes: Partial<ComposeDraft>) => {
     setSavedNotice("");
@@ -454,12 +681,13 @@ export function ComposeScreen({
   };
 
   const commitPhotoOffset = (photoId: string, nextOffset: PhotoCropOffset) => {
-    update({
-      photoOffsets: {
-        ...draft.photoOffsets,
-        [photoId]: nextOffset,
-      },
-    });
+    const nextOffsets = {
+      ...offsetsRef.current,
+      [photoId]: nextOffset,
+    };
+    offsetsRef.current = nextOffsets;
+    sessionRef.current?.setPhotoOffsets(nextOffsets);
+    update({ photoOffsets: nextOffsets });
   };
 
   const resetSlotOffset = (photoId: string) => {
@@ -468,13 +696,188 @@ export function ComposeScreen({
   };
 
   const resetAllOffsets = () => {
+    offsetsRef.current = undefined;
+    sessionRef.current?.setPhotoOffsets(undefined);
     update({ photoOffsets: undefined });
     void triggerSelectionHaptic();
   };
 
+  const handleImportVideoAction = async () => {
+    if (!onImportVideo || importingVideo) return;
+    setImportError(false);
+    if (isNativeIosCameraSupported()) {
+      setImportingVideo(true);
+      try {
+        const picked = await pickNativeVideo();
+        if (picked.cancelled || !picked.posterDataUrl) return;
+        const replaceSlotIndex = (!canAddPhoto || swapSourceIndex !== null) ? (swapSourceIndex ?? 0) : undefined;
+        onImportVideo({
+          posterDataUrl: picked.posterDataUrl,
+          videoUri: picked.webPath || picked.filePath,
+          videoFilePath: picked.filePath,
+          videoMeta: {
+            durationSec: picked.durationSec ?? 3,
+            width: picked.width ?? 1080,
+            height: picked.height ?? 1920,
+            fps: picked.fps ?? 24,
+            hasAudio: picked.hasAudio ?? true,
+          },
+          replaceSlotIndex,
+        });
+        if (replaceSlotIndex !== undefined) {
+          setSwapSourceIndex(null);
+          setSheet(undefined);
+        } else if (missingCount <= 1 && usedPhotos.length + 1 >= selectedLayout.minPhotos) {
+          setSheet(undefined);
+        }
+        void triggerSuccessHaptic();
+      } catch {
+        setImportError(true);
+      } finally {
+        setImportingVideo(false);
+      }
+      return;
+    }
+    videoFileInput.current?.click();
+  };
+
+  const handleWebVideoFileChange = async (file: File) => {
+    if (!onImportVideo) return;
+    setImportError(false);
+    setImportingVideo(true);
+    try {
+      const id = `vid_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const [meta, videoUri] = await Promise.all([
+        extractVideoPosterAndMeta(file, 24),
+        saveWebVideoBlob(id, file),
+      ]);
+      const replaceSlotIndex = (!canAddPhoto || swapSourceIndex !== null) ? (swapSourceIndex ?? 0) : undefined;
+      onImportVideo({
+        posterDataUrl: meta.posterDataUrl,
+        videoUri,
+        videoMeta: {
+          durationSec: meta.durationSec,
+          width: meta.width,
+          height: meta.height,
+          fps: meta.fps,
+          hasAudio: meta.hasAudio,
+        },
+        caption: file.name.replace(/\.[^.]+$/, "") || "Imported clip",
+        replaceSlotIndex,
+      });
+      if (replaceSlotIndex !== undefined) {
+        setSwapSourceIndex(null);
+        setSheet(undefined);
+      } else if (missingCount <= 1 && usedPhotos.length + 1 >= selectedLayout.minPhotos) {
+        setSheet(undefined);
+      }
+      void triggerSuccessHaptic();
+    } catch {
+      setImportError(true);
+    } finally {
+      setImportingVideo(false);
+    }
+  };
+
   const save = async (share: boolean) => {
     const first = usedPhotos[0];
-    if (!ready || !preview || !first || saving) return;
+    if (!ready || !first || saving) return;
+
+    const filteredOffsets = draft.photoOffsets && Object.fromEntries(
+      Object.entries(draft.photoOffsets).filter(([id]) => usedPhotos.some((photo) => photo.id === id)),
+    );
+    const slug = effectiveTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "trouvaille";
+
+    if (hasVideo) {
+      const controller = new AbortController();
+      exportAbortRef.current = controller;
+      setSaving(true);
+      setExportProgress(0);
+      setSaveError("");
+      try {
+        logos ??= Promise.all([loadLogo("/logo-dark.png"), loadLogo("/logo-light.png")]);
+        const [logoDark, logoLight] = await logos;
+        await ensureComposeFontsLoaded(draft.layout, draft.titleFont);
+
+        const exported = await exportComposedVideo({
+          renderOptions: buildRenderOptions(logoDark, logoLight, filteredOffsets),
+          fps: videoFps,
+          durationMode,
+          audioMode,
+          audioSlotIndex: draft.videoAudioSlot,
+          saveToPhotos: !share,
+          outputName: `${slug}-${draft.layout}`,
+          signal: controller.signal,
+          onProgress: (p) => setExportProgress(p),
+        });
+
+        const piece: ComposedPosterItem = {
+          id: draft.id,
+          title: effectiveTitle,
+          subtitle: effectiveSubtitle,
+          textFields: showTitle && Object.keys(effectiveTextFields).length ? effectiveTextFields : undefined,
+          showTitle,
+          layout: draft.layout,
+          aspect: draft.aspect,
+          titleFont: draft.titleFont,
+          paperTone: activePaperTone,
+          showCredits,
+          stockOverride: draft.stockOverride,
+          photoOffsets: filteredOffsets,
+          photoIds: usedPhotos.map((photo) => photo.id),
+          mediaType: "video",
+          videoUri: exported.videoUri,
+          videoFilePath: exported.filePath,
+          videoDuration: exported.durationSec,
+          videoAudioMode: audioMode,
+          videoAudioSlot: draft.videoAudioSlot,
+          videoDurationMode: durationMode,
+          videoFps,
+          stock: first.recipe.stock,
+          recipe: first.recipe,
+          parentRecipe: first.parentRecipe,
+          renderedDataUrl: exported.posterDataUrl || first.originalDataUrl,
+          createdAt: new Date().toISOString(),
+        };
+
+        await onSavePiece(piece);
+        if (share) {
+          onContinueToShare(piece);
+          return;
+        }
+        if (exported.savedToPhotos) {
+          void triggerSuccessHaptic();
+          setSavedNotice("Saved to Photos");
+        } else {
+          const res = await saveVideoToLibrary({
+            filePath: exported.filePath,
+            blob: exported.blob,
+            videoUri: exported.videoUri,
+            filename: `${slug}-${draft.layout}.mp4`,
+          });
+          setSavedNotice(res.destination === "photos" ? "Saved to Photos" : "Saved");
+        }
+        window.clearTimeout(savedNoticeTimer.current);
+        savedNoticeTimer.current = window.setTimeout(() => setSavedNotice(""), 2400);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        const msg = String(err);
+        if (/PERMISSION_DENIED/i.test(msg)) {
+          setSaveError("Saved to Roll. Allow Photos access in Settings to save directly.");
+        } else {
+          setSaveError("Couldn’t export video. Try again.");
+        }
+      } finally {
+        exportAbortRef.current = null;
+        setExportProgress(null);
+        setSaving(false);
+      }
+      return;
+    }
+
+    if (!preview) return;
     const piece: ComposedPosterItem = {
       id: draft.id,
       title: effectiveTitle,
@@ -487,9 +890,7 @@ export function ComposeScreen({
       paperTone: activePaperTone,
       showCredits,
       stockOverride: draft.stockOverride,
-      photoOffsets: draft.photoOffsets && Object.fromEntries(
-        Object.entries(draft.photoOffsets).filter(([id]) => usedPhotos.some((photo) => photo.id === id)),
-      ),
+      photoOffsets: filteredOffsets,
       photoIds: usedPhotos.map((photo) => photo.id),
       stock: first.recipe.stock,
       recipe: first.recipe,
@@ -505,7 +906,6 @@ export function ComposeScreen({
         onContinueToShare(piece);
         return;
       }
-      const slug = effectiveTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "trouvaille";
       const fileName = `${slug}-${draft.layout}.jpg`;
       const result = await saveImageToGallery(preview.url, fileName);
       setSavedNotice(result.target === "photos" ? "Saved to Photos" : "Saved");
@@ -531,7 +931,7 @@ export function ComposeScreen({
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
 
     const rect = event.currentTarget.getBoundingClientRect();
-    const cur = draft.photoOffsets?.[photo.id] ?? { x: 0, y: 0, zoom: 1 };
+    const cur = offsetsRef.current?.[photo.id] ?? draft.photoOffsets?.[photo.id] ?? { x: 0, y: 0, zoom: 1 };
     const pts = [...pointersRef.current.values()];
 
     if (pts.length === 1) {
@@ -609,14 +1009,23 @@ export function ComposeScreen({
     setSelectedSlot(g.slotIndex);
     setDragVisual({ slotIndex: g.slotIndex, snapX, snapY, zoom: nextZoom });
 
+    const nextOffset: PhotoCropOffset = {
+      x: Number(nextX.toFixed(3)),
+      y: Number(nextY.toFixed(3)),
+      zoom: Number(nextZoom.toFixed(2)),
+    };
+
+    // For live video pieces, mutate offsetsRef & tick canvas directly with zero React re-render lag
+    if (hasVideo && sessionRef.current) {
+      offsetsRef.current = { ...offsetsRef.current, [g.photoId]: nextOffset };
+      sessionRef.current.setPhotoOffsets(offsetsRef.current);
+      return;
+    }
+
     const now = performance.now();
     if (now - lastCommitRef.current >= 95) {
       lastCommitRef.current = now;
-      commitPhotoOffset(g.photoId, {
-        x: Number(nextX.toFixed(3)),
-        y: Number(nextY.toFixed(3)),
-        zoom: Number(nextZoom.toFixed(2)),
-      });
+      commitPhotoOffset(g.photoId, nextOffset);
     }
   };
 
@@ -777,7 +1186,7 @@ export function ComposeScreen({
           }}
         >
           <div className="compose-stage-box">
-            <div className="compose-stage-stack">
+            <div className="compose-stage-stack" data-has-video={hasVideo ? "" : undefined}>
               {missingCount > 0 && savedPreview ? (
                 <img className="editor-art" style={artStyle} src={savedPreview} alt="Saved composition" />
               ) : waitingForPhotos ? (
@@ -850,14 +1259,22 @@ export function ComposeScreen({
                 );
               })}
             </div>
-          ) : preview ? (
+          ) : hasVideo || preview ? (
             <div className="compose-stage-frame" style={artStyle}>
-              <img
-                className="editor-art compose-stage-img"
-                src={preview.url}
-                alt={effectiveTitle || framePreset?.name || "Composition preview"}
-                draggable={false}
-              />
+              {hasVideo ? (
+                <canvas
+                  ref={liveCanvasRef}
+                  className="editor-art compose-stage-img compose-live-canvas"
+                  aria-label={effectiveTitle || framePreset?.name || "Live video composition"}
+                />
+              ) : (
+                <img
+                  className="editor-art compose-stage-img"
+                  src={preview!.url}
+                  alt={effectiveTitle || framePreset?.name || "Composition preview"}
+                  draggable={false}
+                />
+              )}
               <div className="compose-interactive-layer" aria-label="Drag or pinch any frame to reposition">
                 {slotRects.map((slot, slotIndex) => {
                   const photo = usedPhotos.length > 0 ? usedPhotos[slotIndex % usedPhotos.length] : undefined;
@@ -936,6 +1353,129 @@ export function ComposeScreen({
             </div>
           )}
 
+              {hasVideo && !waitingForPhotos && !hudMinimized && (
+                <div className="compose-video-controls" onClick={(e) => e.stopPropagation()}>
+                  <div className="liquid-glass compose-video-transport">
+                    <button
+                      type="button"
+                      className="compose-video-play-btn"
+                      aria-label={livePlaying ? "Pause video preview" : "Play video preview"}
+                      onClick={() => {
+                        sessionRef.current?.togglePlay();
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      {livePlaying ? <Pause size={12} fill="currentColor" aria-hidden="true" /> : <Play size={12} fill="currentColor" aria-hidden="true" />}
+                    </button>
+                    <input
+                      type="range"
+                      className="compose-video-scrubber"
+                      aria-label="Scrub video preview"
+                      min={0}
+                      max={Math.max(0.2, liveDuration || longestDurationSec)}
+                      step={0.04}
+                      value={Math.min(liveTime, Math.max(0.2, liveDuration || longestDurationSec))}
+                      onChange={(e) => {
+                        const nextTime = Number(e.target.value);
+                        setLiveTime(nextTime);
+                        void sessionRef.current?.seek(nextTime);
+                      }}
+                    />
+                    <span className="compose-video-time">
+                      {formatDurationBadge(liveTime)} / {formatDurationBadge(liveDuration || longestDurationSec)}
+                    </span>
+                    {uniqueVideos.length === 1 && (
+                      <button
+                        type="button"
+                        className="compose-video-sound-pill"
+                        aria-pressed={audioMode !== "mute"}
+                        aria-label={audioMode === "mute" ? "Unmute sound" : "Mute sound"}
+                        onClick={() => {
+                          update({ videoAudioMode: audioMode === "mute" ? "primary" : "mute" });
+                          void triggerSelectionHaptic();
+                        }}
+                      >
+                        {audioMode === "mute" ? <VolumeX size={12} aria-hidden="true" /> : <Volume2 size={12} aria-hidden="true" />}
+                        <span>{audioMode === "mute" ? "Muted" : "Sound On"}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {(uniqueVideos.length >= 2 || durationDiffers) && (
+                    <div className="compose-video-audio-row" role="group" aria-label="Video audio and duration">
+                      {uniqueVideos.length >= 2 && (
+                        <>
+                          {videoSlotIndices.map((slotIdx) => {
+                            const isActiveSlotAudio =
+                              audioMode !== "mute"
+                              && audioMode !== "mix"
+                              && activeAudioSlotIndex === slotIdx;
+                            return (
+                              <button
+                                key={`audio-slot-${slotIdx}`}
+                                type="button"
+                                className="liquid-glass compose-video-chip"
+                                aria-pressed={isActiveSlotAudio}
+                                aria-label={`Audio from slot ${slotIdx + 1}`}
+                                onClick={() => {
+                                  update({ videoAudioMode: "slot", videoAudioSlot: slotIdx });
+                                  void triggerSelectionHaptic();
+                                }}
+                              >
+                                <Volume2 size={11} aria-hidden="true" />
+                                <span>#{slotIdx + 1}</span>
+                              </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            className="liquid-glass compose-video-chip"
+                            aria-pressed={audioMode === "mix"}
+                            onClick={() => {
+                              update({ videoAudioMode: audioMode === "mix" ? "primary" : "mix" });
+                              void triggerSelectionHaptic();
+                            }}
+                          >
+                            <span>Mix all</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="liquid-glass compose-video-chip"
+                            aria-pressed={audioMode === "mute"}
+                            onClick={() => {
+                              update({ videoAudioMode: audioMode === "mute" ? "primary" : "mute" });
+                              void triggerSelectionHaptic();
+                            }}
+                          >
+                            <VolumeX size={11} aria-hidden="true" />
+                            <span>Mute</span>
+                          </button>
+                        </>
+                      )}
+                      {durationDiffers && (
+                        <button
+                          type="button"
+                          className="liquid-glass compose-video-chip"
+                          aria-pressed={durationMode === "shortest"}
+                          aria-label="Toggle composed duration mode"
+                          onClick={() => {
+                            update({ videoDurationMode: durationMode === "longest" ? "shortest" : "longest" });
+                            void triggerSelectionHaptic();
+                          }}
+                        >
+                          <Clock size={11} aria-hidden="true" />
+                          <span>
+                            {durationMode === "longest"
+                              ? `Longest (${Math.round(longestDurationSec)}s)`
+                              : `Shortest (${Math.round(shortestDurationSec)}s)`}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="compose-stage-meta">
                 {selectedPhoto && selectedSlot !== null && !dragVisual && !waitingForPhotos ? (
                   <div className="liquid-glass compose-slot-chip" onClick={(e) => e.stopPropagation()}>
@@ -951,6 +1491,24 @@ export function ComposeScreen({
                     >
                       {(selectedPhotoOffset?.zoom ?? 1).toFixed(1)}×
                     </button>
+                    {selectedPhoto.mediaType === "video" && uniqueVideos.length >= 2 && (
+                      <button
+                        type="button"
+                        aria-pressed={audioMode !== "mute" && audioMode !== "mix" && activeAudioSlotIndex === selectedSlot}
+                        onClick={() => {
+                          const isThisActive = audioMode !== "mute" && audioMode !== "mix" && activeAudioSlotIndex === selectedSlot;
+                          update(isThisActive
+                            ? { videoAudioMode: "mute" }
+                            : { videoAudioMode: "slot", videoAudioSlot: selectedSlot });
+                          void triggerSelectionHaptic();
+                        }}
+                      >
+                        {audioMode !== "mute" && audioMode !== "mix" && activeAudioSlotIndex === selectedSlot
+                          ? <Volume2 size={11} aria-hidden="true" />
+                          : <VolumeX size={11} aria-hidden="true" />}
+                        {" "}Audio
+                      </button>
+                    )}
                     {onEditPhoto && (
                       <button
                         type="button"
@@ -1540,7 +2098,7 @@ export function ComposeScreen({
 
       {sheet === "photos" && (
         <GlassSheet
-          title={missingCount > 0 ? "Replace photos" : needed ? "Add photos" : "Photos"}
+          title={missingCount > 0 ? "Replace media" : needed ? "Add media" : "Media"}
           onClose={() => { setSwapSourceIndex(null); setSheet(undefined); }}
         >
           {missingCount > 0 && <p className="editor-note mt-2">{missingMessage}</p>}
@@ -1548,23 +2106,42 @@ export function ComposeScreen({
           {photos.length > 0 && (
             <div className="mt-3">
               <div className="compose-photos-bar-head">
-                <span>
-                  {swapSourceIndex !== null
-                    ? photos.length > 1
-                      ? `Slot ${swapSourceIndex + 1} selected · tap another to swap or pick below`
-                      : "Pick a photo below to replace"
-                    : photos.length > 1
-                      ? "Tap two slots to swap order"
-                      : "Selected frame"}
+                <span className="compose-photos-bar-title">
+                  <span>
+                    {swapSourceIndex !== null
+                      ? photos.length > 1
+                        ? `Slot ${swapSourceIndex + 1} selected · tap another to swap or pick below`
+                        : "Pick media below to replace"
+                      : photos.length > 1
+                        ? "Tap two slots to swap order"
+                        : "Selected frame"}
+                  </span>
+                  {rollHasAnyVideos && (
+                    <span
+                      className="compose-video-quota-badge"
+                      data-full={videoLimitReached ? "" : undefined}
+                    >
+                      {uniqueVideos.length}/{MAX_UNIQUE_VIDEOS_PER_PIECE} videos
+                    </span>
+                  )}
                 </span>
                 {needed > 0 && rollCandidates.length > 0 ? (
                   <button
                     type="button"
                     className="compose-reset-link"
                     onClick={() => {
-                      const batch = rollCandidates.slice(0, needed);
-                      for (const candidate of batch) onAddPhoto(candidate.id);
-                      if (batch.length >= needed) setSheet(undefined);
+                      let videoCount = uniqueVideos.length;
+                      const picked: RollPhotoItem[] = [];
+                      for (const candidate of rollCandidates) {
+                        if (picked.length >= needed) break;
+                        if (candidate.mediaType === "video") {
+                          if (videoCount >= MAX_UNIQUE_VIDEOS_PER_PIECE) continue;
+                          videoCount += 1;
+                        }
+                        picked.push(candidate);
+                      }
+                      for (const candidate of picked) onAddPhoto(candidate.id);
+                      if (picked.length >= needed) setSheet(undefined);
                       void triggerSuccessHaptic();
                     }}
                   >
@@ -1577,9 +2154,15 @@ export function ComposeScreen({
                 )}
               </div>
 
-              <div className="compose-slot-strip" aria-label="Selected photographs">
+              <div className="compose-slot-strip" aria-label="Selected media">
                 {photos.map((photo, i) => {
                   const isSwapSource = swapSourceIndex === i;
+                  const isVideo = photo.mediaType === "video";
+                  const isSlotAudioActive =
+                    isVideo
+                    && audioMode !== "mute"
+                    && audioMode !== "mix"
+                    && activeAudioSlotIndex === i;
                   return (
                     <div
                       key={`${photo.id}-${i}`}
@@ -1589,7 +2172,7 @@ export function ComposeScreen({
                       <button
                         type="button"
                         className="compose-slot-card-btn"
-                        aria-label={`Slot ${i + 1}`}
+                        aria-label={`Slot ${i + 1}${isVideo ? " video" : ""}`}
                         aria-pressed={isSwapSource}
                         onClick={() => {
                           if (swapSourceIndex === null) {
@@ -1607,12 +2190,36 @@ export function ComposeScreen({
                       >
                         <img src={photo.previewDataUrl ?? photo.originalDataUrl} alt="" loading="lazy" />
                         <span className="compose-slot-badge">{i + 1}</span>
+                        {isVideo && (
+                          <span className="compose-media-duration-pill">
+                            <Play size={8} fill="currentColor" aria-hidden="true" />
+                            {formatDurationBadge(photo.videoMeta?.durationSec)}
+                          </span>
+                        )}
                       </button>
+                      {isVideo && videoSlotIndices.length >= 2 && (
+                        <button
+                          type="button"
+                          className="compose-slot-audio-btn"
+                          data-active={isSlotAudioActive ? "" : undefined}
+                          aria-label={isSlotAudioActive ? `Mute slot ${i + 1}` : `Use audio from slot ${i + 1}`}
+                          aria-pressed={isSlotAudioActive}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            update(isSlotAudioActive
+                              ? { videoAudioMode: "mute" }
+                              : { videoAudioMode: "slot", videoAudioSlot: i });
+                            void triggerSelectionHaptic();
+                          }}
+                        >
+                          {isSlotAudioActive ? <Volume2 size={10} aria-hidden="true" /> : <VolumeX size={10} aria-hidden="true" />}
+                        </button>
+                      )}
                       {photos.length > 1 && missingCount === 0 && (
                         <button
                           type="button"
                           className="compose-slot-remove"
-                          aria-label={`Remove photo ${i + 1}`}
+                          aria-label={`Remove slot ${i + 1}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             setSavedNotice("");
@@ -1627,15 +2234,29 @@ export function ComposeScreen({
                   );
                 })}
                 {canAddPhoto && (
-                  <button
-                    type="button"
-                    className="compose-slot-add"
-                    aria-label="Import photo"
-                    onClick={() => fileInput.current?.click()}
-                  >
-                    <ImagePlus size={18} strokeWidth={1.7} />
-                    <span>Import</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="compose-slot-add"
+                      aria-label="Import photo"
+                      onClick={() => fileInput.current?.click()}
+                    >
+                      <ImagePlus size={18} strokeWidth={1.7} />
+                      <span>Photo</span>
+                    </button>
+                    {onImportVideo && (
+                      <button
+                        type="button"
+                        className="compose-slot-add"
+                        aria-label="Import video"
+                        disabled={videoLimitReached || importingVideo}
+                        onClick={() => void handleImportVideoAction()}
+                      >
+                        <Film size={18} strokeWidth={1.7} />
+                        <span>{importingVideo ? "Loading…" : "Video"}</span>
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -1652,6 +2273,7 @@ export function ComposeScreen({
             hidden
             onChange={(event) => {
               const file = event.target.files?.[0];
+              event.target.value = "";
               if (!file) return;
               setImportError(false);
               const reader = new FileReader();
@@ -1666,45 +2288,114 @@ export function ComposeScreen({
             }}
           />
 
+          <input
+            ref={videoFileInput}
+            type="file"
+            accept="video/*"
+            hidden
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              void handleWebVideoFileChange(file);
+            }}
+          />
+
           {!canAddPhoto && (
-            <button type="button" className="control-quiet mt-2 w-full" onClick={() => fileInput.current?.click()}>
-              <ImagePlus size={16} /> Import from device
-            </button>
+            <div className="compose-import-row mt-2">
+              <button type="button" className="control-quiet flex-1" onClick={() => fileInput.current?.click()}>
+                <ImagePlus size={16} /> Import Photo
+              </button>
+              {onImportVideo && (
+                <button
+                  type="button"
+                  className="control-quiet flex-1"
+                  disabled={(videoLimitReached && photos[swapSourceIndex ?? 0]?.mediaType !== "video") || importingVideo}
+                  onClick={() => void handleImportVideoAction()}
+                >
+                  <Film size={16} /> {importingVideo ? "Loading…" : "Import Video"}
+                </button>
+              )}
+            </div>
           )}
-          {importError && <p className="mt-2 text-sm" role="alert">Couldn’t open this photo.</p>}
+          {importError && <p className="mt-2 text-sm" role="alert">Couldn’t open this file.</p>}
 
           {!!rollCandidates.length && (canAddPhoto || swapSourceIndex !== null || photos.length === 1) && (
             <div className="mt-3">
               <p className="editor-note mb-1.5">From your roll</p>
               <div className="compose-roll-grid" aria-label="From your roll">
-                {rollCandidates.map((photo, i) => (
-                  <button
-                    type="button"
-                    key={photo.id}
-                    aria-label={`Use ${photo.caption || `photo ${i + 1}`}`}
-                    onClick={() => {
-                      setSavedNotice("");
-                      if (!canAddPhoto && onReplacePhoto) {
-                        const targetSlot = swapSourceIndex ?? 0;
-                        onReplacePhoto(targetSlot, photo.id);
-                        setSwapSourceIndex(null);
-                        setSheet(undefined);
-                      } else {
-                        onAddPhoto(photo.id);
-                        if (missingCount <= 1 && usedPhotos.length + 1 >= selectedLayout.minPhotos) {
+                {rollCandidates.map((photo, i) => {
+                  const isVideo = photo.mediaType === "video";
+                  const replacingSlot = (!canAddPhoto || swapSourceIndex !== null)
+                    ? photos[swapSourceIndex ?? 0]
+                    : undefined;
+                  const replacingVideo = replacingSlot?.mediaType === "video";
+                  const blockedByLimit =
+                    isVideo
+                    && videoLimitReached
+                    && !uniqueVideoIds.has(photo.id)
+                    && !replacingVideo;
+                  return (
+                    <button
+                      type="button"
+                      key={photo.id}
+                      className="compose-roll-tile"
+                      disabled={blockedByLimit}
+                      aria-label={`Use ${photo.caption || `${isVideo ? "video" : "photo"} ${i + 1}`}`}
+                      onClick={() => {
+                        if (blockedByLimit) return;
+                        setSavedNotice("");
+                        if ((!canAddPhoto || swapSourceIndex !== null) && onReplacePhoto) {
+                          const targetSlot = swapSourceIndex ?? 0;
+                          onReplacePhoto(targetSlot, photo.id);
+                          setSwapSourceIndex(null);
                           setSheet(undefined);
+                        } else {
+                          onAddPhoto(photo.id);
+                          if (missingCount <= 1 && usedPhotos.length + 1 >= selectedLayout.minPhotos) {
+                            setSheet(undefined);
+                          }
                         }
-                      }
-                      void triggerSelectionHaptic();
-                    }}
-                  >
-                    <img src={photo.previewDataUrl ?? photo.originalDataUrl} alt="" loading="lazy" />
-                  </button>
-                ))}
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      <img src={photo.previewDataUrl ?? photo.originalDataUrl} alt="" loading="lazy" />
+                      {isVideo && (
+                        <span className="compose-media-duration-pill">
+                          <Play size={8} fill="currentColor" aria-hidden="true" />
+                          {formatDurationBadge(photo.videoMeta?.durationSec)}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
         </GlassSheet>
+      )}
+
+      {exportProgress !== null && (
+        <div className="compose-export-overlay" role="dialog" aria-modal="true" aria-label="Exporting video">
+          <div className="liquid-glass compose-export-card">
+            <p className="compose-export-title">
+              Exporting {Math.round(exportProgress * 100)}%…
+            </p>
+            <div className="compose-export-track" aria-hidden="true">
+              <span
+                className="compose-export-fill"
+                style={{ width: `${Math.max(4, Math.round(exportProgress * 100))}%` }}
+              />
+            </div>
+            <button
+              type="button"
+              className="control-quiet compose-export-cancel"
+              onClick={() => exportAbortRef.current?.abort()}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
       )}
     </main>
   );

@@ -31,6 +31,44 @@ export interface NativeCameraCaptureResult {
   faceCount?: number;
 }
 
+export interface NativeVideoRecordingOptions {
+  fps?: 18 | 24 | 30;
+  withAudio?: boolean;
+  aspect?: string;
+  mirrored?: boolean;
+}
+
+export interface NativeVideoEffectsOptions {
+  halation?: number;
+  bloom?: number;
+  grain?: number;
+  gateWeave?: boolean;
+  shutterFlicker?: boolean;
+}
+
+export interface NativeVideoCaptureResult {
+  filePath: string;
+  webPath: string;
+  posterDataUrl: string;
+  durationSec: number;
+  width: number;
+  height: number;
+  fps: 18 | 24 | 30;
+  hasAudio: boolean;
+}
+
+export interface NativePickedVideoResult {
+  cancelled?: boolean;
+  filePath?: string;
+  webPath?: string;
+  posterDataUrl?: string;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  fps?: 18 | 24 | 30;
+  hasAudio?: boolean;
+}
+
 export interface TrouvailleCameraPluginInterface {
   start(options: { facing: "environment" | "user"; captureProfile?: "natural" | "raw" }): Promise<NativeCameraStartResult>;
   stop(): Promise<void>;
@@ -56,6 +94,12 @@ export interface TrouvailleCameraPluginInterface {
   }): Promise<{ active: boolean }>;
   setNativePreviewLook(options: { cubeBase64: string; vignette: number }): Promise<void>;
   saveImageToLibrary(options: { base64Jpeg: string }): Promise<{ saved: boolean }>;
+  startVideoRecording(options: NativeVideoRecordingOptions): Promise<{ started: boolean }>;
+  stopVideoRecording(): Promise<NativeVideoCaptureResult>;
+  setTorch(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
+  setVideoEffects(options: NativeVideoEffectsOptions): Promise<void>;
+  pickVideo(): Promise<NativePickedVideoResult>;
+  saveVideoToLibrary(options: { filePath: string }): Promise<{ saved: boolean }>;
   addListener(
     eventName: "cameraInterrupted",
     listenerFunc: (info: { interrupted: boolean }) => void,
@@ -66,6 +110,32 @@ export const TrouvailleCamera = registerPlugin<TrouvailleCameraPluginInterface>(
 
 export function isNativeIosCameraSupported(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios";
+}
+
+export function startNativeVideoRecording(
+  opts: NativeVideoRecordingOptions = {},
+): Promise<{ started: boolean }> {
+  return TrouvailleCamera.startVideoRecording(opts);
+}
+
+export function stopNativeVideoRecording(): Promise<NativeVideoCaptureResult> {
+  return TrouvailleCamera.stopVideoRecording();
+}
+
+export function setNativeTorch(enabled: boolean): Promise<{ enabled: boolean }> {
+  return TrouvailleCamera.setTorch({ enabled });
+}
+
+export function setNativeVideoEffects(opts: NativeVideoEffectsOptions): Promise<void> {
+  return TrouvailleCamera.setVideoEffects(opts);
+}
+
+export function pickNativeVideo(): Promise<NativePickedVideoResult> {
+  return TrouvailleCamera.pickVideo();
+}
+
+export function saveNativeVideoToLibrary(filePath: string): Promise<{ saved: boolean }> {
+  return TrouvailleCamera.saveVideoToLibrary({ filePath });
 }
 
 export async function fetchNativeFrameBitmap(

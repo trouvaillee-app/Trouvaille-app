@@ -73,6 +73,25 @@ export type FilmMoodId =
 
 export type WhiteBalancePreset = "auto" | "tungsten" | "fluorescent" | "daylight" | "cloudy" | "shade";
 
+export type CaptureAspect = "full" | "3:4" | "4:5" | "1:1" | "9:16" | "16:9" | "2.39:1";
+export type MediaKind = "photo" | "video";
+export type VideoFps = 18 | 24 | 30;
+export type VideoAudioMode = "primary" | "slot" | "mix" | "mute";
+export type VideoDurationMode = "longest" | "shortest";
+
+export interface VideoMediaMeta {
+  durationSec: number;
+  width: number;
+  height: number;
+  fps: VideoFps;
+  hasAudio: boolean;
+  muted?: boolean;
+  trimStart?: number;
+  trimEnd?: number;
+  gateWeave?: boolean;
+  shutterFlicker?: boolean;
+}
+
 export interface CameraPreservedSettings {
   ratio?: "full" | "3:4" | "4:5" | "1:1" | "9:16";
   guide?: "off" | "grid" | "center";
@@ -237,6 +256,10 @@ export interface RollPhotoItem {
   id: string;
   originalDataUrl: string;
   previewDataUrl?: string;
+  mediaType?: MediaKind;
+  videoUri?: string;
+  videoFilePath?: string;
+  videoMeta?: VideoMediaMeta;
   flashFired?: boolean;
   autoTone?: AutoTone;
   captureRotation?: 0 | 90 | 180 | 270;
@@ -377,6 +400,14 @@ export interface ComposeDraft {
   stockOverride?: FilmStockId;
   photoOffsets?: Record<string, PhotoCropOffset>;
   photoIds: string[];
+  mediaType?: MediaKind;
+  videoUri?: string;
+  videoFilePath?: string;
+  videoDuration?: number;
+  videoAudioMode?: VideoAudioMode;
+  videoAudioSlot?: number;
+  videoDurationMode?: VideoDurationMode;
+  videoFps?: VideoFps;
 }
 
 export interface ComposedPosterItem {
@@ -394,6 +425,14 @@ export interface ComposedPosterItem {
   photoOffsets?: Record<string, PhotoCropOffset>;
   sampleSources?: RollPhotoItem[];
   photoIds: string[];
+  mediaType?: MediaKind;
+  videoUri?: string;
+  videoFilePath?: string;
+  videoDuration?: number;
+  videoAudioMode?: VideoAudioMode;
+  videoAudioSlot?: number;
+  videoDurationMode?: VideoDurationMode;
+  videoFps?: VideoFps;
   stock: FilmStockId;
   recipe: RecipeValues;
   parentRecipe?: LineageRef;

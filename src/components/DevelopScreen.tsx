@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, CircleDot, Contrast, Crop, Download, Droplet, Focus, Layers2, Maximize2, Minimize2, Palette, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload } from "lucide-react";
-import type { FilmStockId, RecipeCrop, RecipeValues, RollPhotoItem, SavedLookPreset } from "@/types";
+import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, CircleDot, Contrast, Crop, Download, Droplet, Film, Focus, Layers2, Maximize2, Minimize2, Palette, Pause, Play, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload, Volume2, VolumeX, X } from "lucide-react";
+import type { FilmStockId, RecipeCrop, RecipeValues, RollPhotoItem, SavedLookPreset, VideoMediaMeta } from "@/types";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
 import { getFilmMood } from "@/lib/filmMoods";
 import {
@@ -15,13 +15,18 @@ import {
   updateLookLayers,
   type CameraLook,
 } from "@/lib/cameraLooks";
-import { isFullCropRect, renderPhotoForExport, STANDARD_PHOTO_EXPORT_EDGE } from "@/lib/filmEngine";
-import { saveImageToGallery } from "@/lib/saveToGallery";
+import { formatFilmDateStamp, getEffectiveCropDimensions, isFullCropRect, renderFilmFrameToCanvas, renderPhotoForExport, STANDARD_PHOTO_EXPORT_EDGE } from "@/lib/filmEngine";
+import { saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
+import { captureAudioStreamFromVideo, getSupportedVideoMimeTypes, VIDEO_RECORDING_BITRATE_BPS } from "@/lib/cameraRecording";
+import { compositeVideoFrame, formatVideoDuration, videoRaster } from "@/lib/videoExposure";
+import { resolveVideoPlaybackUrl } from "@/lib/videoStorage";
+import { appendFrame, beginExport, cancelExport, finishExport, isNativeVideoExportAvailable } from "@/lib/nativeVideoExport";
 import { encodeLut33ToBase64, parseCubeLutFile } from "@/lib/cubeLutParser";
 import { DEFAULT_OPTICS_INTENSITY, FILM_OPTIC_GROUPS, getOpticsSeed, NEW_OPTICS_INTENSITY, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import { playDialTick } from "@/lib/soundEffects";
 import { FilmCanvas } from "./FilmCanvas";
+import { FilmVideoCanvas } from "./FilmVideoCanvas";
 import { FilmMoodPicker } from "./FilmMoodPicker";
 import { FilmTonePicker } from "./FilmTonePicker";
 import { OpticPresetPicker } from "./OpticPresetPicker";
@@ -71,6 +76,7 @@ export function DevelopScreen({
   onSaveLook,
   onOpenPro,
   onUpdateRecipe,
+  onUpdateVideoMeta,
   onBack,
   onCompose,
   onPrevPhoto,
@@ -84,17 +90,26 @@ export function DevelopScreen({
   onOpenPro: () => void;
   onCopyRecipe?: (recipe: RecipeValues) => void;
   onUpdateRecipe: (recipe: RecipeValues) => void;
+  onUpdateVideoMeta?: (patch: Partial<VideoMediaMeta>) => void;
   onBack: () => void;
   onCompose: () => void;
   onPrevPhoto?: () => void;
   onNextPhoto?: () => void;
   onDeletePhoto?: () => void;
 }) {
+  const isVideo = photo.mediaType === "video" && Boolean(photo.videoUri || photo.videoFilePath);
   const [exporting, setExporting] = useState(false);
   const [savingDirect, setSavingDirect] = useState(false);
   const [savedDirectNotice, setSavedDirectNotice] = useState("");
   const [exportOpen, setExportOpen] = useState(false);
   const [exportError, setExportError] = useState("");
+  const [videoExportProgress, setVideoExportProgress] = useState<number | null>(null);
+  const videoExportAbortRef = useRef<AbortController | null>(null);
+  const [videoPlaying, setVideoPlaying] = useState(true);
+  const [videoTime, setVideoTime] = useState(0);
+  const [videoDuration, setVideoDuration] = useState(() => photo.videoMeta?.durationSec ?? 0);
+  const [videoSeekTime, setVideoSeekTime] = useState<number | null>(null);
+  const [localVideoMeta, setLocalVideoMeta] = useState<Partial<VideoMediaMeta>>({});
   const [hudMinimized, setHudMinimized] = useState(false);
   const [past, setPast] = useState<RecipeValues[]>([]);
   const [future, setFuture] = useState<RecipeValues[]>([]);
@@ -107,17 +122,49 @@ export function DevelopScreen({
   useEffect(() => {
     if (prevPhotoIdRef.current !== photo.id) {
       prevPhotoIdRef.current = photo.id;
+      videoExportAbortRef.current?.abort();
       setPast([]);
       setFuture([]);
       setHudMinimized(false);
+      setVideoPlaying(true);
+      setVideoTime(0);
+      setVideoDuration(photo.videoMeta?.durationSec ?? 0);
+      setVideoSeekTime(null);
+      setLocalVideoMeta({});
+      setVideoExportProgress(null);
       sliderBatchRef.current = false;
     }
-  }, [photo.id]);
+  }, [photo.id, photo.videoMeta?.durationSec]);
 
   useEffect(() => () => {
+    videoExportAbortRef.current?.abort();
     window.clearTimeout(directSaveTimer.current);
     window.clearTimeout(sliderBatchTimer.current);
   }, []);
+
+  const effectiveDuration = Math.max(videoDuration, photo.videoMeta?.durationSec ?? 0);
+  const effectiveMuted = localVideoMeta.muted ?? photo.videoMeta?.muted ?? false;
+  const effectiveGateWeave = localVideoMeta.gateWeave ?? photo.videoMeta?.gateWeave ?? false;
+  const effectiveShutterFlicker = localVideoMeta.shutterFlicker ?? photo.videoMeta?.shutterFlicker ?? false;
+  const effectiveTrimStart = Math.max(
+    0,
+    Math.min(
+      localVideoMeta.trimStart ?? photo.videoMeta?.trimStart ?? 0,
+      Math.max(0, effectiveDuration - 0.25),
+    ),
+  );
+  const effectiveTrimEnd =
+    effectiveDuration > 0
+      ? Math.max(
+          Math.min(effectiveDuration, effectiveTrimStart + 0.25),
+          Math.min(localVideoMeta.trimEnd ?? photo.videoMeta?.trimEnd ?? effectiveDuration, effectiveDuration),
+        )
+      : 0;
+
+  const patchVideoMeta = (patch: Partial<VideoMediaMeta>) => {
+    setLocalVideoMeta((prev) => ({ ...prev, ...patch }));
+    onUpdateVideoMeta?.(patch);
+  };
 
   const commitRecipe = (nextRecipe: RecipeValues, continuous = false) => {
     if (continuous) {
@@ -161,7 +208,275 @@ export function DevelopScreen({
     void triggerSelectionHaptic();
   };
 
+  const exportGradedVideo = async (mode: "save" | "share") => {
+    if (!isVideo || savingDirect || exporting) return;
+    setExportOpen(false);
+    setExportError("");
+    if (mode === "save") setSavingDirect(true);
+    else setExporting(true);
+    setVideoPlaying(false);
+    setVideoExportProgress(0);
+    const controller = new AbortController();
+    videoExportAbortRef.current = controller;
+
+    let revoke: (() => void) | undefined;
+    let video: HTMLVideoElement | null = null;
+    let audioCap: ReturnType<typeof captureAudioStreamFromVideo> = null;
+    let nativeJobId: string | undefined;
+
+    try {
+      const resolved = await resolveVideoPlaybackUrl(photo.videoUri, photo.videoFilePath);
+      revoke = resolved.revoke;
+      if (!resolved.url) throw new Error("Video source unavailable.");
+
+      video = document.createElement("video");
+      video.playsInline = true;
+      video.preload = "auto";
+      video.muted = true;
+      if (resolved.url.startsWith("http://") || resolved.url.startsWith("https://")) {
+        video.crossOrigin = "anonymous";
+      }
+      video.src = resolved.url;
+      video.load();
+
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => resolve(), 6000);
+        const done = (err?: Error) => {
+          window.clearTimeout(timer);
+          video?.removeEventListener("loadedmetadata", onLoaded);
+          video?.removeEventListener("error", onError);
+          if (err) reject(err);
+          else resolve();
+        };
+        const onLoaded = () => done();
+        const onError = () => done(new Error("Couldn't open video for export."));
+        video!.addEventListener("loadedmetadata", onLoaded, { once: true });
+        video!.addEventListener("error", onError, { once: true });
+      });
+
+      if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+
+      const rawDur =
+        Number.isFinite(video.duration) && video.duration > 0
+          ? video.duration
+          : effectiveDuration;
+      const start = Math.max(0, Math.min(effectiveTrimStart, Math.max(0, rawDur - 0.1)));
+      const end = effectiveTrimEnd > start ? Math.min(effectiveTrimEnd, rawDur || effectiveTrimEnd) : rawDur;
+      const totalDurationSec = Math.max(0.25, end - start);
+      const fps = photo.videoMeta?.fps ?? 24;
+      const srcW = video.videoWidth || photo.videoMeta?.width || 1080;
+      const srcH = video.videoHeight || photo.videoMeta?.height || 1920;
+      const eff = getEffectiveCropDimensions(srcW, srcH, photo.recipe.crop);
+      const { width: outW, height: outH } = videoRaster(
+        { width: eff.width, height: eff.height },
+        canExportFullResolution ? 1920 : 1280,
+      );
+      const exportCanvas = document.createElement("canvas");
+      exportCanvas.width = outW;
+      exportCanvas.height = outH;
+      const exportCtx = exportCanvas.getContext("2d");
+      const scratchCanvas = effectiveGateWeave || effectiveShutterFlicker ? document.createElement("canvas") : null;
+      const dateText = formatFilmDateStamp(photo.createdAt, photo.recipe.dateStyle);
+
+      const paintFrame = (frameIdx: number) => {
+        if (!video) return;
+        if (scratchCanvas && exportCtx) {
+          renderFilmFrameToCanvas(scratchCanvas, video, photo.recipe, {
+            targetWidth: outW,
+            targetHeight: outH,
+            seed: frameIdx + 1,
+            dateText,
+          });
+          compositeVideoFrame(exportCtx, scratchCanvas, 0, 0, outW, outH, outW, outH, {
+            frameIndex: frameIdx,
+            gateWeave: effectiveGateWeave,
+            shutterFlicker: effectiveShutterFlicker,
+          });
+        } else {
+          renderFilmFrameToCanvas(exportCanvas, video, photo.recipe, {
+            targetWidth: outW,
+            targetHeight: outH,
+            seed: frameIdx + 1,
+            dateText,
+          });
+        }
+      };
+
+      const seekTo = (timeSec: number) =>
+        new Promise<void>((resolve) => {
+          if (!video) { resolve(); return; }
+          const clamped = Math.max(0, Math.min(timeSec, Math.max(0, rawDur - 0.02)));
+          if (Math.abs(video.currentTime - clamped) < 0.008 && video.readyState >= 2) {
+            resolve();
+            return;
+          }
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            window.clearTimeout(timer);
+            video?.removeEventListener("seeked", finish);
+            resolve();
+          };
+          const timer = window.setTimeout(finish, 1200);
+          video.addEventListener("seeked", finish, { once: true });
+          video.currentTime = clamped;
+        });
+
+      if (isNativeVideoExportAvailable()) {
+        const totalFrames = Math.max(1, Math.round(totalDurationSec * fps));
+        const { jobId } = await beginExport({
+          width: outW,
+          height: outH,
+          fps,
+          bitrate: VIDEO_RECORDING_BITRATE_BPS,
+          outputName: `graded-${Date.now()}`,
+        });
+        nativeJobId = jobId;
+
+        for (let i = 0; i < totalFrames; i += 1) {
+          if (controller.signal.aborted) {
+            await cancelExport({ jobId }).catch(() => undefined);
+            nativeJobId = undefined;
+            throw new DOMException("Aborted", "AbortError");
+          }
+          await seekTo(start + i / fps);
+          paintFrame(i);
+          const jpegBase64 = exportCanvas.toDataURL("image/jpeg", 0.88).split(",")[1] ?? "";
+          await appendFrame({ jobId, frameIndex: i, jpegBase64 });
+          setVideoExportProgress((i + 1) / totalFrames);
+        }
+
+        const audioSources =
+          !effectiveMuted && photo.videoMeta?.hasAudio && photo.videoFilePath
+            ? [{ filePath: photo.videoFilePath, trimStart: start, trimEnd: end, loop: false, volume: 1 }]
+            : [];
+        const finished = await finishExport({
+          jobId,
+          totalDurationSec,
+          saveToPhotos: mode === "save",
+          audioSources,
+        });
+        nativeJobId = undefined;
+        if (mode === "share") {
+          const uri = finished.filePath.startsWith("file://") ? finished.filePath : `file://${finished.filePath}`;
+          await Share.share({ files: [uri] });
+        } else {
+          setSavedDirectNotice(finished.savedToPhotos ? "Saved to Photos" : "Saved");
+          window.clearTimeout(directSaveTimer.current);
+          directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2600);
+        }
+        return;
+      }
+
+      const formats = getSupportedVideoMimeTypes();
+      if (!formats.length || typeof exportCanvas.captureStream !== "function") {
+        throw new Error("Video export is unavailable in this browser.");
+      }
+
+      const keepAudio = !effectiveMuted && Boolean(photo.videoMeta?.hasAudio);
+      video.muted = !keepAudio;
+      audioCap = keepAudio ? captureAudioStreamFromVideo(video) : null;
+      const streamTracks: MediaStreamTrack[] = [
+        ...exportCanvas.captureStream(fps).getVideoTracks(),
+        ...(audioCap ? audioCap.stream.getAudioTracks() : []),
+      ];
+      const stream = new MediaStream(streamTracks);
+      let recorder: MediaRecorder | undefined;
+      for (const mimeType of formats) {
+        try {
+          recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: VIDEO_RECORDING_BITRATE_BPS });
+          break;
+        } catch (err) {
+          if (!(err instanceof DOMException && err.name === "NotSupportedError")) throw err;
+        }
+      }
+      if (!recorder) throw new Error("Video encoding unavailable.");
+
+      const chunks: Blob[] = [];
+      const blobPromise = new Promise<Blob>((resolve, reject) => {
+        recorder!.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data); };
+        recorder!.onerror = () => reject(new Error("Video encoder failed."));
+        recorder!.onstop = () => {
+          if (!chunks.length) reject(new Error("Exported clip was empty."));
+          else resolve(new Blob(chunks, { type: recorder!.mimeType || chunks[0].type }));
+        };
+      });
+
+      await seekTo(start);
+      paintFrame(0);
+      recorder.start(200);
+      await video.play().catch(() => {
+        if (video) {
+          video.muted = true;
+          return video.play();
+        }
+      });
+
+      let frameCounter = 1;
+      const deadline = performance.now() + totalDurationSec * 1000 + 3500;
+      await new Promise<void>((resolve) => {
+        let rafId = 0;
+        const finishLoop = () => {
+          if (rafId) cancelAnimationFrame(rafId);
+          resolve();
+        };
+        const step = () => {
+          if (!video || controller.signal.aborted || video.ended || video.currentTime >= end - 0.03 || performance.now() > deadline) {
+            finishLoop();
+            return;
+          }
+          paintFrame(frameCounter++);
+          setVideoExportProgress(Math.min(0.99, Math.max(0, (video.currentTime - start) / totalDurationSec)));
+          rafId = requestAnimationFrame(step);
+        };
+        rafId = requestAnimationFrame(step);
+      });
+
+      video.pause();
+      if (recorder.state !== "inactive") recorder.stop();
+      streamTracks.forEach((track) => track.stop());
+      const blob = await blobPromise;
+      if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+      setVideoExportProgress(1);
+
+      const ext = blob.type.includes("webm") ? "webm" : "mp4";
+      const saved = await saveVideoToLibrary({
+        blob,
+        filename: `trouvaille-video-${Date.now()}.${ext}`,
+      });
+      setSavedDirectNotice(saved.destination === "photos" ? "Saved to Photos" : "Exported video");
+      window.clearTimeout(directSaveTimer.current);
+      directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2600);
+    } catch (error) {
+      if (nativeJobId) {
+        await cancelExport({ jobId: nativeJobId }).catch(() => undefined);
+      }
+      if (!(error instanceof DOMException && error.name === "AbortError") && !/cancel|abort/i.test(String(error))) {
+        setExportError(error instanceof Error ? error.message : "Couldn’t export graded video.");
+      }
+    } finally {
+      audioCap?.dispose();
+      if (video) {
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+      }
+      revoke?.();
+      if (videoExportAbortRef.current === controller) {
+        videoExportAbortRef.current = null;
+      }
+      setVideoExportProgress(null);
+      setSavingDirect(false);
+      setExporting(false);
+    }
+  };
+
   const saveDirectToPhotos = async () => {
+    if (isVideo) {
+      await exportGradedVideo("save");
+      return;
+    }
     if (savingDirect || exporting) return;
     setSavingDirect(true);
     setExportError("");
@@ -479,15 +794,39 @@ export function DevelopScreen({
     <main className="screen-dark-locked editor-screen develop-screen" data-minimized={hudMinimized ? "" : undefined}>
       <div className="editor-content">
         <img className="develop-backdrop" src={photo.originalDataUrl} alt="" />
-        <FilmCanvas
-          sourceUrl={photo.originalDataUrl}
-          subjectMaskUrl={photo.subjectMaskDataUrl}
-          createdAt={photo.createdAt}
-          recipe={recipe}
-          showOriginal={original}
-          fitSource
-          className="develop-photo"
-        />
+        {isVideo ? (
+          <FilmVideoCanvas
+            photo={photo}
+            recipe={recipe}
+            showOriginal={original}
+            playing={videoPlaying && !exporting && !savingDirect}
+            muted={effectiveMuted}
+            seekTime={videoSeekTime}
+            gateWeave={effectiveGateWeave}
+            shutterFlicker={effectiveShutterFlicker}
+            trimStart={effectiveTrimStart}
+            trimEnd={effectiveTrimEnd > 0 ? effectiveTrimEnd : undefined}
+            fitSource
+            className="develop-photo"
+            onTimeUpdate={(timeSec, dur) => {
+              setVideoTime(timeSec);
+              if (dur > 0 && Math.abs(dur - videoDuration) > 0.05) setVideoDuration(dur);
+            }}
+            onReady={({ durationSec }) => {
+              if (durationSec > 0) setVideoDuration(durationSec);
+            }}
+          />
+        ) : (
+          <FilmCanvas
+            sourceUrl={photo.originalDataUrl}
+            subjectMaskUrl={photo.subjectMaskDataUrl}
+            createdAt={photo.createdAt}
+            recipe={recipe}
+            showOriginal={original}
+            fitSource
+            className="develop-photo"
+          />
+        )}
         <div className="develop-shade" aria-hidden="true" />
         <div
           className="develop-swipe-zone"
@@ -550,7 +889,7 @@ export function DevelopScreen({
             <button
               type="button"
               className="liquid-glass liquid-circle"
-              aria-label="Save to Photos"
+              aria-label={isVideo ? "Export graded video" : "Save to Photos"}
               disabled={savingDirect || exporting}
               onClick={() => void saveDirectToPhotos()}
             >
@@ -559,7 +898,7 @@ export function DevelopScreen({
             <button
               type="button"
               className="liquid-glass liquid-circle"
-              aria-label="Share Photo"
+              aria-label={isVideo ? "Share video" : "Share Photo"}
               disabled={exporting || savingDirect}
               onClick={() => setExportOpen(true)}
             >
@@ -599,8 +938,130 @@ export function DevelopScreen({
         <div className="develop-dock" aria-hidden={hudMinimized || undefined}>
           {photo.parentRecipe && <p className="editor-note">Remix of {photo.parentRecipe.title} by @{photo.parentRecipe.authorHandle}</p>}
           {exportError && <p className="editor-note text-center" role="alert">{exportError}</p>}
-          {(exporting || savingDirect) && <p className="editor-note text-center" role="status">{savingDirect ? "Saving to Photos…" : "Preparing photo…"}</p>}
+          {videoExportProgress !== null ? (
+            <div className="liquid-glass flex items-center justify-between gap-3 rounded-full px-3.5 py-2 text-xs text-white" role="status">
+              <span>Exporting graded video · {Math.round(videoExportProgress * 100)}%</span>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold"
+                onClick={() => videoExportAbortRef.current?.abort()}
+              >
+                <X size={12} aria-hidden="true" /> Cancel
+              </button>
+            </div>
+          ) : (exporting || savingDirect) ? (
+            <p className="editor-note text-center" role="status">{savingDirect ? "Saving to Photos…" : isVideo ? "Preparing video…" : "Preparing photo…"}</p>
+          ) : null}
           {savedDirectNotice && !savingDirect && <p className="editor-note text-center" role="status">{savedDirectNotice}</p>}
+          {isVideo && (
+            <div
+              className="liquid-glass rounded-2xl px-3 py-2 text-white"
+              role="region"
+              aria-label="Video transport and trim controls"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/15"
+                    aria-label={videoPlaying ? "Pause video" : "Play video"}
+                    onClick={() => {
+                      setVideoPlaying((prev) => !prev);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    {videoPlaying ? <Pause size={13} aria-hidden="true" /> : <Play size={13} fill="currentColor" aria-hidden="true" />}
+                  </button>
+                  <span className="font-mono text-[11px] tabular-nums text-white/85">
+                    {formatVideoDuration(videoTime)} / {formatVideoDuration(effectiveDuration)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium ${effectiveMuted ? "bg-white/25 text-white" : "bg-white/10 text-white/80"}`}
+                    aria-label={effectiveMuted ? "Unmute audio" : "Mute audio"}
+                    aria-pressed={effectiveMuted}
+                    onClick={() => {
+                      patchVideoMeta({ muted: !effectiveMuted });
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    {effectiveMuted ? <VolumeX size={12} aria-hidden="true" /> : <Volume2 size={12} aria-hidden="true" />}
+                    <span>{effectiveMuted ? "Muted" : "Audio"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium ${hasDateStamp ? "bg-white/25 text-white" : "bg-white/10 text-white/80"}`}
+                    aria-label="Toggle date stamp"
+                    aria-pressed={hasDateStamp}
+                    onClick={() => {
+                      setOriginal(false);
+                      commitRecipe({ ...recipe, dateStamp: !recipe.dateStamp });
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <CalendarDays size={12} aria-hidden="true" />
+                    <span>Date</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium ${effectiveGateWeave ? "bg-white/25 text-white" : "bg-white/10 text-white/80"}`}
+                    aria-label="Toggle Super-8 gate weave"
+                    aria-pressed={effectiveGateWeave}
+                    onClick={() => {
+                      const next = !effectiveGateWeave;
+                      patchVideoMeta({ gateWeave: next, shutterFlicker: next });
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <Film size={12} aria-hidden="true" />
+                    <span>S8</span>
+                  </button>
+                </div>
+              </div>
+              {effectiveDuration > 0.3 && (
+                <div className="mt-1.5 grid grid-cols-2 gap-2.5 text-[10.5px] text-white/75">
+                  <label className="flex items-center gap-1.5">
+                    <span className="font-mono uppercase tracking-wider text-white/60">In</span>
+                    <input
+                      type="range"
+                      className="develop-range flex-1"
+                      aria-label="Trim start"
+                      min={0}
+                      max={Math.max(0.25, Number((effectiveTrimEnd - 0.25).toFixed(2)))}
+                      step={0.05}
+                      value={Number(effectiveTrimStart.toFixed(2))}
+                      onChange={(event) => {
+                        const nextStart = Number(event.target.value);
+                        patchVideoMeta({ trimStart: nextStart });
+                        setVideoSeekTime(nextStart);
+                      }}
+                    />
+                    <span className="w-8 text-right font-mono tabular-nums">{effectiveTrimStart.toFixed(1)}s</span>
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <span className="font-mono uppercase tracking-wider text-white/60">Out</span>
+                    <input
+                      type="range"
+                      className="develop-range flex-1"
+                      aria-label="Trim end"
+                      min={Math.min(effectiveDuration, Number((effectiveTrimStart + 0.25).toFixed(2)))}
+                      max={Number(effectiveDuration.toFixed(2))}
+                      step={0.05}
+                      value={Number(effectiveTrimEnd.toFixed(2))}
+                      onChange={(event) => {
+                        const nextEnd = Number(event.target.value);
+                        patchVideoMeta({ trimEnd: nextEnd });
+                        setVideoSeekTime(Math.max(effectiveTrimStart, nextEnd - 0.05));
+                      }}
+                    />
+                    <span className="w-8 text-right font-mono tabular-nums">{effectiveTrimEnd.toFixed(1)}s</span>
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
           <div className="develop-dock-top">
             <button
               type="button"
@@ -647,7 +1108,7 @@ export function DevelopScreen({
               </button>
             </div>
             <button type="button" className="liquid-glass liquid-pill develop-compose" onClick={onCompose}>
-              <Layers2 size={15} aria-hidden="true" /> Compose
+              <Layers2 size={15} aria-hidden="true" /> {isVideo ? "Frame" : "Compose"}
             </button>
           </div>
           <div className="liquid-glass editor-panel develop-panel">
@@ -912,25 +1373,53 @@ export function DevelopScreen({
       )}
       {exportOpen && (
         <GlassSheet title="Save & Share" onClose={() => setExportOpen(false)}>
-          <p className="editor-note my-3">Save directly to Photos or share as a JPEG with your current edits and crop.</p>
-          <div className="grid gap-2">
-            <button
-              type="button"
-              className="control-primary w-full"
-              onClick={() => {
-                setExportOpen(false);
-                void saveDirectToPhotos();
-              }}
-            >
-              <Download size={16} aria-hidden="true" /> Save to Photos
-            </button>
-            <button type="button" className="control-quiet w-full" onClick={() => void exportPhoto("standard")}>
-              Share Standard · up to {STANDARD_PHOTO_EXPORT_EDGE} px
-            </button>
-            <button type="button" className="control-quiet w-full" onClick={() => void exportPhoto("high")}>
-              Share Full Resolution{canExportFullResolution ? "" : " · Pro"}
-            </button>
-          </div>
+          {isVideo ? (
+            <>
+              <p className="editor-note my-3">
+                Export your graded {photo.videoMeta?.fps ?? 24}fps reel with current film look, trim, and date stamp.
+              </p>
+              <div className="grid gap-2">
+                <button
+                  type="button"
+                  className="control-primary w-full"
+                  onClick={() => void exportGradedVideo("save")}
+                >
+                  <Download size={16} aria-hidden="true" /> Export Graded Video
+                </button>
+                {Capacitor.isNativePlatform() && (
+                  <button
+                    type="button"
+                    className="control-quiet w-full"
+                    onClick={() => void exportGradedVideo("share")}
+                  >
+                    <Share2 size={15} aria-hidden="true" /> Share Graded Video
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="editor-note my-3">Save directly to Photos or share as a JPEG with your current edits and crop.</p>
+              <div className="grid gap-2">
+                <button
+                  type="button"
+                  className="control-primary w-full"
+                  onClick={() => {
+                    setExportOpen(false);
+                    void saveDirectToPhotos();
+                  }}
+                >
+                  <Download size={16} aria-hidden="true" /> Save to Photos
+                </button>
+                <button type="button" className="control-quiet w-full" onClick={() => void exportPhoto("standard")}>
+                  Share Standard · up to {STANDARD_PHOTO_EXPORT_EDGE} px
+                </button>
+                <button type="button" className="control-quiet w-full" onClick={() => void exportPhoto("high")}>
+                  Share Full Resolution{canExportFullResolution ? "" : " · Pro"}
+                </button>
+              </div>
+            </>
+          )}
         </GlassSheet>
       )}
     </main>
