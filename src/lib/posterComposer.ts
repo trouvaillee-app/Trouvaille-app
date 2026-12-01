@@ -6121,6 +6121,949 @@ async function drawFramePreset(
     return;
   }
 
+  const drawTightCredit = (c: CanvasRenderingContext2D, cx: number, by: number, color: string, maxW = W * 0.88) => {
+    if (!creditsText.trim()) return;
+    c.save();
+    c.font = '600 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+    c.fillStyle = color;
+    c.textAlign = "center";
+    c.textBaseline = "alphabetic";
+    c.fillText(creditsText.split("").join("\u200A"), cx, by, maxW);
+    c.restore();
+  };
+
+  const drawTriRight = (tx: number, cy: number, tw: number, th: number, hollow = false) => {
+    ctx.beginPath();
+    ctx.moveTo(tx, cy - th / 2);
+    ctx.lineTo(tx + tw, cy);
+    ctx.lineTo(tx, cy + th / 2);
+    ctx.closePath();
+    if (hollow) ctx.stroke();
+    else ctx.fill();
+  };
+
+  if (preset.id === "cinema-reel") {
+    // 16mm/Super-8 vertical continuous cinema reel: 3 rounded widescreen frames + peeking top/bottom slivers,
+    // one large pitch-black left registration sprocket with warm halation rim, vertical left credit & golden Frame 3 title
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, W, H);
+
+    const rects = activeSlots.map((s) => ({
+      x: Math.round(W * s.x),
+      y: Math.round(H * s.y),
+      w: Math.round(W * s.w),
+      h: Math.round(H * s.h),
+    }));
+    const tiles: HTMLCanvasElement[] = [];
+    for (let i = 0; i < 3; i++) {
+      const p = photos[i] ?? photos[photos.length - 1];
+      tiles.push(await renderDevelopedTile(p, rects[i].w, rects[i].h, env));
+    }
+
+    const [r0, r1, r2] = rects;
+    const gapPx = Math.max(8, r1.y - (r0.y + r0.h));
+    const cornerR = Math.round(W * 0.044);
+
+    // Subtle top peeking neighbor sliver (bottom of Frame 3 looping continuously)
+    const topSliverH = r0.y - gapPx;
+    if (topSliverH > 6) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(r0.x, -4, r0.w, topSliverH + 4, [0, 0, cornerR, cornerR]);
+      ctx.clip();
+      const srcH = Math.max(8, Math.round((topSliverH / r2.h) * tiles[2].height));
+      ctx.drawImage(tiles[2], 0, tiles[2].height - srcH, tiles[2].width, srcH, r0.x, 0, r0.w, topSliverH);
+      ctx.fillStyle = "rgba(0, 0, 0, 0.24)";
+      ctx.fillRect(r0.x, 0, r0.w, topSliverH);
+      ctx.restore();
+    }
+
+    // Subtle bottom peeking neighbor sliver (top of Frame 1 looping continuously)
+    const botSliverY = r2.y + r2.h + gapPx;
+    const botSliverH = H - botSliverY;
+    if (botSliverH > 6) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(r0.x, botSliverY, r0.w, botSliverH + 4, [cornerR, cornerR, 0, 0]);
+      ctx.clip();
+      const srcH = Math.max(8, Math.round((botSliverH / r0.h) * tiles[0].height));
+      ctx.drawImage(tiles[0], 0, 0, tiles[0].width, srcH, r0.x, botSliverY, r0.w, botSliverH);
+      ctx.fillStyle = "rgba(0, 0, 0, 0.24)";
+      ctx.fillRect(r0.x, botSliverY, r0.w, botSliverH);
+      if (creditsText.trim()) {
+        const botFade = ctx.createLinearGradient(0, H - 40, 0, H);
+        botFade.addColorStop(0, "rgba(0,0,0,0)");
+        botFade.addColorStop(1, "rgba(0,0,0,0.72)");
+        ctx.fillStyle = botFade;
+        ctx.fillRect(r0.x, H - 40, r0.w, 40);
+      }
+      ctx.restore();
+    }
+
+    // Large left registration sprocket geometry (centered vertically on Frame 2)
+    const spW = Math.round(W * 0.172);
+    const spH = Math.round(r1.h * 0.72);
+    const spR = Math.round(spW * 0.14);
+    const spX = Math.round(W * 0.014);
+    const spY = r1.y + Math.round((r1.h - spH) / 2);
+
+    // 3 main stacked wide rounded 16mm film frames
+    for (let i = 0; i < 3; i++) {
+      const r = rects[i];
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(r.x, r.y, r.w, r.h, cornerR);
+      ctx.clip();
+      ctx.drawImage(tiles[i], r.x, r.y, r.w, r.h);
+
+      // Warm halation glow bleeding from the registration sprocket into Frame 2's left rim
+      if (i === 1) {
+        const bloomX = spX + spW * 0.94;
+        const bloomY = spY + spH * 0.5;
+        const bloomR = Math.round(spH * 0.68);
+        const halo = ctx.createRadialGradient(bloomX, bloomY, spW * 0.06, bloomX, bloomY, bloomR);
+        halo.addColorStop(0, "rgba(255, 224, 152, 0.44)");
+        halo.addColorStop(0.35, "rgba(242, 174, 84, 0.2)");
+        halo.addColorStop(0.7, "rgba(210, 128, 46, 0.06)");
+        halo.addColorStop(1, "rgba(210, 128, 46, 0)");
+        ctx.fillStyle = halo;
+        ctx.fillRect(r.x, r.y, Math.min(r.w, bloomR * 1.3), r.h);
+      }
+
+      // Soft optical gate edge feathering
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.78)";
+      ctx.lineWidth = 6;
+      ctx.shadowColor = "#000000";
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.roundRect(r.x, r.y, r.w, r.h, cornerR);
+      ctx.stroke();
+
+      // Subtle chromatic film-gate rim catchlight
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "rgba(218, 232, 250, 0.14)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, cornerR - 1);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Pitch-black rounded registration sprocket notch + warm multi-pass halation rim
+    ctx.save();
+    ctx.fillStyle = "#000000";
+    ctx.beginPath();
+    ctx.roundRect(spX, spY, spW, spH, spR);
+    ctx.fill();
+
+    ctx.shadowColor = "rgba(248, 176, 82, 0.88)";
+    ctx.shadowBlur = 18;
+    ctx.strokeStyle = "rgba(244, 188, 102, 0.54)";
+    ctx.lineWidth = 4;
+    ctx.stroke();
+
+    const rimGrad = ctx.createLinearGradient(spX, spY, spX + spW, spY + spH * 0.25);
+    rimGrad.addColorStop(0, "rgba(186, 152, 114, 0.56)");
+    rimGrad.addColorStop(0.55, "rgba(244, 214, 154, 0.86)");
+    rimGrad.addColorStop(1, "rgba(255, 244, 212, 0.96)");
+    ctx.shadowColor = "rgba(255, 214, 134, 0.76)";
+    ctx.shadowBlur = 6;
+    ctx.strokeStyle = rimGrad;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    ctx.restore();
+
+    // Crisp rotated vertical white edge credit along the lower-left margin (below sprocket)
+    const edgeCredit = getFieldText(options, "subtitle");
+    if (edgeCredit) {
+      ctx.save();
+      const creditX = r0.x - Math.round(W * 0.028);
+      const creditBottomY = Math.min(H - 26, r2.y + r2.h + Math.round(H * 0.045));
+      const maxSpan = Math.max(120, creditBottomY - (spY + spH + 28));
+      ctx.translate(creditX, creditBottomY);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillStyle = "rgba(244, 242, 236, 0.92)";
+      ctx.font = '600 17px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(edgeCredit.toUpperCase().split("").join("\u200A"), 0, 0, maxSpan);
+      ctx.restore();
+    }
+
+    // Delicate spaced golden film title overlaid softly inside Frame 3
+    const filmTitle = getFieldText(options, "title");
+    if (filmTitle) {
+      const tx = r2.x + Math.round(r2.w * 0.045);
+      const ty = r2.y + Math.round(r2.h * 0.44);
+      const spaced = filmTitle.split("").join("\u2005");
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(r2.x, r2.y, r2.w, r2.h, cornerR);
+      ctx.clip();
+      const legGrad = ctx.createRadialGradient(tx + r2.w * 0.22, ty, 12, tx + r2.w * 0.22, ty, r2.w * 0.36);
+      legGrad.addColorStop(0, "rgba(0, 0, 0, 0.34)");
+      legGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = legGrad;
+      ctx.fillRect(r2.x, r2.y, r2.w, r2.h);
+
+      ctx.fillStyle = "#e6ca5c";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.56)";
+      ctx.shadowBlur = 12;
+      ctx.font = options.titleFont === "instrument-italic"
+        ? '600 36px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif'
+        : getTitleFontCss(options.titleFont, 38);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(spaced, tx, ty, r2.w * 0.88);
+      ctx.restore();
+    }
+
+    drawTightCredit(ctx, r0.x + r0.w / 2, H - 12, "rgba(244,240,232,0.48)", r0.w * 0.92);
+    return;
+  }
+
+  if (preset.id === "darkroom-strip") {
+    // Full-bleed darkroom contact scan of vertical 35mm film strip: left & right sprockets,
+    // crisp vertical white edge codes, 3 stacked exposures, plus a second peeking 35mm strip on the far right
+    ctx.fillStyle = "#161513";
+    ctx.fillRect(0, 0, W, H);
+
+    const strip1Right = Math.round(W * 0.706);
+    const strip2Left = strip1Right + 4;
+    // Slight warm darkroom tonal separation between Strip 1 and adjacent Strip 2
+    const strip1Grad = ctx.createLinearGradient(0, 0, strip1Right, 0);
+    strip1Grad.addColorStop(0, "#191816");
+    strip1Grad.addColorStop(0.5, "#151412");
+    strip1Grad.addColorStop(1, "#181715");
+    ctx.fillStyle = strip1Grad;
+    ctx.fillRect(0, 0, strip1Right, H);
+
+    ctx.fillStyle = "#060605";
+    ctx.fillRect(strip1Right, 0, 4, H);
+
+    ctx.fillStyle = "#141311";
+    ctx.fillRect(strip2Left, 0, W - strip2Left, H);
+
+    const rects = activeSlots.map((s) => ({
+      x: Math.round(W * s.x),
+      y: Math.round(H * s.y),
+      w: Math.round(W * s.w),
+      h: Math.round(H * s.h),
+    }));
+    const tiles: HTMLCanvasElement[] = [];
+    for (let i = 0; i < 3; i++) {
+      const p = photos[i] ?? photos[photos.length - 1];
+      const tile = await renderDevelopedTile(p, rects[i].w, rects[i].h, env);
+      tiles.push(tile);
+      ctx.drawImage(tile, rects[i].x, rects[i].y, rects[i].w, rects[i].h);
+      ctx.save();
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.58)";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(rects[i].x + 1, rects[i].y + 1, rects[i].w - 2, rects[i].h - 2);
+      ctx.restore();
+    }
+
+    // Second 35mm film strip peeking vertically along the far right edge (staggered vertically like hand-cut contact sheet)
+    const peekX = Math.round(W * 0.824);
+    const peekW = W - peekX;
+    const peekGap = Math.max(18, rects[1].y - (rects[0].y + rects[0].h));
+    const peekH = rects[0].h;
+    const peekOrder = [1, 2, 0];
+    const peekOffsetY = -Math.round(peekH * 0.08);
+    for (let i = 0; i < 3; i++) {
+      const py = peekOffsetY + i * (peekH + peekGap);
+      if (py >= H || py + peekH <= 0) continue;
+      const srcTile = tiles[peekOrder[i]];
+      const srcSliceW = Math.max(8, Math.min(srcTile.width, Math.round((peekW / rects[0].w) * srcTile.width)));
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(peekX, Math.max(0, py), peekW, Math.min(H - Math.max(0, py), py + peekH - Math.max(0, py)));
+      ctx.clip();
+      ctx.drawImage(srcTile, 0, 0, srcSliceW, srcTile.height, peekX, py, peekW, peekH);
+      ctx.fillStyle = "rgba(18, 17, 14, 0.24)";
+      ctx.fillRect(peekX, py, peekW, peekH);
+      ctx.restore();
+    }
+
+    // Authentic 35mm sprocket perforation rails (Strip 1 left, Strip 1 right, Strip 2 left)
+    const spW = Math.round(W * 0.048);
+    const spH = Math.round(spW * 0.68);
+    const spPitch = Math.round(spH * 2.18);
+    const spR = 8;
+    const railDefs = [
+      { x: Math.round(W * 0.072), yOff: -Math.round(spH * 0.25) },
+      { x: Math.round(W * 0.637), yOff: -Math.round(spH * 0.25) },
+      { x: Math.round(W * 0.763), yOff: -Math.round(spH * 0.25) + 14 },
+    ];
+    for (const rail of railDefs) {
+      for (let y = rail.yOff; y < H + spH; y += spPitch) {
+        ctx.save();
+        ctx.fillStyle = "#040403";
+        ctx.beginPath();
+        ctx.roundRect(rail.x, y, spW, spH, spR);
+        ctx.fill();
+        ctx.strokeStyle = "rgba(224, 218, 206, 0.12)";
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Crisp vertical white edge codes (rotated +90deg CW reading top-to-bottom)
+    const stockCode = getFieldText(options, "title").toUpperCase();
+    const startRaw = getFieldText(options, "subtitle");
+    const parsedNum = Number.parseInt(startRaw, 10);
+    const baseNum = Number.isFinite(parsedNum) ? parsedNum : 28;
+    const drawVertCode = (cx: number, cy: number, text: string, size: number, arrow = false) => {
+      if (!text) return;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(Math.PI / 2);
+      ctx.fillStyle = "rgba(244, 240, 232, 0.88)";
+      ctx.shadowColor = "rgba(255, 250, 240, 0.24)";
+      ctx.shadowBlur = 3;
+      ctx.font = `700 ${size}px ui-monospace, "SF Mono", Menlo, monospace`;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      if (arrow) {
+        ctx.fillRect(-16, -0.7, 11, 1.4);
+        ctx.beginPath();
+        ctx.moveTo(-5, -3.2);
+        ctx.lineTo(0, 0);
+        ctx.lineTo(-5, 3.2);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillText(text, arrow ? 4 : 0, 0);
+      ctx.restore();
+    };
+
+    const leftOuterX = Math.round(W * 0.022);
+    const leftInnerX = Math.round(W * 0.05);
+    const seamOuterX = Math.round(W * 0.724);
+    const seamInnerX = Math.round(W * 0.746);
+    const s1RightX = Math.round(W * 0.696);
+    const codeSteps = [0.03, 0.41, 0.79];
+    for (let i = 0; i < codeSteps.length; i++) {
+      const yBase = Math.round(H * codeSteps[i]);
+      if (stockCode) {
+        drawVertCode(leftOuterX, yBase, stockCode, 17);
+        drawVertCode(seamOuterX, Math.max(12, yBase - Math.round(H * 0.03)), stockCode, 15);
+      }
+      if (startRaw) {
+        drawVertCode(leftInnerX, yBase + Math.round(H * 0.05), `${baseNum - 1 + i}A`, 15, true);
+        drawVertCode(seamInnerX, yBase + Math.round(H * 0.02), `${Math.max(1, baseNum - 7 + i)}A`, 14, true);
+        if (i < 2) {
+          drawVertCode(leftInnerX, yBase + Math.round(H * 0.24), String(baseNum + i), 20);
+          drawVertCode(leftOuterX, yBase + Math.round(H * 0.28), String(baseNum + 7 + i), 15);
+          drawVertCode(s1RightX, yBase + Math.round(H * 0.25), String(baseNum + i), 15);
+          drawVertCode(seamInnerX, yBase + Math.round(H * 0.22), String(Math.max(1, baseNum - 6 + i)), 17);
+        }
+      }
+    }
+
+    // Subtle deterministic darkroom dust specks on film rails
+    let dSeed = 409123;
+    const dRng = () => {
+      dSeed = (Math.imul(dSeed, 1664525) + 1013904223) >>> 0;
+      return dSeed / 4294967296;
+    };
+    ctx.save();
+    for (let i = 0; i < 64; i++) {
+      const dx = dRng() * W;
+      const dy = dRng() * H;
+      const dr = 0.6 + dRng() * 1.1;
+      ctx.fillStyle = `rgba(244, 240, 232, ${0.08 + dRng() * 0.18})`;
+      ctx.fillRect(dx, dy, dr, dr);
+    }
+    ctx.restore();
+
+    drawTightCredit(ctx, rects[0].x + rects[0].w / 2, H - 11, "rgba(244,240,232,0.46)", rects[0].w * 0.96);
+    return;
+  }
+
+  if (preset.id === "negative-roll") {
+    // Horizontal sprocketless 35mm darkroom strip on pitch black: 2 center landscape frames + 2 peeking half-frame slivers
+    // and crisp glowing white rebate codes (TROUVAILLE 5063 TX, 27, ▷ 27A, 28, 29)
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, W, H);
+
+    const r0 = {
+      x: Math.round(W * activeSlots[0].x),
+      y: Math.round(H * activeSlots[0].y),
+      w: Math.round(W * activeSlots[0].w),
+      h: Math.round(H * activeSlots[0].h),
+    };
+    const r1 = {
+      x: Math.round(W * activeSlots[1].x),
+      y: Math.round(H * activeSlots[1].y),
+      w: Math.round(W * activeSlots[1].w),
+      h: Math.round(H * activeSlots[1].h),
+    };
+    const gapPx = Math.max(8, r1.x - (r0.x + r0.w));
+    const frameR = 4;
+
+    const tile0 = await renderDevelopedTile(photos[0], r0.w, r0.h, env);
+    const tile1 = await renderDevelopedTile(photos[1] ?? photos[0], r1.w, r1.h, env);
+
+    // Left peeking half-frame sliver (reusing right slice of photo 2)
+    const leftSliverW = r0.x - gapPx;
+    if (leftSliverW > 8) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(-4, r0.y, leftSliverW + 4, r0.h, [0, frameR, frameR, 0]);
+      ctx.clip();
+      const srcW = Math.max(8, Math.min(tile1.width, Math.round((leftSliverW / r1.w) * tile1.width)));
+      ctx.drawImage(tile1, tile1.width - srcW, 0, srcW, tile1.height, 0, r0.y, leftSliverW, r0.h);
+      ctx.fillStyle = "rgba(0, 0, 0, 0.16)";
+      ctx.fillRect(0, r0.y, leftSliverW, r0.h);
+      ctx.restore();
+    }
+
+    // Right peeking half-frame sliver (reusing left slice of photo 1)
+    const rightSliverX = r1.x + r1.w + gapPx;
+    const rightSliverW = W - rightSliverX;
+    if (rightSliverW > 8) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(rightSliverX, r1.y, rightSliverW + 4, r1.h, [frameR, 0, 0, frameR]);
+      ctx.clip();
+      const srcW = Math.max(8, Math.min(tile0.width, Math.round((rightSliverW / r0.w) * tile0.width)));
+      ctx.drawImage(tile0, 0, 0, srcW, tile0.height, rightSliverX, r1.y, rightSliverW, r1.h);
+      ctx.fillStyle = "rgba(0, 0, 0, 0.16)";
+      ctx.fillRect(rightSliverX, r1.y, rightSliverW, r1.h);
+      ctx.restore();
+    }
+
+    // 2 center hero 35mm frames
+    for (const [r, tile] of [[r0, tile0], [r1, tile1]] as const) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(r.x, r.y, r.w, r.h, frameR);
+      ctx.clip();
+      ctx.drawImage(tile, r.x, r.y, r.w, r.h);
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.1)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+      ctx.restore();
+    }
+
+    // Crisp glowing white rebate codes along top & bottom bands (NO sprockets)
+    const stockCode = getFieldText(options, "title").toUpperCase();
+    const topCodeY = r0.y - Math.max(26, Math.round(r0.h * 0.145));
+    const botCodeY = r0.y + r0.h + Math.max(30, Math.round(r0.h * 0.16));
+    const codeFontSize = Math.max(15, Math.min(19, Math.round(W * 0.0165)));
+
+    ctx.save();
+    ctx.fillStyle = "#f7f7f5";
+    ctx.strokeStyle = "#f7f7f5";
+    ctx.shadowColor = "rgba(255, 255, 255, 0.62)";
+    ctx.shadowBlur = 7;
+    ctx.font = `700 ${codeFontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif`;
+    ctx.textBaseline = "middle";
+
+    // Top row
+    if (stockCode) {
+      ctx.textAlign = "left";
+      const tailHint = stockCode.slice(-4).trim();
+      ctx.fillText(tailHint, 4, topCodeY);
+      ctx.textAlign = "center";
+      ctx.fillText(stockCode, r0.x + r0.w / 2, topCodeY, r0.w * 0.72);
+      ctx.fillText(stockCode, r1.x + r1.w / 2, topCodeY, r1.w * 0.72);
+      ctx.textAlign = "left";
+      ctx.fillText(stockCode, rightSliverX + 18, topCodeY);
+    }
+    ctx.textAlign = "right";
+    if (leftSliverW > 20) ctx.fillText("27", leftSliverW - 2, topCodeY);
+    ctx.fillText("28", r0.x + r0.w - 2, topCodeY);
+    ctx.fillText("29", r1.x + r1.w - 2, topCodeY);
+
+    // Bottom row: frame numbers + hollow elongated right-pointing triangles (▷ 27A / ▷ 28A / ▷ 29A)
+    const drawBottomMarker = (cx: number, label: string) => {
+      const triW = 24;
+      const triH = 7;
+      ctx.lineWidth = 1.6;
+      drawTriRight(cx - 32, botCodeY, triW, triH, true);
+      ctx.font = `700 ${Math.round(codeFontSize * 0.84)}px ui-monospace, "SF Mono", Menlo, monospace`;
+      ctx.textAlign = "left";
+      ctx.fillText(label, cx - 2, botCodeY + 0.5);
+    };
+    ctx.font = `700 ${codeFontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif`;
+    ctx.textAlign = "right";
+    if (leftSliverW > 20) ctx.fillText("27", leftSliverW - 2, botCodeY);
+    ctx.fillText("28", r0.x + r0.w - 2, botCodeY);
+    ctx.fillText("29", r1.x + r1.w - 2, botCodeY);
+    drawBottomMarker(r0.x + r0.w / 2, "27A");
+    drawBottomMarker(r1.x + r1.w / 2, "28A");
+    if (rightSliverW > 70) drawBottomMarker(rightSliverX + Math.min(rightSliverW * 0.55, 110), "29A");
+    ctx.restore();
+
+    const botCaption = getFieldText(options, "subtitle");
+    if (botCaption) {
+      ctx.save();
+      ctx.fillStyle = "rgba(244, 240, 232, 0.86)";
+      ctx.font = getTitleFontCss(options.titleFont, 28);
+      ctx.textAlign = "center";
+      ctx.fillText(botCaption, W / 2, Math.min(H - 64, botCodeY + 62), W * 0.78);
+      ctx.restore();
+    }
+
+    const negBotSpace = H - botCodeY;
+    drawCreditMark(ctx, W / 2, H - 22, creditsText, "rgba(244,240,232,0.48)", negBotSpace >= 100 ? logoDark : null);
+    return;
+  }
+
+  if (preset.id === "amber-120") {
+    // Pure-black sprocketless vertical 120 film strip: 3 stacked landscape frames separated by dark horizontal
+    // rebate bands with glowing amber-orange film codes (► 52 400, ► STILL 4527) & faint emulsion track hairlines
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, W, H);
+
+    const rects = activeSlots.map((s) => ({
+      x: Math.round(W * s.x),
+      y: Math.round(H * s.y),
+      w: Math.round(W * s.w),
+      h: Math.round(H * s.h),
+    }));
+    for (let i = 0; i < 3; i++) {
+      const r = rects[i];
+      const p = photos[i] ?? photos[photos.length - 1];
+      const tile = await renderDevelopedTile(p, r.w, r.h, env);
+      ctx.drawImage(tile, r.x, r.y, r.w, r.h);
+      ctx.save();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+      ctx.restore();
+    }
+
+    const [r0, r1, r2] = rects;
+    const band0Y = Math.round(r0.y * 0.54);
+    const band1Y = Math.round((r0.y + r0.h + r1.y) / 2);
+    const band2Y = Math.round((r1.y + r1.h + r2.y) / 2);
+    const botSpace = H - (r2.y + r2.h);
+    const band3Y = Math.round(r2.y + r2.h + Math.min(34, botSpace * 0.36));
+
+    // Faint horizontal amber-brown emulsion track hairlines on Bands 0 & 2
+    ctx.save();
+    ctx.strokeStyle = "rgba(168, 86, 38, 0.16)";
+    ctx.lineWidth = 1.2;
+    for (const by of [band0Y, band2Y]) {
+      ctx.beginPath();
+      ctx.moveTo(0, by - 13);
+      ctx.lineTo(W, by - 13);
+      ctx.moveTo(0, by + 13);
+      ctx.lineTo(W, by + 13);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    const drawAmberGlow = (fn: () => void) => {
+      ctx.save();
+      ctx.fillStyle = "rgba(255, 108, 28, 0.56)";
+      ctx.shadowColor = "rgba(255, 96, 18, 0.92)";
+      ctx.shadowBlur = 14;
+      fn();
+      ctx.fillStyle = "#f5bd88";
+      ctx.shadowColor = "rgba(255, 140, 48, 0.72)";
+      ctx.shadowBlur = 4;
+      fn();
+      ctx.restore();
+    };
+
+    const rebateCode = getFieldText(options, "title").toUpperCase();
+    const speedCode = getFieldText(options, "subtitle").toUpperCase();
+    const formattedRebate = rebateCode ? rebateCode.replace(/\s+/g, "   ") : "";
+    const codePx = Math.max(18, Math.min(23, Math.round(W * 0.02)));
+
+    drawAmberGlow(() => {
+      ctx.font = `700 ${codePx}px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif`;
+      ctx.textBaseline = "middle";
+
+      // Band 0 (► 52   400) & Band 2 (► 53   400)
+      const numX = r0.x + Math.round(r0.w * 0.05);
+      const isoX = r0.x + Math.round(r0.w * 0.76);
+      for (const [by, num] of [[band0Y, "52"], [band2Y, "53"]] as const) {
+        drawTriRight(numX, by, 26, 10);
+        ctx.textAlign = "left";
+        ctx.fillText(num, numX + 42, by + 0.5);
+        if (speedCode) ctx.fillText(speedCode, isoX, by + 0.5);
+      }
+
+      // Band 1 & Band 3 (►    STILL 4527)
+      const leftTriX = Math.round(r0.x * 0.36);
+      for (const by of [band1Y, band3Y]) {
+        drawTriRight(leftTriX, by, 32, 12);
+        if (formattedRebate) {
+          ctx.textAlign = "center";
+          ctx.fillText(formattedRebate, W / 2, by + 0.5, r0.w * 0.9);
+        }
+      }
+    });
+
+    drawTightCredit(ctx, W / 2, H - 12, "rgba(244,232,218,0.42)", W * 0.88);
+    return;
+  }
+
+  if (preset.id === "film-roll-4") {
+    // 4-row staggered sprocketless continuous film roll (8 slots + peeking edge slivers),
+    // crisp white edge codes & triangles, plus a realistic diagonal translucent masking tape strip across Row 3
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, W, H);
+
+    const rects = activeSlots.map((s) => ({
+      x: Math.round(W * s.x),
+      y: Math.round(H * s.y),
+      w: Math.round(W * s.w),
+      h: Math.round(H * s.h),
+    }));
+    const tiles: HTMLCanvasElement[] = [];
+    for (let i = 0; i < 8; i++) {
+      const r = rects[i];
+      const p = photos[i] ?? photos[i % photos.length];
+      const tile = await renderDevelopedTile(p, r.w, r.h, env);
+      tiles.push(tile);
+      ctx.drawImage(tile, r.x, r.y, r.w, r.h);
+    }
+
+    // Organic peeking edge slivers reusing slot tiles with exact aspect preservation
+    const drawEdgeSliver = (
+      tile: HTMLCanvasElement,
+      refW: number,
+      dx: number,
+      dy: number,
+      dw: number,
+      dh: number,
+      fromRight: boolean,
+    ) => {
+      if (dw <= 4) return;
+      const srcW = Math.max(8, Math.min(tile.width, Math.round((dw / Math.max(1, refW)) * tile.width)));
+      const sx = fromRight ? tile.width - srcW : 0;
+      ctx.save();
+      ctx.drawImage(tile, sx, 0, srcW, tile.height, dx, dy, dw, dh);
+      ctx.fillStyle = "rgba(0, 0, 0, 0.16)";
+      ctx.fillRect(dx, dy, dw, dh);
+      ctx.restore();
+    };
+    const gapX = Math.max(12, Math.round(W * 0.026));
+    drawEdgeSliver(tiles[7], rects[7].w, 0, rects[0].y, Math.max(0, rects[0].x - gapX), rects[0].h, true);
+    const r2RightX = rects[5].x + rects[5].w + gapX;
+    drawEdgeSliver(tiles[0], rects[0].w, r2RightX, rects[5].y, Math.max(0, W - r2RightX), rects[5].h, false);
+    drawEdgeSliver(tiles[3], rects[3].w, 0, rects[6].y, Math.max(0, rects[6].x - gapX), rects[6].h, true);
+
+    // Crisp white horizontal rebate edge codes & elongated tiny wedge arrows
+    const rollCode = getFieldText(options, "title").toUpperCase();
+    const rollParts = rollCode ? rollCode.split(/\s+/).filter(Boolean) : [];
+    const partA = rollParts[0] ?? "";
+    const partB = rollParts.slice(1).join(" ");
+    const startRaw = getFieldText(options, "subtitle");
+    const parsedStart = Number.parseInt(startRaw, 10);
+    const fStart = Number.isFinite(parsedStart) ? parsedStart : 22;
+
+    const drawTopRebate = (cy: number, leftN: number, rightN: number, xShiftFrac: number, leftHint = "") => {
+      ctx.save();
+      ctx.fillStyle = "rgba(246, 246, 244, 0.92)";
+      ctx.font = '700 15px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
+      ctx.textBaseline = "middle";
+      const shift = Math.round(W * xShiftFrac);
+      if (leftHint) {
+        ctx.textAlign = "left";
+        ctx.fillText(leftHint, 2, cy);
+      }
+      ctx.textAlign = "center";
+      if (startRaw) {
+        ctx.fillText(String(leftN), Math.round(W * 0.21) + shift, cy);
+        ctx.fillText(String(rightN), Math.round(W * 0.76) + shift, cy);
+      }
+      if (partA) {
+        ctx.fillText(partA, Math.round(W * 0.39) + shift, cy);
+        ctx.fillText(partA, Math.round(W * 0.96), cy);
+      }
+      if (partB) {
+        ctx.fillText(partB, Math.round(W * 0.51) + shift, cy);
+      }
+      ctx.restore();
+    };
+
+    const drawSubWedge = (cx: number, cy: number, label: string) => {
+      if (!startRaw) return;
+      ctx.save();
+      ctx.fillStyle = "rgba(246, 246, 244, 0.88)";
+      ctx.font = '700 10px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillText(label, cx, cy - 2);
+      ctx.fillRect(cx - 18, cy, 24, 1.4);
+      drawTriRight(cx + 6, cy + 0.7, 14, 4.4);
+      ctx.restore();
+    };
+
+    const r0Y = rects[0].y;
+    const r0Bot = r0Y + rects[0].h;
+    const r1Y = rects[2].y;
+    const r1Bot = r1Y + rects[2].h;
+    const r2Y = rects[4].y;
+    const r2Bot = r2Y + rects[4].h;
+    const r3Y = rects[6].y;
+
+    drawTopRebate(Math.round(r0Y * 0.52), fStart, fStart + 1, 0.03, partB ? partB.slice(-2) : "");
+    drawSubWedge(Math.round(W * 0.26), r0Bot + 16, `${fStart}A`);
+    drawSubWedge(Math.round(W * 0.87), r0Bot + 16, `${fStart + 1}A`);
+    drawTopRebate(r1Y - Math.max(12, Math.round((r1Y - r0Bot) * 0.28)), fStart, fStart + 1, -0.02);
+    drawTopRebate(Math.round((r1Bot + r2Y) / 2), Math.max(1, fStart - 4), Math.max(2, fStart - 3), -0.02);
+    drawSubWedge(Math.round(W * 0.46), r2Bot + 16, `${Math.max(2, fStart - 3)}A`);
+    drawTopRebate(r3Y - Math.max(12, Math.round((r3Y - r2Bot) * 0.28)), Math.max(1, fStart - 4), Math.max(2, fStart - 3), -0.05);
+
+    // Realistic diagonal translucent masking / cellophane tape strip crossing lower-left seam of Row 3
+    ctx.save();
+    const tapeCx = Math.round(W * 0.305);
+    const tapeCy = Math.round(r2Bot + (r3Y - r2Bot) * 0.06);
+    const tapeW = Math.round(W * 0.205);
+    const tapeH = Math.round(W * 0.046);
+    ctx.translate(tapeCx, tapeCy);
+    ctx.rotate(-0.66);
+
+    const traceTornTape = () => {
+      const hw = tapeW / 2;
+      const hh = tapeH / 2;
+      ctx.beginPath();
+      ctx.moveTo(-hw, -hh);
+      ctx.lineTo(hw, -hh);
+      // Serrated right cut edge
+      const teeth = 5;
+      for (let t = 0; t < teeth; t++) {
+        const ty0 = -hh + (tapeH * (t + 0.5)) / teeth;
+        const ty1 = -hh + (tapeH * (t + 1)) / teeth;
+        ctx.lineTo(hw - 4, ty0);
+        ctx.lineTo(hw, ty1);
+      }
+      ctx.lineTo(-hw, hh);
+      // Serrated left cut edge
+      for (let t = teeth - 1; t >= 0; t--) {
+        const ty0 = -hh + (tapeH * (t + 0.5)) / teeth;
+        const ty1 = -hh + (tapeH * t) / teeth;
+        ctx.lineTo(-hw + 4, ty0);
+        ctx.lineTo(-hw, ty1);
+      }
+      ctx.closePath();
+    };
+
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 4;
+    traceTornTape();
+    const tapeBody = ctx.createLinearGradient(-tapeW / 2, -tapeH / 2, tapeW / 2, tapeH / 2);
+    tapeBody.addColorStop(0, "rgba(232, 234, 236, 0.28)");
+    tapeBody.addColorStop(0.32, "rgba(255, 255, 255, 0.14)");
+    tapeBody.addColorStop(0.65, "rgba(220, 224, 228, 0.24)");
+    tapeBody.addColorStop(1, "rgba(246, 248, 250, 0.3)");
+    ctx.fillStyle = tapeBody;
+    ctx.fill();
+    ctx.restore();
+
+    // Clipped specular wrinkle sheen highlights inside the tape
+    ctx.save();
+    traceTornTape();
+    ctx.clip();
+    for (const [wx, alpha, lw] of [[-0.24, 0.24, 5], [0.06, 0.18, 8], [0.28, 0.22, 4]] as const) {
+      ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      ctx.moveTo(tapeW * wx - 16, -tapeH);
+      ctx.lineTo(tapeW * wx + 22, tapeH);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Subtle specular tape edge rim
+    traceTornTape();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.36)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+
+    drawTightCredit(ctx, W / 2, H - 10, "rgba(244,240,232,0.44)", W * 0.88);
+    return;
+  }
+
+  if (preset.id === "cinema-triptych") {
+    // Gapless full-bleed 3-panel stacked dark cinema widescreen triptych (ZERO borders, ZERO gaps)
+    // with atmospheric dark legibility scrims & editorial 3-act typography
+    const p0H = Math.round(H / 3);
+    const p1H = Math.round(H / 3);
+    const p2H = H - p0H - p1H;
+    const panels = [
+      { y: 0, h: p0H },
+      { y: p0H, h: p1H },
+      { y: p0H + p1H, h: p2H },
+    ];
+    for (let i = 0; i < 3; i++) {
+      const p = photos[i] ?? photos[photos.length - 1];
+      const tile = await renderDevelopedTile(p, W, panels[i].h, env);
+      ctx.drawImage(tile, 0, panels[i].y, W, panels[i].h);
+    }
+
+    const ts = Math.max(0.72, p0H / 640);
+
+    // Subtle atmospheric dark text-legibility scrims tailored to each panel's typography zone
+    const s0Grad = ctx.createRadialGradient(W * 0.18, p0H * 0.78, W * 0.04, W * 0.24, p0H * 0.72, W * 0.62);
+    s0Grad.addColorStop(0, "rgba(4, 4, 5, 0.72)");
+    s0Grad.addColorStop(0.6, "rgba(4, 4, 5, 0.34)");
+    s0Grad.addColorStop(1, "rgba(4, 4, 5, 0)");
+    ctx.fillStyle = s0Grad;
+    ctx.fillRect(0, 0, W, p0H);
+
+    const p1Y = panels[1].y;
+    const s1Grad = ctx.createRadialGradient(W * 0.78, p1Y + p1H * 0.8, W * 0.05, W * 0.74, p1Y + p1H * 0.76, W * 0.62);
+    s1Grad.addColorStop(0, "rgba(4, 4, 5, 0.74)");
+    s1Grad.addColorStop(0.6, "rgba(4, 4, 5, 0.34)");
+    s1Grad.addColorStop(1, "rgba(4, 4, 5, 0)");
+    ctx.fillStyle = s1Grad;
+    ctx.fillRect(0, p1Y, W, p1H);
+
+    const p2Y = panels[2].y;
+    const s2Grad = ctx.createLinearGradient(0, p2Y, W * 0.68, p2Y);
+    s2Grad.addColorStop(0, "rgba(4, 4, 5, 0.82)");
+    s2Grad.addColorStop(0.65, "rgba(4, 4, 5, 0.44)");
+    s2Grad.addColorStop(1, "rgba(4, 4, 5, 0)");
+    ctx.fillStyle = s2Grad;
+    ctx.fillRect(0, p2Y, W * 0.68, p2H);
+
+    // Panel 1: Stepped uppercase editorial title + tiny billing credit block
+    const p1Title = getFieldText(options, "title");
+    const p1Credits = getFieldText(options, "credits");
+    const stepBaseX = Math.round(W * 0.052);
+    const stepDx = Math.round(W * 0.024);
+    const titleSize = Math.round(60 * ts);
+    const titleLead = Math.round(54 * ts);
+    let billingX = Math.round(W * 0.215);
+    let billingY = Math.round(p0H * 0.73);
+
+    if (p1Title) {
+      const rawLines = p1Title.includes("\n")
+        ? p1Title.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+        : p1Title.split(/\s+/).filter(Boolean);
+      const lines = rawLines.slice(0, 4);
+      const bottomY = Math.round(p0H * 0.91);
+      const startY = bottomY - (lines.length - 1) * titleLead;
+
+      ctx.save();
+      ctx.fillStyle = "#ffffff";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.48)";
+      ctx.shadowBlur = 12;
+      ctx.font = options.titleFont === "instrument-italic"
+        ? `700 ${titleSize}px "Helvetica Neue", -apple-system, BlinkMacSystemFont, sans-serif`
+        : getTitleFontCss(options.titleFont, titleSize);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      let maxMidRight = Math.round(W * 0.215);
+      for (let i = 0; i < lines.length; i++) {
+        const lx = stepBaseX + i * stepDx;
+        const ly = startY + i * titleLead;
+        const upper = lines[i].toUpperCase();
+        ctx.fillText(upper, lx, ly, W * 0.82 - lx);
+        if (i === 1 || i === 2) {
+          maxMidRight = Math.max(maxMidRight, lx + Math.min(Math.round(ctx.measureText(upper).width), Math.round(W * 0.34)) + 18);
+        }
+        if (i === Math.min(2, lines.length - 1)) {
+          billingX = maxMidRight;
+          billingY = ly - Math.round(titleSize * 0.72);
+        }
+      }
+      ctx.restore();
+    }
+
+    if (p1Credits) {
+      ctx.save();
+      const crSize = Math.max(9, Math.round(10 * ts));
+      ctx.font = `600 ${crSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+      ctx.fillStyle = "rgba(244, 242, 236, 0.84)";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+      ctx.shadowBlur = 6;
+      const crMaxW = Math.max(160, Math.round(W * 0.64) - billingX);
+      drawWrappedText(ctx, p1Credits.toUpperCase(), billingX, billingY, crMaxW, Math.round(12.5 * ts), 4, "left");
+      ctx.restore();
+    }
+
+    // Panel 2: Indented poetic quote + bold timecode
+    const quoteText = getFieldText(options, "quote");
+    const timecodeText = getFieldText(options, "timecode");
+    const tcY = p1Y + Math.round(p1H * 0.9);
+    if (quoteText) {
+      const qLines = quoteText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 5);
+      const qSize = Math.max(11, Math.round(14.5 * ts));
+      const qLead = Math.round(19.5 * ts);
+      const qStartY = tcY - Math.round(42 * ts) - (qLines.length - 1) * qLead;
+      const indents = [0, 0.14, 0.08, 0.04, 0.06];
+      const baseQ = Math.round(W * 0.48);
+      ctx.save();
+      ctx.fillStyle = "rgba(255, 253, 248, 0.94)";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.58)";
+      ctx.shadowBlur = 8;
+      ctx.font = `700 ${qSize}px Georgia, "New York", serif`;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      for (let i = 0; i < qLines.length; i++) {
+        const lx = baseQ + Math.round(W * (indents[i] ?? 0.04));
+        const maxW = Math.max(140, Math.round(W * 0.95) - lx);
+        ctx.fillText(qLines[i].toUpperCase(), lx, qStartY + i * qLead, maxW);
+      }
+      ctx.restore();
+    }
+    if (timecodeText) {
+      ctx.save();
+      ctx.fillStyle = "#ffffff";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.58)";
+      ctx.shadowBlur = 10;
+      ctx.font = `700 ${Math.round(30 * ts)}px Georgia, "New York", serif`;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillText(timecodeText.toUpperCase(), Math.round(W * 0.945), tcY, W * 0.6);
+      ctx.restore();
+    }
+
+    // Panel 3: Bold stacked uppercase title + 2 delicate italic editorial lines/paragraphs
+    const p3Title = getFieldText(options, "subtitle");
+    const p3Body = getFieldText(options, "body");
+    const p3X = Math.round(W * 0.085);
+    let cursorY = p2Y + Math.round(p2H * 0.25);
+
+    if (p3Title) {
+      const subSize = Math.round(44 * ts);
+      const subLead = Math.round(42 * ts);
+      ctx.save();
+      ctx.fillStyle = "#ffffff";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.52)";
+      ctx.shadowBlur = 10;
+      ctx.font = `800 ${subSize}px "Helvetica Neue", -apple-system, BlinkMacSystemFont, sans-serif`;
+      const drawn = drawWrappedText(ctx, p3Title.toUpperCase(), p3X, cursorY, W * 0.44, subLead, 3, "left");
+      cursorY += drawn * subLead + Math.round(22 * ts);
+      ctx.restore();
+    }
+
+    if (p3Body) {
+      const bodySize = Math.max(13, Math.round(16.5 * ts));
+      const bodyLead = Math.round(22 * ts);
+      const paras = p3Body.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).slice(0, 2);
+      ctx.save();
+      ctx.fillStyle = "rgba(246, 244, 238, 0.9)";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
+      ctx.shadowBlur = 8;
+      ctx.font = `italic 400 ${bodySize}px "Helvetica Neue", Georgia, sans-serif`;
+      for (const para of paras) {
+        if (cursorY > H - 56) break;
+        const maxLines = Math.max(1, Math.min(4, Math.floor((H - 42 - cursorY) / bodyLead)));
+        const linesDrawn = drawWrappedText(ctx, para, p3X, cursorY, W * 0.39, bodyLead, maxLines, "left");
+        cursorY += linesDrawn * bodyLead + Math.round(16 * ts);
+      }
+      ctx.restore();
+    }
+
+    drawTightCredit(ctx, W / 2, H - 14, "rgba(255,252,246,0.42)", W * 0.88);
+    return;
+  }
+
   if (preset.id === "specimen") {
     const bg = getPaperColor(options.paperTone ?? "ivory");
     const isDark = isDarkPaper(options.paperTone ?? "ivory");

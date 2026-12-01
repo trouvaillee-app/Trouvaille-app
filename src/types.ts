@@ -331,7 +331,13 @@ export type CameraFramePreset =
   | "editorial-scale"
   | "diptych-notes"
   | "quad-strip"
-  | "calendar-recap";
+  | "calendar-recap"
+  | "cinema-reel"
+  | "darkroom-strip"
+  | "negative-roll"
+  | "amber-120"
+  | "film-roll-4"
+  | "cinema-triptych";
 
 export type TemplateCategory = "all" | "film" | "cinema" | "editorial" | "strip" | "archive";
 

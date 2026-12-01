@@ -902,6 +902,136 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
       { x: 0.2214, y: 0.609, w: 0.1114, h: 0.0627 },
     ],
   },
+  {
+    id: "cinema-reel",
+    name: "16mm Reel",
+    title: "",
+    subtitle: "",
+    description: "Vertical 16mm continuous cinema reel with three rounded frames, glowing left registration sprocket, edge credit, and soft gold title.",
+    category: "cinema",
+    count: 3,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4"],
+    photoRatio: 2.39,
+    defaultTone: "black",
+    previewBg: "#000000",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0.168, y: 0.08, w: 0.812, h: 0.272, radius: 0.044 },
+      { x: 0.168, y: 0.364, w: 0.812, h: 0.272, radius: 0.044 },
+      { x: 0.168, y: 0.648, w: 0.812, h: 0.272, radius: 0.044 },
+    ],
+  },
+  {
+    id: "darkroom-strip",
+    name: "Darkroom 35",
+    title: "",
+    subtitle: "",
+    description: "Full-bleed darkroom scan of a vertical 35mm film strip with sprockets, crisp white edge codes, and a peeking adjacent strip.",
+    category: "film",
+    count: 3,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 0.8,
+    defaultTone: "black",
+    previewBg: "#111110",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0.142, y: 0.012, w: 0.484, h: 0.342 },
+      { x: 0.142, y: 0.37, w: 0.484, h: 0.342 },
+      { x: 0.142, y: 0.728, w: 0.484, h: 0.252 },
+    ],
+  },
+  {
+    id: "negative-roll",
+    name: "Roll 5063",
+    title: "",
+    subtitle: "",
+    description: "Horizontal sprocketless 35mm darkroom negative roll with two hero frames, peeking edge slivers, and glowing white rebate codes.",
+    category: "film",
+    count: 2,
+    aspect: "3:2",
+    allowedAspects: ["3:2", "4:5", "1:1"],
+    photoRatio: 1.46,
+    defaultTone: "black",
+    previewBg: "#000000",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0.171, y: 0.3346, w: 0.322, h: 0.3308, radius: 0.005 },
+      { x: 0.507, y: 0.3346, w: 0.322, h: 0.3308, radius: 0.005 },
+    ],
+  },
+  {
+    id: "amber-120",
+    name: "120 Amber",
+    title: "",
+    subtitle: "",
+    description: "Pure-black sprocketless vertical 120 film strip with three landscape exposures and glowing horizontal amber-orange rebate codes.",
+    category: "film",
+    count: 3,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 1.3,
+    defaultTone: "black",
+    previewBg: "#000000",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0.188, y: 0.044, w: 0.624, h: 0.2707 },
+      { x: 0.188, y: 0.3587, w: 0.624, h: 0.2707 },
+      { x: 0.188, y: 0.6733, w: 0.624, h: 0.2707 },
+    ],
+  },
+  {
+    id: "film-roll-4",
+    name: "Stagger Roll",
+    title: "",
+    subtitle: "",
+    description: "Four-row staggered continuous film roll with eight bleeding frames, crisp white rebate codes, and a diagonal translucent tape strip.",
+    category: "strip",
+    count: 8,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 1.5,
+    defaultTone: "black",
+    previewBg: "#000000",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0.094, y: 0.024, w: 0.562, h: 0.2055 },
+      { x: 0.682, y: 0.024, w: 0.318, h: 0.2055 },
+      { x: 0, y: 0.2795, w: 0.502, h: 0.2055 },
+      { x: 0.528, y: 0.2795, w: 0.472, h: 0.2055 },
+      { x: 0, y: 0.511, w: 0.308, h: 0.2055 },
+      { x: 0.334, y: 0.511, w: 0.568, h: 0.2055 },
+      { x: 0.114, y: 0.7665, w: 0.562, h: 0.2055 },
+      { x: 0.702, y: 0.7665, w: 0.298, h: 0.2055 },
+    ],
+  },
+  {
+    id: "cinema-triptych",
+    name: "Cinema Nocturne",
+    title: "",
+    subtitle: "",
+    description: "Gapless full-bleed three-panel dark cinema triptych with stepped headline, poetic quote with timecode, and editorial closing notes.",
+    category: "cinema",
+    count: 3,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 1.69,
+    defaultTone: "black",
+    previewBg: "#050506",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0, y: 0, w: 1, h: 1 / 3 },
+      { x: 0, y: 1 / 3, w: 1, h: 1 / 3 },
+      { x: 0, y: 2 / 3, w: 1, h: 1 / 3 },
+    ],
+  },
 ] as const;
 
 /**
@@ -1974,6 +2104,86 @@ export function getComposedSlotRects(
         h: stepY,
       }));
     }
+    case "cinema-reel": {
+      const topPeek = 0.068;
+      const gap = 0.012;
+      const h = (1 - topPeek * 2 - gap * 4) / 3;
+      const startY = topPeek + gap;
+      return [0, 1, 2].map((i) => ({
+        x: 0.168,
+        y: startY + i * (h + gap),
+        w: 0.812,
+        h,
+        radius: 0.044,
+      }));
+    }
+    case "darkroom-strip": {
+      const tall = ratio <= 0.62;
+      const topY = tall ? 0.012 : 0.014;
+      const gap = 0.016;
+      const hMain = tall ? 0.342 : 0.32;
+      const y2 = topY + (hMain + gap) * 2;
+      const botPad = tall ? 0.02 : 0.028;
+      return [
+        { x: 0.142, y: topY, w: 0.484, h: hMain },
+        { x: 0.142, y: topY + hMain + gap, w: 0.484, h: hMain },
+        { x: 0.142, y: y2, w: 0.484, h: 1 - y2 - botPad },
+      ];
+    }
+    case "negative-roll": {
+      const gap = 0.014;
+      const w = ratio >= 1.2 ? 0.322 : ratio >= 0.95 ? 0.33 : 0.338;
+      const h = Math.min(0.35, (w * ratio) / 1.46);
+      const startX = (1 - (w * 2 + gap)) / 2;
+      const y = (1 - h) / 2;
+      return [
+        { x: startX, y, w, h, radius: 0.005 },
+        { x: startX + w + gap, y, w, h, radius: 0.005 },
+      ];
+    }
+    case "amber-120": {
+      const tall = ratio <= 0.62;
+      const topBand = 0.044;
+      const midGap = 0.044;
+      const botBand = tall ? 0.056 : 0.064;
+      const h = (1 - topBand - midGap * 2 - botBand) / 3;
+      const w = tall ? 0.624 : 0.584;
+      const x = (1 - w) / 2;
+      return [0, 1, 2].map((i) => ({
+        x,
+        y: topBand + i * (h + midGap),
+        w,
+        h,
+      }));
+    }
+    case "film-roll-4": {
+      const tall = ratio <= 0.62;
+      const topBand = 0.024;
+      const wideGap = 0.05;
+      const tightGap = 0.026;
+      const botBand = tall ? 0.028 : 0.034;
+      const rowH = (1 - topBand - wideGap * 2 - tightGap - botBand) / 4;
+      const r0 = topBand;
+      const r1 = r0 + rowH + wideGap;
+      const r2 = r1 + rowH + tightGap;
+      const r3 = r2 + rowH + wideGap;
+      return [
+        { x: 0.094, y: r0, w: 0.562, h: rowH },
+        { x: 0.682, y: r0, w: 0.318, h: rowH },
+        { x: 0, y: r1, w: 0.502, h: rowH },
+        { x: 0.528, y: r1, w: 0.472, h: rowH },
+        { x: 0, y: r2, w: 0.308, h: rowH },
+        { x: 0.334, y: r2, w: 0.568, h: rowH },
+        { x: 0.114, y: r3, w: 0.562, h: rowH },
+        { x: 0.702, y: r3, w: 0.298, h: rowH },
+      ];
+    }
+    case "cinema-triptych":
+      return [
+        { x: 0, y: 0, w: 1, h: 1 / 3 },
+        { x: 0, y: 1 / 3, w: 1, h: 1 / 3 },
+        { x: 0, y: 2 / 3, w: 1, h: 1 / 3 },
+      ];
     case "poster":
       return [{ x: 0.035, y: 0.028, w: 0.93, h: 0.78 }];
     case "diptych":
@@ -3159,6 +3369,217 @@ export function getComposedTextZones(
         },
       ];
     }
+    case "cinema-reel": {
+      const slots = getComposedSlotRects("cinema-reel", aspect);
+      const s2 = slots[2];
+      return [
+        {
+          id: "title",
+          label: "Film Title",
+          placeholder: "Quiet Lives",
+          defaultText: "Quiet Lives",
+          maxLength: 32,
+          x: s2.x + 0.02,
+          y: s2.y + s2.h * 0.26,
+          w: s2.w * 0.74,
+          h: s2.h * 0.38,
+        },
+        {
+          id: "subtitle",
+          label: "Edge Credit",
+          placeholder: "ARCHIVE SERIES | SHOT ON 16MM",
+          defaultText: "ARCHIVE SERIES | SHOT ON 16MM",
+          maxLength: 42,
+          x: 0.04,
+          y: 0.61,
+          w: 0.12,
+          h: 0.35,
+        },
+      ];
+    }
+    case "darkroom-strip":
+      return [
+        {
+          id: "title",
+          label: "Film Edge Code",
+          placeholder: "TROUVAILLE 400-2TMY",
+          defaultText: "TROUVAILLE 400-2TMY",
+          maxLength: 28,
+          x: 0.005,
+          y: 0.06,
+          w: 0.068,
+          h: 0.88,
+        },
+        {
+          id: "subtitle",
+          label: "Start Frame No.",
+          placeholder: "28",
+          defaultText: "28",
+          maxLength: 6,
+          x: 0.688,
+          y: 0.12,
+          w: 0.064,
+          h: 0.76,
+        },
+      ];
+    case "negative-roll": {
+      const [s0] = getComposedSlotRects("negative-roll", aspect);
+      return [
+        {
+          id: "title",
+          label: "Film Stock Code",
+          placeholder: "TROUVAILLE 5063 TX",
+          defaultText: "TROUVAILLE 5063 TX",
+          maxLength: 28,
+          x: 0.16,
+          y: Math.max(0.04, s0.y - 0.105),
+          w: 0.68,
+          h: 0.095,
+        },
+        {
+          id: "subtitle",
+          label: "Bottom Caption",
+          placeholder: "Optional archival note",
+          maxLength: 48,
+          x: 0.14,
+          y: Math.min(0.84, s0.y + s0.h + 0.11),
+          w: 0.72,
+          h: 0.09,
+        },
+      ];
+    }
+    case "amber-120": {
+      const slots = getComposedSlotRects("amber-120", aspect);
+      const s0 = slots[0];
+      const s1 = slots[1];
+      return [
+        {
+          id: "title",
+          label: "Rebate Code",
+          placeholder: "STILL 4527",
+          defaultText: "STILL 4527",
+          maxLength: 24,
+          x: 0.22,
+          y: s0.y + s0.h,
+          w: 0.56,
+          h: Math.max(0.044, s1.y - (s0.y + s0.h)),
+        },
+        {
+          id: "subtitle",
+          label: "Film Speed",
+          placeholder: "400",
+          defaultText: "400",
+          maxLength: 10,
+          x: 0.52,
+          y: 0.004,
+          w: 0.3,
+          h: Math.max(0.036, s0.y - 0.004),
+        },
+      ];
+    }
+    case "film-roll-4": {
+      const slots = getComposedSlotRects("film-roll-4", aspect);
+      const gapY = slots[0].y + slots[0].h;
+      const gapH = Math.max(0.04, slots[2].y - gapY);
+      return [
+        {
+          id: "title",
+          label: "Roll Edge Code",
+          placeholder: "FILM FL02",
+          defaultText: "FILM FL02",
+          maxLength: 22,
+          x: 0.24,
+          y: gapY,
+          w: 0.52,
+          h: gapH,
+        },
+        {
+          id: "subtitle",
+          label: "Frame Start",
+          placeholder: "22",
+          defaultText: "22",
+          maxLength: 8,
+          x: 0.14,
+          y: 0.002,
+          w: 0.34,
+          h: Math.max(0.022, slots[0].y - 0.002),
+        },
+      ];
+    }
+    case "cinema-triptych":
+      return [
+        {
+          id: "title",
+          label: "Panel 1 Headline",
+          placeholder: "WHERE\nARE\nWE\nHEADED?",
+          defaultText: "WHERE\nARE\nWE\nHEADED?",
+          multiline: true,
+          maxLength: 48,
+          x: 0.04,
+          y: 0.13,
+          w: 0.44,
+          h: 0.19,
+        },
+        {
+          id: "credits",
+          label: "Billing Credits",
+          placeholder: "Billing block lines…",
+          defaultText: "A QUIET STUDY IN SHADOW AND LIGHT\nPHOTOGRAPHY BY TROUVAILLE ATELIER\nCAPTURED ON 35MM ANALOG FILM\nARCHIVE EDITION  ·  NOCTURNE SERIES",
+          multiline: true,
+          maxLength: 160,
+          x: 0.24,
+          y: 0.22,
+          w: 0.36,
+          h: 0.09,
+        },
+        {
+          id: "quote",
+          label: "Panel 2 Quote",
+          placeholder: "Write a poetic film quote…",
+          defaultText: "* WHATEVER YOU CHOOSE TO DO WITH FULL PASSION\nAND WORK QUIETLY TOWARD EACH DAY,\nSTAY PRESENT THROUGH THE NOISE AND SHADOWS\nAND TRUST THE LIGHT YOU FOLLOW.",
+          multiline: true,
+          maxLength: 200,
+          x: 0.4,
+          y: 0.5,
+          w: 0.56,
+          h: 0.095,
+        },
+        {
+          id: "timecode",
+          label: "Timecode Label",
+          placeholder: '040" — QUIET STILLNESS',
+          defaultText: '040" — QUIET STILLNESS',
+          maxLength: 36,
+          x: 0.52,
+          y: 0.595,
+          w: 0.44,
+          h: 0.06,
+        },
+        {
+          id: "subtitle",
+          label: "Panel 3 Headline",
+          placeholder: "DESIGNED\nTO BE\nAUTHENTIC",
+          defaultText: "DESIGNED\nTO BE\nAUTHENTIC",
+          multiline: true,
+          maxLength: 44,
+          x: 0.06,
+          y: 0.71,
+          w: 0.38,
+          h: 0.11,
+        },
+        {
+          id: "body",
+          label: "Panel 3 Editorial Note",
+          placeholder: "Write two quiet italic notes…",
+          defaultText: "Our aim was to hold the stillness of evening light in a single frame. Quiet rooms, slow hours, and honest shadows kept without haste.\n\nEvery exposure preserves a passing moment before night settles in, simple and unhurried.",
+          multiline: true,
+          maxLength: 260,
+          x: 0.06,
+          y: 0.82,
+          w: 0.44,
+          h: 0.14,
+        },
+      ];
     default:
       return [{
         id: "title",
@@ -3272,6 +3693,21 @@ const presetSamples: Partial<Record<CameraFramePreset, readonly (typeof STUDIO_R
   "diptych-notes": [STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[11]],
   "quad-strip": [STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[5], STUDIO_ROLL_PHOTOS[7], STUDIO_ROLL_PHOTOS[9]],
   "calendar-recap": [STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[2], STUDIO_ROLL_PHOTOS[4], STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[8], STUDIO_ROLL_PHOTOS[11]],
+  "cinema-reel": [STUDIO_ROLL_PHOTOS[7], STUDIO_ROLL_PHOTOS[10], STUDIO_ROLL_PHOTOS[4]],
+  "darkroom-strip": [STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[11], STUDIO_ROLL_PHOTOS[5]],
+  "negative-roll": [STUDIO_ROLL_PHOTOS[10], STUDIO_ROLL_PHOTOS[0]],
+  "amber-120": [STUDIO_ROLL_PHOTOS[2], STUDIO_ROLL_PHOTOS[9], STUDIO_ROLL_PHOTOS[5]],
+  "film-roll-4": [
+    STUDIO_ROLL_PHOTOS[6],
+    STUDIO_ROLL_PHOTOS[2],
+    STUDIO_ROLL_PHOTOS[1],
+    STUDIO_ROLL_PHOTOS[5],
+    STUDIO_ROLL_PHOTOS[7],
+    STUDIO_ROLL_PHOTOS[11],
+    STUDIO_ROLL_PHOTOS[0],
+    STUDIO_ROLL_PHOTOS[10],
+  ],
+  "cinema-triptych": [STUDIO_ROLL_PHOTOS[5], STUDIO_ROLL_PHOTOS[2], STUDIO_ROLL_PHOTOS[10]],
 };
 const samplePath = (file: string) => `/studio-roll/${file}.jpg`;
 
