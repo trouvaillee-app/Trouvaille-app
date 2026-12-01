@@ -658,6 +658,126 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     slots: [{ x: 0.095, y: 0.096, w: 0.81, h: 0.697 }],
   },
   {
+    id: "editorial-essay",
+    name: "Photo Essay",
+    title: "",
+    subtitle: "",
+    description: "Three-tier documentary photo essay pairing top and bottom full-bleed plates with a middle paper reflection band and inset print.",
+    category: "editorial",
+    count: 3,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 1.65,
+    defaultTone: "white",
+    previewBg: "#ffffff",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0, y: 0, w: 1, h: 0.333 },
+      { x: 0.495, y: 0.422, w: 0.41, h: 0.156 },
+      { x: 0, y: 0.667, w: 1, h: 0.333 },
+    ],
+  },
+  {
+    id: "layered-note",
+    name: "Layered Note",
+    title: "",
+    subtitle: "",
+    description: "Atmospheric full-bleed backdrop layered with an unframed vertical portrait, delicate italic index, and poetic corner quote.",
+    category: "editorial",
+    count: 2,
+    aspect: "1:1",
+    allowedAspects: ["1:1", "4:5", "3:4"],
+    photoRatio: 0.7,
+    defaultTone: "black",
+    previewBg: "#12100e",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0, y: 0, w: 1, h: 1 },
+      { x: 0.036, y: 0.104, w: 0.555, h: 0.793 },
+    ],
+  },
+  {
+    id: "lookbook-3",
+    name: "Lookbook Strip",
+    title: "",
+    subtitle: "",
+    description: "Clean editorial lookbook stacking three wide cinematic stills with index keywords, tracked title, and minimal 3-column footer.",
+    category: "editorial",
+    count: 3,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4"],
+    photoRatio: 2.35,
+    defaultTone: "ivory",
+    previewBg: "#efeae0",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.155, y: 0.104, w: 0.69, h: 0.225 },
+      { x: 0.155, y: 0.376, w: 0.69, h: 0.225 },
+      { x: 0.155, y: 0.648, w: 0.69, h: 0.225 },
+    ],
+  },
+  {
+    id: "carousel-3",
+    name: "Gallery Peek",
+    title: "",
+    subtitle: "",
+    description: "Warm ivory carousel triptych framing a hero vertical print flanked by bleeding side peeks and justified Swiss captioning.",
+    category: "editorial",
+    count: 3,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "1:1", "3:4"],
+    photoRatio: 0.69,
+    defaultTone: "ivory",
+    previewBg: "#efeae0",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0, y: 0.236, w: 0.224, h: 0.529 },
+      { x: 0.272, y: 0.236, w: 0.456, h: 0.529 },
+      { x: 0.776, y: 0.236, w: 0.224, h: 0.529 },
+    ],
+  },
+  {
+    id: "magazine-spread",
+    name: "Open Spread",
+    title: "",
+    subtitle: "",
+    description: "Two stacked open white magazine spreads on pure black with subtle spine crease shadows, timestamps, and crisp editorial notes.",
+    category: "editorial",
+    count: 2,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4"],
+    photoRatio: 1.85,
+    defaultTone: "black",
+    previewBg: "#000000",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0.057, y: 0.064, w: 0.749, h: 0.41 },
+      { x: 0.057, y: 0.526, w: 0.749, h: 0.41 },
+    ],
+  },
+  {
+    id: "knockout-poster",
+    name: "Knockout Frame",
+    title: "",
+    subtitle: "",
+    description: "Floating textured poster mat over a full-bleed photograph with a typographic serif knockout merging into the lower aperture.",
+    category: "editorial",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "9:16"],
+    photoRatio: 4 / 5,
+    defaultTone: "ivory",
+    previewBg: "#efeae0",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0, y: 0, w: 1, h: 1 }],
+  },
+  {
     id: "photobooth-4",
     name: "Photobooth",
     title: "",
@@ -1672,6 +1792,20 @@ export function getPinboardCardRects(aspect: PosterAspect): (TemplateSlotRect & 
   ];
 }
 
+export function getMagazineSpreadRects(aspect: PosterAspect): TemplateSlotRect[] {
+  const ratio = getPosterRatio(aspect);
+  const padX = 0.042;
+  const spreadW = 1 - padX * 2;
+  const gap = ratio <= 0.62 ? 0.032 : 0.028;
+  const spreadH = Math.min(0.434, (spreadW * ratio) / 1.67);
+  const totalH = spreadH * 2 + gap;
+  const startY = Math.max(0.045, (1 - totalH) / 2);
+  return [
+    { x: padX, y: startY, w: spreadW, h: spreadH },
+    { x: padX, y: startY + spreadH + gap, w: spreadW, h: spreadH },
+  ];
+}
+
 /**
  * Single source of truth for normalized (0..1) photo slot coordinates for any (layout, aspect).
  * Shared by posterComposer.ts, FrameTemplateArt.tsx, and ComposeScreen interactive drag/pinch overlay.
@@ -2184,6 +2318,56 @@ export function getComposedSlotRects(
         { x: 0, y: 1 / 3, w: 1, h: 1 / 3 },
         { x: 0, y: 2 / 3, w: 1, h: 1 / 3 },
       ];
+    case "editorial-essay": {
+      const midY = 0.333;
+      const midH = 0.334;
+      const insetW = 0.41;
+      const insetH = Math.min(midH * 0.64, (insetW * ratio) / 1.48);
+      return [
+        { x: 0, y: 0, w: 1, h: 0.333 },
+        { x: 0.495, y: midY + (midH - insetH) / 2, w: insetW, h: insetH },
+        { x: 0, y: 0.667, w: 1, h: 0.333 },
+      ];
+    }
+    case "layered-note": {
+      const w = 0.555;
+      const h = Math.min(0.8, Math.max(0.7, (w * ratio) / 0.7));
+      return [
+        { x: 0, y: 0, w: 1, h: 1 },
+        { x: 0.036, y: (1 - h) / 2, w, h },
+      ];
+    }
+    case "lookbook-3": {
+      const w = ratio <= 0.62 ? 0.76 : 0.69;
+      const x = (1 - w) / 2;
+      const h = Math.min(0.225, (w * ratio) / 2.35);
+      const gap = ratio <= 0.62 ? 0.052 : 0.047;
+      const totalH = h * 3 + gap * 2;
+      const startY = Math.max(0.1, (1 - totalH) / 2 - 0.012);
+      return [0, 1, 2].map((i) => ({ x, y: startY + i * (h + gap), w, h }));
+    }
+    case "carousel-3": {
+      const centerW = 0.456;
+      const gap = 0.048;
+      const centerX = (1 - centerW) / 2;
+      const sideW = centerX - gap;
+      const h = Math.min(0.56, (centerW * ratio) / 0.69);
+      const y = (1 - h) / 2;
+      return [
+        { x: 0, y, w: sideW, h },
+        { x: centerX, y, w: centerW, h },
+        { x: centerX + centerW + gap, y, w: sideW, h },
+      ];
+    }
+    case "magazine-spread": {
+      return getMagazineSpreadRects(aspect).map((s) => {
+        const mX = s.w * 0.016;
+        const mY = s.h * 0.028;
+        return { x: s.x + mX, y: s.y + mY, w: s.w * 0.818, h: s.h - mY * 2 };
+      });
+    }
+    case "knockout-poster":
+      return [{ x: 0, y: 0, w: 1, h: 1 }];
     case "poster":
       return [{ x: 0.035, y: 0.028, w: 0.93, h: 0.78 }];
     case "diptych":
@@ -3580,6 +3764,292 @@ export function getComposedTextZones(
           h: 0.14,
         },
       ];
+    case "editorial-essay":
+      return [
+        {
+          id: "title",
+          label: "Top Quote",
+          placeholder: "Write a top photo reflection…",
+          defaultText: "\"Some afternoons linger long after\nthe light fades from the doorway.\"\n\n— Chapter I",
+          multiline: true,
+          maxLength: 180,
+          x: 0.14,
+          y: 0.08,
+          w: 0.72,
+          h: 0.18,
+        },
+        {
+          id: "middleQuote",
+          label: "Essay Paragraph",
+          placeholder: "Write the middle band essay note…",
+          defaultText: "\"In the end, it was the quiet ordinary hours that stayed—morning sun across the floor, unhurried silence, and the gentle weight of remembering.\"\n\n— Field Note",
+          multiline: true,
+          maxLength: 260,
+          x: 0.09,
+          y: 0.365,
+          w: 0.38,
+          h: 0.27,
+        },
+        {
+          id: "subtitle",
+          label: "Bottom Quote",
+          placeholder: "Write a closing reflection…",
+          defaultText: "\"So many quiet hours woven into\nthe light through an open window.\nI only wish we had stayed longer.\"\n\n— Epilogue",
+          multiline: true,
+          maxLength: 220,
+          x: 0.44,
+          y: 0.705,
+          w: 0.49,
+          h: 0.225,
+        },
+      ];
+    case "layered-note": {
+      const [, inset] = getComposedSlotRects("layered-note", aspect);
+      const rightX = inset.x + inset.w + 0.008;
+      const rightW = Math.max(0.35, 1 - rightX - 0.025);
+      return [
+        {
+          id: "subtitle",
+          label: "Index Number",
+          placeholder: "(05)",
+          defaultText: "(05)",
+          maxLength: 16,
+          x: rightX,
+          y: Math.max(0.02, inset.y - 0.005),
+          w: Math.min(0.22, rightW),
+          h: 0.07,
+        },
+        {
+          id: "title",
+          label: "Poetic Quote",
+          placeholder: "Write a quiet three-line reflection…",
+          defaultText: "all those days that came and\nwent, little did i know that they\nwere life",
+          multiline: true,
+          maxLength: 120,
+          x: rightX,
+          y: Math.max(0.5, inset.y + inset.h - 0.165),
+          w: rightW,
+          h: 0.175,
+        },
+      ];
+    }
+    case "lookbook-3": {
+      const slots = getComposedSlotRects("lookbook-3", aspect);
+      return [
+        {
+          id: "title",
+          label: "Lookbook Title",
+          placeholder: "atelier",
+          defaultText: "atelier",
+          maxLength: 28,
+          x: 0.2,
+          y: Math.max(0.02, slots[0].y * 0.34),
+          w: 0.6,
+          h: 0.055,
+        },
+        {
+          id: "tag1",
+          label: "Frame 01 Keyword",
+          placeholder: "/lush",
+          defaultText: "/lush",
+          maxLength: 22,
+          x: slots[0].x,
+          y: slots[0].y + slots[0].h + 0.002,
+          w: slots[0].w,
+          h: 0.034,
+        },
+        {
+          id: "tag2",
+          label: "Frame 02 Keyword",
+          placeholder: "/glow",
+          defaultText: "/glow",
+          maxLength: 22,
+          x: slots[1].x,
+          y: slots[1].y + slots[1].h + 0.002,
+          w: slots[1].w,
+          h: 0.034,
+        },
+        {
+          id: "tag3",
+          label: "Frame 03 Keyword",
+          placeholder: "/muse",
+          defaultText: "/muse",
+          maxLength: 22,
+          x: slots[2].x,
+          y: slots[2].y + slots[2].h + 0.002,
+          w: slots[2].w,
+          h: 0.034,
+        },
+        {
+          id: "subtitle",
+          label: "Footer (3 columns)",
+          placeholder: "summer | 26 | new",
+          defaultText: "summer | 26 | new",
+          maxLength: 42,
+          x: 0.08,
+          y: 0.92,
+          w: 0.84,
+          h: 0.06,
+        },
+      ];
+    }
+    case "carousel-3": {
+      const [, center] = getComposedSlotRects("carousel-3", aspect);
+      return [
+        {
+          id: "header",
+          label: "Top Header",
+          placeholder: "(00) | TROUVAILLE | (2026)",
+          defaultText: "(00) | TROUVAILLE | (2026)",
+          maxLength: 48,
+          x: 0.04,
+          y: 0.025,
+          w: 0.92,
+          h: 0.06,
+        },
+        {
+          id: "title",
+          label: "Caption Lead",
+          placeholder: "INSPO —",
+          defaultText: "INSPO —",
+          maxLength: 32,
+          x: center.x,
+          y: Math.min(0.89, center.y + center.h + 0.012),
+          w: center.w,
+          h: 0.035,
+        },
+        {
+          id: "subtitle",
+          label: "Justified Caption",
+          placeholder: "CHRONIQUES DE L'ÉTÉ [026]",
+          defaultText: "CHRONIQUES DE L'ÉTÉ [026]",
+          maxLength: 48,
+          x: center.x,
+          y: Math.min(0.93, center.y + center.h + 0.047),
+          w: center.w,
+          h: 0.042,
+        },
+      ];
+    }
+    case "magazine-spread": {
+      const [s0, s1] = getMagazineSpreadRects(aspect);
+      const colX = s0.x + s0.w * 0.844;
+      const colW = s0.w * 0.146;
+      return [
+        {
+          id: "title",
+          label: "Top Timestamp",
+          placeholder: "4:35 PM",
+          defaultText: "4:35 PM",
+          maxLength: 16,
+          x: colX,
+          y: s0.y + s0.h * 0.02,
+          w: colW,
+          h: s0.h * 0.18,
+        },
+        {
+          id: "body1",
+          label: "Top Editorial Note",
+          placeholder: "Short editorial paragraph…",
+          defaultText: "Along the coast, light is never simply observed—it shifts by the minute, quietly reshaping stone, shadow, and sea.",
+          multiline: true,
+          maxLength: 160,
+          x: colX,
+          y: s0.y + s0.h * 0.34,
+          w: colW,
+          h: s0.h * 0.38,
+        },
+        {
+          id: "subtitle",
+          label: "Bottom Timestamp",
+          placeholder: "5:11 PM",
+          defaultText: "5:11 PM",
+          maxLength: 16,
+          x: colX,
+          y: s1.y + s1.h * 0.02,
+          w: colW,
+          h: s1.h * 0.18,
+        },
+        {
+          id: "body2",
+          label: "Bottom Editorial Note",
+          placeholder: "Short editorial paragraph…",
+          defaultText: "Half an hour later the clouds lift, revealing cobalt sky and crisp afternoon contrast across the same quiet lane.",
+          multiline: true,
+          maxLength: 160,
+          x: colX,
+          y: s1.y + s1.h * 0.34,
+          w: colW,
+          h: s1.h * 0.38,
+        },
+        {
+          id: "credit",
+          label: "Margin Credit",
+          placeholder: "Field Study | Archive 2026",
+          defaultText: "Field Study | Archive 2026",
+          maxLength: 42,
+          x: colX,
+          y: s1.y + s1.h * 0.76,
+          w: colW,
+          h: s1.h * 0.21,
+        },
+      ];
+    }
+    case "knockout-poster": {
+      const ratio = getPosterRatio(aspect);
+      const mX = ratio <= 0.62 ? 0.088 : 0.102;
+      const mY = ratio <= 0.62 ? 0.085 : 0.074;
+      const matW = 1 - mX * 2;
+      const matH = 1 - mY * 2;
+      return [
+        {
+          id: "studio",
+          label: "Studio Label",
+          placeholder: "Atelier\nStudio",
+          defaultText: "Atelier\nStudio",
+          multiline: true,
+          maxLength: 32,
+          x: mX + matW * 0.025,
+          y: mY + matH * 0.015,
+          w: matW * 0.34,
+          h: matH * 0.11,
+        },
+        {
+          id: "tagline",
+          label: "Top Tagline",
+          placeholder: "Keep it quiet.\nMeasured frames?\nAlways in focus.",
+          defaultText: "Keep it quiet.\nMeasured frames?\nAlways in focus.",
+          multiline: true,
+          maxLength: 96,
+          x: mX + matW * 0.44,
+          y: mY + matH * 0.025,
+          w: matW * 0.53,
+          h: matH * 0.12,
+        },
+        {
+          id: "title",
+          label: "Knockout Headline",
+          placeholder: "Alignment",
+          defaultText: "Alignment",
+          maxLength: 22,
+          x: mX + matW * 0.02,
+          y: mY + matH * 0.175,
+          w: matW * 0.96,
+          h: matH * 0.14,
+        },
+        {
+          id: "subtitle",
+          label: "Footer Note",
+          placeholder: "What Atelier Believes",
+          defaultText: "What Atelier Believes",
+          maxLength: 42,
+          x: mX + matW * 0.36,
+          y: mY + matH * 0.945,
+          w: matW * 0.61,
+          h: matH * 0.05,
+        },
+      ];
+    }
     default:
       return [{
         id: "title",
@@ -3708,6 +4178,12 @@ const presetSamples: Partial<Record<CameraFramePreset, readonly (typeof STUDIO_R
     STUDIO_ROLL_PHOTOS[10],
   ],
   "cinema-triptych": [STUDIO_ROLL_PHOTOS[5], STUDIO_ROLL_PHOTOS[2], STUDIO_ROLL_PHOTOS[10]],
+  "editorial-essay": [STUDIO_ROLL_PHOTOS[9], STUDIO_ROLL_PHOTOS[7], STUDIO_ROLL_PHOTOS[5]],
+  "layered-note": [STUDIO_ROLL_PHOTOS[10], STUDIO_ROLL_PHOTOS[3]],
+  "lookbook-3": [STUDIO_ROLL_PHOTOS[8], STUDIO_ROLL_PHOTOS[2], STUDIO_ROLL_PHOTOS[6]],
+  "carousel-3": [STUDIO_ROLL_PHOTOS[9], STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[3]],
+  "magazine-spread": [STUDIO_ROLL_PHOTOS[11], STUDIO_ROLL_PHOTOS[1]],
+  "knockout-poster": [STUDIO_ROLL_PHOTOS[0]],
 };
 const samplePath = (file: string) => `/studio-roll/${file}.jpg`;
 

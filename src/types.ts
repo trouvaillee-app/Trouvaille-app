@@ -337,7 +337,13 @@ export type CameraFramePreset =
   | "negative-roll"
   | "amber-120"
   | "film-roll-4"
-  | "cinema-triptych";
+  | "cinema-triptych"
+  | "editorial-essay"
+  | "layered-note"
+  | "lookbook-3"
+  | "carousel-3"
+  | "magazine-spread"
+  | "knockout-poster";
 
 export type TemplateCategory = "all" | "film" | "cinema" | "editorial" | "strip" | "archive";
 
