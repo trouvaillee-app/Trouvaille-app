@@ -827,7 +827,201 @@ async function drawFramePreset(
   }
   paintPaperMicroTexture(ctx, W, H, darkPaper, pureBlack);
 
-  if (preset.id === "sprocket-135" || preset.id === "over-sprocket" || preset.id === "half-sprocket") {
+  if (preset.id === "sprocket-135") {
+    // Authentic 35mm continuous film strip: translucent metallic acetate rebate, high-contrast KS-1870 sprockets,
+    // subtle peeking slivers of adjacent frames, and crisp silver-white edge markings
+    const slot = activeSlots[0];
+    const sx = Math.round(W * slot.x);
+    const sy = Math.round(H * slot.y);
+    const sw = Math.round(W * slot.w);
+    const sh = Math.round(H * slot.h);
+    const compact = H < 860;
+    const holeW = compact ? 32 : Math.round(W * 0.05);
+    const holeH = compact ? 42 : Math.round(W * 0.066);
+    const holeGap = compact ? 14 : 20;
+    const outerTrack = compact ? 38 : 54;
+    const topHoleY = Math.max(outerTrack, sy - holeGap - holeH);
+    const botHoleY = Math.min(H - outerTrack - holeH, sy + sh + holeGap);
+    const stripTop = Math.max(0, topHoleY - outerTrack);
+    const stripBot = Math.min(H, botHoleY + holeH + outerTrack);
+    const stripH = stripBot - stripTop;
+    const titleColor = !neutralBlack && paper ? "#201e19" : "#f4efe6";
+    const creditColor = !neutralBlack && paper ? "#5e574d" : "rgba(244,240,232,0.58)";
+
+    if (neutralBlack) {
+      ctx.fillStyle = pureBlack ? "#000000" : "#08080a";
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // Translucent dark graphite-acetate film strip body (clearly legible even on pure #000000 black)
+    ctx.save();
+    if (!neutralBlack) {
+      ctx.shadowColor = darkPaper ? "rgba(0,0,0,0.46)" : "rgba(24,20,14,0.24)";
+      ctx.shadowBlur = 28;
+      ctx.shadowOffsetY = 10;
+    }
+    const acetateGrad = ctx.createLinearGradient(0, stripTop, 0, stripBot);
+    acetateGrad.addColorStop(0, "#17181c");
+    acetateGrad.addColorStop(0.08, "#101114");
+    acetateGrad.addColorStop(0.22, "#14161a");
+    acetateGrad.addColorStop(0.5, "#0d0e11");
+    acetateGrad.addColorStop(0.78, "#14161a");
+    acetateGrad.addColorStop(0.92, "#101114");
+    acetateGrad.addColorStop(1, "#181a1e");
+    ctx.fillStyle = acetateGrad;
+    ctx.fillRect(0, stripTop, W, stripH);
+    ctx.restore();
+
+    // Subtle horizontal specular gloss sheen across the acetate strip
+    ctx.save();
+    const sheenGrad = ctx.createLinearGradient(0, stripTop, W, stripBot);
+    sheenGrad.addColorStop(0, "rgba(255,255,255,0.035)");
+    sheenGrad.addColorStop(0.42, "rgba(255,255,255,0.01)");
+    sheenGrad.addColorStop(0.68, "rgba(255,255,255,0.045)");
+    sheenGrad.addColorStop(1, "rgba(255,255,255,0.015)");
+    ctx.fillStyle = sheenGrad;
+    ctx.fillRect(0, stripTop, W, stripH);
+
+    // Crisp metallic/translucent acetate outer borders & sprocket guide tracks
+    ctx.strokeStyle = "rgba(226, 230, 238, 0.42)";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, stripTop + 0.8);
+    ctx.lineTo(W, stripTop + 0.8);
+    ctx.moveTo(0, stripBot - 0.8);
+    ctx.lineTo(W, stripBot - 0.8);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(218, 224, 234, 0.22)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, topHoleY - 5);
+    ctx.lineTo(W, topHoleY - 5);
+    ctx.moveTo(0, topHoleY + holeH + 5);
+    ctx.lineTo(W, topHoleY + holeH + 5);
+    ctx.moveTo(0, botHoleY - 5);
+    ctx.lineTo(W, botHoleY - 5);
+    ctx.moveTo(0, botHoleY + holeH + 5);
+    ctx.lineTo(W, botHoleY + holeH + 5);
+    ctx.stroke();
+    ctx.restore();
+
+    const tile = await renderDevelopedTile(photos[0], sw, sh, env);
+
+    // Subtle peeking slivers of adjacent left & right film frames for a true continuous roll feel
+    const frameBarW = Math.round(W * 0.038);
+    const leftSliverW = sx - frameBarW;
+    const rightSliverX = sx + sw + frameBarW;
+    const rightSliverW = W - rightSliverX;
+    if (leftSliverW > 4) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(-6, sy, leftSliverW + 6, sh, 3);
+      ctx.clip();
+      const srcSliceW = Math.max(8, Math.round((leftSliverW / sw) * tile.width));
+      ctx.drawImage(tile, tile.width - srcSliceW, 0, srcSliceW, tile.height, 0, sy, leftSliverW, sh);
+      ctx.fillStyle = "rgba(8, 9, 12, 0.26)";
+      ctx.fillRect(0, sy, leftSliverW, sh);
+      const fadeL = ctx.createLinearGradient(0, 0, leftSliverW, 0);
+      fadeL.addColorStop(0, "rgba(0,0,0,0.06)");
+      fadeL.addColorStop(1, "rgba(0,0,0,0.28)");
+      ctx.fillStyle = fadeL;
+      ctx.fillRect(0, sy, leftSliverW, sh);
+      ctx.restore();
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,255,255,0.16)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(0.5, sy + 0.5, leftSliverW - 1, sh - 1);
+      ctx.restore();
+    }
+    if (rightSliverW > 4) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(rightSliverX, sy, rightSliverW + 6, sh, 3);
+      ctx.clip();
+      const srcSliceW = Math.max(8, Math.round((rightSliverW / sw) * tile.width));
+      ctx.drawImage(tile, 0, 0, srcSliceW, tile.height, rightSliverX, sy, rightSliverW, sh);
+      ctx.fillStyle = "rgba(8, 9, 12, 0.26)";
+      ctx.fillRect(rightSliverX, sy, rightSliverW, sh);
+      const fadeR = ctx.createLinearGradient(rightSliverX, 0, W, 0);
+      fadeR.addColorStop(0, "rgba(0,0,0,0.28)");
+      fadeR.addColorStop(1, "rgba(0,0,0,0.06)");
+      ctx.fillStyle = fadeR;
+      ctx.fillRect(rightSliverX, sy, rightSliverW, sh);
+      ctx.restore();
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,255,255,0.16)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(rightSliverX + 0.5, sy + 0.5, rightSliverW - 1, sh - 1);
+      ctx.restore();
+    }
+
+    // Center hero 3:2 negative exposure window
+    drawRecessedPhoto(ctx, tile, sx, sy, sw, sh, 4, true);
+    ctx.save();
+    ctx.strokeStyle = "rgba(235, 238, 244, 0.2)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sh - 1);
+    ctx.restore();
+
+    // High-contrast 35mm KS-1870 sprocket perforations (with partial cutoffs at left/right roll edges)
+    const pitch = W / 9.2;
+    const startX = -Math.round(holeW * 0.26);
+    const holeFill = !neutralBlack ? getPaperColor(resolvedTone) : "#000000";
+    const holeRadius = compact ? 7 : 10;
+    for (let x = startX; x < W + holeW * 0.5; x += pitch) {
+      const hx = Math.round(x);
+      for (const hy of [topHoleY, botHoleY]) {
+        ctx.save();
+        ctx.fillStyle = holeFill;
+        ctx.beginPath();
+        ctx.roundRect(hx, hy, holeW, holeH, holeRadius);
+        ctx.fill();
+        // Crisp high-contrast inner sprocket edge (legible even on pure black paper)
+        ctx.strokeStyle = !neutralBlack && paper ? "rgba(28,24,18,0.34)" : "rgba(222, 228, 238, 0.48)";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        // Delicate top-left acetate rim catchlight
+        ctx.strokeStyle = !neutralBlack && paper ? "rgba(255,255,255,0.28)" : "rgba(255, 255, 255, 0.36)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(hx + 1.4, hy + 1.4, holeW - 2.8, holeH - 2.8, Math.max(2, holeRadius - 1.4));
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Sharp exposed silver-white edge codes along top & bottom rebates (trademark-free)
+    const frameNum = photos[0].frameNumber ?? 1;
+    const codeFontSize = compact ? 17 : 22;
+    const topCodeY = stripTop + Math.round(outerTrack * 0.68);
+    const botCodeY = botHoleY + holeH + Math.round(outerTrack * 0.68);
+    ctx.save();
+    ctx.fillStyle = "rgba(244, 246, 250, 0.94)";
+    ctx.shadowColor = "rgba(255, 255, 255, 0.34)";
+    ctx.shadowBlur = 4;
+    ctx.font = `700 ${codeFontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif`;
+    ctx.textAlign = "left";
+    ctx.fillText("TROUVAILLE", Math.round(W * 0.19), topCodeY);
+    ctx.fillText("FILM SERIES", Math.round(W * 0.45), topCodeY);
+
+    ctx.font = `700 ${codeFontSize}px ui-monospace, "SF Mono", Menlo, monospace`;
+    ctx.textAlign = "left";
+    ctx.fillText("A", 10, botCodeY);
+    ctx.textAlign = "center";
+    ctx.fillText(String(frameNum).padStart(2, "0"), Math.round(W * 0.55), botCodeY);
+    ctx.fillText(`${frameNum}A`, Math.round(W * 0.86), botCodeY);
+    ctx.restore();
+
+    if (options.title.trim()) {
+      const titleY = Math.min(H - 64, stripBot + 76);
+      drawFrameTitle(ctx, options, titleY, W * 0.8, titleColor, env.scale);
+    }
+    drawCreditMark(ctx, W / 2, H - 30, creditsText, creditColor, !neutralBlack && paper ? logoLight : logoDark);
+    return;
+  }
+
+  if (preset.id === "over-sprocket" || preset.id === "half-sprocket") {
     const stockSpec = getFilmStock(photos[0].recipe.stock);
     const holeW = Math.round(W * 0.044);
     const holeH = Math.round(W * 0.062);
@@ -854,7 +1048,7 @@ async function drawFramePreset(
       dxY = Math.max(36, padTop - 20);
       barcodeY = Math.max(16, dxY - 16);
       titleY = Math.min(H - 42, padTop + imgH + 54);
-    } else if (preset.id === "half-sprocket") {
+    } else {
       ctx.fillStyle = "#0a0a0b";
       ctx.fillRect(0, 0, W, H);
       paintPaperMicroTexture(ctx, W, H, true);
@@ -872,44 +1066,12 @@ async function drawFramePreset(
       dxY = botHoleY + holeH + 40;
       barcodeY = topHoleY - 34;
       titleY = H - 104;
-    } else {
-      // Authentic 36x24mm (3:2) 35mm film strip mounted across user-selected paper (seamless black on Black)
-      const slot = activeSlots[0];
-      const sx = Math.round(W * slot.x);
-      const sy = Math.round(H * slot.y);
-      const sw = Math.round(W * slot.w);
-      const sh = Math.round(H * slot.h);
-      topHoleY = Math.max(38, sy - holeH - 24);
-      botHoleY = Math.min(H - holeH - 38, sy + sh + 24);
-      const stripTop = Math.max(0, topHoleY - 46);
-      const stripBot = Math.min(H, botHoleY + holeH + 54);
-
-      if (!neutralBlack) {
-        ctx.save();
-        ctx.shadowColor = darkPaper ? "rgba(0,0,0,0.42)" : "rgba(24,20,14,0.22)";
-        ctx.shadowBlur = 26;
-        ctx.shadowOffsetY = 10;
-        ctx.fillStyle = "#0a0a0b";
-        ctx.fillRect(0, stripTop, W, stripBot - stripTop);
-        ctx.restore();
-        titleColor = darkPaper ? "#f4efe6" : "#201e19";
-        creditColor = darkPaper ? "rgba(244,240,232,0.62)" : "#5e574d";
-      } else {
-        ctx.fillStyle = pureBlack ? "#000000" : "#0a0a0b";
-        ctx.fillRect(0, 0, W, H);
-      }
-
-      const tile = await renderDevelopedTile(photos[0], sw, sh, env);
-      drawRecessedPhoto(ctx, tile, sx, sy, sw, sh, 8, true);
-      dxY = Math.min(stripBot - 16, botHoleY + holeH + 36);
-      barcodeY = Math.max(stripTop + 14, topHoleY - 28);
-      titleY = Math.min(H - 64, stripBot + 76);
     }
 
     // Physical 35mm KS-1870 sprocket perforations along top & bottom film tracks
     const cols = 8;
     const step = (W - W * 0.14) / cols;
-    const holeFill = preset.id === "sprocket-135" && !neutralBlack ? getPaperColor(resolvedTone) : "#050506";
+    const holeFill = "#050506";
     for (let i = 0; i < cols; i++) {
       const hx = Math.round(W * 0.07 + i * step + (step - holeW) / 2);
       for (const hy of [topHoleY, botHoleY]) {
@@ -918,7 +1080,7 @@ async function drawFramePreset(
         ctx.beginPath();
         ctx.roundRect(hx, hy, holeW, holeH, 8);
         ctx.fill();
-        ctx.strokeStyle = preset.id === "sprocket-135" && paper ? "rgba(0,0,0,0.16)" : "rgba(255,255,255,0.16)";
+        ctx.strokeStyle = "rgba(255,255,255,0.16)";
         ctx.lineWidth = 1.2;
         ctx.stroke();
         ctx.restore();
@@ -950,7 +1112,7 @@ async function drawFramePreset(
         drawFrameTitle(ctx, options, titleY, W * 0.8, titleColor, env.scale);
       }
     }
-    drawCreditMark(ctx, W / 2, preset.id === "over-sprocket" ? H - 18 : H - 30, creditsText, creditColor, paper && preset.id === "sprocket-135" ? logoLight : logoDark);
+    drawCreditMark(ctx, W / 2, preset.id === "over-sprocket" ? H - 18 : H - 30, creditsText, creditColor, logoDark);
     return;
   }
 
@@ -1792,8 +1954,9 @@ async function drawFramePreset(
   }
 
   if (preset.id === "medium-67") {
-    // 120 Medium Format 6x7 Negative Rebate (notched darkroom edge, dynamic Trouvaille stock, zero third-party logos)
-    ctx.fillStyle = "#060607";
+    // 120 Medium Format 6x7 Negative Rebate: hand-filed organic darkroom carrier edge,
+    // glowing amber-orange rebate codes & bottom triangle arrows, crisp winged center reticle
+    ctx.fillStyle = "#000000";
     ctx.fillRect(0, 0, W, H);
     const slot = activeSlots[0];
     const px = Math.round(W * slot.x);
@@ -1801,64 +1964,238 @@ async function drawFramePreset(
     const pw = Math.round(W * slot.w);
     const ph = Math.round(H * slot.h);
     const tile = await renderDevelopedTile(photos[0], pw, ph, env);
-    drawRecessedPhoto(ctx, tile, px, py, pw, ph, 10, true);
 
-    // Subtle organic hand-filed negative carrier side notches
-    ctx.save();
-    ctx.fillStyle = "#060607";
-    ctx.beginPath();
-    ctx.arc(px, py + ph * 0.28, 5, 0, Math.PI * 2);
-    ctx.arc(px + pw, py + ph * 0.72, 5, 0, Math.PI * 2);
-    ctx.fill();
+    // Deterministic hand-filed darkroom negative-carrier ragged perimeter path
+    let seed = 67120;
+    const rng = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const cornerR = Math.round(Math.min(pw, ph) * 0.024);
+    const traceOrganicCarrier = () => {
+      const pts: { x: number; y: number }[] = [];
+      const hSteps = 34;
+      const vSteps = 26;
+      // Top edge (left to right)
+      for (let i = 0; i <= hSteps; i++) {
+        const t = i / hSteps;
+        const x = px + cornerR + (pw - cornerR * 2) * t;
+        const burr = Math.sin(t * Math.PI * 5.2) * 1.4 + (rng() - 0.5) * 3.4;
+        pts.push({ x, y: py + burr });
+      }
+      // Top-right organic filed corner
+      pts.push({ x: px + pw - cornerR * 0.25 + (rng() - 0.5) * 2.5, y: py + cornerR * 0.28 + (rng() - 0.5) * 2.5 });
+      // Right edge (top to bottom) with subtle carrier file irregularity
+      for (let i = 0; i <= vSteps; i++) {
+        const t = i / vSteps;
+        const y = py + cornerR + (ph - cornerR * 2) * t;
+        const notch = Math.abs(t - 0.72) < 0.022 ? -3.8 : 0;
+        const burr = Math.sin(t * Math.PI * 4.4) * 1.5 + (rng() - 0.5) * 3.2 + notch;
+        pts.push({ x: px + pw + burr, y });
+      }
+      // Bottom-right organic corner
+      pts.push({ x: px + pw - cornerR * 0.3 + (rng() - 0.5) * 2.5, y: py + ph - cornerR * 0.28 + (rng() - 0.5) * 2.5 });
+      // Bottom edge (right to left)
+      for (let i = 0; i <= hSteps; i++) {
+        const t = i / hSteps;
+        const x = px + pw - cornerR - (pw - cornerR * 2) * t;
+        const burr = Math.sin(t * Math.PI * 4.8) * 1.4 + (rng() - 0.5) * 3.4;
+        pts.push({ x, y: py + ph + burr });
+      }
+      // Bottom-left organic corner
+      pts.push({ x: px + cornerR * 0.28 + (rng() - 0.5) * 2.5, y: py + ph - cornerR * 0.28 + (rng() - 0.5) * 2.5 });
+      // Left edge (bottom to top) with subtle carrier file irregularity
+      for (let i = 0; i <= vSteps; i++) {
+        const t = i / vSteps;
+        const y = py + ph - cornerR - (ph - cornerR * 2) * t;
+        const notch = Math.abs(t - 0.7) < 0.022 ? 3.8 : 0;
+        const burr = Math.sin(t * Math.PI * 4.1) * 1.5 + (rng() - 0.5) * 3.2 + notch;
+        pts.push({ x: px + burr, y });
+      }
+      // Top-left organic corner
+      pts.push({ x: px + cornerR * 0.26 + (rng() - 0.5) * 2.5, y: py + cornerR * 0.26 + (rng() - 0.5) * 2.5 });
 
-    // Subtle optical center micro-reticle
-    ctx.strokeStyle = "rgba(255,255,255,0.45)";
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(px + pw / 2 - 9, py + ph / 2 - 9, 18, 18);
-
-    const stockSpec = getFilmStock(photos[0].recipe.stock);
-    const rebateColor = "rgba(232, 166, 98, 0.88)";
-    ctx.fillStyle = rebateColor;
-    ctx.font = '600 18px ui-monospace, "SF Mono", Menlo, monospace';
-    ctx.textAlign = "left";
-    ctx.fillText(`${stockSpec.name.toUpperCase()} ${stockSpec.iso}`, px + 14, py - 24);
-    ctx.textAlign = "center";
-    ctx.fillText(String(photos[0].frameNumber ?? 12).padStart(2, "0"), W / 2, py - 24);
-    ctx.textAlign = "right";
-    ctx.fillText("120 · 6×7", px + pw - 14, py - 24);
-
-    // Bottom exposure meter scale ticks
-    const meterY = py + ph + 32;
-    ctx.strokeStyle = "rgba(244, 240, 232, 0.44)";
-    ctx.lineWidth = 1.5;
-    for (let i = -6; i <= 6; i++) {
-      const tx = W / 2 + i * 24;
-      const th = i % 3 === 0 ? 12 : 6;
       ctx.beginPath();
-      ctx.moveTo(tx, meterY - th / 2);
-      ctx.lineTo(tx, meterY + th / 2);
-      ctx.stroke();
-    }
-    if (options.subtitle?.trim()) {
-      ctx.fillStyle = "rgba(244, 240, 232, 0.72)";
+      const first = pts[0];
+      const last = pts[pts.length - 1];
+      ctx.moveTo((last.x + first.x) / 2, (last.y + first.y) / 2);
+      for (let i = 0; i < pts.length; i++) {
+        const cur = pts[i];
+        const next = pts[(i + 1) % pts.length];
+        ctx.quadraticCurveTo(cur.x, cur.y, (cur.x + next.x) / 2, (cur.y + next.y) / 2);
+      }
+      ctx.closePath();
+    };
+
+    // Clip photograph to hand-filed carrier opening + feather soft darkroom mask falloff
+    ctx.save();
+    traceOrganicCarrier();
+    ctx.clip();
+    ctx.drawImage(tile, px, py, pw, ph);
+
+    const edgeFeather = Math.round(Math.min(pw, ph) * 0.038);
+    const topV = ctx.createLinearGradient(0, py, 0, py + edgeFeather);
+    topV.addColorStop(0, "rgba(0,0,0,0.68)");
+    topV.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = topV;
+    ctx.fillRect(px, py, pw, edgeFeather);
+
+    const botV = ctx.createLinearGradient(0, py + ph, 0, py + ph - edgeFeather * 1.6);
+    botV.addColorStop(0, "rgba(0,0,0,0.78)");
+    botV.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = botV;
+    ctx.fillRect(px, py + ph - edgeFeather * 1.6, pw, edgeFeather * 1.6);
+
+    const leftV = ctx.createLinearGradient(px, 0, px + edgeFeather * 0.9, 0);
+    leftV.addColorStop(0, "rgba(0,0,0,0.56)");
+    leftV.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = leftV;
+    ctx.fillRect(px, py, edgeFeather * 0.9, ph);
+
+    const rightV = ctx.createLinearGradient(px + pw, 0, px + pw - edgeFeather * 0.9, 0);
+    rightV.addColorStop(0, "rgba(0,0,0,0.56)");
+    rightV.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = rightV;
+    ctx.fillRect(px + pw - edgeFeather * 0.9, py, edgeFeather * 0.9, ph);
+
+    // Subtle feathered dark perimeter stroke mimicking darkroom carrier light falloff
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.85)";
+    ctx.lineWidth = 8;
+    ctx.shadowColor = "#000000";
+    ctx.shadowBlur = 12;
+    ctx.stroke();
+
+    // Subtle dark optical HUD readout tucked into the lower center edge of the frame
+    if (ph >= 340) {
+      const hudY = py + ph - 22;
+      const hudGrad = ctx.createRadialGradient(px + pw / 2, hudY, 18, px + pw / 2, hudY, pw * 0.28);
+      hudGrad.addColorStop(0, "rgba(0,0,0,0.76)");
+      hudGrad.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = hudGrad;
+      ctx.fillRect(px + pw * 0.22, py + ph - 58, pw * 0.56, 58);
+
+      // Minimal white optical exposure meter bars + focal badge (or user subtitle)
+      const iconX = px + pw / 2 - 44;
+      ctx.fillStyle = "rgba(244, 242, 236, 0.88)";
+      for (let b = -2; b <= 2; b++) {
+        const bw = b === 0 ? 14 : Math.abs(b) === 1 ? 10 : 6;
+        ctx.fillRect(iconX - bw / 2, hudY - 6 + b * 4.5, bw, 1.8);
+      }
       ctx.font = '500 15px ui-monospace, "SF Mono", Menlo, monospace';
-      ctx.textAlign = "center";
-      ctx.fillText(options.subtitle.trim().toUpperCase(), W / 2, meterY + 34, pw);
-    }
-    if (options.title.trim()) {
-      ctx.fillStyle = "rgba(244, 240, 232, 0.9)";
-      ctx.font = getTitleFontCss(options.titleFont, 34);
-      ctx.textAlign = "center";
-      ctx.fillText(options.title.trim(), W / 2, Math.min(H - 36, meterY + 62), pw);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      const hudLabel = options.subtitle?.trim() ? options.subtitle.trim().toUpperCase() : "6×7   ·   120MM";
+      ctx.fillText(hudLabel, iconX + 16, hudY - 4, pw * 0.36);
     }
     ctx.restore();
-    drawCreditMark(ctx, W / 2, H - 18, creditsText, "rgba(244,240,232,0.5)", logoDark);
+
+    // Crisp white optical center reticle with side wings (— □ —)
+    const rcx = px + pw / 2;
+    const rcy = py + ph / 2;
+    const boxS = Math.max(20, Math.round(Math.min(pw, ph) * 0.052));
+    const halfS = boxS / 2;
+    const wingGap = Math.round(boxS * 0.42);
+    const wingLen = Math.round(boxS * 0.78);
+    const traceReticle = () => {
+      ctx.beginPath();
+      ctx.rect(rcx - halfS, rcy - halfS, boxS, boxS);
+      ctx.moveTo(rcx - halfS - wingGap - wingLen, rcy);
+      ctx.lineTo(rcx - halfS - wingGap, rcy);
+      ctx.moveTo(rcx + halfS + wingGap, rcy);
+      ctx.lineTo(rcx + halfS + wingGap + wingLen, rcy);
+    };
+    ctx.save();
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.42)";
+    ctx.lineWidth = 3.2;
+    traceReticle();
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+    ctx.lineWidth = 1.6;
+    traceReticle();
+    ctx.stroke();
+    ctx.restore();
+
+    // Vivid glowing amber-orange 120 rebate codes & bottom triangle arrows with warm orange halation glow
+    const stockSpec = getFilmStock(photos[0].recipe.stock);
+    const frameNum = photos[0].frameNumber ?? 43;
+    const prevFrame = Math.max(1, frameNum - 1);
+    const drawGlowingAmber = (drawFn: () => void) => {
+      ctx.save();
+      ctx.fillStyle = "rgba(255, 128, 32, 0.56)";
+      ctx.shadowColor = "rgba(255, 108, 18, 0.92)";
+      ctx.shadowBlur = 14;
+      drawFn();
+      ctx.fillStyle = "#f7ae52";
+      ctx.shadowColor = "rgba(255, 146, 44, 0.76)";
+      ctx.shadowBlur = 4;
+      drawFn();
+      ctx.restore();
+    };
+
+    const topOffset = Math.min(36, Math.max(24, Math.round(py * 0.42)));
+    const topRebFont = Math.round(Math.max(17, Math.min(22, topOffset * 0.64)));
+    const topRebY = Math.max(22, py - topOffset);
+    const stockCode = `TROUVAILLE FILM ${stockSpec.iso}`;
+    const rightStockCode = pw < 680 ? `120 · ${stockSpec.iso}` : stockCode;
+
+    drawGlowingAmber(() => {
+      ctx.font = `700 ${topRebFont}px "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif`;
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "left";
+      ctx.fillText(String(prevFrame).padStart(2, "0"), 4, topRebY);
+      ctx.fillText(stockCode, Math.round(px + pw * 0.055), topRebY);
+      ctx.textAlign = "center";
+      ctx.fillText(String(frameNum).padStart(2, "0"), Math.round(px + pw * 0.6), topRebY);
+      ctx.textAlign = "right";
+      ctx.fillText(rightStockCode, Math.min(W - 18, Math.round(px + pw + 26)), topRebY);
+    });
+
+    // Bottom glowing orange triangle arrows (► 2  ►  ►)
+    const botSpace = H - (py + ph);
+    const botOffset = Math.min(38, Math.max(26, Math.round(botSpace * 0.44)));
+    const botRebY = Math.min(H - 22, py + ph + botOffset);
+    const triW = Math.round(Math.max(20, Math.min(26, botOffset * 0.72)));
+    const triH = Math.round(triW * 0.54);
+    const drawArrow = (ax: number, ay: number) => {
+      ctx.beginPath();
+      ctx.moveTo(ax, ay - triH / 2);
+      ctx.lineTo(ax + triW, ay);
+      ctx.lineTo(ax, ay + triH / 2);
+      ctx.closePath();
+      ctx.fill();
+    };
+    const botDigit = String((frameNum % 9) + 1);
+    const arrow1X = Math.round(px + pw * 0.24);
+    const arrow2X = Math.round(px + pw * 0.65);
+    const arrow3X = Math.min(W - triW - 10, Math.round(px + pw + 48));
+
+    drawGlowingAmber(() => {
+      drawArrow(arrow1X, botRebY);
+      ctx.font = `700 ${Math.round(topRebFont * 0.96)}px "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif`;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(botDigit, arrow1X + triW + 10, botRebY + 1);
+      drawArrow(arrow2X, botRebY);
+      drawArrow(arrow3X, botRebY);
+    });
+
+    if (options.title.trim()) {
+      ctx.save();
+      ctx.fillStyle = "rgba(244, 240, 232, 0.9)";
+      ctx.font = getTitleFontCss(options.titleFont, 30);
+      ctx.textAlign = "center";
+      ctx.fillText(options.title.trim(), W / 2, Math.min(H - 28, botRebY + Math.max(26, Math.round(botSpace * 0.34))), pw);
+      ctx.restore();
+    }
+    drawCreditMark(ctx, W / 2, H - 12, creditsText, "rgba(244,240,232,0.46)", logoDark);
     return;
   }
 
   if (preset.id === "super-8") {
-    // Super 8 / 16mm Organic Rounded Gate with Glowing Metallic Left Registration Sprocket
-    ctx.fillStyle = "#080809";
+    // Authentic Super 8 Motion-Picture Gate: 4:3 landscape gate with organic projector matte corners
+    // and enlarged ~26% left registration sprocket biting organically into photo with golden halation bloom
+    ctx.fillStyle = "#000000";
     ctx.fillRect(0, 0, W, H);
     const slot = activeSlots[0];
     const px = Math.round(W * slot.x);
@@ -1866,29 +2203,181 @@ async function drawFramePreset(
     const pw = Math.round(W * slot.w);
     const ph = Math.round(H * slot.h);
     const tile = await renderDevelopedTile(photos[0], pw, ph, env);
-    drawRecessedPhoto(ctx, tile, px, py, pw, ph, 30, true);
 
-    // Clipped Super-8 gate sprocket cutout tucked inside left mask edge with warm halation glow
-    const spW = Math.round(W * 0.056);
-    const spH = Math.round(ph * 0.13);
-    const spX = Math.max(16, px - Math.round(spW * 0.62));
-    const spY = py + Math.round((ph - spH) / 2);
+    // Organic Super 8 projector aperture matte path (soft asymmetrical corners + subtle hand-cut edge curve)
+    let seed = 8808;
+    const rng = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const r = Math.round(Math.min(pw, ph) * 0.044);
+    const traceSuper8Gate = () => {
+      ctx.beginPath();
+      // Start top-left after organic corner curve
+      ctx.moveTo(px + r * 1.06, py + 0.8);
+      // Top edge with subtle organic projector curvature
+      ctx.bezierCurveTo(
+        px + pw * 0.34, py - 1.2 + (rng() - 0.5) * 1.4,
+        px + pw * 0.68, py + 1.4 + (rng() - 0.5) * 1.4,
+        px + pw - r * 1.02, py + 0.6,
+      );
+      // Top-right organic matte curve
+      ctx.bezierCurveTo(
+        px + pw - r * 0.28, py + 0.4,
+        px + pw - 0.4, py + r * 0.32,
+        px + pw - 0.6, py + r * 1.08,
+      );
+      // Right edge
+      ctx.bezierCurveTo(
+        px + pw + 1.1, py + ph * 0.35,
+        px + pw - 1.2, py + ph * 0.68,
+        px + pw - 0.8, py + ph - r * 1.05,
+      );
+      // Bottom-right organic matte curve
+      ctx.bezierCurveTo(
+        px + pw - 0.4, py + ph - r * 0.3,
+        px + pw - r * 0.3, py + ph - 0.5,
+        px + pw - r * 1.06, py + ph - 0.6,
+      );
+      // Bottom edge
+      ctx.bezierCurveTo(
+        px + pw * 0.66, py + ph + 1.2,
+        px + pw * 0.32, py + ph - 1.1,
+        px + r * 1.04, py + ph - 0.5,
+      );
+      // Bottom-left organic matte curve
+      ctx.bezierCurveTo(
+        px + r * 0.28, py + ph - 0.4,
+        px + 0.4, py + ph - r * 0.32,
+        px + 0.6, py + ph - r * 1.06,
+      );
+      // Left edge
+      ctx.bezierCurveTo(
+        px - 1.0, py + ph * 0.66,
+        px + 1.1, py + ph * 0.34,
+        px + 0.6, py + r * 1.04,
+      );
+      // Top-left organic matte curve
+      ctx.bezierCurveTo(
+        px + 0.4, py + r * 0.3,
+        px + r * 0.28, py + 0.4,
+        px + r * 1.06, py + 0.8,
+      );
+      ctx.closePath();
+    };
+
     ctx.save();
-    ctx.fillStyle = "#040405";
+    traceSuper8Gate();
+    ctx.clip();
+    ctx.drawImage(tile, px, py, pw, ph);
+
+    // Subtle soft optical projector gate edge feathering
+    const feather = Math.round(Math.min(pw, ph) * 0.028);
+    const tGrad = ctx.createLinearGradient(0, py, 0, py + feather);
+    tGrad.addColorStop(0, "rgba(0,0,0,0.48)");
+    tGrad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = tGrad;
+    ctx.fillRect(px, py, pw, feather);
+
+    const bGrad = ctx.createLinearGradient(0, py + ph, 0, py + ph - feather);
+    bGrad.addColorStop(0, "rgba(0,0,0,0.52)");
+    bGrad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = bGrad;
+    ctx.fillRect(px, py + ph - feather, pw, feather);
+
+    const lGrad = ctx.createLinearGradient(px, 0, px + feather, 0);
+    lGrad.addColorStop(0, "rgba(0,0,0,0.42)");
+    lGrad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = lGrad;
+    ctx.fillRect(px, py, feather, ph);
+
+    const rGrad = ctx.createLinearGradient(px + pw, 0, px + pw - feather, 0);
+    rGrad.addColorStop(0, "rgba(0,0,0,0.44)");
+    rGrad.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = rGrad;
+    ctx.fillRect(px + pw - feather, py, feather, ph);
+
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.82)";
+    ctx.lineWidth = 7;
+    ctx.shadowColor = "#000000";
+    ctx.shadowBlur = 11;
+    ctx.stroke();
+
+    // Enlarged left Super 8 registration sprocket (~26% of gate height) with warm golden translucent halation bloom
+    const spH = Math.round(ph * 0.262);
+    const spW = Math.round(Math.min(W * 0.088, spH * 0.52));
+    const spR = Math.round(spW * 0.26);
+    const spX = Math.max(10, px - Math.round(spW * 0.54));
+    const spY = py + Math.round((ph - spH) / 2);
+
+    // Warm golden optical halation bloom spilling organically into the left edge of the photo
+    const bloomX = spX + spW * 0.88;
+    const bloomY = spY + spH * 0.52;
+    const bloomR = Math.round(spH * 0.78);
+    const halation = ctx.createRadialGradient(bloomX, bloomY, spW * 0.08, bloomX, bloomY, bloomR);
+    halation.addColorStop(0, "rgba(255, 224, 146, 0.42)");
+    halation.addColorStop(0.32, "rgba(244, 194, 96, 0.22)");
+    halation.addColorStop(0.68, "rgba(218, 152, 54, 0.07)");
+    halation.addColorStop(1, "rgba(218, 152, 54, 0)");
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = halation;
+    ctx.fillRect(px, spY - spH * 0.5, bloomR * 1.4, spH * 2);
+    ctx.restore();
+
+    // Translucent right-half overlap tint inside the sprocket + pitch-black left half outside gate
+    ctx.save();
     ctx.beginPath();
-    ctx.roundRect(spX, spY, spW, spH, 12);
-    ctx.fill();
-    ctx.shadowColor = "rgba(224, 184, 118, 0.45)";
-    ctx.shadowBlur = 12;
-    ctx.strokeStyle = "rgba(232, 196, 134, 0.78)";
+    ctx.roundRect(spX, spY, spW, spH, spR);
+    ctx.clip();
+    // Solid pure black on the rebate side outside the photo
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(spX, spY, Math.max(0, px - spX + 1), spH);
+    // Soft translucent warm shadow inside the photo-overlap side (keeping photo organically visible like real scan)
+    const overlapGrad = ctx.createLinearGradient(px, spY, spX + spW, spY);
+    overlapGrad.addColorStop(0, "rgba(12, 9, 5, 0.34)");
+    overlapGrad.addColorStop(0.65, "rgba(28, 22, 12, 0.14)");
+    overlapGrad.addColorStop(1, "rgba(255, 224, 148, 0.18)");
+    ctx.fillStyle = overlapGrad;
+    ctx.fillRect(px, spY, Math.max(0, spX + spW - px), spH);
+    ctx.restore();
+
+    // Luminous multi-pass warm golden-metallic sprocket rim
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(spX, spY, spW, spH, spR);
+    ctx.shadowColor = "rgba(246, 196, 94, 0.85)";
+    ctx.shadowBlur = 16;
+    ctx.strokeStyle = "rgba(242, 198, 108, 0.52)";
+    ctx.lineWidth = 4.2;
+    ctx.stroke();
+
+    const rimGrad = ctx.createLinearGradient(spX, spY, spX + spW, spY + spH * 0.32);
+    rimGrad.addColorStop(0, "rgba(198, 182, 152, 0.66)");
+    rimGrad.addColorStop(0.52, "rgba(248, 224, 158, 0.92)");
+    rimGrad.addColorStop(1, "rgba(255, 242, 198, 0.96)");
+    ctx.shadowColor = "rgba(248, 208, 122, 0.7)";
+    ctx.shadowBlur = 6;
+    ctx.strokeStyle = rimGrad;
+    ctx.lineWidth = 2.3;
+    ctx.stroke();
+
+    // Concentrated warm-white optical specular hotspot along the gate-intersection shoulder & right edge
+    ctx.strokeStyle = "rgba(255, 250, 232, 0.78)";
+    ctx.shadowColor = "rgba(255, 230, 160, 0.9)";
+    ctx.shadowBlur = 8;
     ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(px - 4, spY + 0.5);
+    ctx.lineTo(spX + spW - spR * 0.7, spY + 0.5);
+    ctx.moveTo(spX + spW - 0.5, spY + spH * 0.28);
+    ctx.lineTo(spX + spW - 0.5, spY + spH * 0.76);
     ctx.stroke();
     ctx.restore();
 
     if (options.title.trim()) {
-      drawFrameTitle(ctx, options, Math.min(H - 52, py + ph + 62), pw, "rgba(244,240,232,0.9)", env.scale);
+      drawFrameTitle(ctx, options, Math.min(H - 42, py + ph + 52), pw, "rgba(244,240,232,0.9)", env.scale);
     }
-    drawCreditMark(ctx, W / 2, H - 24, creditsText, "rgba(244,240,232,0.5)", logoDark);
+    drawCreditMark(ctx, W / 2, H - 18, creditsText, "rgba(244,240,232,0.48)", logoDark);
     return;
   }
 
@@ -1952,60 +2441,219 @@ async function drawFramePreset(
   }
 
   if (preset.id === "polaroid-aura") {
-    // Original Innovation: Square matte instant frame floating over an atmospheric gradient auto-sampled from the photo
-    const slot = activeSlots[0];
-    const px = Math.round(W * slot.x);
-    const py = Math.round(H * slot.y);
-    const pw = Math.round(W * slot.w);
-    const ph = Math.round(H * slot.h);
-    const tile = await renderDevelopedTile(photos[0], pw, ph, env);
-    const palette = extractPhotoPalette(tile);
+    // Dual-Mode Matte Instant Card:
+    // - Dark/default tones (black, obsidian, royal-blue, burgundy): dark auto-sampled atmospheric gradient + 1:1 matte warm-taupe card
+    // - Light/paper tones (ivory, white, sage): clean solid off-white gallery canvas + flat matte warm-taupe portrait ~3:4 card
+    const darkMode = isDarkPaper(resolvedTone);
+    const drawGeometricEmblem = (ex: number, ey: number, size: number, color: string) => {
+      ctx.save();
+      ctx.fillStyle = color;
+      const cx0 = ex + size * 0.5;
+      // Clean modernist double-chevron / pine-arrow gallery mark (zero third-party trademarks)
+      ctx.beginPath();
+      ctx.moveTo(cx0, ey - size);
+      ctx.lineTo(ex + size * 0.96, ey - size * 0.44);
+      ctx.lineTo(ex + size * 0.72, ey - size * 0.34);
+      ctx.lineTo(cx0, ey - size * 0.68);
+      ctx.lineTo(ex + size * 0.28, ey - size * 0.34);
+      ctx.lineTo(ex + size * 0.04, ey - size * 0.44);
+      ctx.closePath();
+      ctx.fill();
 
-    const auraGrad = ctx.createLinearGradient(0, 0, 0, H);
-    auraGrad.addColorStop(0, palette.topCss);
-    auraGrad.addColorStop(0.52, palette.midCss);
-    auraGrad.addColorStop(1, palette.bottomCss);
-    ctx.fillStyle = auraGrad;
-    ctx.fillRect(0, 0, W, H);
-    paintPaperMicroTexture(ctx, W, H, true);
+      ctx.beginPath();
+      ctx.moveTo(cx0, ey - size * 0.6);
+      ctx.lineTo(ex + size * 0.96, ey - size * 0.06);
+      ctx.lineTo(ex + size * 0.74, ey);
+      ctx.lineTo(cx0 + size * 0.08, ey - size * 0.34);
+      ctx.lineTo(cx0 + size * 0.08, ey);
+      ctx.lineTo(cx0 - size * 0.08, ey);
+      ctx.lineTo(cx0 - size * 0.08, ey - size * 0.34);
+      ctx.lineTo(ex + size * 0.26, ey);
+      ctx.lineTo(ex + size * 0.04, ey - size * 0.06);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    };
+    const drawWideTrackedRight = (
+      raw: string,
+      rightX: number,
+      baselineY: number,
+      fontSize: number,
+      color: string,
+      maxWidth: number,
+    ) => {
+      const chars = raw.toUpperCase().split("");
+      if (!chars.length) return;
+      ctx.save();
+      ctx.fillStyle = color;
+      ctx.font = `500 ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif`;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      let tracking = Math.round(fontSize * 0.52);
+      const measureTracked = (gap: number) =>
+        chars.reduce((acc, ch, idx) => acc + ctx.measureText(ch).width + (idx < chars.length - 1 ? gap : 0), 0);
+      let totalW = measureTracked(tracking);
+      if (totalW > maxWidth && chars.length > 1) {
+        const glyphsW = measureTracked(0);
+        tracking = Math.max(2, Math.floor((maxWidth - glyphsW) / (chars.length - 1)));
+        totalW = measureTracked(tracking);
+      }
+      const scaleX = totalW > maxWidth ? maxWidth / totalW : 1;
+      let cursorX = rightX - totalW * scaleX;
+      for (const ch of chars) {
+        ctx.fillText(ch, cursorX, baselineY);
+        cursorX += (ctx.measureText(ch).width + tracking) * scaleX;
+      }
+      ctx.restore();
+    };
 
-    const cardRect = getInstantCardRect("polaroid-aura", options.aspect);
-    const cx = Math.round(W * cardRect.x);
-    const cy = Math.round(H * cardRect.y);
-    const cardW = Math.round(W * cardRect.w);
-    const cardH = Math.round(H * cardRect.h);
-    const darkCard = isDarkPaper(resolvedTone);
-    drawInstantCardSurface(ctx, cx, cy, cardW, cardH, 4, resolvedTone, W, H);
-    drawInstantEmulsionWindow(ctx, tile, px, py, pw, ph, 2, darkCard);
+    let cx: number;
+    let cy: number;
+    let cardW: number;
+    let cardH: number;
+    let px: number;
+    let py: number;
+    let pw: number;
+    let ph: number;
+    let tile: HTMLCanvasElement;
 
-    // Clean dual-edge micro chin typography (zero logos!)
+    if (darkMode) {
+      const slot = activeSlots[0];
+      px = Math.round(W * slot.x);
+      py = Math.round(H * slot.y);
+      pw = Math.round(W * slot.w);
+      ph = Math.round(H * slot.h);
+      tile = await renderDevelopedTile(photos[0], pw, ph, env);
+      const palette = extractPhotoPalette(tile);
+
+      const auraGrad = ctx.createLinearGradient(0, 0, 0, H);
+      if (resolvedTone === "royal-blue") {
+        auraGrad.addColorStop(0, palette.topCss);
+        auraGrad.addColorStop(0.42, "#1f325c");
+        auraGrad.addColorStop(1, "#0d1630");
+      } else if (resolvedTone === "burgundy") {
+        auraGrad.addColorStop(0, palette.topCss);
+        auraGrad.addColorStop(0.42, "#461920");
+        auraGrad.addColorStop(1, "#19070a");
+      } else {
+        auraGrad.addColorStop(0, palette.topCss);
+        auraGrad.addColorStop(0.48, palette.midCss);
+        auraGrad.addColorStop(1, palette.bottomCss);
+      }
+      ctx.fillStyle = auraGrad;
+      ctx.fillRect(0, 0, W, H);
+      paintPaperMicroTexture(ctx, W, H, true);
+
+      const cardRect = getInstantCardRect("polaroid-aura", options.aspect);
+      cx = Math.round(W * cardRect.x);
+      cy = Math.round(H * cardRect.y);
+      cardW = Math.round(W * cardRect.w);
+      cardH = Math.round(H * cardRect.h);
+
+      // Flat matte warm-taupe instant card with soft atmospheric shadow
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.34)";
+      ctx.shadowBlur = 34;
+      ctx.shadowOffsetY = 12;
+      ctx.fillStyle = "#c4bdb5";
+      ctx.fillRect(cx, cy, cardW, cardH);
+      ctx.restore();
+    } else {
+      // Light/paper gallery variant: clean solid off-white/white canvas + tall matte warm-taupe portrait ~3:4 card
+      ctx.fillStyle = resolvedTone === "white" ? "#ffffff" : resolvedTone === "sage" ? "#f4f6f2" : "#fcfbfa";
+      ctx.fillRect(0, 0, W, H);
+      if (resolvedTone === "ivory") {
+        const blush = ctx.createLinearGradient(0, 0, 0, H * 0.22);
+        blush.addColorStop(0, "rgba(248, 238, 236, 0.42)");
+        blush.addColorStop(1, "rgba(248, 238, 236, 0)");
+        ctx.fillStyle = blush;
+        ctx.fillRect(0, 0, W, H * 0.22);
+      }
+
+      const ratio = getPosterRatio(options.aspect);
+      const targetCardRatio = 0.646;
+      let cw = 0.7;
+      let ch = (cw * ratio) / targetCardRatio;
+      if (ch > 0.855) {
+        ch = 0.855;
+        cw = (ch * targetCardRatio) / ratio;
+      }
+      cardW = Math.round(W * cw);
+      cardH = Math.round(H * ch);
+      cx = Math.round((W - cardW) / 2);
+      cy = Math.round((H - cardH) / 2);
+
+      const border = Math.round(cardW * 0.026);
+      px = cx + border;
+      py = cy + border;
+      pw = cardW - border * 2;
+      ph = Math.min(Math.round(pw / 0.75), Math.round(cardH - border - cardH * 0.148));
+      tile = await renderDevelopedTile(photos[0], pw, ph, env);
+
+      // Flat matte warm-taupe gallery card (clean razor-sharp flat print aesthetic)
+      ctx.save();
+      ctx.fillStyle = "#c4beb6";
+      ctx.fillRect(cx, cy, cardW, cardH);
+      ctx.strokeStyle = "rgba(38, 34, 30, 0.06)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cx + 0.5, cy + 0.5, cardW - 1, cardH - 1);
+      ctx.restore();
+    }
+
+    // Subtle clipped matte cotton texture on the warm-taupe card
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(cx, cy, cardW, cardH);
+    ctx.clip();
+    paintPaperMicroTexture(ctx, W, H, false, false);
+    ctx.restore();
+
+    // Flush laminated photograph inside the matte warm-taupe card
+    ctx.drawImage(tile, px, py, pw, ph);
+    ctx.save();
+    ctx.strokeStyle = "rgba(28, 24, 20, 0.08)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
+    ctx.restore();
+
+    // Chin layout: left-aligned series text, bottom-left geometric emblem, bottom-right wide-tracked title
     const chinTop = py + ph;
     const chinH = cy + cardH - chinTop;
-    const ink = darkCard ? "#f3efe6" : "#24221e";
-    const subInk = darkCard ? "rgba(243,239,230,0.68)" : "rgba(36,34,30,0.68)";
+    const ink = "#171614";
     const series = getFieldText(options, "subtitle");
     const printTitle = getFieldText(options, "title");
+    const seriesFont = Math.round(Math.max(15, Math.min(20, chinH * 0.132)));
+    const titleFont = Math.round(Math.max(17, Math.min(22, chinH * 0.145)));
+    const bottomRowY = cy + cardH - Math.round(chinH * 0.14);
+
     ctx.save();
     if (series) {
-      ctx.fillStyle = subInk;
-      ctx.font = '500 18px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-      ctx.textAlign = "left";
-      ctx.fillText(series.toUpperCase(), px, chinTop + Math.round(chinH * 0.44), pw * 0.62);
-    }
-    if (printTitle) {
       ctx.fillStyle = ink;
-      ctx.font = '600 22px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-      ctx.textAlign = "right";
-      const tracked = printTitle.toUpperCase().split("").join("\u200A");
-      ctx.fillText(tracked, px + pw, chinTop + Math.round(chinH * 0.72), pw * 0.48);
+      ctx.font = `500 ${seriesFont}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif`;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillText(series.toUpperCase(), px, chinTop + Math.round(chinH * 0.28), pw * 0.94);
+    }
+    drawGeometricEmblem(px, bottomRowY, Math.round(Math.max(20, Math.min(27, chinH * 0.165))), ink);
+    if (printTitle) {
+      drawWideTrackedRight(printTitle, px + pw, bottomRowY, titleFont, ink, pw * 0.56);
     }
     ctx.restore();
-    drawCreditMark(ctx, W / 2, H - 28, creditsText, "rgba(255,253,248,0.64)", logoDark);
+
+    drawCreditMark(
+      ctx,
+      W / 2,
+      H - 22,
+      creditsText,
+      darkMode ? "rgba(255,253,248,0.58)" : "rgba(62,58,52,0.52)",
+      darkMode ? logoDark : logoLight,
+    );
     return;
   }
 
   if (preset.id === "polaroid-stack") {
-    // Original 2-photo Polaroid Innovation: background matted print + folded archival paper + floating foreground Polaroid
+    // Layered 2-photo Polaroid composition:
+    // 1) Creased left matted portrait print -> 2) 3D 2x4 folded archival paper sheet -> 3) Foreground Polaroid + metallic silver bulldog clip
     const slot0 = activeSlots[0];
     const slot1 = activeSlots[1];
     const bX = Math.round(W * slot0.x);
@@ -2013,171 +2661,662 @@ async function drawFramePreset(
     const bW = Math.round(W * slot0.w);
     const bH = Math.round(H * slot0.h);
 
-    // Background left matted photo
-    ctx.save();
-    ctx.shadowColor = "rgba(0,0,0,0.34)";
-    ctx.shadowBlur = 26;
-    ctx.shadowOffsetY = 10;
-    ctx.fillStyle = "#f2eee6";
-    ctx.fillRect(bX - 14, bY - 14, bW + 28, bH + 28);
-    ctx.restore();
-    const backTile = await renderDevelopedTile(photos[0], bW, bH, env);
-    ctx.drawImage(backTile, bX, bY, bW, bH);
-
-    // Crisp folded archival paper sheet layered behind the front Polaroid
-    const sheetX = Math.round(W * 0.41);
-    const sheetY = Math.round(H * 0.085);
-    const sheetW = Math.round(W * 0.5);
-    const sheetH = Math.round(H * 0.79);
-    ctx.save();
-    ctx.shadowColor = "rgba(0,0,0,0.38)";
-    ctx.shadowBlur = 32;
-    ctx.shadowOffsetY = 12;
-    ctx.fillStyle = "#f6f5f2";
-    ctx.fillRect(sheetX, sheetY, sheetW, sheetH);
-    ctx.restore();
-
-    // Subtle paper-fold cross creases (vertical & horizontal)
-    ctx.save();
-    ctx.fillStyle = "rgba(24,22,18,0.045)";
-    ctx.fillRect(sheetX + Math.round(sheetW * 0.5), sheetY, 2, sheetH);
-    ctx.fillRect(sheetX, sheetY + Math.round(sheetH * 0.44), sheetW, 2);
-    ctx.fillStyle = "rgba(255,255,255,0.65)";
-    ctx.fillRect(sheetX + Math.round(sheetW * 0.5) + 2, sheetY, 1.5, sheetH);
-    ctx.fillRect(sheetX, sheetY + Math.round(sheetH * 0.44) + 2, sheetW, 1.5);
-    ctx.restore();
-
-    // Editable labels on folded archival paper sheet
-    const colLabel = getFieldText(options, "title");
-    const archiveNote = getFieldText(options, "subtitle");
-    ctx.save();
-    ctx.fillStyle = "#2b2926";
-    if (colLabel) {
-      ctx.font = '500 20px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-      ctx.textAlign = "left";
-      ctx.fillText(colLabel, sheetX + 26, sheetY + 46, sheetW - 52);
-    }
-    if (archiveNote) {
-      ctx.fillStyle = "#6e6a62";
-      ctx.font = '500 17px ui-monospace, "SF Mono", Menlo, monospace';
-      ctx.textAlign = "right";
-      ctx.fillText(archiveNote.toUpperCase(), sheetX + sheetW - 24, sheetY + sheetH - 26, sheetW - 48);
-    }
-    ctx.restore();
-
-    // Foreground dimensional Polaroid card holding Photo 2
     const fCard = getPolaroidStackFrontCard(options.aspect);
     const fcx = Math.round(W * fCard.x);
     const fcy = Math.round(H * fCard.y);
     const fcw = Math.round(W * fCard.w);
     const fch = Math.round(H * fCard.h);
-    drawInstantCardSurface(ctx, fcx, fcy, fcw, fch, 4, "white", W, H);
+
+    // Layer 1: Left matted portrait photograph with subtle vintage paper fold creases
+    const matPad = Math.round(Math.min(bW, bH) * 0.036);
+    const matX = bX - matPad;
+    const matY = bY - matPad;
+    const matW = bW + matPad * 2;
+    const matH = bH + matPad * 2;
+
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,0.42)";
+    ctx.shadowBlur = 28;
+    ctx.shadowOffsetY = 10;
+    ctx.fillStyle = "#e9e7e3";
+    ctx.fillRect(matX, matY, matW, matH);
+    ctx.restore();
+
+    const backTile = await renderDevelopedTile(photos[0], bW, bH, env);
+    ctx.drawImage(backTile, bX, bY, bW, bH);
+
+    // Subtle horizontal fold crease shadows across the left portrait print & matte edge
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(matX, matY, matW, matH);
+    ctx.clip();
+    for (const [frac, alpha] of [[0.3, 1.0], [0.68, 0.58]] as const) {
+      const cyLine = bY + Math.round(bH * frac);
+      const ridgeG = ctx.createLinearGradient(0, cyLine - 9, 0, cyLine);
+      ridgeG.addColorStop(0, "rgba(255,255,255,0)");
+      ridgeG.addColorStop(1, `rgba(255,255,255,${0.2 * alpha})`);
+      ctx.fillStyle = ridgeG;
+      ctx.fillRect(matX, cyLine - 9, matW, 9);
+
+      ctx.fillStyle = `rgba(255,255,255,${0.26 * alpha})`;
+      ctx.fillRect(matX, cyLine - 1, matW, 1.5);
+      ctx.fillStyle = `rgba(14,12,10,${0.26 * alpha})`;
+      ctx.fillRect(matX, cyLine + 0.5, matW, 1.5);
+
+      const valleyG = ctx.createLinearGradient(0, cyLine + 2, 0, cyLine + 16);
+      valleyG.addColorStop(0, `rgba(12,10,8,${0.24 * alpha})`);
+      valleyG.addColorStop(1, "rgba(12,10,8,0)");
+      ctx.fillStyle = valleyG;
+      ctx.fillRect(matX, cyLine + 2, matW, 14);
+    }
+    paintPaperMicroTexture(ctx, W, H, false, false);
+    ctx.restore();
+
+    // Layer 2: Right white 2x4 folded archival paper sheet (staggered higher top & higher bottom than left photo)
+    const sheetX = Math.round(W * 0.412);
+    const sheetW = Math.round(W * 0.475);
+    const sheetY = Math.max(Math.round(H * 0.08), Math.round(bY - bH * 0.21));
+    const sheetBot = Math.round(fcy + fch - fch * 0.105);
+    const sheetH = Math.max(Math.round(H * 0.36), sheetBot - sheetY);
+
+    ctx.save();
+    ctx.shadowColor = "rgba(0,0,0,0.46)";
+    ctx.shadowBlur = 32;
+    ctx.shadowOffsetX = -6;
+    ctx.shadowOffsetY = 12;
+    ctx.fillStyle = "#f9f9f7";
+    ctx.fillRect(sheetX, sheetY, sheetW, sheetH);
+    ctx.restore();
+
+    // Deepened 3D 2x4 folded paper panel shading, creases, and pinched fold intersections
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(sheetX, sheetY, sheetW, sheetH);
+    ctx.clip();
+
+    const colW = sheetW / 2;
+    const rowH = sheetH / 4;
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 2; c++) {
+        const px0 = sheetX + c * colW;
+        const py0 = sheetY + r * rowH;
+        const facet = ctx.createLinearGradient(px0, py0, px0 + colW, py0 + rowH);
+        const odd = (r + c) % 2 === 0;
+        if (odd) {
+          facet.addColorStop(0, "rgba(255,255,255,0.22)");
+          facet.addColorStop(0.55, "rgba(22,22,26,0.008)");
+          facet.addColorStop(1, "rgba(20,22,28,0.042)");
+        } else {
+          facet.addColorStop(0, "rgba(20,22,28,0.036)");
+          facet.addColorStop(0.5, "rgba(255,255,255,0.04)");
+          facet.addColorStop(1, "rgba(20,22,28,0.018)");
+        }
+        ctx.fillStyle = facet;
+        ctx.fillRect(px0, py0, colW + 1, rowH + 1);
+      }
+    }
+
+    // 3 horizontal creases (25%, 50%, 75%) with directional shadow + bright ridge catchlight
+    const foldYs = [0.25, 0.5, 0.75].map((f) => sheetY + Math.round(sheetH * f));
+    for (let idx = 0; idx < foldYs.length; idx++) {
+      const fy = foldYs[idx];
+      const depth = idx === 0 ? 1.15 : 0.92;
+      const topSh = ctx.createLinearGradient(0, fy - 16, 0, fy);
+      topSh.addColorStop(0, "rgba(20,20,24,0)");
+      topSh.addColorStop(1, `rgba(20,20,24,${0.1 * depth})`);
+      ctx.fillStyle = topSh;
+      ctx.fillRect(sheetX, fy - 16, sheetW, 16);
+
+      ctx.fillStyle = `rgba(26,26,30,${0.15 * depth})`;
+      ctx.fillRect(sheetX, fy - 0.8, sheetW, 1.8);
+
+      const botHi = ctx.createLinearGradient(0, fy + 1, 0, fy + 10);
+      botHi.addColorStop(0, "rgba(255,255,255,0.92)");
+      botHi.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = botHi;
+      ctx.fillRect(sheetX, fy + 1, sheetW, 9);
+    }
+
+    // 1 center vertical crease (50%)
+    const vx = sheetX + Math.round(sheetW * 0.5);
+    const leftSh = ctx.createLinearGradient(vx - 14, 0, vx, 0);
+    leftSh.addColorStop(0, "rgba(20,20,24,0)");
+    leftSh.addColorStop(1, "rgba(20,20,24,0.08)");
+    ctx.fillStyle = leftSh;
+    ctx.fillRect(vx - 14, sheetY, 14, sheetH);
+
+    ctx.fillStyle = "rgba(26,26,30,0.12)";
+    ctx.fillRect(vx - 0.8, sheetY, 1.6, sheetH);
+
+    const rightHi = ctx.createLinearGradient(vx + 1, 0, vx + 11, 0);
+    rightHi.addColorStop(0, "rgba(255,255,255,0.88)");
+    rightHi.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = rightHi;
+    ctx.fillRect(vx + 1, sheetY, 10, sheetH);
+
+    // Subtle pinched fold dimples at the 3 horizontal-vertical intersections
+    for (const fy of foldYs) {
+      const pinch = ctx.createRadialGradient(vx, fy, 1, vx, fy, 14);
+      pinch.addColorStop(0, "rgba(18,18,22,0.12)");
+      pinch.addColorStop(0.45, "rgba(255,255,255,0.34)");
+      pinch.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = pinch;
+      ctx.beginPath();
+      ctx.arc(vx, fy, 14, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    paintPaperMicroTexture(ctx, W, H, false, false);
+    ctx.restore();
+
+    // Editable archival sheet typography: top-left collection title, mid-right "Made by", bottom-right trademark-free brand
+    const colLabel = getFieldText(options, "title");
+    const madeByLabel = getFieldText(options, "madeBy");
+    const archiveNote = getFieldText(options, "subtitle");
+    ctx.save();
+    ctx.fillStyle = "#1f1e1c";
+    if (colLabel) {
+      ctx.font = '500 18px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
+      ctx.textAlign = "left";
+      ctx.fillText(colLabel, sheetX + 24, sheetY + 44, sheetW - 48);
+    }
+    if (madeByLabel) {
+      ctx.fillStyle = "#22211e";
+      ctx.font = '500 17px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
+      ctx.textAlign = "left";
+      const madeByY = Math.min(fcy - 22, sheetY + Math.round(sheetH * 0.37));
+      ctx.fillText(madeByLabel, sheetX + Math.round(sheetW * 0.57), madeByY, sheetW * 0.38);
+    }
+    if (archiveNote) {
+      ctx.fillStyle = "#1f1e1c";
+      ctx.font = '600 16px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
+      ctx.textAlign = "right";
+      ctx.fillText(archiveNote.toUpperCase(), sheetX + sheetW - 22, sheetY + sheetH - 22, sheetW - 44);
+    }
+    ctx.restore();
+
+    // Layer 3: Foreground dimensional white Polaroid card holding Photo 2
+    drawInstantCardSurface(ctx, fcx, fcy, fcw, fch, 2, "white", W, H);
     const fpx = Math.round(W * slot1.x);
     const fpy = Math.round(H * slot1.y);
     const fpw = Math.round(W * slot1.w);
     const fph = Math.round(H * slot1.h);
     const frontTile = await renderDevelopedTile(photos[1] ?? photos[0], fpw, fph, env);
-    drawInstantEmulsionWindow(ctx, frontTile, fpx, fpy, fpw, fph, 2, false);
+    drawInstantEmulsionWindow(ctx, frontTile, fpx, fpy, fpw, fph, 1, false);
+
+    // Layer 4: Realistic metallic silver bulldog/binder clip gripping top-center edge of the front Polaroid
+    const clipCX = Math.round(fcx + fcw * 0.5);
+    const jawW = Math.round(fcw * 0.215);
+    const jawH = Math.max(12, Math.round(fcw * 0.044));
+    const jawX = clipCX - Math.round(jawW / 2);
+    const jawY = fcy - Math.round(jawH * 0.28);
+    const archW = Math.round(jawW * 0.54);
+    const archH = Math.round(jawW * 0.48);
+
+    const traceClipHandle = () => {
+      const topR = Math.round(archW * 0.34);
+      const topY = fcy - archH;
+      const baseHalf = Math.round(archW * 0.52);
+      const topHalf = Math.round(archW * 0.34);
+      ctx.beginPath();
+      ctx.moveTo(clipCX - baseHalf, jawY + 2);
+      ctx.quadraticCurveTo(clipCX - baseHalf * 0.9, topY + archH * 0.45, clipCX - topHalf, topY + topR);
+      ctx.arc(clipCX, topY + topR, topHalf, Math.PI, 0, false);
+      ctx.quadraticCurveTo(clipCX + baseHalf * 0.9, topY + archH * 0.45, clipCX + baseHalf, jawY + 2);
+      ctx.closePath();
+    };
+
+    // Clip cast drop shadow onto the white folded sheet & top edge of Polaroid
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.36)";
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetX = -2;
+    ctx.shadowOffsetY = 6;
+    ctx.fillStyle = "#b8bcc2";
+    traceClipHandle();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.roundRect(jawX, jawY, jawW, jawH, 4);
+    ctx.fill();
+    ctx.restore();
+
+    // Brushed metallic chrome arch handle
+    ctx.save();
+    const archGrad = ctx.createLinearGradient(clipCX - archW / 2, fcy - archH, clipCX + archW / 2, jawY);
+    archGrad.addColorStop(0, "#6c7077");
+    archGrad.addColorStop(0.22, "#dfe3e8");
+    archGrad.addColorStop(0.42, "#ffffff");
+    archGrad.addColorStop(0.62, "#8a8f98");
+    archGrad.addColorStop(0.84, "#e6e9ee");
+    archGrad.addColorStop(1, "#5c6068");
+    ctx.fillStyle = archGrad;
+    traceClipHandle();
+    ctx.fill();
+    ctx.strokeStyle = "rgba(56, 60, 66, 0.55)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Central punched hole inside the chrome handle arch (showing paper behind + metallic inner rim)
+    const holeW = Math.round(archW * 0.34);
+    const holeH = Math.round(archH * 0.42);
+    const holeX = clipCX - Math.round(holeW / 2);
+    const holeY = fcy - Math.round(archH * 0.68);
+    ctx.fillStyle = "#f2f2f0";
+    ctx.beginPath();
+    ctx.roundRect(holeX, holeY, holeW, holeH, Math.round(holeW * 0.48));
+    ctx.fill();
+    ctx.strokeStyle = "rgba(52, 56, 62, 0.55)";
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    // Specular rim catchlight along top dome of chrome arch
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.88)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(clipCX, fcy - archH + Math.round(archW * 0.34), Math.round(archW * 0.31), Math.PI * 1.12, Math.PI * 1.88);
+    ctx.stroke();
+    ctx.restore();
+
+    // Tight dark contact shadow directly below the clamping jaw on the Polaroid white top border
+    ctx.save();
+    const jawShadow = ctx.createLinearGradient(0, jawY + jawH - 1, 0, jawY + jawH + 8);
+    jawShadow.addColorStop(0, "rgba(0, 0, 0, 0.38)");
+    jawShadow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = jawShadow;
+    ctx.fillRect(jawX + 2, jawY + jawH - 1, jawW - 4, 9);
+
+    // Metallic horizontal clamping jaw bar with cylindrical specular chrome shading
+    const jawGrad = ctx.createLinearGradient(0, jawY, 0, jawY + jawH);
+    jawGrad.addColorStop(0, "#d4d8de");
+    jawGrad.addColorStop(0.24, "#ffffff");
+    jawGrad.addColorStop(0.52, "#9ca1a9");
+    jawGrad.addColorStop(0.8, "#52565e");
+    jawGrad.addColorStop(1, "#bfc4cc");
+    ctx.fillStyle = jawGrad;
+    ctx.beginPath();
+    ctx.roundRect(jawX, jawY, jawW, jawH, 3.5);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(44, 48, 54, 0.58)";
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // Fine embossed metallic grip groove + crisp specular top highlight on the jaw
+    ctx.fillStyle = "rgba(255, 255, 255, 0.82)";
+    ctx.fillRect(jawX + 5, jawY + 2, jawW - 10, 1.5);
+    ctx.fillStyle = "rgba(38, 42, 48, 0.42)";
+    ctx.fillRect(jawX + 6, jawY + Math.round(jawH * 0.62), jawW - 12, 1.4);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.56)";
+    ctx.fillRect(jawX + 6, jawY + Math.round(jawH * 0.62) + 1.4, jawW - 12, 1);
+
+    // Tiny chrome hinge rivets on jaw shoulders
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = "rgba(62, 66, 74, 0.52)";
+      ctx.beginPath();
+      ctx.arc(clipCX + side * Math.round(archW * 0.44), jawY + Math.round(jawH * 0.42), 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
 
     drawCreditMark(ctx, W / 2, H - 24, creditsText, darkPaper ? "rgba(244,240,232,0.54)" : "#5c544a", darkPaper ? logoDark : logoLight);
     return;
   }
 
   if (preset.id === "film-trio") {
-    // Original Dual-Orientation 3-Frame Film Strip:
-    // Portrait (9:16, 4:5, 3:4) -> Vertical 35mm Unfold-style strip; Landscape/Square (3:2, 1:1) -> Horizontal 120 rail strip
+    // Three-Variant 3-Frame Film Strip (trademark-free):
+    // 1) Horizontal (1:1 or 3:2): pure black canvas + solid white 3-frame strip, 3 square 1:1 windows, black edge codes, NO sprockets
+    // 2) Vertical Light (9:16/4:5/3:4 + ivory/white/sage): full-bleed white Unfold strip (zero black margin), wide ~88% frames, thin white dividers, left ▲23/24/25 + TX 1920, right top/bottom codes, analog dust & scan edge
+    // 3) Vertical Dark (9:16/4:5/3:4 + black/obsidian/royal-blue/burgundy): full-bleed dark negative strip, crisp white left-edge vertical codes + authentic analog film dust & scratches
     const ratio = getPosterRatio(options.aspect);
     const stockSpec = getFilmStock(photos[0].recipe.stock);
     const horizontal = ratio >= 0.95;
+    const darkStrip = isDarkPaper(resolvedTone);
 
     if (horizontal) {
+      // Pure black outer canvas with centered SOLID WHITE horizontal 3-frame strip (NO sprockets)
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, W, H);
+
       const first = activeSlots[0];
       const last = activeSlots[2];
       const sy = Math.round(H * first.y);
       const sh = Math.round(H * first.h);
-      const stripPadY = Math.round(sh * 0.14);
-      const stripTop = Math.max(16, sy - stripPadY);
-      const stripH = Math.min(H - stripTop - 16, sh + stripPadY * 2);
-      const stripX = Math.max(16, Math.round(W * first.x) - 24);
-      const stripW = Math.min(W - stripX * 2, Math.round(W * (last.x + last.w - first.x)) + 48);
+      const rebateH = Math.round(Math.max(30, sh * 0.132));
+      const padX = Math.round(W * 0.014);
+      const stripX = Math.max(12, Math.round(W * first.x) - padX);
+      const stripW = Math.min(W - stripX * 2, Math.round(W * (last.x + last.w - first.x)) + padX * 2);
+      const stripY = Math.max(12, sy - rebateH);
+      const stripH = Math.min(H - stripY - 12, sh + rebateH * 2);
 
-      ctx.save();
-      ctx.fillStyle = "#080809";
-      ctx.fillRect(stripX, stripTop, stripW, stripH);
-      // Iconic white 120 top & bottom film guide rails
-      ctx.fillStyle = "#f2f0ea";
-      ctx.fillRect(stripX, stripTop, stripW, 10);
-      ctx.fillRect(stripX, stripTop + stripH - 10, stripW, 10);
-      ctx.restore();
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(stripX, stripY, stripW, stripH);
 
+      const slotRects: { x: number; y: number; w: number; h: number }[] = [];
       for (let i = 0; i < 3; i++) {
         const slot = activeSlots[i];
         const px = Math.round(W * slot.x);
         const py = Math.round(H * slot.y);
         const pw = Math.round(W * slot.w);
         const ph = Math.round(H * slot.h);
+        slotRects.push({ x: px, y: py, w: pw, h: ph });
+        const p = photos[i] ?? photos[photos.length - 1];
+        const tile = await renderDevelopedTile(p, pw, ph, env);
+        ctx.drawImage(tile, px, py, pw, ph);
+      }
+
+      // Crisp black edge codes + right-pointing triangles on the top & bottom white rebates
+      const drawTriRight = (tx: number, ty: number, tw: number, th: number) => {
+        ctx.beginPath();
+        ctx.moveTo(tx, ty - th / 2);
+        ctx.lineTo(tx + tw, ty);
+        ctx.lineTo(tx, ty + th / 2);
+        ctx.closePath();
+        ctx.fill();
+      };
+      const topTextY = stripY + Math.round(rebateH * 0.54);
+      const botTextY = sy + sh + Math.round(rebateH * 0.5);
+      const [s0, s1, s2] = slotRects;
+      const topCode = `TROUVAILLE ${stockSpec.iso}`;
+
+      ctx.save();
+      ctx.fillStyle = "#111111";
+      ctx.font = '700 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "right";
+      ctx.fillText(topCode, s0.x + s0.w - 4, topTextY);
+      ctx.fillText(topCode, s1.x + s1.w - 4, topTextY);
+
+      ctx.textAlign = "left";
+      const t43X = s1.x + Math.round(s1.w * 0.34);
+      drawTriRight(t43X, topTextY, 13, 6);
+      ctx.fillText("43", t43X + 18, topTextY + 0.5);
+
+      const t42X = s2.x + Math.round(s2.w * 0.78);
+      drawTriRight(t42X, topTextY, 13, 6);
+      ctx.fillText("42", t42X + 18, topTextY + 0.5);
+
+      const t12X = s0.x + Math.round(s0.w * 0.22);
+      drawTriRight(t12X, botTextY, 13, 6);
+      ctx.fillText("12", t12X + 18, botTextY + 0.5);
+
+      ctx.textAlign = "center";
+      ctx.fillText("TROUVAILLE  FF1  2010TX", s1.x + Math.round(s1.w * 0.22), botTextY + 0.5);
+
+      ctx.textAlign = "left";
+      const t11X = s1.x + Math.round(s1.w * 0.86);
+      drawTriRight(t11X, botTextY, 13, 6);
+      ctx.fillText("11", t11X + 18, botTextY + 0.5);
+      ctx.restore();
+
+      if (options.title.trim()) {
+        drawFrameTitle(ctx, options, H - 56, W * 0.8, "#f4efe6", env.scale);
+      }
+      drawCreditMark(ctx, W / 2, H - 22, creditsText, "rgba(244,240,232,0.56)", logoDark);
+      return;
+    }
+
+    if (!darkStrip) {
+      // Variant A: Vertical full-bleed white/off-white Unfold strip (ZERO black outer margin!)
+      ctx.fillStyle = resolvedTone === "white" ? "#ffffff" : resolvedTone === "sage" ? "#f4f6f2" : "#fcfbf8";
+      ctx.fillRect(0, 0, W, H);
+      paintPaperMicroTexture(ctx, W, H, false, false);
+
+      const slotRects: { x: number; y: number; w: number; h: number }[] = [];
+      for (let i = 0; i < 3; i++) {
+        const slot = activeSlots[i];
+        const px = Math.round(W * slot.x);
+        const py = Math.round(H * slot.y);
+        const pw = Math.round(W * slot.w);
+        const ph = Math.round(H * slot.h);
+        slotRects.push({ x: px, y: py, w: pw, h: ph });
         const p = photos[i] ?? photos[photos.length - 1];
         const tile = await renderDevelopedTile(p, pw, ph, env);
         ctx.drawImage(tile, px, py, pw, ph);
 
+        // Subtle warm analog scan edge & delicate light-leak kiss on outer frames
         ctx.save();
-        ctx.fillStyle = "rgba(236, 174, 96, 0.88)";
-        ctx.font = '600 15px ui-monospace, "SF Mono", Menlo, monospace';
-        ctx.textAlign = "left";
-        ctx.fillText(`▸ ${String(p.frameNumber ?? 12 + i).padStart(2, "0")}`, px + 6, stripTop + 30);
-        if (i === 1) {
-          ctx.textAlign = "right";
-          ctx.fillText(`${stockSpec.name.toUpperCase()} ${stockSpec.iso}`, px + pw - 6, stripTop + stripH - 18);
+        ctx.beginPath();
+        ctx.rect(px, py, pw, ph);
+        ctx.clip();
+        if (i === 0) {
+          const scanTop = ctx.createLinearGradient(0, py, 0, py + 7);
+          scanTop.addColorStop(0, "rgba(42, 118, 122, 0.24)");
+          scanTop.addColorStop(1, "rgba(42, 118, 122, 0)");
+          ctx.fillStyle = scanTop;
+          ctx.fillRect(px, py, pw, 7);
+
+          const leakTop = ctx.createRadialGradient(px + 6, py + ph * 0.16, 4, px + 6, py + ph * 0.16, pw * 0.14);
+          leakTop.addColorStop(0, "rgba(246, 168, 102, 0.34)");
+          leakTop.addColorStop(0.55, "rgba(242, 146, 84, 0.14)");
+          leakTop.addColorStop(1, "rgba(242, 146, 84, 0)");
+          ctx.fillStyle = leakTop;
+          ctx.fillRect(px, py, pw * 0.2, ph * 0.42);
+        } else if (i === 2) {
+          const scanBot = ctx.createLinearGradient(0, py + ph, 0, py + ph - 7);
+          scanBot.addColorStop(0, "rgba(46, 124, 122, 0.26)");
+          scanBot.addColorStop(1, "rgba(46, 124, 122, 0)");
+          ctx.fillStyle = scanBot;
+          ctx.fillRect(px, py + ph - 7, pw, 7);
+
+          const leakBot = ctx.createRadialGradient(px + pw * 0.1, py + ph * 0.56, 8, px + pw * 0.14, py + ph * 0.58, pw * 0.28);
+          leakBot.addColorStop(0, "rgba(246, 174, 110, 0.24)");
+          leakBot.addColorStop(0.55, "rgba(240, 152, 92, 0.09)");
+          leakBot.addColorStop(1, "rgba(240, 152, 92, 0)");
+          ctx.fillStyle = leakBot;
+          ctx.fillRect(px, py, pw * 0.45, ph);
         }
         ctx.restore();
       }
-    } else {
-      // Vertical 35mm film strip column (Unfold aesthetic, zero Kodak brand trademarks)
-      const first = activeSlots[0];
-      const last = activeSlots[2];
-      const stripX = Math.max(24, Math.round(W * first.x) - 44);
-      const stripW = Math.min(W - stripX * 2, Math.round(W * first.w) + 88);
-      const stripY = Math.max(16, Math.round(H * first.y) - 34);
-      const stripH = Math.min(H - stripY - 40, Math.round(H * (last.y + last.h - first.y)) + 68);
 
+      // Subtle deterministic analog film dust specks across the 3 frames
+      let dustSeed = 192023;
+      const rng = () => {
+        dustSeed = (Math.imul(dustSeed, 1664525) + 1013904223) >>> 0;
+        return dustSeed / 4294967296;
+      };
       ctx.save();
-      ctx.shadowColor = darkPaper ? "rgba(0,0,0,0.45)" : "rgba(24,20,14,0.22)";
-      ctx.shadowBlur = 28;
-      ctx.shadowOffsetY = 10;
-      ctx.fillStyle = "#f2f0eb";
-      ctx.fillRect(stripX, stripY, stripW, stripH);
+      for (const s of slotRects) {
+        for (let d = 0; d < 28; d++) {
+          const dx = s.x + rng() * s.w;
+          const dy = s.y + rng() * s.h;
+          const dr = 0.6 + rng() * 1.3;
+          ctx.fillStyle = `rgba(255, 253, 248, ${0.14 + rng() * 0.26})`;
+          ctx.beginPath();
+          ctx.arc(dx, dy, dr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
       ctx.restore();
 
-      for (let i = 0; i < 3; i++) {
-        const slot = activeSlots[i];
-        const px = Math.round(W * slot.x);
-        const py = Math.round(H * slot.y);
-        const pw = Math.round(W * slot.w);
-        const ph = Math.round(H * slot.h);
-        const p = photos[i] ?? photos[photos.length - 1];
-        const tile = await renderDevelopedTile(p, pw, ph, env);
-        drawRecessedPhoto(ctx, tile, px, py, pw, ph, 4, false);
+      // Left white rebate: vertical rotated triangles + frame numbers (23 / 24 / 25) + bottom TX 1920
+      const [s0, , s2] = slotRects;
+      const leftMarginCenter = Math.round(s0.x * 0.5);
+      const rightMarginCenter = Math.round(s0.x + s0.w + (W - (s0.x + s0.w)) * 0.52);
 
-        // Delicate rotated film edge markings along right edge of strip
+      for (let i = 0; i < 3; i++) {
+        const s = slotRects[i];
+        const frameNo = String(23 + i);
+        const tint = i < 2 ? "#b6835c" : "#6d6862";
+        const triY = s.y + 18;
         ctx.save();
-        ctx.translate(stripX + stripW - 14, py + ph / 2);
+        ctx.fillStyle = tint;
+        // Downward-pointing elongated edge arrow along the left rebate
+        ctx.beginPath();
+        ctx.moveTo(leftMarginCenter - 5, triY);
+        ctx.lineTo(leftMarginCenter + 5, triY);
+        ctx.lineTo(leftMarginCenter, triY + 18);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.translate(leftMarginCenter, triY + 28);
         ctx.rotate(Math.PI / 2);
-        ctx.fillStyle = "rgba(44, 40, 34, 0.56)";
-        ctx.font = '600 13px ui-monospace, "SF Mono", Menlo, monospace';
-        ctx.textAlign = "center";
-        ctx.fillText(
-          i === 0 ? `${stockSpec.name.toUpperCase()} ${stockSpec.iso}` : `${String(p.frameNumber ?? 34 + i).padStart(2, "0")}A  ·  35MM`,
-          0,
-          0,
-        );
+        ctx.font = '600 18px ui-monospace, "SF Mono", Menlo, monospace';
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(frameNo, 0, 0);
         ctx.restore();
       }
+
+      // Bottom-left vertical TX 1920
+      ctx.save();
+      ctx.translate(leftMarginCenter, s2.y + s2.h - 4);
+      ctx.rotate(Math.PI / 2);
+      ctx.fillStyle = "#5a5651";
+      ctx.font = '700 18px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText("TX 1920", 0, 0);
+      ctx.restore();
+
+      // Right white rebate: crisp dark vertical edge codes anchored at TOP & BOTTOM (trademark-free)
+      ctx.save();
+      ctx.fillStyle = "#3c3a36";
+      ctx.font = '700 20px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
+      ctx.textBaseline = "middle";
+
+      ctx.save();
+      ctx.translate(rightMarginCenter, s0.y + 16);
+      ctx.rotate(Math.PI / 2);
+      ctx.textAlign = "left";
+      ctx.fillText("TROUVAILLE FILM 34", 0, 0);
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(rightMarginCenter, s2.y + s2.h - 6);
+      ctx.rotate(Math.PI / 2);
+      ctx.textAlign = "right";
+      ctx.fillText("FILM SERIES TX 03", 0, 0);
+      ctx.restore();
+      ctx.restore();
+
+      if (options.title.trim()) {
+        drawFrameTitle(ctx, options, H - 14, W * 0.78, "#26231e", env.scale);
+      } else {
+        drawCreditMark(ctx, W / 2, H - 12, creditsText, "rgba(76,72,66,0.52)", logoLight);
+      }
+      return;
     }
 
-    if (options.title.trim()) {
-      drawFrameTitle(ctx, options, H - 56, W * 0.8, darkPaper ? "#f4efe6" : "#1d1b18", env.scale);
+    // Variant B: Vertical dark negative strip (black / obsidian / royal-blue / burgundy)
+    // Pure black negative strip with crisp white vertical codes on the LEFT edge + authentic analog dust/scratches
+    if (neutralBlack) {
+      ctx.fillStyle = pureBlack ? "#000000" : "#070709";
+      ctx.fillRect(0, 0, W, H);
     }
-    drawCreditMark(ctx, W / 2, H - 22, creditsText, darkPaper ? "rgba(244,240,232,0.56)" : "#5c544a", darkPaper ? logoDark : logoLight);
+
+    const darkSlotRects: { x: number; y: number; w: number; h: number }[] = [];
+    for (let i = 0; i < 3; i++) {
+      const slot = activeSlots[i];
+      const px = Math.round(W * slot.x);
+      const py = Math.round(H * slot.y);
+      const pw = Math.round(W * slot.w);
+      const ph = Math.round(H * slot.h);
+      darkSlotRects.push({ x: px, y: py, w: pw, h: ph });
+      const p = photos[i] ?? photos[photos.length - 1];
+      const tile = await renderDevelopedTile(p, pw, ph, env);
+      ctx.drawImage(tile, px, py, pw, ph);
+    }
+
+    // Crisp white vertical codes on the LEFT black rebate (rotated -90deg CCW reading bottom-to-top)
+    const [d0, d1, d2] = darkSlotRects;
+    const leftRebX = Math.round(d0.x * 0.52);
+    const darkStockCode = `TROUVAILLE ${stockSpec.iso}`;
+
+    const drawLeftCodeTriangleUp = (cx0: number, cy0: number, label: string) => {
+      ctx.save();
+      ctx.fillStyle = "rgba(246, 246, 246, 0.94)";
+      // Crisp white upward-pointing triangle
+      ctx.beginPath();
+      ctx.moveTo(cx0, cy0);
+      ctx.lineTo(cx0 - 6, cy0 + 17);
+      ctx.lineTo(cx0 + 6, cy0 + 17);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.translate(cx0, cy0 - 12);
+      ctx.rotate(-Math.PI / 2);
+      ctx.font = '700 18px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, 0, 0);
+      ctx.restore();
+    };
+
+    const drawLeftVerticalCode = (cx0: number, bottomY: number, label: string) => {
+      ctx.save();
+      ctx.translate(cx0, bottomY);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillStyle = "rgba(244, 244, 244, 0.92)";
+      ctx.font = '700 17px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, 0, 0);
+      ctx.restore();
+    };
+
+    drawLeftCodeTriangleUp(leftRebX, d0.y + 40, "42");
+    drawLeftVerticalCode(leftRebX, d0.y + d0.h - 14, darkStockCode);
+    drawLeftCodeTriangleUp(leftRebX, d1.y + Math.round(d1.h * 0.44), "43");
+    drawLeftVerticalCode(leftRebX, d1.y + d1.h - 14, darkStockCode);
+
+    // Subtle darkroom edge leader smudge beside lower Frame 3 (matching real 35mm strip scan texture)
+    ctx.save();
+    const smudgeG = ctx.createLinearGradient(0, d2.y + d2.h * 0.22, d0.x, d2.y + d2.h * 0.62);
+    smudgeG.addColorStop(0, "rgba(218, 220, 224, 0.14)");
+    smudgeG.addColorStop(0.5, "rgba(180, 184, 190, 0.08)");
+    smudgeG.addColorStop(1, "rgba(180, 184, 190, 0)");
+    ctx.fillStyle = smudgeG;
+    ctx.fillRect(6, d2.y + d2.h * 0.24, Math.max(12, d0.x - 14), d2.h * 0.36);
+    ctx.restore();
+
+    // Authentic analog film dust specks & micro-scratches across rebates and frames
+    let seed = 735353;
+    const rng = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    ctx.save();
+    // Rebate dust (concentrated along left & right black borders)
+    for (let i = 0; i < 190; i++) {
+      const onRight = rng() > 0.42;
+      const dx = onRight ? d0.x + d0.w + rng() * (W - (d0.x + d0.w)) : rng() * d0.x;
+      const dy = rng() * H;
+      const r = 0.5 + rng() * 1.5;
+      ctx.fillStyle = `rgba(236, 238, 240, ${0.12 + rng() * 0.28})`;
+      ctx.fillRect(dx, dy, r, r * (0.8 + rng() * 1.2));
+    }
+    // Subtle analog dust specks & delicate micro-hairs drifting over the 3 frames
+    for (let i = 0; i < 110; i++) {
+      const dx = d0.x + rng() * d0.w;
+      const dy = d0.y + rng() * (d2.y + d2.h - d0.y);
+      const r = 0.5 + rng() * 1.2;
+      ctx.fillStyle = `rgba(244, 242, 238, ${0.1 + rng() * 0.22})`;
+      ctx.beginPath();
+      ctx.arc(dx, dy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (let s = 0; s < 14; s++) {
+      const sx0 = rng() * W;
+      const sy0 = rng() * H;
+      const len = 14 + rng() * 38;
+      const angle = rng() * Math.PI * 2;
+      ctx.strokeStyle = `rgba(238, 238, 242, ${0.1 + rng() * 0.18})`;
+      ctx.lineWidth = 0.7 + rng() * 0.6;
+      ctx.beginPath();
+      ctx.moveTo(sx0, sy0);
+      ctx.quadraticCurveTo(
+        sx0 + Math.cos(angle) * len * 0.5 + (rng() - 0.5) * 8,
+        sy0 + Math.sin(angle) * len * 0.5 + (rng() - 0.5) * 8,
+        sx0 + Math.cos(angle) * len,
+        sy0 + Math.sin(angle) * len,
+      );
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    if (options.title.trim()) {
+      drawFrameTitle(ctx, options, H - 14, W * 0.78, "#f4efe6", env.scale);
+    } else {
+      drawCreditMark(ctx, W / 2, H - 12, creditsText, "rgba(244,240,232,0.46)", logoDark);
+    }
     return;
   }
 

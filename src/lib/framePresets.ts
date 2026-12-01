@@ -71,7 +71,7 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     name: "35mm Gate",
     title: "",
     subtitle: "",
-    description: "True 3:2 frame inside physical 35mm sprocket perforations and amber DX edge markings.",
+    description: "True 3:2 frame inside physical 35mm acetate sprocket perforations, adjacent roll slivers, and silver edge markings.",
     category: "film",
     count: 1,
     aspect: "4:5",
@@ -81,7 +81,7 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     previewBg: "#000000",
     supportsPaper: true,
     fixedAspect: false,
-    slots: [{ x: 0.07, y: 0.256, w: 0.86, h: 0.459 }],
+    slots: [{ x: 0.08, y: 0.261, w: 0.84, h: 0.448 }],
   },
   {
     id: "over-sprocket",
@@ -190,24 +190,24 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     name: "Aura Instant",
     title: "",
     subtitle: "",
-    description: "Square matte instant frame floating over an atmospheric gradient extracted automatically from your photo.",
+    description: "Matte warm-taupe instant card over an auto-sampled atmospheric aura on dark tones, or a portrait gallery card on light paper.",
     category: "film",
     count: 1,
     aspect: "4:5",
     allowedAspects: ["4:5", "9:16", "3:4", "1:1"],
     photoRatio: 1,
-    defaultTone: "ivory",
+    defaultTone: "black",
     previewBg: "#252936",
     supportsPaper: true,
     fixedAspect: false,
-    slots: [{ x: 0.147, y: 0.148, w: 0.706, h: 0.563, radius: 0.003 }],
+    slots: [{ x: 0.135, y: 0.131, w: 0.73, h: 0.584, radius: 0.002 }],
   },
   {
     id: "polaroid-stack",
     name: "Dual Polaroid",
     title: "",
     subtitle: "",
-    description: "Layered two-photo composition pairing a matted print and folded gallery paper behind a floating Polaroid.",
+    description: "Layered two-photo composition pairing a creased matted print and 2×4 folded archival sheet behind a clipped Polaroid.",
     category: "film",
     count: 2,
     aspect: "4:5",
@@ -218,8 +218,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     supportsPaper: true,
     fixedAspect: false,
     slots: [
-      { x: 0.08, y: 0.19, w: 0.46, h: 0.62 },
-      { x: 0.36, y: 0.36, w: 0.36, h: 0.31 },
+      { x: 0.125, y: 0.26, w: 0.54, h: 0.54 },
+      { x: 0.388, y: 0.375, w: 0.33, h: 0.263 },
     ],
   },
   {
@@ -227,54 +227,54 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     name: "Medium 6×7",
     title: "",
     subtitle: "",
-    description: "120 medium-format negative rebate with notched edges, dynamic stock edge codes, and exposure meter ticks.",
+    description: "120 medium-format 6×7 negative with hand-filed carrier edge, glowing amber rebate arrows, and center optical reticle.",
     category: "film",
     count: 1,
-    aspect: "4:5",
-    allowedAspects: ["4:5", "3:4", "1:1", "9:16", "3:2"],
-    photoRatio: 6 / 7,
+    aspect: "3:2",
+    allowedAspects: ["3:2", "4:5", "3:4", "1:1", "9:16"],
+    photoRatio: 7 / 6,
     defaultTone: "black",
-    previewBg: "#080809",
+    previewBg: "#000000",
     supportsPaper: false,
     fixedAspect: false,
-    slots: [{ x: 0.08, y: 0.105, w: 0.84, h: 0.784, radius: 0.01 }],
+    slots: [{ x: 0.132, y: 0.1, w: 0.736, h: 0.8, radius: 0.012 }],
   },
   {
     id: "super-8",
     name: "Super 8 Gate",
     title: "",
     subtitle: "",
-    description: "Organic rounded 8mm/16mm motion-picture gate with a glowing metallic left registration sprocket.",
+    description: "Authentic 4:3 Super 8 motion-picture gate with organic matte corners and a warm glowing left registration sprocket.",
     category: "film",
     count: 1,
-    aspect: "4:5",
-    allowedAspects: ["4:5", "3:4", "1:1", "9:16", "3:2"],
-    photoRatio: 0.84,
+    aspect: "3:2",
+    allowedAspects: ["3:2", "4:5", "3:4", "1:1", "9:16"],
+    photoRatio: 4 / 3,
     defaultTone: "black",
-    previewBg: "#09090a",
+    previewBg: "#000000",
     supportsPaper: false,
     fixedAspect: false,
-    slots: [{ x: 0.125, y: 0.11, w: 0.8, h: 0.762, radius: 0.026 }],
+    slots: [{ x: 0.154, y: 0.09, w: 0.729, h: 0.82, radius: 0.028 }],
   },
   {
     id: "film-trio",
     name: "35mm Trio",
     title: "",
     subtitle: "",
-    description: "Three-frame film strip that adapts vertically on portrait stories and horizontally on landscape/square prints.",
+    description: "Three-frame film strip: full-bleed Unfold white or dark negative vertically, and a white 1:1 trio strip horizontally.",
     category: "film",
     count: 3,
     aspect: "9:16",
     allowedAspects: ["9:16", "4:5", "3:4", "3:2", "1:1"],
-    photoRatio: 1.45,
-    defaultTone: "black",
-    previewBg: "#0a0a0b",
+    photoRatio: 1.58,
+    defaultTone: "ivory",
+    previewBg: "#faf9f6",
     supportsPaper: true,
     fixedAspect: false,
     slots: [
-      { x: 0.12, y: 0.06, w: 0.76, h: 0.278 },
-      { x: 0.12, y: 0.354, w: 0.76, h: 0.278 },
-      { x: 0.12, y: 0.648, w: 0.76, h: 0.278 },
+      { x: 0.06, y: 0.02, w: 0.88, h: 0.311 },
+      { x: 0.06, y: 0.342, w: 0.88, h: 0.311 },
+      { x: 0.06, y: 0.664, w: 0.88, h: 0.311 },
     ],
   },
   {
@@ -1509,13 +1509,13 @@ export function getSpecimenCardRect(aspect: PosterAspect): TemplateSlotRect {
 
 export function getPolaroidStackFrontCard(aspect: PosterAspect): TemplateSlotRect {
   const ratio = getPosterRatio(aspect);
-  const { w, h } = fitNormBox(0.45, 0.48, 88 / 107, ratio);
+  const { w, h } = fitNormBox(0.375, 0.365, 88 / 107, ratio);
   return {
-    x: 0.34,
-    y: Math.max(0.28, 0.56 - h / 2),
+    x: 0.365,
+    y: Math.max(0.3, 0.535 - h / 2),
     w,
     h,
-    radius: 0.004,
+    radius: 0.003,
   };
 }
 
@@ -1554,8 +1554,8 @@ export function getComposedSlotRects(
 
   switch (layout) {
     case "sprocket-135": {
-      const { w, h } = fitNormBox(0.86, ratio >= 1.2 ? 0.66 : 0.56, 3 / 2, ratio);
-      return [{ x: (1 - w) / 2, y: Math.max(0.14, (1 - h) / 2 - 0.015), w, h, radius: 0.007 }];
+      const { w, h } = fitNormBox(0.84, ratio >= 1.2 ? 0.62 : 0.54, 3 / 2, ratio);
+      return [{ x: (1 - w) / 2, y: Math.max(0.16, (1 - h) / 2 - 0.015), w, h, radius: 0.006 }];
     }
     case "over-sprocket": {
       const { w, h } = fitNormBox(0.92, 0.78, 1.77, ratio);
@@ -1603,17 +1603,17 @@ export function getComposedSlotRects(
     case "polaroid-aura": {
       const card = getInstantCardRect("polaroid-aura", aspect);
       return [{
-        x: card.x + card.w * 0.048,
-        y: card.y + card.h * 0.048,
-        w: card.w * 0.904,
-        h: card.h * 0.742,
-        radius: 0.002,
+        x: card.x + card.w * 0.032,
+        y: card.y + card.h * 0.0263,
+        w: card.w * 0.936,
+        h: card.h * 0.7698,
+        radius: 0.001,
       }];
     }
     case "polaroid-stack": {
-      const back = fitNormBox(0.46, 0.62, 0.62, ratio);
-      const backX = 0.08;
-      const backY = Math.max(0.16, (1 - back.h) / 2 + 0.01);
+      const back = fitNormBox(0.54, 0.54, 0.8, ratio);
+      const backX = 0.125;
+      const backY = Math.max(0.22, 0.53 - back.h / 2);
       const frontCard = getPolaroidStackFrontCard(aspect);
       return [
         { x: backX, y: backY, w: back.w, h: back.h },
@@ -1621,49 +1621,51 @@ export function getComposedSlotRects(
           x: frontCard.x + frontCard.w * 0.06,
           y: frontCard.y + frontCard.h * 0.06,
           w: frontCard.w * 0.88,
-          h: frontCard.h * 0.71,
+          h: frontCard.h * 0.72,
         },
       ];
     }
     case "medium-67": {
-      const target = ratio >= 1.2 ? 7 / 6 : 6 / 7;
-      const { w, h } = fitNormBox(0.84, 0.79, target, ratio);
-      return [{ x: (1 - w) / 2, y: Math.max(0.08, (1 - h) / 2 - 0.01), w, h, radius: 0.01 }];
+      const target = ratio >= 1.2 ? 1.38 : ratio >= 0.7 ? 7 / 6 : 6 / 7;
+      const { w, h } = fitNormBox(0.86, 0.8, target, ratio);
+      return [{ x: (1 - w) / 2, y: Math.max(0.095, (1 - h) / 2), w, h, radius: 0.012 }];
     }
     case "super-8": {
-      const target = ratio >= 1.2 ? 4 / 3 : 0.84;
-      const { w, h } = fitNormBox(0.8, 0.78, target, ratio);
-      return [{ x: Math.min(1 - w - 0.05, (1 - w) / 2 + 0.025), y: Math.max(0.09, (1 - h) / 2 - 0.01), w, h, radius: 0.026 }];
+      const target = ratio >= 0.7 ? 4 / 3 : 1.18;
+      const { w, h } = fitNormBox(0.84, 0.82, target, ratio);
+      return [{ x: Math.min(1 - w - 0.055, (1 - w) / 2 + 0.018), y: Math.max(0.085, (1 - h) / 2), w, h, radius: 0.028 }];
     }
     case "film-trio": {
       if (ratio >= 0.95) {
-        // Horizontal 120 3-frame strip (3:2 & 1:1)
-        const padX = 0.075;
-        const gap = 0.014;
-        const cellW = (1 - padX * 2 - gap * 2) / 3;
-        const cellH = Math.min(0.56, (cellW * ratio) / 0.88);
+        // Horizontal 3-frame solid-white strip with 3 square 1:1 photo windows (rp overlay aesthetic)
+        const stripMarginX = 0.036;
+        const stripPadX = 0.014;
+        const gap = 0.013;
+        const startX = stripMarginX + stripPadX;
+        const cellW = (1 - startX * 2 - gap * 2) / 3;
+        const cellH = Math.min(0.68, cellW * ratio);
         const y = (1 - cellH) / 2;
         return [0, 1, 2].map((i) => ({
-          x: padX + i * (cellW + gap),
+          x: startX + i * (cellW + gap),
           y,
           w: cellW,
           h: cellH,
-          radius: 0.004,
+          radius: 0,
         }));
       }
-      // Vertical 35mm Unfold-style 3-frame strip (9:16, 4:5, 3:4)
-      const topY = 0.06;
-      const botPad = 0.075;
-      const gap = 0.016;
+      // Vertical full-bleed 35mm Unfold-style 3-frame strip (9:16, 4:5, 3:4)
+      const topY = ratio <= 0.62 ? 0.02 : 0.024;
+      const botPad = ratio <= 0.62 ? 0.024 : 0.028;
+      const gap = ratio <= 0.62 ? 0.011 : 0.013;
       const h = (1 - topY - botPad - gap * 2) / 3;
-      const w = Math.min(0.76, (h * 1.38) / ratio);
+      const w = ratio <= 0.62 ? 0.88 : 0.86;
       const x = (1 - w) / 2;
       return [0, 1, 2].map((i) => ({
         x,
         y: topY + i * (h + gap),
         w,
         h,
-        radius: 0.005,
+        radius: 0,
       }));
     }
     case "cinema": {
@@ -2020,24 +2022,24 @@ export function getComposedTextZones(
         {
           id: "subtitle",
           label: "Series Caption",
-          placeholder: "e.g. FROM THE SERIES",
-          defaultText: "FROM THE SERIES",
-          maxLength: 40,
-          x: card.x + card.w * 0.04,
+          placeholder: "e.g. FROM THE SERIES: QUIET LIGHT",
+          defaultText: "FROM THE SERIES: QUIET LIGHT",
+          maxLength: 44,
+          x: card.x + card.w * 0.03,
           y: card.y + card.h * 0.8,
-          w: card.w * 0.56,
-          h: card.h * 0.16,
+          w: card.w * 0.64,
+          h: card.h * 0.1,
         },
         {
           id: "title",
           label: "Print Title",
           placeholder: "e.g. STILL",
           defaultText: "STILL",
-          maxLength: 24,
-          x: card.x + card.w * 0.6,
-          y: card.y + card.h * 0.8,
-          w: card.w * 0.36,
-          h: card.h * 0.16,
+          maxLength: 20,
+          x: card.x + card.w * 0.56,
+          y: card.y + card.h * 0.88,
+          w: card.w * 0.41,
+          h: card.h * 0.1,
         },
       ];
     }
@@ -2050,19 +2052,30 @@ export function getComposedTextZones(
           defaultText: "Collection vol. 04",
           maxLength: 36,
           x: 0.42,
-          y: 0.1,
-          w: 0.48,
-          h: 0.09,
+          y: 0.135,
+          w: 0.46,
+          h: 0.08,
+        },
+        {
+          id: "madeBy",
+          label: "Credit Prefix",
+          placeholder: "e.g. Made by",
+          defaultText: "Made by",
+          maxLength: 24,
+          x: 0.66,
+          y: 0.34,
+          w: 0.22,
+          h: 0.07,
         },
         {
           id: "subtitle",
-          label: "Archive Note",
-          placeholder: "Optional credit or date",
-          defaultText: "Archive Edition",
-          maxLength: 32,
-          x: 0.62,
-          y: 0.79,
-          w: 0.28,
+          label: "Archive Brand",
+          placeholder: "e.g. TROUVAILLE",
+          defaultText: "TROUVAILLE",
+          maxLength: 28,
+          x: 0.64,
+          y: 0.59,
+          w: 0.24,
           h: 0.08,
         },
       ];
