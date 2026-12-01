@@ -4747,46 +4747,103 @@ async function drawFramePreset(
   }
 
   if (preset.id === "binder-9") {
-    // 9-frame archival 3x3 binder specimen sheet with 3 left punch holes & 3-column Swiss header
+    // 9-frame archival 3x3 binder specimen sheet with punch holes, vertical fold crease,
+    // 3 top-ruled header columns, 01-09 indices with dashes & complete 3-column archival footer
     const fg = darkPaper ? "#f4efe6" : "#1c1a17";
-    const mu = darkPaper ? "rgba(244,239,230,0.58)" : "rgba(28,26,23,0.58)";
+    const mu = darkPaper ? "rgba(244,239,230,0.62)" : "rgba(28,26,23,0.62)";
+    const ruleColor = darkPaper ? "rgba(244,239,230,0.34)" : "rgba(28,26,23,0.34)";
 
-    // 3 realistic archival binder punch holes along left margin
+    // Realistic vertical binder fold / crease shadow line down the left margin
+    const creaseX = Math.round(W * 0.068);
     ctx.save();
-    ctx.fillStyle = darkPaper ? "rgba(255,255,255,0.14)" : "rgba(20,18,15,0.16)";
-    for (const py of [H * 0.14, H * 0.5, H * 0.86]) {
+    const creaseGrad = ctx.createLinearGradient(creaseX - 8, 0, creaseX + 10, 0);
+    if (darkPaper) {
+      creaseGrad.addColorStop(0, "rgba(0,0,0,0)");
+      creaseGrad.addColorStop(0.45, "rgba(0,0,0,0.36)");
+      creaseGrad.addColorStop(0.55, "rgba(255,255,255,0.07)");
+      creaseGrad.addColorStop(1, "rgba(0,0,0,0)");
+    } else {
+      creaseGrad.addColorStop(0, "rgba(28,24,18,0)");
+      creaseGrad.addColorStop(0.42, "rgba(28,24,18,0.085)");
+      creaseGrad.addColorStop(0.5, "rgba(28,24,18,0.12)");
+      creaseGrad.addColorStop(0.58, "rgba(255,253,248,0.52)");
+      creaseGrad.addColorStop(1, "rgba(28,24,18,0)");
+    }
+    ctx.fillStyle = creaseGrad;
+    ctx.fillRect(creaseX - 8, 0, 18, H);
+    ctx.fillStyle = darkPaper ? "rgba(0,0,0,0.45)" : "rgba(28,24,18,0.10)";
+    ctx.fillRect(creaseX, 0, 1, H);
+    ctx.restore();
+
+    // 3 crisp dark solid binder punch holes with subtle paper bevel along left edge
+    const holeX = Math.round(W * 0.034);
+    const holeR = Math.round(W * 0.0115);
+    ctx.save();
+    for (const py of [H * 0.142, H * 0.5, H * 0.868]) {
+      // Subtle lower-right paper rim catchlight
+      ctx.fillStyle = darkPaper ? "rgba(255,255,255,0.16)" : "rgba(255,253,248,0.72)";
       ctx.beginPath();
-      ctx.arc(42, py, 11, 0, Math.PI * 2);
+      ctx.arc(holeX + 1, py + 1, holeR + 0.8, 0, Math.PI * 2);
       ctx.fill();
+
+      // Solid dark punched-through hole with subtle depth gradient
+      const holeGrad = ctx.createRadialGradient(holeX - 2, py - 2, 1, holeX, py, holeR);
+      if (darkPaper) {
+        holeGrad.addColorStop(0, "#101012");
+        holeGrad.addColorStop(1, "#020203");
+      } else {
+        holeGrad.addColorStop(0, "#1a1917");
+        holeGrad.addColorStop(1, "#090807");
+      }
+      ctx.fillStyle = holeGrad;
+      ctx.beginPath();
+      ctx.arc(holeX, py, holeR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Delicate inner paper thickness bevel rim
+      ctx.strokeStyle = darkPaper ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.32)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(holeX, py, holeR, 0, Math.PI * 2);
+      ctx.stroke();
     }
     ctx.restore();
 
-    const first = activeSlots[0];
-    const startX = Math.round(W * first.x);
-    const rightX = Math.round(W * (activeSlots[2].x + activeSlots[2].w));
-    const headerY = Math.round(H * 0.068);
+    // 3 column anchors aligned directly with the 3 photo columns
+    const cols = [0, 1, 2].map((c) => ({
+      x: Math.round(W * activeSlots[c].x),
+      w: Math.round(W * activeSlots[c].w),
+    }));
+
+    const ruleTopY = Math.round(H * 0.05);
+    const headerTextY = ruleTopY + 22;
     const leftMeta = getFieldText(options, "leftMeta");
     const centerTitle = getFieldText(options, "title");
     const rightMeta = getFieldText(options, "rightMeta");
 
+    // 3 distinct top hairline rules above the 3 header columns
     ctx.save();
-    ctx.fillStyle = mu;
-    ctx.font = '500 15px ui-monospace, "SF Mono", Menlo, monospace';
-    if (leftMeta) drawWrappedText(ctx, leftMeta.toUpperCase(), startX, headerY, W * 0.28, 20, 2, "left");
-    if (centerTitle) {
+    ctx.fillStyle = ruleColor;
+    for (const col of cols) {
+      ctx.fillRect(col.x, ruleTopY, col.w, 1.2);
+    }
+
+    ctx.font = '500 13.5px ui-monospace, "SF Mono", Menlo, monospace';
+    if (leftMeta) {
       ctx.fillStyle = fg;
-      ctx.textAlign = "center";
-      ctx.fillText(centerTitle.toUpperCase(), (startX + rightX) / 2, headerY, W * 0.28);
+      drawWrappedText(ctx, leftMeta.toUpperCase(), cols[0].x, headerTextY, cols[0].w, 19, 3, "left");
+    }
+    if (centerTitle) {
+      ctx.fillStyle = mu;
+      drawWrappedText(ctx, centerTitle.toUpperCase(), cols[1].x, headerTextY, cols[1].w, 19, 3, "left");
     }
     if (rightMeta) {
       ctx.fillStyle = mu;
-      ctx.textAlign = "right";
-      ctx.fillText(rightMeta.toUpperCase(), rightX, headerY, W * 0.28);
+      drawWrappedText(ctx, rightMeta.toUpperCase(), cols[2].x, headerTextY, cols[2].w, 19, 3, "left");
     }
-    ctx.fillStyle = darkPaper ? "rgba(244,239,230,0.14)" : "rgba(28,26,23,0.14)";
-    ctx.fillRect(startX, Math.round(H * 0.135), rightX - startX, 1);
     ctx.restore();
 
+    // 3x3 balanced near-square specimen frames with 01-09 top labels & crisp horizontal dashes underneath
     for (let i = 0; i < 9; i++) {
       const slot = activeSlots[i];
       const sx = Math.round(W * slot.x);
@@ -4798,13 +4855,88 @@ async function drawFramePreset(
       drawRecessedPhoto(ctx, tile, sx, sy, sw, sh, 0, darkPaper);
 
       ctx.save();
-      ctx.fillStyle = mu;
-      ctx.font = '500 14px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.fillStyle = darkPaper ? "rgba(244,239,230,0.82)" : "rgba(28,26,23,0.82)";
+      ctx.font = '500 13.5px ui-monospace, "SF Mono", Menlo, monospace';
       ctx.textAlign = "left";
-      ctx.fillText(String(i + 1).padStart(2, "0"), sx, sy - 8);
+      ctx.fillText(String(i + 1).padStart(2, "0"), sx, sy - 10);
+
+      // Crisp archival dash mark beneath each specimen frame
+      ctx.fillStyle = mu;
+      ctx.fillRect(sx, sy + sh + 15, 11, 1.3);
       ctx.restore();
     }
-    drawCreditMark(ctx, W / 2, H - 24, creditsText, mu, darkPaper ? logoDark : logoLight);
+
+    // COMPLETE 3-column bottom archival footer (NOTES | REFERENCE INDEX 3x3 | RESEARCHER & DATE)
+    const row2Bot = Math.round(H * (activeSlots[8].y + activeSlots[8].h));
+    const footerRuleY = Math.min(H - 144, Math.max(row2Bot + 36, Math.round(H * 0.868)));
+    const hasCustomNotes = options.textFields !== undefined && "notes" in options.textFields;
+    const hasCustomFooterMeta = options.textFields !== undefined && "footerMeta" in options.textFields;
+    const notesText = options.showTitle === false
+      ? ""
+      : hasCustomNotes
+        ? getFieldText(options, "notes")
+        : "Selected frames from the studio roll. Natural window light, uncropped.";
+    const footerMetaText = options.showTitle === false
+      ? ""
+      : hasCustomFooterMeta
+        ? getFieldText(options, "footerMeta")
+        : "T. A.\n18 / 11 / 26";
+
+    ctx.save();
+    ctx.fillStyle = ruleColor;
+    for (const col of cols) {
+      ctx.fillRect(col.x, footerRuleY, col.w, 1.2);
+    }
+
+    if (options.showTitle !== false) {
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+
+      // Column 0: NOTES + dash + archival paragraph
+      ctx.fillStyle = fg;
+      ctx.font = '500 12px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.fillText("NOTES", cols[0].x, footerRuleY + 21, cols[0].w);
+      ctx.fillStyle = mu;
+      ctx.fillRect(cols[0].x, footerRuleY + 32, 9, 1.2);
+      if (notesText) {
+        ctx.font = '400 11.5px ui-monospace, "SF Mono", Menlo, monospace';
+        drawWrappedText(ctx, notesText, cols[0].x, footerRuleY + 50, cols[0].w, 16, 4, "left");
+      }
+
+      // Column 1: REFERENCE INDEX + dash + compact 3x3 01-09 matrix
+      ctx.fillStyle = fg;
+      ctx.font = '500 12px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.fillText("REFERENCE INDEX", cols[1].x, footerRuleY + 21, cols[1].w);
+      ctx.fillStyle = mu;
+      ctx.fillRect(cols[1].x, footerRuleY + 32, 9, 1.2);
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 3; c++) {
+          const num = String(r * 3 + c + 1).padStart(2, "0");
+          ctx.fillText(num, cols[1].x + c * 34, footerRuleY + 52 + r * 20);
+        }
+      }
+
+      // Column 2: RESEARCHER & DATE
+      const metaLines = footerMetaText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const researcher = metaLines[0] ?? "";
+      const dateStr = metaLines[1] ?? "";
+      ctx.fillStyle = fg;
+      ctx.font = '500 12px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.fillText("RESEARCHER", cols[2].x, footerRuleY + 21, cols[2].w);
+      if (researcher) {
+        ctx.fillStyle = mu;
+        ctx.fillText(researcher.toUpperCase(), cols[2].x, footerRuleY + 39, cols[2].w);
+      }
+      ctx.fillStyle = fg;
+      ctx.fillText("DATE", cols[2].x, footerRuleY + 72, cols[2].w);
+      if (dateStr) {
+        ctx.fillStyle = mu;
+        ctx.fillText(dateStr.toUpperCase(), cols[2].x, footerRuleY + 90, cols[2].w);
+      }
+    }
+    ctx.restore();
+
+    drawCreditMark(ctx, W / 2, H - 16, creditsText, mu, darkPaper ? logoDark : logoLight);
     return;
   }
 
@@ -5371,99 +5503,135 @@ async function drawFramePreset(
   }
 
   if (preset.id === "editorial-poster") {
-    // Full-bleed atmospheric photo framed by bold architectural colored border & solid lower editorial band
+    // Full-bleed atmospheric photo framed by architectural stepped/notched color border & bold editorial band
     const tile = await renderDevelopedTile(photos[0], W, H, env);
     ctx.drawImage(tile, 0, 0, W, H);
 
     const frameColor = resolvedTone === "burgundy"
-      ? "#720d14"
+      ? "#6d080b"
       : resolvedTone === "royal-blue"
         ? "#16357d"
         : resolvedTone === "white"
           ? "#ffffff"
           : resolvedTone === "ivory"
             ? "#efeae0"
-            : "#0f0f11";
+            : "#0e0e10";
     const frameDark = resolvedTone !== "white" && resolvedTone !== "ivory";
     const fg = frameDark ? "#fffdf8" : "#161514";
-    const mu = frameDark ? "rgba(255,253,248,0.78)" : "rgba(22,21,20,0.72)";
+    const mu = frameDark ? "rgba(255,253,248,0.84)" : "rgba(22,21,20,0.74)";
 
-    const mX = Math.round(W * 0.055);
-    const mTop = Math.round(H * 0.068);
+    // Generous ~17.6% top bleed & crisp outer side/bottom margins over full-bleed photo
+    const mX = Math.round(W * 0.056);
+    const mTop = Math.round(H * 0.176);
     const mBot = Math.round(H * 0.048);
     const boxW = W - mX * 2;
     const boxH = H - mTop - mBot;
-    const sideBar = Math.round(W * 0.048);
-    const topBar = Math.round(H * 0.072);
-    const winX = mX + sideBar;
-    const winY = mTop + topBar;
-    const winW = boxW - sideBar * 2;
-    const winH = Math.round(H * 0.39);
-    const bandY = winY + winH;
-    const bandH = mTop + boxH - bandY;
 
-    // Architectural colored frame surround (top bar, left rail, right rail, solid lower title block)
+    // Architectural stepped / notched cutout window (evenodd: outer card minus stepped aperture)
+    const holePts: readonly [number, number][] = [
+      [0.068, 0.155],
+      [0.21, 0.155],
+      [0.21, 0.118],
+      [0.525, 0.118],
+      [0.525, 0.148],
+      [0.932, 0.148],
+      [0.932, 0.268],
+      [0.97, 0.268],
+      [0.97, 0.475],
+      [0.934, 0.475],
+      [0.934, 0.588],
+      [0.795, 0.588],
+      [0.795, 0.625],
+      [0.48, 0.625],
+      [0.48, 0.592],
+      [0.068, 0.592],
+      [0.068, 0.475],
+      [0.032, 0.475],
+      [0.032, 0.265],
+      [0.068, 0.265],
+    ];
+
     ctx.save();
     ctx.fillStyle = frameColor;
-    ctx.fillRect(mX, mTop, boxW, topBar);
-    ctx.fillRect(mX, winY, sideBar, winH);
-    ctx.fillRect(winX + winW, winY, sideBar, winH);
-    ctx.fillRect(mX, bandY, boxW, bandH);
+    ctx.beginPath();
+    ctx.rect(mX, mTop, boxW, boxH);
+    holePts.forEach(([u, v], idx) => {
+      const px = Math.round(mX + boxW * u);
+      const py = Math.round(mTop + boxH * v);
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.closePath();
+    ctx.fill("evenodd");
 
-    // Top 3 editorial keywords
+    const innerPad = Math.round(boxW * 0.072);
+    const leftX = mX + innerPad;
+    const rightX = mX + boxW - innerPad;
+
+    // Top 3 crisp spaced editorial keywords across top band
     const topTags = getFieldText(options, "topTags");
     if (topTags) {
       const tags = topTags.split("|").map((t) => t.trim()).filter(Boolean);
       ctx.fillStyle = fg;
-      ctx.font = '500 20px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-      const tagY = mTop + Math.round(topBar * 0.62);
+      ctx.font = '400 22px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
+      const tagY = Math.round(mTop + boxH * 0.078);
       if (tags.length >= 3) {
         ctx.textAlign = "left";
-        ctx.fillText(tags[0], winX, tagY, winW * 0.32);
+        ctx.fillText(tags[0], leftX, tagY, boxW * 0.28);
         ctx.textAlign = "center";
-        ctx.fillText(tags[1], W / 2, tagY, winW * 0.32);
+        ctx.fillText(tags[1], W / 2, tagY, boxW * 0.28);
         ctx.textAlign = "right";
-        ctx.fillText(tags[2], winX + winW, tagY, winW * 0.32);
+        ctx.fillText(tags[2], rightX, tagY, boxW * 0.28);
       } else {
         ctx.textAlign = "center";
-        ctx.fillText(topTags, W / 2, tagY, winW);
+        ctx.fillText(topTags, W / 2, tagY, boxW * 0.84);
       }
     }
 
-    // Lower solid band typography
+    // Solid lower poster band typography
+    const bandY = Math.round(mTop + boxH * 0.625);
+    const bandH = mTop + boxH - bandY;
     const statement = getFieldText(options, "title");
     const sub = getFieldText(options, "subtitle");
     const colophon = getFieldText(options, "colophon");
-    const innerPad = Math.round(boxW * 0.068);
-    const leftX = mX + innerPad;
-    const rightX = mX + boxW - innerPad;
+    const bottomBaseline = mTop + boxH - Math.round(boxH * 0.048);
 
     if (statement) {
+      const headSize = Math.round(Math.min(76, Math.max(58, bandH * 0.205)));
       ctx.fillStyle = fg;
       ctx.font = options.titleFont === "instrument-italic"
-        ? '700 66px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif'
-        : getTitleFontCss(options.titleFont, 64);
-      drawWrappedText(ctx, statement, leftX, bandY + Math.round(bandH * 0.27), boxW * 0.56, 72, 3, "left");
+        ? `800 ${headSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif`
+        : getTitleFontCss(options.titleFont, headSize);
+      drawWrappedText(
+        ctx,
+        statement,
+        leftX,
+        bandY + Math.round(bandH * 0.28),
+        boxW * 0.62,
+        Math.round(headSize * 1.08),
+        3,
+        "left",
+      );
     }
     if (sub) {
       ctx.fillStyle = fg;
       ctx.textAlign = "left";
-      ctx.font = '600 18px ui-monospace, "SF Mono", Menlo, monospace';
-      ctx.fillText(sub.toUpperCase(), leftX, mTop + boxH - 42, boxW * 0.46);
+      ctx.font = '700 20px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif';
+      ctx.fillText(sub.toUpperCase(), leftX, bottomBaseline, boxW * 0.46);
     }
     if (colophon) {
       const lines = colophon.split("\n").map((l) => l.trim()).filter(Boolean);
       const colHead = lines[0] ?? "";
       const colBody = lines.slice(1).join(" ");
-      const colBaseY = mTop + boxH - (colBody ? 114 : 42);
+      const colHeadY = colBody ? bottomBaseline - 84 : bottomBaseline;
       ctx.fillStyle = fg;
       ctx.textAlign = "right";
-      ctx.font = '600 24px -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif';
-      ctx.fillText(colHead.toUpperCase(), rightX, colBaseY, boxW * 0.38);
+      ctx.font = '500 27px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif';
+      ctx.fillText(colHead.toUpperCase().split("").join("\u200A"), rightX, colHeadY, boxW * 0.38);
       if (colBody) {
         ctx.fillStyle = mu;
-        ctx.font = '400 18px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-        drawWrappedText(ctx, colBody, rightX, colBaseY + 32, boxW * 0.38, 24, 3, "right");
+        ctx.font = '400 18px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
+        drawWrappedText(ctx, colBody, rightX, colHeadY + 30, boxW * 0.34, 24, 3, "right");
       }
     }
     ctx.restore();
@@ -5540,9 +5708,10 @@ async function drawFramePreset(
   }
 
   if (preset.id === "editorial-scale") {
-    // Minimal exhibition frame with hairline 3x3 viewfinder grid, corner L-brackets & analog exposure scale ruler
-    const fg = darkPaper ? "#f4efe6" : "#181715";
-    const mu = darkPaper ? "rgba(244,239,230,0.64)" : "rgba(24,23,21,0.64)";
+    // Pure-black 4:5 light-meter frame with thin perimeter outline, bold L-brackets, 4 mid-edge ticks,
+    // subtle 3x3 viewfinder grid, centered in-photo overlay caption & sharp high-contrast exposure ruler
+    const fg = darkPaper ? "#ffffff" : "#121212";
+    const mu = darkPaper ? "rgba(255,255,255,0.78)" : "rgba(18,18,18,0.72)";
     const slot = activeSlots[0];
     const px = Math.round(W * slot.x);
     const py = Math.round(H * slot.y);
@@ -5551,28 +5720,46 @@ async function drawFramePreset(
     const tile = await renderDevelopedTile(photos[0], pw, ph, env);
     ctx.drawImage(tile, px, py, pw, ph);
 
-    // Subtle 3x3 hairline viewfinder grid + crisp 4 corner L-brackets
     ctx.save();
-    ctx.strokeStyle = "rgba(255,255,255,0.24)";
-    ctx.lineWidth = 1.2;
+    // Subtle 3x3 viewfinder grid inside photo (delicate dark halo + crisp white hairline)
     for (const frac of [1 / 3, 2 / 3]) {
+      const gx = Math.round(px + pw * frac) + 0.5;
+      const gy = Math.round(py + ph * frac) + 0.5;
+      ctx.strokeStyle = "rgba(0,0,0,0.28)";
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.moveTo(px + pw * frac, py);
-      ctx.lineTo(px + pw * frac, py + ph);
+      ctx.moveTo(gx, py);
+      ctx.lineTo(gx, py + ph);
+      ctx.moveTo(px, gy);
+      ctx.lineTo(px + pw, gy);
       ctx.stroke();
+
+      ctx.strokeStyle = "rgba(255,255,255,0.56)";
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
-      ctx.moveTo(px, py + ph * frac);
-      ctx.lineTo(px + pw, py + ph * frac);
+      ctx.moveTo(gx, py);
+      ctx.lineTo(gx, py + ph);
+      ctx.moveTo(px, gy);
+      ctx.lineTo(px + pw, gy);
       ctx.stroke();
     }
-    const br = 24;
+
+    // Crisp thin white perimeter outline around the photo
+    ctx.strokeStyle = darkPaper ? "rgba(255,255,255,0.90)" : "rgba(18,18,18,0.88)";
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
+
+    // Heavy bold L-corner brackets (6px) hugging outer corners
+    const br = Math.round(Math.min(pw, ph) * 0.056);
     ctx.strokeStyle = fg;
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 6;
+    ctx.lineCap = "butt";
+    ctx.lineJoin = "miter";
     const corners: [number, number, number, number][] = [
-      [px, py, 1, 1],
-      [px + pw, py, -1, 1],
-      [px, py + ph, 1, -1],
-      [px + pw, py + ph, -1, -1],
+      [px - 1, py - 1, 1, 1],
+      [px + pw + 1, py - 1, -1, 1],
+      [px - 1, py + ph + 1, 1, -1],
+      [px + pw + 1, py + ph + 1, -1, -1],
     ];
     for (const [cx, cy, dx, dy] of corners) {
       ctx.beginPath();
@@ -5582,49 +5769,95 @@ async function drawFramePreset(
       ctx.stroke();
     }
 
+    // 4 bold short mid-edge ticks centered on top, bottom, left, and right perimeter edges
+    const midHalf = Math.round(Math.min(pw, ph) * 0.042);
+    const midX = Math.round(px + pw / 2);
+    const midY = Math.round(py + ph / 2);
+    ctx.beginPath();
+    ctx.moveTo(midX - midHalf, py - 1);
+    ctx.lineTo(midX + midHalf, py - 1);
+    ctx.moveTo(midX - midHalf, py + ph + 1);
+    ctx.lineTo(midX + midHalf, py + ph + 1);
+    ctx.moveTo(px - 1, midY - midHalf);
+    ctx.lineTo(px - 1, midY + midHalf);
+    ctx.moveTo(px + pw + 1, midY - midHalf);
+    ctx.lineTo(px + pw + 1, midY + midHalf);
+    ctx.stroke();
+
     // Top centered header
     const header = getFieldText(options, "title");
     if (header) {
       ctx.fillStyle = fg;
       ctx.textAlign = "center";
-      ctx.font = '500 18px ui-monospace, "SF Mono", Menlo, monospace';
-      ctx.fillText(header.toUpperCase(), W / 2, Math.max(44, py - 34), pw);
+      ctx.textBaseline = "alphabetic";
+      ctx.font = options.titleFont === "instrument-italic"
+        ? '600 18px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif'
+        : getTitleFontCss(options.titleFont, 22);
+      ctx.fillText(header.toUpperCase(), W / 2, Math.max(46, Math.round(py * 0.56)), pw);
     }
 
-    // Precision analog exposure meter scale (-20 .. 0 .. +20)
-    const rulerY = Math.min(H - 86, py + ph + 78);
-    const rulerW = Math.round(pw * 1.02);
+    // Center Overlay Note rendered cleanly centered INSIDE the photo
+    const sub = getFieldText(options, "subtitle");
+    if (sub) {
+      ctx.save();
+      ctx.fillStyle = "#ffffff";
+      ctx.shadowColor = "rgba(0,0,0,0.52)";
+      ctx.shadowBlur = 10;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = options.titleFont === "instrument-italic"
+        ? '600 18px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif'
+        : getTitleFontCss(options.titleFont, 22);
+      ctx.fillText(sub.toUpperCase(), px + pw / 2, py + ph / 2, pw * 0.72);
+      ctx.restore();
+    }
+
+    // Sharp, high-contrast analog exposure meter scale (-20, -10, ■ + center needle, 10, 20)
+    const bottomZoneTop = py + ph;
+    const bottomZoneH = H - bottomZoneTop;
+    const rulerY = Math.min(H - 74, Math.round(bottomZoneTop + bottomZoneH * 0.51));
+    const rulerW = Math.min(W - 68, Math.round(pw * 1.07));
     const rulerStart = Math.round((W - rulerW) / 2);
-    const ticks = 40;
-    ctx.strokeStyle = mu;
-    ctx.fillStyle = mu;
-    ctx.font = '500 14px ui-monospace, "SF Mono", Menlo, monospace';
+    const halfTicks = 26;
+    const totalSteps = halfTicks * 2;
+
     ctx.textAlign = "center";
-    for (let i = 0; i <= ticks; i++) {
-      const tx = rulerStart + (i / ticks) * rulerW;
-      const major = i % 10 === 0;
-      const mid = i % 5 === 0;
-      const tickH = major ? 28 : mid ? 18 : 11;
-      ctx.lineWidth = i === 20 ? 2.2 : major ? 1.8 : 1.1;
-      ctx.strokeStyle = i === 20 ? fg : mu;
+    ctx.textBaseline = "alphabetic";
+    ctx.font = '500 17px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+
+    for (let idx = -halfTicks; idx <= halfTicks; idx++) {
+      const tx = Math.round(rulerStart + ((idx + halfTicks) / totalSteps) * rulerW) + 0.5;
+      if (idx === 0) {
+        // Extended thicker center needle + crisp floating solid white square above
+        ctx.save();
+        ctx.strokeStyle = fg;
+        ctx.lineWidth = 5.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(tx, rulerY - 22);
+        ctx.lineTo(tx, rulerY + 42);
+        ctx.stroke();
+        const sq = 8;
+        ctx.fillStyle = fg;
+        ctx.fillRect(Math.round(tx - sq / 2), Math.round(rulerY - 46), sq, sq);
+        ctx.restore();
+        continue;
+      }
+
+      const major = idx === -20 || idx === -10 || idx === 10 || idx === 20;
+      const tickH = major ? 42 : 28;
+      ctx.strokeStyle = major ? fg : mu;
+      ctx.lineWidth = major ? 2.2 : 1.7;
+      ctx.lineCap = "butt";
       ctx.beginPath();
       ctx.moveTo(tx, rulerY - tickH / 2);
       ctx.lineTo(tx, rulerY + tickH / 2);
       ctx.stroke();
-      if (major) {
-        const val = (i - 20);
-        const label = val === 0 ? "0" : String(val);
-        ctx.fillStyle = val === 0 ? fg : mu;
-        ctx.fillText(label, tx, rulerY - 24);
-      }
-    }
 
-    const sub = getFieldText(options, "subtitle");
-    if (sub) {
-      ctx.fillStyle = mu;
-      ctx.textAlign = "center";
-      ctx.font = '500 16px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-      ctx.fillText(sub, W / 2, Math.min(H - 36, rulerY + 46), pw);
+      if (major) {
+        ctx.fillStyle = fg;
+        ctx.fillText(String(idx), tx, rulerY - 38);
+      }
     }
     ctx.restore();
     drawCreditMark(ctx, W / 2, H - 18, creditsText, mu, darkPaper ? logoDark : logoLight);
@@ -5715,90 +5948,161 @@ async function drawFramePreset(
   }
 
   if (preset.id === "calendar-recap") {
-    // Atmospheric soft backdrop + minimalist translucent monthly calendar overlay with 6 dated memory tiles
-    const backdropTile = await renderDevelopedTile(photos[0], Math.round(W * 0.5), Math.round(H * 0.5), env);
-    drawSoftBackdrop(ctx, backdropTile, W, H, 0.42);
+    // Crisp sharp natural full-bleed background photo (light darkening veil only, NO heavy blur)
+    // overlaid with a TRUE 7-column x 5-row (35-cell) monthly calendar grid aligned under Mon-Sun
+    const bgTile = await renderDevelopedTile(photos[0], W, H, env);
+    ctx.drawImage(bgTile, 0, 0, W, H);
 
-    const first = activeSlots[0];
-    const last = activeSlots[5];
-    const gridX = Math.round(W * first.x);
-    const gridY = Math.round(H * first.y);
-    const gridW = Math.round(W * (last.x + last.w - first.x));
+    const minimalOutlineMode = !darkPaper;
+
+    // Subtle darkening veil + gentle top/bottom scrims for crisp white typography legibility
+    ctx.save();
+    ctx.fillStyle = minimalOutlineMode ? "rgba(8, 8, 10, 0.16)" : "rgba(8, 8, 10, 0.22)";
+    ctx.fillRect(0, 0, W, H);
+
+    const topScrim = ctx.createLinearGradient(0, 0, 0, H * 0.36);
+    topScrim.addColorStop(0, "rgba(8, 8, 10, 0.18)");
+    topScrim.addColorStop(1, "rgba(8, 8, 10, 0)");
+    ctx.fillStyle = topScrim;
+    ctx.fillRect(0, 0, W, H * 0.36);
+
+    const botScrim = ctx.createLinearGradient(0, H * 0.76, 0, H);
+    botScrim.addColorStop(0, "rgba(8, 8, 10, 0)");
+    botScrim.addColorStop(1, "rgba(8, 8, 10, 0.40)");
+    ctx.fillStyle = botScrim;
+    ctx.fillRect(0, H * 0.76, W, H * 0.24);
+    ctx.restore();
+
+    // True 7x5 full monthly calendar grid derived directly from activeSlots so hitboxes stay 1:1
+    const cols = 7;
+    const rows = 5;
+    const gridX = Math.round(W * activeSlots[1].x);
+    const gridY = Math.round(H * activeSlots[0].y);
+    const stepX = W * activeSlots[0].w;
+    const stepY = H * activeSlots[0].h;
+    const gridW = Math.round(stepX * cols);
+    const gridH = Math.round(stepY * rows);
+    const gridBottom = gridY + gridH;
 
     const monthTitle = getFieldText(options, "title");
     const reflection = getFieldText(options, "subtitle");
 
     ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.44)";
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 1;
     if (monthTitle) {
-      ctx.fillStyle = "#fffdf8";
+      ctx.fillStyle = "#ffffff";
       ctx.textAlign = "center";
-      ctx.shadowColor = "rgba(0,0,0,0.36)";
-      ctx.shadowBlur = 12;
+      ctx.textBaseline = "alphabetic";
       ctx.font = options.titleFont === "instrument-italic"
-        ? '400 34px "New York", Georgia, serif'
-        : getTitleFontCss(options.titleFont, 34);
-      ctx.fillText(monthTitle, W / 2, Math.max(76, gridY - 76), gridW);
-      ctx.shadowBlur = 0;
+        ? '400 32px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif'
+        : getTitleFontCss(options.titleFont, 32);
+      ctx.fillText(monthTitle, W / 2, Math.max(66, Math.round(gridY - stepY * 0.96)), gridW);
     }
 
-    // Minimalist weekday bar M T W T F S S + hairline divider
-    const days = ["M", "T", "W", "T", "F", "S", "S"];
-    ctx.fillStyle = "rgba(255, 253, 248, 0.78)";
-    ctx.font = '500 17px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+    // 7 day-of-week headers aligned directly above each column of the 7x5 grid
+    const weekdays = minimalOutlineMode
+      ? ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+      : ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+    ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
+    ctx.font = '400 20px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
     ctx.textAlign = "center";
-    const dayStep = gridW / days.length;
-    days.forEach((d, idx) => {
-      ctx.fillText(d, gridX + dayStep * (idx + 0.5), gridY - 26);
-    });
-    ctx.fillStyle = "rgba(255, 255, 255, 0.34)";
-    ctx.fillRect(gridX, gridY - 12, gridW, 1);
+    ctx.textBaseline = "alphabetic";
+    const weekdayY = Math.round(gridY - Math.max(22, stepY * 0.24));
+    for (let c = 0; c < cols; c++) {
+      ctx.fillText(weekdays[c], Math.round(gridX + (c + 0.5) * stepX), weekdayY, stepX * 0.92);
+    }
     ctx.restore();
 
-    // 6 dated memory cells inside translucent calendar grid
-    const sampleDays = ["04", "09", "14", "19", "24", "29"];
-    for (let i = 0; i < 6; i++) {
-      const slot = activeSlots[i];
-      const sx = Math.round(W * slot.x);
-      const sy = Math.round(H * slot.y);
-      const sw = Math.round(W * slot.w);
-      const sh = Math.round(H * slot.h);
-      const p = photos[i] ?? photos[photos.length - 1];
-      const tile = await renderDevelopedTile(p, sw, sh, env);
-      ctx.save();
-      ctx.shadowColor = "rgba(0,0,0,0.34)";
-      ctx.shadowBlur = 16;
-      ctx.drawImage(tile, sx, sy, sw, sh);
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.48)";
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(sx + 0.75, sy + 0.75, sw - 1.5, sh - 1.5);
+    // Curated distributed day positions across all 5 weeks for the 6 supplied photo slots
+    const photoCellMap = new Map<string, number>([
+      ["0,3", 0],
+      ["1,0", 1],
+      ["1,6", 2],
+      ["2,2", 3],
+      ["3,5", 4],
+      ["4,1", 5],
+    ]);
 
-      // Subtle corner calendar date numeral
-      ctx.fillStyle = "rgba(0, 0, 0, 0.34)";
-      ctx.fillRect(sx + 6, sy + 6, 30, 22);
-      ctx.fillStyle = "#fffdf8";
-      ctx.font = '600 14px ui-monospace, "SF Mono", Menlo, monospace';
-      ctx.textAlign = "center";
-      ctx.fillText(sampleDays[i], sx + 21, sy + 22);
+    const inset = minimalOutlineMode ? Math.max(4, Math.round(stepX * 0.042)) : 0;
+
+    // 1. Render photo cells & (in light/ivory minimal outline mode) clean thin-white-outlined empty squares
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        const x0 = Math.round(gridX + col * stepX);
+        const y0 = Math.round(gridY + row * stepY);
+        const x1 = Math.round(gridX + (col + 1) * stepX);
+        const y1 = Math.round(gridY + (row + 1) * stepY);
+        const cx = x0 + inset;
+        const cy = y0 + inset;
+        const cw = x1 - inset - cx;
+        const ch = y1 - inset - cy;
+        const photoIdx = photoCellMap.get(`${row},${col}`);
+
+        if (photoIdx !== undefined) {
+          const p = photos[photoIdx] ?? photos[photos.length - 1];
+          const tile = await renderDevelopedTile(p, cw, ch, env);
+          ctx.drawImage(tile, cx, cy, cw, ch);
+        } else if (minimalOutlineMode) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
+          ctx.lineWidth = 2.6;
+          ctx.strokeRect(cx + 1.3, cy + 1.3, cw - 2.6, ch - 2.6);
+          ctx.restore();
+        }
+      }
+    }
+
+    // 2. In default/dark mode, draw crisp shared thin-white grid outlines + subtle 1-31 day numerals
+    if (!minimalOutlineMode) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.74)";
+      ctx.lineWidth = 1.4;
+      for (let c = 0; c <= cols; c++) {
+        const lx = Math.round(gridX + c * stepX) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(lx, gridY);
+        ctx.lineTo(lx, gridBottom);
+        ctx.stroke();
+      }
+      for (let r = 0; r <= rows; r++) {
+        const ly = Math.round(gridY + r * stepY) + 0.5;
+        ctx.beginPath();
+        ctx.moveTo(gridX, ly);
+        ctx.lineTo(gridX + gridW, ly);
+        ctx.stroke();
+      }
+
+      // Subtle date numerals 1-31 starting Wednesday (col 2), floating cleanly top-left of each cell
+      ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.52)";
+      ctx.shadowBlur = 5;
+      ctx.font = '400 18px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      for (let row = 0; row < rows; row++) {
+        for (let col = 0; col < cols; col++) {
+          const dayNum = row * cols + col - 1;
+          if (dayNum < 1 || dayNum > 31) continue;
+          const x0 = Math.round(gridX + col * stepX);
+          const y0 = Math.round(gridY + row * stepY);
+          ctx.fillText(String(dayNum), x0 + 10, y0 + 25);
+        }
+      }
       ctx.restore();
     }
 
+    // Crisp 2-line minimalist sans-serif reflection footer at the bottom
     if (reflection) {
       ctx.save();
-      ctx.fillStyle = "rgba(255, 253, 248, 0.86)";
-      ctx.shadowColor = "rgba(0,0,0,0.4)";
+      ctx.fillStyle = "rgba(255, 255, 255, 0.95)";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.52)";
       ctx.shadowBlur = 10;
-      ctx.font = '400 22px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-      drawWrappedText(
-        ctx,
-        reflection,
-        W / 2,
-        Math.min(H - 80, Math.round(H * (last.y + last.h)) + 78),
-        gridW * 0.94,
-        30,
-        3,
-        "center",
-      );
+      ctx.shadowOffsetY = 1;
+      ctx.font = '400 21px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif';
+      const footerY = Math.min(H - 96, Math.max(gridBottom + 64, Math.round(H * 0.89)));
+      drawWrappedText(ctx, reflection, W / 2, footerY, W * 0.78, 29, 2, "center");
       ctx.restore();
     }
     drawCreditMark(ctx, W / 2, H - 24, creditsText, "rgba(255,252,246,0.52)", logoDark);
@@ -6013,45 +6317,190 @@ async function drawFramePreset(
   }
 
   if (preset.id === "monolith") {
-    // Museum exhibition poster with vertical perimeter typography adapting cleanly across all allowed formats
-    const fg = darkPaper ? "#f4f2ed" : "#121212";
-    const muted = darkPaper ? "rgba(244,242,237,0.60)" : "#6f6e6a";
+    // Museum recital poster with full 4-sided perimeter typography around centered photo + 3-column footer colophon
+    const fg = darkPaper ? "#f2f0eb" : "#121212";
+    const muted = darkPaper ? "rgba(242,240,235,0.78)" : "rgba(18,18,18,0.74)";
+    const dim = darkPaper ? "rgba(242,240,235,0.58)" : "rgba(18,18,18,0.56)";
     const slot = activeSlots[0];
     const ix = Math.round(W * slot.x);
     const iy = Math.round(H * slot.y);
     const imgW = Math.round(W * slot.w);
     const imgH = Math.round(H * slot.h);
     ctx.drawImage(await renderDevelopedTile(photos[0], imgW, imgH, env), ix, iy, imgW, imgH);
-    ctx.fillStyle = muted;
-    ctx.font = "500 20px ui-monospace, Menlo, monospace";
-    ctx.textAlign = "left";
-    if (creditsText) ctx.fillText("TROUVAILLE", ix, Math.max(46, iy - 36));
-    if (options.title.trim()) {
-      ctx.save();
-      ctx.translate(ix - 42, iy + 24);
-      ctx.rotate(Math.PI / 2);
-      ctx.fillStyle = fg;
-      ctx.textAlign = "left";
-      ctx.font = getTitleFontCss(options.titleFont, 34);
-      ctx.fillText(options.title.trim(), 0, 0, Math.min(420, imgH - 48));
-      ctx.restore();
 
+    const hasFields = options.textFields !== undefined && Object.keys(options.textFields).length > 0;
+    const topRowText = options.showTitle === false
+      ? ""
+      : hasFields && "topRow" in (options.textFields ?? {})
+        ? getFieldText(options, "topRow")
+        : "Nocturne | Prelude | Etude | Reverie";
+    const titleText = getFieldText(options, "title");
+    const subtitleText = getFieldText(options, "subtitle");
+    const leftNoteText = options.showTitle === false
+      ? ""
+      : hasFields && "leftNote" in (options.textFields ?? {})
+        ? getFieldText(options, "leftNote")
+        : "Curated  Trouvaille Atelier";
+    const rightNoteText = options.showTitle === false
+      ? ""
+      : hasFields && "rightNote" in (options.textFields ?? {})
+        ? getFieldText(options, "rightNote")
+        : "Atelier Gallery Hall";
+    const colophonText = options.showTitle === false
+      ? ""
+      : hasFields && "colophon" in (options.textFields ?? {})
+        ? getFieldText(options, "colophon")
+        : "2026. 11. 18\nWednesday\n8:00 PM\nAtelier Gallery Hall | ADMISSION\nGeneral   20\nPreview   15\nArchive   10 | INQUIRIES\nstudio.archive\nEdition No. 04";
+
+    const scaleH = Math.min(1, H / 1280);
+    const gutterW = ix;
+    const leftBaselineX = Math.round(gutterW * 0.34);
+    const rightBaselineX = ix + imgW + Math.round((W - (ix + imgW)) * 0.34);
+
+    ctx.save();
+    // 1. Evenly spaced 4-item header row across the top edge
+    if (topRowText) {
+      const items = topRowText.split("|").map((s) => s.trim()).filter(Boolean);
+      const topFontSize = Math.round(Math.max(13, 18 * scaleH));
+      ctx.fillStyle = muted;
+      ctx.font = `400 ${topFontSize}px "New York", Georgia, serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "alphabetic";
+      const topY = Math.max(24, Math.round(iy * 0.64));
+      if (items.length > 1) {
+        const colStep = imgW / items.length;
+        items.forEach((item, idx) => {
+          ctx.fillText(item, Math.round(ix + colStep * (idx + 0.5)), topY, colStep * 0.9);
+        });
+      } else {
+        ctx.fillText(topRowText, W / 2, topY, imgW);
+      }
+    }
+
+    // 2. Top-left rotated vertical exhibition title WITH crisp underline accent
+    if (titleText) {
+      const sideTitleSize = Math.round(Math.max(24, 40 * scaleH));
+      const maxVertW = Math.round(imgH * 0.48);
+      ctx.save();
+      ctx.translate(leftBaselineX, iy + 2);
+      ctx.rotate(Math.PI / 2);
       ctx.fillStyle = fg;
       ctx.textAlign = "left";
-      ctx.font = getTitleFontCss(options.titleFont, 30);
-      ctx.fillText(options.title.trim(), ix, Math.min(H - 64, iy + imgH + 60), imgW * 0.65);
-    }
-    if (options.subtitle?.trim()) {
-      ctx.save();
-      ctx.translate(ix + imgW + 42, iy + 24);
-      ctx.rotate(Math.PI / 2);
+      ctx.textBaseline = "alphabetic";
+      ctx.font = options.titleFont === "instrument-italic"
+        ? `400 ${sideTitleSize}px "New York", Georgia, serif`
+        : getTitleFontCss(options.titleFont, sideTitleSize);
+      ctx.fillText(titleText, 0, 0, maxVertW);
+      const uW = Math.min(maxVertW, ctx.measureText(titleText).width);
       ctx.fillStyle = muted;
-      ctx.textAlign = "left";
-      ctx.font = "500 20px ui-monospace, Menlo, monospace";
-      ctx.fillText(options.subtitle.trim(), 0, 0, Math.min(420, imgH - 48));
+      ctx.fillRect(0, 8, Math.round(uW), 1.5);
       ctx.restore();
     }
-    drawCreditMark(ctx, W / 2, H - 36, creditsText, muted, darkPaper ? logoDark : logoLight);
+
+    // 3. Bottom-left rotated vertical credit anchor flush with photo bottom
+    if (leftNoteText) {
+      const noteSize = Math.round(Math.max(15, 22 * scaleH));
+      ctx.save();
+      ctx.translate(leftBaselineX + 6, iy + imgH - 2);
+      ctx.rotate(Math.PI / 2);
+      ctx.fillStyle = fg;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "alphabetic";
+      ctx.font = `400 ${noteSize}px "New York", Georgia, serif`;
+      ctx.fillText(leftNoteText, 0, 0, Math.round(imgH * 0.44));
+      ctx.restore();
+    }
+
+    // 4. Top-right rotated vertical date & time anchor
+    if (subtitleText) {
+      const dateSize = Math.round(Math.max(18, 30 * scaleH));
+      ctx.save();
+      ctx.translate(rightBaselineX, iy + 2);
+      ctx.rotate(Math.PI / 2);
+      ctx.fillStyle = fg;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      ctx.font = `400 ${dateSize}px "New York", Georgia, serif`;
+      ctx.fillText(subtitleText, 0, 0, Math.round(imgH * 0.48));
+      ctx.restore();
+    }
+
+    // 5. Bottom-right rotated vertical venue/location anchor flush with photo bottom
+    if (rightNoteText) {
+      const venueSize = Math.round(Math.max(16, 25 * scaleH));
+      ctx.save();
+      ctx.translate(rightBaselineX, iy + imgH - 2);
+      ctx.rotate(Math.PI / 2);
+      ctx.fillStyle = fg;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "alphabetic";
+      ctx.font = `400 ${venueSize}px "New York", Georgia, serif`;
+      ctx.fillText(rightNoteText, 0, 0, Math.round(imgH * 0.44));
+      ctx.restore();
+    }
+
+    // 6. Bottom footer: underlined exhibition title left + structured 3-column metadata colophon right
+    const footerTop = iy + imgH;
+    const footerH = H - footerTop;
+    const footerBaseY = footerTop + Math.round(footerH * 0.25);
+
+    if (titleText) {
+      const botTitleSize = Math.round(Math.min(30, Math.max(19, footerH * 0.115)));
+      const maxBotTitleW = Math.round(imgW * 0.44);
+      ctx.fillStyle = fg;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      ctx.font = options.titleFont === "instrument-italic"
+        ? `400 ${botTitleSize}px "New York", Georgia, serif`
+        : getTitleFontCss(options.titleFont, botTitleSize);
+      ctx.fillText(titleText, ix, footerBaseY, maxBotTitleW);
+      const uW = Math.min(maxBotTitleW, ctx.measureText(titleText).width);
+      ctx.fillStyle = muted;
+      ctx.fillRect(ix, footerBaseY + 7, Math.round(uW), 1.3);
+    }
+
+    if (colophonText) {
+      const colBlocks = colophonText.split("|").map((b) => b.trim()).filter(Boolean);
+      const colSpecs = [
+        { x: Math.round(ix + imgW * 0.49), w: Math.round(imgW * 0.205), underlineHead: false },
+        { x: Math.round(ix + imgW * 0.71), w: Math.round(imgW * 0.155), underlineHead: true },
+        { x: Math.round(ix + imgW * 0.88), w: Math.round(imgW * 0.125), underlineHead: true },
+      ];
+      const metaSize = Math.round(Math.min(13.5, Math.max(10, footerH * 0.05)));
+      const metaLH = Math.round(metaSize * 1.48);
+      const colTopY = footerBaseY - 4;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+
+      colBlocks.slice(0, 3).forEach((block, idx) => {
+        const spec = colSpecs[idx];
+        const lines = block.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 6);
+        if (!lines.length) return;
+        if (spec.underlineHead) {
+          ctx.fillStyle = fg;
+          ctx.font = `500 ${metaSize}px "New York", Georgia, serif`;
+          ctx.fillText(lines[0], spec.x, colTopY, spec.w);
+          const headW = Math.min(spec.w, ctx.measureText(lines[0]).width + 4);
+          ctx.fillStyle = dim;
+          ctx.fillRect(spec.x, colTopY + 5, Math.round(headW), 1);
+          ctx.fillStyle = dim;
+          ctx.font = `400 ${Math.max(9.5, metaSize - 0.5)}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+          lines.slice(1).forEach((line, li) => {
+            ctx.fillText(line, spec.x, colTopY + Math.round(metaLH * 1.4) + li * metaLH, spec.w);
+          });
+        } else {
+          ctx.fillStyle = muted;
+          ctx.font = `400 ${metaSize}px "New York", Georgia, serif`;
+          lines.forEach((line, li) => {
+            const extraGap = li >= 3 ? Math.round(metaLH * 0.45) : 0;
+            ctx.fillText(line, spec.x, colTopY + li * metaLH + extraGap, spec.w);
+          });
+        }
+      });
+    }
+    ctx.restore();
+
+    drawCreditMark(ctx, W / 2, H - 20, creditsText, dim, darkPaper ? logoDark : logoLight);
     return;
   }
 

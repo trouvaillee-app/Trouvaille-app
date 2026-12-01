@@ -611,14 +611,14 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     name: "Gallery Poster",
     title: "",
     subtitle: "",
-    description: "Full-bleed still framed inside a bold architectural color border and statement band honoring paper swatches.",
+    description: "Full-bleed still framed inside an architectural stepped cutout border and bold statement band honoring paper swatches.",
     category: "editorial",
     count: 1,
     aspect: "4:5",
     allowedAspects: ["4:5", "9:16", "3:4"],
     photoRatio: 4 / 5,
     defaultTone: "burgundy",
-    previewBg: "#4a151b",
+    previewBg: "#6d080b",
     supportsPaper: true,
     fixedAspect: false,
     slots: [{ x: 0, y: 0, w: 1, h: 1 }],
@@ -645,17 +645,17 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     name: "Light Meter",
     title: "",
     subtitle: "",
-    description: "Minimal exhibition frame with 3×3 viewfinder grid, corner L-brackets, and an analog exposure scale ruler.",
+    description: "Minimal exhibition frame with 3×3 viewfinder grid, corner L-brackets, mid-edge ticks, and an analog exposure scale ruler.",
     category: "editorial",
     count: 1,
     aspect: "4:5",
     allowedAspects: ["4:5", "9:16", "3:4", "1:1"],
-    photoRatio: 0.88,
+    photoRatio: 0.93,
     defaultTone: "black",
     previewBg: "#050506",
     supportsPaper: true,
     fixedAspect: false,
-    slots: [{ x: 0.12, y: 0.11, w: 0.76, h: 0.67 }],
+    slots: [{ x: 0.095, y: 0.096, w: 0.81, h: 0.697 }],
   },
   {
     id: "photobooth-4",
@@ -791,17 +791,17 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     name: "Monolith",
     title: "",
     subtitle: "",
-    description: "Museum exhibition poster with vertical perimeter typography.",
+    description: "Museum recital poster with four-sided perimeter typography and structured exhibition colophon.",
     category: "archive",
     count: 1,
     aspect: "4:5",
     allowedAspects: ["4:5", "9:16", "3:4", "1:1", "3:2"],
-    photoRatio: 0.78,
+    photoRatio: 0.82,
     defaultTone: "black",
     previewBg: "#000000",
     supportsPaper: true,
     fixedAspect: false,
-    slots: [{ x: 0.16, y: 0.1, w: 0.68, h: 0.7 }],
+    slots: [{ x: 0.085, y: 0.062, w: 0.83, h: 0.73 }],
   },
   {
     id: "contact-sheet",
@@ -856,26 +856,26 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     name: "Specimen 3×3",
     title: "",
     subtitle: "",
-    description: "Archival 9-frame binder sheet on cotton paper with left punch holes and numbered Swiss indices.",
+    description: "Archival 9-frame binder sheet on cotton paper with left punch holes, fold crease, and 3-column specimen index.",
     category: "archive",
     count: 9,
     aspect: "4:5",
     allowedAspects: ["4:5", "3:4", "9:16"],
-    photoRatio: 0.78,
+    photoRatio: 0.96,
     defaultTone: "ivory",
     previewBg: "#efeae0",
     supportsPaper: true,
     fixedAspect: false,
     slots: [
-      { x: 0.135, y: 0.185, w: 0.244, h: 0.21 },
-      { x: 0.408, y: 0.185, w: 0.244, h: 0.21 },
-      { x: 0.681, y: 0.185, w: 0.244, h: 0.21 },
-      { x: 0.135, y: 0.437, w: 0.244, h: 0.21 },
-      { x: 0.408, y: 0.437, w: 0.244, h: 0.21 },
-      { x: 0.681, y: 0.437, w: 0.244, h: 0.21 },
-      { x: 0.135, y: 0.689, w: 0.244, h: 0.21 },
-      { x: 0.408, y: 0.689, w: 0.244, h: 0.21 },
-      { x: 0.681, y: 0.689, w: 0.244, h: 0.21 },
+      { x: 0.112, y: 0.156, w: 0.242, h: 0.199 },
+      { x: 0.396, y: 0.156, w: 0.242, h: 0.199 },
+      { x: 0.68, y: 0.156, w: 0.242, h: 0.199 },
+      { x: 0.112, y: 0.399, w: 0.242, h: 0.199 },
+      { x: 0.396, y: 0.399, w: 0.242, h: 0.199 },
+      { x: 0.68, y: 0.399, w: 0.242, h: 0.199 },
+      { x: 0.112, y: 0.642, w: 0.242, h: 0.199 },
+      { x: 0.396, y: 0.642, w: 0.242, h: 0.199 },
+      { x: 0.68, y: 0.642, w: 0.242, h: 0.199 },
     ],
   },
   {
@@ -883,7 +883,7 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     name: "Monthly Recap",
     title: "",
     subtitle: "",
-    description: "Soft full-bleed backdrop supporting a translucent monthly calendar grid of six dated memory frames.",
+    description: "Crisp full-bleed backdrop supporting a 7×5 monthly calendar grid with curated dated photo squares.",
     category: "archive",
     count: 6,
     aspect: "9:16",
@@ -891,15 +891,15 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     photoRatio: 1,
     defaultTone: "black",
     previewBg: "#1b1a18",
-    supportsPaper: false,
+    supportsPaper: true,
     fixedAspect: false,
     slots: [
-      { x: 0.14, y: 0.34, w: 0.23, h: 0.135 },
-      { x: 0.385, y: 0.34, w: 0.23, h: 0.135 },
-      { x: 0.63, y: 0.34, w: 0.23, h: 0.135 },
-      { x: 0.14, y: 0.495, w: 0.23, h: 0.135 },
-      { x: 0.385, y: 0.495, w: 0.23, h: 0.135 },
-      { x: 0.63, y: 0.495, w: 0.23, h: 0.135 },
+      { x: 0.4443, y: 0.3583, w: 0.1114, h: 0.0627 },
+      { x: 0.11, y: 0.421, w: 0.1114, h: 0.0627 },
+      { x: 0.7786, y: 0.421, w: 0.1114, h: 0.0627 },
+      { x: 0.3329, y: 0.4837, w: 0.1114, h: 0.0627 },
+      { x: 0.6671, y: 0.5464, w: 0.1114, h: 0.0627 },
+      { x: 0.2214, y: 0.609, w: 0.1114, h: 0.0627 },
     ],
   },
 ] as const;
@@ -1783,9 +1783,9 @@ export function getComposedSlotRects(
       ];
     }
     case "monolith": {
-      const w = ratio >= 1.2 ? 0.62 : 0.68;
-      const h = ratio >= 1.2 ? 0.72 : 0.7;
-      return [{ x: (1 - w) / 2, y: 0.1, w, h }];
+      const w = ratio >= 1.2 ? 0.74 : ratio >= 0.95 ? 0.76 : 0.83;
+      const h = ratio >= 1.2 ? 0.69 : 0.73;
+      return [{ x: (1 - w) / 2, y: 0.062, w, h }];
     }
     case "contact-sheet": {
       const gapX = 0.026;
@@ -1831,15 +1831,15 @@ export function getComposedSlotRects(
       return rects;
     }
     case "binder-9": {
-      const leftMargin = 0.135;
-      const rightMargin = 0.075;
-      const gapX = 0.028;
-      const gapY = 0.038;
-      const topArea = 0.185;
-      const botArea = 0.095;
+      const leftMargin = 0.112;
+      const rightMargin = 0.078;
+      const gapX = 0.042;
+      const gapY = 0.044;
+      const topArea = 0.156;
+      const botArea = 0.158;
       const cellW = (1 - leftMargin - rightMargin - gapX * 2) / 3;
       const maxCellH = (1 - topArea - botArea - gapY * 2) / 3;
-      const cellH = Math.min(maxCellH, (cellW * ratio) / 0.78);
+      const cellH = Math.min(maxCellH, (cellW * ratio) / 0.96);
       const totalH = cellH * 3 + gapY * 2;
       const startY = topArea + Math.max(0, (1 - topArea - botArea - totalH) / 2);
       const rects: TemplateSlotRect[] = [];
@@ -1925,8 +1925,8 @@ export function getComposedSlotRects(
       return [{ x: (1 - w) / 2, y: (1 - h) / 2 + 0.012, w, h, radius: 0.018 }];
     }
     case "editorial-scale": {
-      const { w, h } = fitNormBox(0.76, 0.66, 0.92, ratio);
-      return [{ x: (1 - w) / 2, y: Math.max(0.105, (1 - h) / 2 - 0.03), w, h }];
+      const { w, h } = fitNormBox(0.81, 0.697, 0.93, ratio);
+      return [{ x: (1 - w) / 2, y: Math.max(0.092, (1 - h) / 2 - 0.055), w, h }];
     }
     case "diptych-notes": {
       const w = 0.79;
@@ -1953,26 +1953,26 @@ export function getComposedSlotRects(
       }));
     }
     case "calendar-recap": {
-      const gridW = 0.76;
-      const gapX = 0.016;
-      const cellW = (gridW - gapX * 2) / 3;
-      const cellH = Math.min(0.22, cellW * ratio);
-      const gapY = gapX * ratio;
-      const totalH = cellH * 2 + gapY;
+      const gridW = 0.78;
+      const stepX = gridW / 7;
+      const stepY = Math.min(0.092, stepX * ratio);
+      const totalH = stepY * 5;
       const startX = (1 - gridW) / 2;
-      const startY = Math.max(0.29, (1 - totalH) / 2 + 0.01);
-      const rects: TemplateSlotRect[] = [];
-      for (let row = 0; row < 2; row++) {
-        for (let col = 0; col < 3; col++) {
-          rects.push({
-            x: startX + col * (cellW + gapX),
-            y: startY + row * (cellH + gapY),
-            w: cellW,
-            h: cellH,
-          });
-        }
-      }
-      return rects;
+      const startY = Math.max(0.24, (1 - totalH) / 2 + 0.015);
+      const photoCells: readonly [number, number][] = [
+        [0, 3],
+        [1, 0],
+        [1, 6],
+        [2, 2],
+        [3, 5],
+        [4, 1],
+      ];
+      return photoCells.map(([row, col]) => ({
+        x: startX + col * stepX,
+        y: startY + row * stepY,
+        w: stepX,
+        h: stepY,
+      }));
     }
     case "poster":
       return [{ x: 0.035, y: 0.028, w: 0.93, h: 0.78 }];
@@ -2446,36 +2446,62 @@ export function getComposedTextZones(
         {
           id: "leftMeta",
           label: "Left Header",
-          placeholder: "ARCHIVE SPECIMEN\nVOL. 01",
-          defaultText: "ARCHIVE SPECIMEN\nVOL. 01",
+          placeholder: "TROUVAILLE ARCHIVE\nIMAGE REGISTER\nVOL. III",
+          defaultText: "TROUVAILLE ARCHIVE\nIMAGE REGISTER\nVOL. III",
           multiline: true,
-          maxLength: 44,
-          x: 0.13,
+          maxLength: 64,
+          x: 0.11,
           y: 0.04,
-          w: 0.28,
-          h: 0.1,
+          w: 0.25,
+          h: 0.105,
         },
         {
           id: "title",
           label: "Center Header",
-          placeholder: "SERIES 09",
-          defaultText: "SERIES 09",
-          maxLength: 24,
-          x: 0.42,
+          placeholder: "STUDIO EDITION\n2026",
+          defaultText: "STUDIO EDITION\n2026",
+          multiline: true,
+          maxLength: 40,
+          x: 0.39,
           y: 0.04,
-          w: 0.24,
-          h: 0.1,
+          w: 0.25,
+          h: 0.105,
         },
         {
           id: "rightMeta",
           label: "Right Header",
-          placeholder: "35MM · 2026",
-          defaultText: "35MM · 2026",
-          maxLength: 24,
+          placeholder: "ARCHIVE  TR-03-026\nPAGE  01 / 01",
+          defaultText: "ARCHIVE  TR-03-026\nPAGE  01 / 01",
+          multiline: true,
+          maxLength: 48,
           x: 0.67,
           y: 0.04,
-          w: 0.26,
-          h: 0.1,
+          w: 0.25,
+          h: 0.105,
+        },
+        {
+          id: "notes",
+          label: "Archival Notes",
+          placeholder: "Selected frames from the studio roll.",
+          defaultText: "Selected frames from the studio roll. Natural window light, uncropped.",
+          multiline: true,
+          maxLength: 110,
+          x: 0.11,
+          y: 0.855,
+          w: 0.25,
+          h: 0.12,
+        },
+        {
+          id: "footerMeta",
+          label: "Researcher & Date",
+          placeholder: "T. A.\n18 / 11 / 26",
+          defaultText: "T. A.\n18 / 11 / 26",
+          multiline: true,
+          maxLength: 44,
+          x: 0.67,
+          y: 0.855,
+          w: 0.25,
+          h: 0.12,
         },
       ];
     case "cinema": {
@@ -2528,29 +2554,78 @@ export function getComposedTextZones(
         w: 0.28,
         h: 0.72,
       }];
-    case "monolith":
+    case "monolith": {
+      const [slot] = getComposedSlotRects("monolith", aspect);
       return [
+        {
+          id: "topRow",
+          label: "Top Perimeter Row",
+          placeholder: "Nocturne | Prelude | Etude | Reverie",
+          defaultText: "Nocturne | Prelude | Etude | Reverie",
+          maxLength: 56,
+          x: slot.x,
+          y: 0.008,
+          w: slot.w,
+          h: Math.max(0.048, slot.y - 0.01),
+        },
         {
           id: "title",
           label: "Exhibition Title",
-          placeholder: "Add a title",
-          maxLength: 42,
-          x: 0.14,
-          y: 0.81,
-          w: 0.72,
-          h: 0.11,
+          placeholder: "The Quiet Hour",
+          defaultText: "The Quiet Hour",
+          maxLength: 36,
+          x: slot.x,
+          y: Math.min(0.88, slot.y + slot.h + 0.01),
+          w: slot.w * 0.48,
+          h: 0.1,
+        },
+        {
+          id: "leftNote",
+          label: "Bottom-Left Credit",
+          placeholder: "Curated  Trouvaille Atelier",
+          defaultText: "Curated  Trouvaille Atelier",
+          maxLength: 36,
+          x: 0.005,
+          y: slot.y + slot.h * 0.48,
+          w: Math.max(0.075, slot.x - 0.005),
+          h: slot.h * 0.52,
         },
         {
           id: "subtitle",
-          label: "Perimeter Note",
-          placeholder: "Optional date or place",
-          maxLength: 40,
-          x: 0.84,
-          y: 0.14,
-          w: 0.14,
-          h: 0.56,
+          label: "Top-Right Date & Time",
+          placeholder: "2026. 11. 18. [WED] 8pm",
+          defaultText: "2026. 11. 18. [WED] 8pm",
+          maxLength: 36,
+          x: Math.min(0.92, slot.x + slot.w),
+          y: slot.y,
+          w: Math.max(0.075, 1 - (slot.x + slot.w) - 0.005),
+          h: slot.h * 0.48,
+        },
+        {
+          id: "rightNote",
+          label: "Bottom-Right Venue",
+          placeholder: "Atelier Gallery Hall",
+          defaultText: "Atelier Gallery Hall",
+          maxLength: 36,
+          x: Math.min(0.92, slot.x + slot.w),
+          y: slot.y + slot.h * 0.5,
+          w: Math.max(0.075, 1 - (slot.x + slot.w) - 0.005),
+          h: slot.h * 0.5,
+        },
+        {
+          id: "colophon",
+          label: "Footer Details",
+          placeholder: "Date | Admission | Inquiries",
+          defaultText: "2026. 11. 18\nWednesday\n8:00 PM\nAtelier Gallery Hall | ADMISSION\nGeneral   20\nPreview   15\nArchive   10 | INQUIRIES\nstudio.archive\nEdition No. 04",
+          multiline: true,
+          maxLength: 200,
+          x: slot.x + slot.w * 0.49,
+          y: Math.min(0.84, slot.y + slot.h + 0.01),
+          w: slot.w * 0.51,
+          h: Math.max(0.12, 1 - (slot.y + slot.h) - 0.03),
         },
       ];
+    }
     case "contact-sheet":
       return [
         {
@@ -2885,9 +2960,9 @@ export function getComposedTextZones(
           defaultText: "Light. | Direction. | Stillness.",
           maxLength: 54,
           x: 0.06,
-          y: 0.07,
+          y: 0.185,
           w: 0.88,
-          h: 0.085,
+          h: 0.075,
         },
         {
           id: "title",
@@ -2897,9 +2972,9 @@ export function getComposedTextZones(
           multiline: true,
           maxLength: 48,
           x: 0.08,
-          y: 0.57,
+          y: 0.65,
           w: 0.56,
-          h: 0.21,
+          h: 0.17,
         },
         {
           id: "subtitle",
@@ -2908,9 +2983,9 @@ export function getComposedTextZones(
           defaultText: "TEN FRAMES ON CULTURE",
           maxLength: 38,
           x: 0.08,
-          y: 0.8,
-          w: 0.46,
-          h: 0.11,
+          y: 0.85,
+          w: 0.44,
+          h: 0.09,
         },
         {
           id: "colophon",
@@ -2919,10 +2994,10 @@ export function getComposedTextZones(
           defaultText: "ATELIER\nFraming stillness is also a way of telling what words leave unsaid.",
           multiline: true,
           maxLength: 110,
-          x: 0.55,
-          y: 0.67,
-          w: 0.37,
-          h: 0.24,
+          x: 0.54,
+          y: 0.76,
+          w: 0.38,
+          h: 0.18,
         },
       ];
     case "editorial-scribble":
@@ -2963,7 +3038,8 @@ export function getComposedTextZones(
           h: 0.075,
         },
       ];
-    case "editorial-scale":
+    case "editorial-scale": {
+      const [slot] = getComposedSlotRects("editorial-scale", aspect);
       return [
         {
           id: "title",
@@ -2972,21 +3048,23 @@ export function getComposedTextZones(
           defaultText: "LIGHT METER · 01",
           maxLength: 32,
           x: 0.2,
-          y: 0.025,
+          y: 0.015,
           w: 0.6,
-          h: 0.075,
+          h: Math.max(0.065, slot.y - 0.02),
         },
         {
           id: "subtitle",
           label: "Center Overlay Note",
-          placeholder: "Optional minimal note",
+          placeholder: "LIGHT METER · 01",
+          defaultText: "LIGHT METER · 01",
           maxLength: 32,
-          x: 0.24,
-          y: 0.895,
-          w: 0.52,
-          h: 0.08,
+          x: 0.22,
+          y: slot.y + slot.h * 0.41,
+          w: 0.56,
+          h: Math.min(0.18, slot.h * 0.18),
         },
       ];
+    }
     case "diptych-notes": {
       const slots = getComposedSlotRects("diptych-notes", aspect);
       return [
@@ -3052,29 +3130,32 @@ export function getComposedTextZones(
     }
     case "calendar-recap": {
       const slots = getComposedSlotRects("calendar-recap", aspect);
+      const gridTop = slots[0].y;
+      const stepY = slots[0].h;
+      const gridBottom = gridTop + stepY * 5;
       return [
         {
           id: "title",
           label: "Month Header",
-          placeholder: "november recap",
-          defaultText: "november recap",
+          placeholder: "monthly recap",
+          defaultText: "monthly recap",
           maxLength: 32,
           x: 0.16,
-          y: Math.max(0.11, slots[0].y - 0.145),
+          y: Math.max(0.06, gridTop - stepY * 1.45 - 0.04),
           w: 0.68,
-          h: 0.085,
+          h: 0.08,
         },
         {
           id: "subtitle",
           label: "Bottom Reflection",
-          placeholder: "small moments worth keeping from this month.",
-          defaultText: "small moments worth keeping from this month.",
+          placeholder: "Even on the busiest days this month,\nthese quiet moments made it worth keeping.",
+          defaultText: "Even on the busiest days this month,\nthese quiet moments made it worth keeping.",
           multiline: true,
-          maxLength: 96,
-          x: 0.14,
-          y: Math.min(0.86, slots[5].y + slots[5].h + 0.07),
-          w: 0.72,
-          h: 0.11,
+          maxLength: 110,
+          x: 0.11,
+          y: Math.min(0.86, Math.max(gridBottom + 0.055, 0.835)),
+          w: 0.78,
+          h: 0.115,
         },
       ];
     }
