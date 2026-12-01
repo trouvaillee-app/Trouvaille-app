@@ -4,6 +4,9 @@ import {
   formatZoomFactor,
   getActiveZoomStop,
   getCaptureCrop,
+  getFrameCrop,
+  getFrameFocusPoint,
+  normalizeFrameCrop,
 } from "../captureFraming";
 
 describe("camera framing", () => {
@@ -113,5 +116,47 @@ describe("camera framing", () => {
     expect(frontNorm.y).toBeCloseTo(rearNorm.y, 6);
     expect(frontNorm.width).toBeCloseTo(rearNorm.width, 6);
     expect(frontNorm.height).toBeCloseTo(rearNorm.height, 6);
+  });
+});
+
+describe("selected camera format and tap-to-focus mapping", () => {
+  it("uses the largest centered region of the requested shape, including odd sensor sizes", () => {
+    for (const sensor of [{ width: 4031, height: 3023 }, { width: 1440, height: 2560 }]) {
+      for (const [w, h] of [[3, 4], [4, 5], [1, 1], [9, 16]]) {
+        for (const zoom of [1, 2, 3.4]) {
+          const crop = getFrameCrop(sensor, w / h, zoom);
+          expect(crop.width * h).toBe(crop.height * w);
+          expect(Math.abs(crop.x * 2 + crop.width - sensor.width)).toBeLessThanOrEqual(1);
+          expect(Math.abs(crop.y * 2 + crop.height - sensor.height)).toBeLessThanOrEqual(1);
+          expect(crop.width + w > sensor.width / zoom || crop.height + h > sensor.height / zoom).toBe(true);
+        }
+      }
+      expect(getFrameCrop(sensor, sensor.width / sensor.height, 1)).toEqual({ x: 0, y: 0, ...sensor });
+    }
+  });
+
+  it("maps taps anywhere in the frame to visible sensor pixels after zoom and mirror", () => {
+    const source = { width: 400, height: 300 };
+    const crop = normalizeFrameCrop(getFrameCrop(source, 1, 2), source);
+    expect(getFrameFocusPoint(crop, { x: 0, y: 0 }, false)).toEqual({ x: 0.3125, y: 0.25 });
+    expect(getFrameFocusPoint(crop, { x: 0, y: 0 }, true)).toEqual({ x: 0.6875, y: 0.25 });
+    expect(getFrameFocusPoint(crop, { x: 1.1, y: 0.5 }, false)).toBeUndefined();
+  });
+
+  it("keeps tap-to-focus accurate across aspect crops, off-center template slots, mirror, and zoom", () => {
+    const sensor = { width: 3024, height: 4032 };
+    const stage = { width: 390, height: 844 };
+    const slotRect = { x: 24, y: 180, width: 220, height: 220 };
+
+    const rearCrop = normalizeFrameCrop(getCaptureCrop(sensor, stage, slotRect, 2, false), sensor);
+    const frontCrop = normalizeFrameCrop(getCaptureCrop(sensor, stage, slotRect, 2, true), sensor);
+
+    const rearTap = getFrameFocusPoint(rearCrop, { x: 0.25, y: 0.75 }, false)!;
+    const frontTap = getFrameFocusPoint(frontCrop, { x: 0.25, y: 0.75 }, true)!;
+
+    expect(rearTap.x).toBeGreaterThan(0);
+    expect(rearTap.x).toBeLessThan(1);
+    expect(frontTap.x).toBeCloseTo(1 - rearTap.x, 6);
+    expect(frontTap.y).toBeCloseTo(rearTap.y, 6);
   });
 });

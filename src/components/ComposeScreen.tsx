@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import {
+  Aperture,
   Check,
+  ChevronDown,
   ChevronLeft,
-  Download,
-  Ellipsis,
   Eraser,
   ImagePlus,
   Images,
@@ -14,9 +14,8 @@ import {
   Plus,
   Ratio,
   RotateCcw,
-  Share2,
+  Share,
   SlidersHorizontal,
-  Sparkles,
   Type,
   X,
 } from "lucide-react";
@@ -53,6 +52,7 @@ import { triggerSelectionHaptic, triggerSuccessHaptic } from "@/lib/haptics";
 import { FilmCanvas } from "./FilmCanvas";
 import { FrameTemplateArt } from "./FrameTemplateArt";
 import { GlassSheet } from "./GlassSheet";
+import "./ComposeScreen.reform.css";
 
 const FONT_OPTIONS: { id: ComposeDraft["titleFont"]; label: string }[] = [
   { id: "instrument-italic", label: "Instrument" },
@@ -148,6 +148,7 @@ export function ComposeScreen({
   const [sheet, setSheet] = useState<ComposeSheet | undefined>(missingCount ? "photos" : undefined);
   const [hudMinimized, setHudMinimized] = useState(false);
   const [templateCategory, setTemplateCategory] = useState<TemplateCategory>("all");
+  const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
   const [editingTextZoneId, setEditingTextZoneId] = useState<string | null>(null);
   const [textHintVisible, setTextHintVisible] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
@@ -180,10 +181,20 @@ export function ComposeScreen({
     window.clearTimeout(textHintTimer.current);
   }, []);
 
+  useEffect(() => {
+    if (!categoryMenuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setCategoryMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [categoryMenuOpen]);
+
   const selectedLayout = getLayoutLimits(draft.layout);
   const framePreset = getCameraFramePreset(draft.layout);
   const allowedAspects = useMemo(() => getAllowedAspects(draft.layout), [draft.layout]);
   const supportsPaper = !framePreset || Boolean(framePreset.supportsPaper);
+  const activeCategoryLabel = TEMPLATE_CATEGORIES.find((c) => c.id === templateCategory)?.label ?? "All";
   const visiblePresets = useMemo(
     () => (templateCategory === "all"
       ? CAMERA_FRAME_PRESETS
@@ -678,37 +689,61 @@ export function ComposeScreen({
   const quickBarCols = 3 + (supportsPaper ? 1 : 0) + (allowedAspects.length > 1 ? 1 : 0);
 
   return (
-    <main className="screen-dark-locked editor-screen compose-screen" data-minimized={hudMinimized ? "" : undefined}>
+    <main className="screen-dark-locked editor-screen compose-screen compose-reform" data-minimized={hudMinimized ? "" : undefined}>
       <div className="editor-content">
         {usedPhotos[0] && <img className="editor-ambience" src={usedPhotos[0].originalDataUrl} alt="" />}
-        <header className="editor-header">
-          <div className="develop-header-side">
-            <button type="button" className="liquid-glass liquid-circle" aria-label="Back" onClick={onBack}>
-              <ChevronLeft size={19} />
+        <header className="editor-header compose-reform-header">
+          <div className="compose-header-left">
+            <button
+              type="button"
+              className="liquid-glass liquid-circle compose-header-circle"
+              aria-label="Back"
+              onClick={onBack}
+            >
+              <ChevronLeft size={19} strokeWidth={1.9} />
             </button>
             <button
               type="button"
-              className="liquid-glass liquid-circle"
+              className="liquid-glass liquid-circle compose-header-circle"
               aria-label={hudMinimized ? "Show controls" : "Minimize controls for full preview"}
               aria-pressed={hudMinimized}
               onClick={() => {
                 setSelectedSlot(null);
+                setCategoryMenuOpen(false);
                 setHudMinimized((prev) => !prev);
                 void triggerSelectionHaptic();
               }}
             >
-              {hudMinimized ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}
+              {hudMinimized ? <Minimize2 size={15} strokeWidth={1.85} aria-hidden="true" /> : <Maximize2 size={15} strokeWidth={1.85} aria-hidden="true" />}
             </button>
           </div>
-          <h1>Compose</h1>
-          <div className="develop-header-side develop-header-right">
+
+          <h1 className="compose-reform-title">Compose</h1>
+
+          <div className="compose-header-right">
             <button
               type="button"
-              className="liquid-glass liquid-circle"
-              aria-label="Format & style settings"
-              onClick={() => { setSheet("format"); void triggerSelectionHaptic(); }}
+              className="liquid-glass liquid-circle compose-header-circle"
+              aria-label="Share"
+              disabled={!ready || saving}
+              onClick={() => {
+                setCategoryMenuOpen(false);
+                void save(true);
+              }}
             >
-              <Ellipsis size={20} />
+              <Share size={15} strokeWidth={1.85} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="compose-save-btn"
+              disabled={!ready || saving}
+              onClick={() => {
+                setCategoryMenuOpen(false);
+                void save(false);
+              }}
+            >
+              {savedNotice && <Check size={13} strokeWidth={2.3} aria-hidden="true" />}
+              <span>{saving ? "Saving…" : savedNotice ? "Saved" : "Save"}</span>
             </button>
           </div>
         </header>
@@ -716,11 +751,16 @@ export function ComposeScreen({
         <div
           className="editor-stage"
           aria-busy={!ready && !waitingForPhotos && failedKey !== renderKey}
-          onClick={() => setSelectedSlot(null)}
+          onClick={() => {
+            setSelectedSlot(null);
+            setCategoryMenuOpen(false);
+          }}
         >
-          {missingCount > 0 && savedPreview ? (
-            <img className="editor-art" style={artStyle} src={savedPreview} alt="Saved composition" />
-          ) : waitingForPhotos ? (
+          <div className="compose-stage-box">
+            <div className="compose-stage-stack">
+              {missingCount > 0 && savedPreview ? (
+                <img className="editor-art" style={artStyle} src={savedPreview} alt="Saved composition" />
+              ) : waitingForPhotos ? (
             <div
               className="compose-stage-frame compose-waiting-stage"
               style={{
@@ -857,6 +897,7 @@ export function ComposeScreen({
                       onClick={(e) => {
                         e.stopPropagation();
                         setSelectedSlot(null);
+                        setCategoryMenuOpen(false);
                         setSheet(undefined);
                         setTextHintVisible(false);
                         setEditingTextZoneId(zone.id);
@@ -875,71 +916,113 @@ export function ComposeScreen({
             </div>
           )}
 
-          {selectedPhoto && selectedSlot !== null && !dragVisual && !waitingForPhotos && (
-            <div className="liquid-glass compose-slot-chip" onClick={(e) => e.stopPropagation()}>
-              {selectedLayout.maxPhotos > 1 && <span className="compose-slot-chip-label">#{selectedSlot + 1}</span>}
-              <button
-                type="button"
-                onClick={() => {
-                  const cur = selectedPhotoOffset ?? { x: 0, y: 0, zoom: 1 };
-                  const nextZoom = cur.zoom >= 1.8 ? 1 : Number(clamp(cur.zoom + 0.35, 1, 2.5).toFixed(2));
-                  commitPhotoOffset(selectedPhoto.id, { ...cur, zoom: nextZoom });
-                  void triggerSelectionHaptic();
-                }}
-              >
-                {(selectedPhotoOffset?.zoom ?? 1).toFixed(1)}×
-              </button>
-              {onEditPhoto && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onEditPhoto(selectedPhoto.id);
-                    void triggerSelectionHaptic();
-                  }}
-                >
-                  <SlidersHorizontal size={11} aria-hidden="true" /> Edit
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setSwapSourceIndex(selectedSlot);
-                  setSheet("photos");
-                  void triggerSelectionHaptic();
-                }}
-              >
-                Replace
-              </button>
-              {selectedPhotoModified && (
-                <button type="button" onClick={() => resetSlotOffset(selectedPhoto.id)}>
-                  <RotateCcw size={11} aria-hidden="true" /> Reset
-                </button>
-              )}
+              <div className="compose-stage-meta">
+                {selectedPhoto && selectedSlot !== null && !dragVisual && !waitingForPhotos ? (
+                  <div className="liquid-glass compose-slot-chip" onClick={(e) => e.stopPropagation()}>
+                    {selectedLayout.maxPhotos > 1 && <span className="compose-slot-chip-label">#{selectedSlot + 1}</span>}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cur = selectedPhotoOffset ?? { x: 0, y: 0, zoom: 1 };
+                        const nextZoom = cur.zoom >= 1.8 ? 1 : Number(clamp(cur.zoom + 0.35, 1, 2.5).toFixed(2));
+                        commitPhotoOffset(selectedPhoto.id, { ...cur, zoom: nextZoom });
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      {(selectedPhotoOffset?.zoom ?? 1).toFixed(1)}×
+                    </button>
+                    {onEditPhoto && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onEditPhoto(selectedPhoto.id);
+                          void triggerSelectionHaptic();
+                        }}
+                      >
+                        <SlidersHorizontal size={11} aria-hidden="true" /> Edit
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSwapSourceIndex(selectedSlot);
+                        setSheet("photos");
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      Replace
+                    </button>
+                    {selectedPhotoModified && (
+                      <button type="button" onClick={() => resetSlotOffset(selectedPhoto.id)}>
+                        <RotateCcw size={11} aria-hidden="true" /> Reset
+                      </button>
+                    )}
+                  </div>
+                ) : saveError ? (
+                  <p className="liquid-glass compose-stage-pill" data-tone="error" role="alert">
+                    {saveError}
+                  </p>
+                ) : savedNotice ? (
+                  <p className="liquid-glass compose-stage-pill" role="status">
+                    <Check size={12} strokeWidth={2.3} aria-hidden="true" />
+                    <span>{savedNotice}</span>
+                  </p>
+                ) : missingCount > 0 ? (
+                  <button
+                    type="button"
+                    className="liquid-glass compose-stage-pill"
+                    role="status"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSheet("photos");
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    {missingMessage}
+                  </button>
+                ) : needed > 0 ? (
+                  <button
+                    type="button"
+                    className="liquid-glass compose-stage-pill"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSheet("photos");
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <Plus size={12} strokeWidth={2.2} aria-hidden="true" />
+                    <span>Add {needed} more {needed === 1 ? "photo" : "photos"} for {selectedLayout.name}</span>
+                  </button>
+                ) : failedKey === renderKey && !waitingForPhotos ? (
+                  <p className="liquid-glass compose-stage-pill" data-tone="error" role="alert">
+                    Couldn’t render this selection. Try another template or photo.
+                  </p>
+                ) : !dragVisual && !waitingForPhotos && !editingTextZoneId && textHintVisible && textZones.length > 0 ? (
+                  <button
+                    type="button"
+                    className="liquid-glass compose-text-hint-pill"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCategoryMenuOpen(false);
+                      setTextHintVisible(false);
+                      setEditingTextZoneId(textZones[0].id);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <Pencil size={11} aria-hidden="true" /> Tap any text to edit
+                  </button>
+                ) : (
+                  <span className="compose-frame-caption">
+                    {framePreset?.name ?? selectedLayout.name} · {ASPECT_LABELS[draft.aspect]}
+                  </span>
+                )}
+              </div>
             </div>
-          )}
-          {selectedSlot === null && !dragVisual && !waitingForPhotos && !editingTextZoneId && textHintVisible && textZones.length > 0 && (
-            <button
-              type="button"
-              className="liquid-glass compose-text-hint-pill"
-              onClick={(e) => {
-                e.stopPropagation();
-                setTextHintVisible(false);
-                setEditingTextZoneId(textZones[0].id);
-                void triggerSelectionHaptic();
-              }}
-            >
-              <Pencil size={11} aria-hidden="true" /> Tap any text to edit
-            </button>
-          )}
+          </div>
         </div>
 
         {hudMinimized && (
           <div className="hud-restore-bar">
-            {(saveError || savedNotice) && (
-              <p className="editor-note text-center" role={saveError ? "alert" : "status"}>
-                {saveError || savedNotice}
-              </p>
-            )}
             <div className="hud-restore-pills">
               <button
                 type="button"
@@ -948,179 +1031,203 @@ export function ComposeScreen({
               >
                 <SlidersHorizontal size={14} aria-hidden="true" /> Show controls
               </button>
-              <button
-                type="button"
-                className="liquid-glass liquid-pill hud-restore-save"
-                disabled={!ready || saving}
-                onClick={() => void save(false)}
-              >
-                {savedNotice ? <Check size={14} aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}
-                {saving ? "Saving…" : savedNotice ? "Saved" : "Save"}
-              </button>
             </div>
           </div>
         )}
 
-        <div className="liquid-glass editor-panel compose-controls" aria-hidden={hudMinimized || undefined}>
-          <div className="compose-category-pills" role="group" aria-label="Template categories">
-            {TEMPLATE_CATEGORIES.map(({ id, label }) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={templateCategory === id}
-                onClick={() => {
-                  setTemplateCategory(id);
-                  void triggerSelectionHaptic();
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="compose-template-strip" role="group" aria-label="Frame templates">
-            {visiblePresets.map((preset) => {
-              const active = draft.layout === preset.id;
-              const fallbackSamples = getFramePreviewImages(preset.id, preset.count);
-              const thumbImages = Array.from(
-                { length: preset.count },
-                (_, idx) => userThumbUrls[idx] ?? fallbackSamples[idx] ?? userThumbUrls[0] ?? fallbackSamples[0],
-              );
-              return (
+        <div className="compose-tray-wrap" aria-hidden={hudMinimized || undefined}>
+          {categoryMenuOpen && !hudMinimized && (
+            <div className="liquid-glass compose-category-popover" role="group" aria-label="Template categories">
+              {TEMPLATE_CATEGORIES.map(({ id, label }) => (
                 <button
-                  key={preset.id}
-                  ref={(el) => { thumbRefs.current[preset.id] = el; }}
+                  key={id}
                   type="button"
-                  className="compose-template-thumb"
-                  aria-pressed={active}
+                  aria-pressed={templateCategory === id}
                   onClick={() => {
-                    if (active) return;
-                    setSelectedSlot(null);
-                    setEditingTextZoneId(null);
-                    const prevDefaults = getDefaultTextFields(draft.layout);
-                    const nextDefaults = getDefaultTextFields(preset.id);
-                    const prevHasStarter = Boolean(
-                      prevDefaults.title
-                      || prevDefaults.subtitle
-                      || Object.keys(prevDefaults.textFields).length,
-                    );
-                    const nextHasStarter = Boolean(
-                      nextDefaults.title
-                      || nextDefaults.subtitle
-                      || Object.keys(nextDefaults.textFields).length,
-                    );
-                    const keepUserTitle = !prevHasStarter && !nextHasStarter;
-                    const nextFont: ComposeDraft["titleFont"] =
-                      preset.id === "polaroid-script"
-                        ? "handwritten"
-                        : preset.id === "cinephile"
-                          ? "condensed"
-                          : (draft.titleFont === "handwritten" || draft.titleFont === "condensed")
-                            ? "instrument-italic"
-                            : draft.titleFont;
-                    update({
-                      layout: preset.id,
-                      aspect: preset.aspect,
-                      paperTone: preset.supportsPaper ? preset.defaultTone : draft.paperTone,
-                      title: keepUserTitle ? draft.title : nextDefaults.title,
-                      subtitle: keepUserTitle ? draft.subtitle : nextDefaults.subtitle,
-                      textFields: Object.keys(nextDefaults.textFields).length ? nextDefaults.textFields : undefined,
-                      titleFont: nextFont,
-                      showTitle: true,
-                    });
+                    setTemplateCategory(id);
+                    setCategoryMenuOpen(false);
                     void triggerSelectionHaptic();
                   }}
                 >
-                  <span className="compose-template-thumb-stage" aria-hidden="true">
-                    <FrameTemplateArt
-                      preset={preset}
-                      images={thumbImages}
-                      aspect={active ? draft.aspect : preset.aspect}
-                      paperTone={active ? activePaperTone : preset.defaultTone}
-                      className="compose-template-thumb-art"
-                    />
-                  </span>
-                  <span className="compose-template-thumb-name">{preset.name}</span>
+                  {label}
                 </button>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          )}
 
-          <div
-            className="compose-quick-bar"
-            role="group"
-            aria-label="Composition tools"
-            style={{ gridTemplateColumns: `repeat(${quickBarCols}, minmax(0, 1fr))` }}
-          >
-            <button
-              type="button"
-              aria-pressed={sheet === "text" || Boolean(editingTextZoneId) || hasAnyTextContent}
-              onClick={() => { setEditingTextZoneId(null); setSheet("text"); void triggerSelectionHaptic(); }}
-            >
-              <Type size={13} strokeWidth={1.85} aria-hidden="true" />
-              <span>Text</span>
-            </button>
-            {supportsPaper && (
+          <div className="liquid-glass editor-panel compose-controls compose-tray">
+            <div className="compose-tier-frames">
               <button
                 type="button"
-                aria-pressed={sheet === "paper"}
-                onClick={() => { setSheet("paper"); void triggerSelectionHaptic(); }}
+                className="compose-filter-btn"
+                aria-label={`Filter templates (${activeCategoryLabel})`}
+                aria-expanded={categoryMenuOpen}
+                aria-haspopup="true"
+                data-filtered={templateCategory !== "all" ? "" : undefined}
+                onClick={() => {
+                  setCategoryMenuOpen((prev) => !prev);
+                  void triggerSelectionHaptic();
+                }}
               >
-                <span
-                  className="compose-quick-dot"
-                  style={{ background: getPaperHex(activePaperTone) }}
-                  aria-hidden="true"
-                />
-                <span>Paper</span>
+                <span className="compose-filter-label">
+                  <span>{activeCategoryLabel}</span>
+                  <ChevronDown size={11} strokeWidth={2.1} className="compose-filter-chevron" aria-hidden="true" />
+                </span>
+                <span className="compose-filter-sub">Frames</span>
               </button>
-            )}
-            {allowedAspects.length > 1 && (
+
+              <span className="compose-strip-divider" aria-hidden="true" />
+
+              <div className="compose-template-strip" role="group" aria-label="Frame templates">
+                {visiblePresets.map((preset) => {
+                  const active = draft.layout === preset.id;
+                  const fallbackSamples = getFramePreviewImages(preset.id, preset.count);
+                  const thumbImages = Array.from(
+                    { length: preset.count },
+                    (_, idx) => userThumbUrls[idx] ?? fallbackSamples[idx] ?? userThumbUrls[0] ?? fallbackSamples[0],
+                  );
+                  return (
+                    <button
+                      key={preset.id}
+                      ref={(el) => { thumbRefs.current[preset.id] = el; }}
+                      type="button"
+                      className="compose-template-thumb"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setCategoryMenuOpen(false);
+                        if (active) return;
+                        setSelectedSlot(null);
+                        setEditingTextZoneId(null);
+                        const prevDefaults = getDefaultTextFields(draft.layout);
+                        const nextDefaults = getDefaultTextFields(preset.id);
+                        const prevHasStarter = Boolean(
+                          prevDefaults.title
+                          || prevDefaults.subtitle
+                          || Object.keys(prevDefaults.textFields).length,
+                        );
+                        const nextHasStarter = Boolean(
+                          nextDefaults.title
+                          || nextDefaults.subtitle
+                          || Object.keys(nextDefaults.textFields).length,
+                        );
+                        const keepUserTitle = !prevHasStarter && !nextHasStarter;
+                        const nextFont: ComposeDraft["titleFont"] =
+                          preset.id === "polaroid-script"
+                            ? "handwritten"
+                            : preset.id === "cinephile"
+                              ? "condensed"
+                              : (draft.titleFont === "handwritten" || draft.titleFont === "condensed")
+                                ? "instrument-italic"
+                                : draft.titleFont;
+                        update({
+                          layout: preset.id,
+                          aspect: preset.aspect,
+                          paperTone: preset.supportsPaper ? preset.defaultTone : draft.paperTone,
+                          title: keepUserTitle ? draft.title : nextDefaults.title,
+                          subtitle: keepUserTitle ? draft.subtitle : nextDefaults.subtitle,
+                          textFields: Object.keys(nextDefaults.textFields).length ? nextDefaults.textFields : undefined,
+                          titleFont: nextFont,
+                          showTitle: true,
+                        });
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      <span className="compose-template-thumb-stage" aria-hidden="true">
+                        <FrameTemplateArt
+                          preset={preset}
+                          images={thumbImages}
+                          aspect={active ? draft.aspect : preset.aspect}
+                          paperTone={active ? activePaperTone : preset.defaultTone}
+                          className="compose-template-thumb-art"
+                        />
+                      </span>
+                      <span className="compose-template-thumb-name">{preset.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="compose-tray-divider" aria-hidden="true" />
+
+            <div
+              className="compose-quick-bar compose-tier-dock"
+              role="group"
+              aria-label="Composition tools"
+              style={{ gridTemplateColumns: `repeat(${quickBarCols}, minmax(0, 1fr))` }}
+            >
               <button
                 type="button"
-                aria-pressed={sheet === "format"}
-                onClick={() => { setSheet("format"); void triggerSelectionHaptic(); }}
+                aria-pressed={sheet === "text" || Boolean(editingTextZoneId) || hasAnyTextContent}
+                onClick={() => {
+                  setCategoryMenuOpen(false);
+                  setEditingTextZoneId(null);
+                  setSheet("text");
+                  void triggerSelectionHaptic();
+                }}
               >
-                <Ratio size={13} strokeWidth={1.85} aria-hidden="true" />
-                <span>{ASPECT_LABELS[draft.aspect]}</span>
+                <Type size={16} strokeWidth={1.65} aria-hidden="true" />
+                <span>Text</span>
               </button>
-            )}
-            <button
-              type="button"
-              aria-pressed={sheet === "look" || Boolean(draft.stockOverride)}
-              onClick={() => { setSheet("look"); void triggerSelectionHaptic(); }}
-            >
-              <Sparkles size={13} strokeWidth={1.85} aria-hidden="true" />
-              <span>Look</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={sheet === "photos"}
-              onClick={() => { setSwapSourceIndex(null); setSheet("photos"); void triggerSelectionHaptic(); }}
-            >
-              <Images size={13} strokeWidth={1.85} aria-hidden="true" />
-              <span>Photos</span>
-            </button>
-          </div>
-
-          {missingCount > 0 ? (
-            <p className="editor-note text-center" role="status">{missingMessage}</p>
-          ) : needed > 0 && (
-            <p className="editor-note text-center">Add {needed} more {needed === 1 ? "photo" : "photos"} for {selectedLayout.name}.</p>
-          )}
-          {failedKey === renderKey && !waitingForPhotos && (
-            <p className="editor-note text-center" role="alert">Couldn’t render this selection. Try a different template or photo.</p>
-          )}
-          {saveError && <p className="editor-note text-center" role="alert">{saveError}</p>}
-
-          <div className="editor-actions">
-            <button type="button" className="control-primary" disabled={!ready || saving} onClick={() => void save(false)}>
-              {savedNotice ? <Check size={16} aria-hidden="true" /> : <Download size={16} aria-hidden="true" />}
-              {saving ? "Saving…" : savedNotice || "Save"}
-            </button>
-            <button type="button" className="control-quiet" disabled={!ready || saving} onClick={() => void save(true)}>
-              <Share2 size={15} aria-hidden="true" />
-              Share
-            </button>
+              {supportsPaper && (
+                <button
+                  type="button"
+                  aria-pressed={sheet === "paper"}
+                  onClick={() => {
+                    setCategoryMenuOpen(false);
+                    setSheet("paper");
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <span
+                    className="compose-quick-dot"
+                    style={{ background: getPaperHex(activePaperTone) }}
+                    aria-hidden="true"
+                  />
+                  <span>Paper</span>
+                </button>
+              )}
+              {allowedAspects.length > 1 && (
+                <button
+                  type="button"
+                  aria-pressed={sheet === "format"}
+                  onClick={() => {
+                    setCategoryMenuOpen(false);
+                    setSheet("format");
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <Ratio size={16} strokeWidth={1.65} aria-hidden="true" />
+                  <span>{ASPECT_LABELS[draft.aspect]}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                aria-pressed={sheet === "look" || Boolean(draft.stockOverride)}
+                onClick={() => {
+                  setCategoryMenuOpen(false);
+                  setSheet("look");
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <Aperture size={16} strokeWidth={1.65} aria-hidden="true" />
+                <span>Look</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={sheet === "photos"}
+                onClick={() => {
+                  setCategoryMenuOpen(false);
+                  setSwapSourceIndex(null);
+                  setSheet("photos");
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <Images size={16} strokeWidth={1.65} aria-hidden="true" />
+                <span>Photos</span>
+                {(needed > 0 || missingCount > 0) && <span className="compose-tool-badge" aria-hidden="true" />}
+              </button>
+            </div>
           </div>
         </div>
       </div>

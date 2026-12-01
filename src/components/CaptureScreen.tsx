@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Aperture, ArrowUpRight, Download, Film, ImagePlus, Images, LayoutTemplate, Mic, MicOff, RotateCcw, Scan, SlidersHorizontal, Square, Star, SwitchCamera, Trash2, Upload, Video, X, Zap, ZapOff } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Download, ImagePlus, Images, LayoutTemplate, Mic, MicOff, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, Upload, X, Zap, ZapOff } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
 import type { AutoTone, CameraFramePreset, CameraPreservedSettings, DateStampSettings, FilmRollSession, FilmStockId, FinderStyle, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, WhiteBalancePreset } from "@/types";
 import { analyzeAutoTone } from "@/lib/autoTone";
+import { enableContinuousAutofocus, getFocusModes, type FocusMode } from "@/lib/cameraAutofocus";
+import { recordCameraClip } from "@/lib/cameraRecording";
 import { VIDEO_CADENCES, type VideoCadenceFps } from "@/lib/videoPresets";
-import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, clampCameraZoom, formatZoomFactor, getCaptureCrop } from "@/lib/captureFraming";
+import { lockVideoTakeSize, videoRaster, type VideoTakeSize } from "@/lib/videoExposure";
+import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, clampCameraZoom, formatZoomFactor, getCaptureCrop, getFrameFocusPoint, normalizeFrameCrop } from "@/lib/captureFraming";
 import { canUseCameraTorch, setCameraTorch, waitForRetinaFlashExposure, waitForTorchExposure } from "@/lib/cameraFlash";
 import { encodeLut33ToBase64, parseCubeLutFile } from "@/lib/cubeLutParser";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
@@ -16,6 +19,7 @@ import type { OpticsFrame } from "@/lib/filmOpticsRenderer";
 import { bakeNativePreviewLook, DATE_STAMP_COLORS, formatFilmDateStamp, loadSubjectMaskImage, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
 import { triggerHaptic, triggerSelectionHaptic } from "@/lib/haptics";
 import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, TrouvailleCamera } from "@/lib/nativeCamera";
+import { queueNativeCameraOperation } from "@/lib/nativeCameraSession";
 import { playFilmAdvance, playShutterSound } from "@/lib/soundEffects";
 import { useTranslation } from "@/lib/i18n";
 import { CAMERA_SAMPLE_IMAGE } from "@/lib/samplePhotos";
@@ -31,6 +35,7 @@ import { OpticPresetPicker } from "./OpticPresetPicker";
 import { GlassSheet } from "./GlassSheet";
 import { ViewfinderLight } from "./ViewfinderLight";
 import { LiveTemplateOverlay } from "./LiveTemplateOverlay";
+import "./CaptureScreen.reform.css";
 
 interface CaptureScreenProps {
   activeRoll: FilmRollSession;
@@ -105,9 +110,7 @@ const aspectChoices: FrameRatio[] = ["full", "3:4", "4:5", "1:1", "9:16"];
 const quickZoomStops = [0.5, 1, 2, 3];
 const filmPreviews = FILM_STOCKS.map((film) => createDefaultRecipe(film.id, false));
 const originalPreview = createLookRecipe("aster-400", { kind: "original" });
-type FocusMode = "continuous" | "single-shot";
 type Point = { x: number; y: number };
-type FocusCapabilities = MediaTrackCapabilities & { focusMode?: string[] };
 type ZoomConstraints = MediaTrackConstraints & { zoom?: ConstrainDouble };
 type OrientationWithPermission = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<PermissionState> };
 
@@ -121,17 +124,6 @@ async function setTrackZoom(track: MediaStreamTrack, zoom: number) {
   await track.applyConstraints(constraints);
   if (Math.abs((readTrackZoom(track) ?? Infinity) - zoom) >= 0.05) {
     throw new Error("Camera zoom unavailable");
-  }
-}
-
-function getFocusModes(track: MediaStreamTrack) {
-  try {
-    const supported = navigator.mediaDevices.getSupportedConstraints() as MediaTrackSupportedConstraints & { pointsOfInterest?: boolean };
-    if (!supported.pointsOfInterest) return [];
-    const modes = (track.getCapabilities() as FocusCapabilities).focusMode ?? [];
-    return modes.filter((mode): mode is FocusMode => mode === "continuous" || mode === "single-shot");
-  } catch {
-    return [];
   }
 }
 
@@ -176,12 +168,13 @@ export function CaptureScreen({
   const restorePanelFocus = useRef<CapturePanel>(undefined);
   const flashTimer = useRef<number>(undefined);
   const torchExposure = useRef<AbortController>(undefined);
+  const captureInFlight = useRef(false);
   const shutterTimer = useRef<number>(undefined);
   const zoomDialTimer = useRef<number>(undefined);
-  const recordingTimer = useRef<number>(undefined);
-  const mediaRecorder = useRef<MediaRecorder>(undefined);
-  const micStreamRef = useRef<MediaStream>(undefined);
-  const videoChunks = useRef<Blob[]>([]);
+  const videoFrameRef = useRef<HTMLCanvasElement | null>(null);
+  const recorderSession = useRef<AbortController | undefined>(undefined);
+  const recorderStarted = useRef(false);
+  const takeSize = useRef<VideoTakeSize | undefined>(undefined);
   const zoomDialRef = useRef<HTMLDivElement>(null);
   const changingLock = useRef(false);
   const lastSavedPrefsJson = useRef<string>(undefined);
@@ -209,6 +202,7 @@ export function CaptureScreen({
     () => typeof window !== "undefined" && typeof (window.DeviceOrientationEvent as OrientationWithPermission | undefined)?.requestPermission !== "function",
   );
   const [focusModes, setFocusModes] = useState<FocusMode[]>([]);
+  const [canSelectFocusPoint, setCanSelectFocusPoint] = useState(false);
   const [lockedPoint, setLockedPoint] = useState<Point>();
   const [lightOffset, setLightOffset] = useState(0);
   const [wbPreset, setWbPreset] = useState<WhiteBalancePreset>(() => initialPrefs?.wbPreset ?? "auto");
@@ -238,11 +232,12 @@ export function CaptureScreen({
   const [videoMode, setVideoMode] = useState(false);
   const [videoFps, setVideoFps] = useState<VideoCadenceFps>(24);
   const [micEnabled, setMicEnabled] = useState(false);
-  const [recording, setRecording] = useState(false);
+  const [videoPhase, setVideoPhase] = useState<"idle" | "starting" | "recording" | "finishing">("idle");
+  const recording = videoPhase === "recording";
+  const videoBusy = videoPhase !== "idle";
   const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const [videoClip, setVideoClip] = useState<{ url: string; blob: Blob; ext: string }>();
+  const [videoClip, setVideoClip] = useState<{ url: string; blob: Blob; ext: string; look: string; fps: number }>();
   const [videoNotice, setVideoNotice] = useState("");
-  const videoClipRef = useRef<{ url: string; blob: Blob; ext: string } | undefined>(undefined);
   const videoModeRef = useRef(videoMode);
   const videoFpsRef = useRef(videoFps);
   videoModeRef.current = videoMode;
@@ -319,16 +314,17 @@ export function CaptureScreen({
     void triggerSelectionHaptic();
   };
   const full = activeRoll.frameIds.length >= activeRoll.frameLimit;
-  const preset = framePreset && getCameraFramePreset(framePreset);
+  const selectedPreset = framePreset && getCameraFramePreset(framePreset);
+  const preset = videoMode ? undefined : selectedPreset;
   const firstEmptySlot = capturedSlotPhotos.findIndex((item) => !item);
-  const activeSlotIndex = preset
-    ? (firstEmptySlot >= 0 ? firstEmptySlot : Math.min(capturedSlotPhotos.length, Math.max(0, preset.slots.length - 1)))
+  const activeSlotIndex = selectedPreset
+    ? (firstEmptySlot >= 0 ? firstEmptySlot : Math.min(capturedSlotPhotos.length, Math.max(0, selectedPreset.slots.length - 1)))
     : 0;
   const activeSlot = preset?.slots[activeSlotIndex];
   const fullFrame = !preset && ratio === "full";
   const sourceRatio = live ? videoRatio : sampleRatio;
   const captureRatio = preset ? getPosterRatio(preset.aspect) : (ratio === "full" ? sourceRatio : frameRatios[ratio]);
-  const controlsDisabled = camera === "starting" || remaining > 0 || flash || lighting || retinaFlash;
+  const controlsDisabled = camera === "starting" || remaining > 0 || flash || lighting || retinaFlash || videoBusy || Boolean(videoClip);
   const flashAvailable = !live || hasTorch || nativeHasFlash || frontCamera;
   const flashArmed = flashAvailable && flashEnabled;
   const hasHardwareUltraWide = live && ultraWideAvailable;
@@ -338,7 +334,7 @@ export function CaptureScreen({
     : 1;
   const residualZoom = Math.max(1, effectiveZoom / Math.max(1, appliedLensZoom));
   const switchingLens = live && Math.abs(requestedLensZoom - appliedLensZoom) >= 0.05;
-  const canLockFocus = live && (usingNative || (focusModes.includes("continuous") && focusModes.includes("single-shot")));
+  const canLockFocus = live && (usingNative || (canSelectFocusPoint && focusModes.includes("continuous") && focusModes.includes("single-shot")));
   const stampDate = new Date().toISOString();
   const stampPalette = DATE_STAMP_COLORS[dateColor ?? "white"] ?? DATE_STAMP_COLORS.white;
 
@@ -427,11 +423,8 @@ export function CaptureScreen({
 
     async function connectNative() {
       try {
-        const res = await TrouvailleCamera.start({ facing, captureProfile });
-        if (cancelled) {
-          void TrouvailleCamera.stop().catch(() => undefined);
-          return;
-        }
+        const res = await queueNativeCameraOperation(() => TrouvailleCamera.start({ facing, captureProfile }));
+        if (cancelled) return;
         setFrontCamera(res.frontCamera);
         if (res.width && res.height) setVideoRatio(res.width / res.height);
         nativePhotoSizeRef.current = {
@@ -456,8 +449,17 @@ export function CaptureScreen({
         onCameraConnected(true);
         interruptedListener = await TrouvailleCamera.addListener("cameraInterrupted", ({ interrupted }) => {
           if (cancelled) return;
-          if (!interrupted) setCamera("live");
+          if (interrupted) {
+            torchExposure.current?.abort();
+            setCamera("unavailable");
+          } else {
+            setCamera("live");
+          }
         });
+        if (cancelled) {
+          void interruptedListener.remove();
+          interruptedListener = undefined;
+        }
       } catch (error) {
         if (!cancelled) {
           setUltraWideAvailable(false);
@@ -504,7 +506,18 @@ export function CaptureScreen({
           }
         }
         if (track) {
-          setFocusModes(getFocusModes(track));
+          const modes = getFocusModes(track);
+          setFocusModes(modes);
+          let supportsPoint = false;
+          try {
+            supportsPoint = Boolean(
+              (navigator.mediaDevices.getSupportedConstraints() as MediaTrackSupportedConstraints & { pointsOfInterest?: boolean }).pointsOfInterest,
+            );
+          } catch {
+            // Browser does not expose point focus.
+          }
+          setCanSelectFocusPoint(supportsPoint);
+          await enableContinuousAutofocus(track, modes);
           let ultraWide = false;
           let hwMax = 1;
           try {
@@ -553,6 +566,7 @@ export function CaptureScreen({
     });
     return () => {
       cancelled = true;
+      torchExposure.current?.abort();
       window.clearTimeout(torchRecheckTimer);
       void interruptedListener?.remove();
       if (usingNative) {
@@ -560,7 +574,7 @@ export function CaptureScreen({
           nativeFrameRef.current.bitmap.close();
         }
         nativeFrameRef.current = undefined;
-        void TrouvailleCamera.stop().catch(() => undefined);
+        void queueNativeCameraOperation(() => TrouvailleCamera.stop()).catch(() => undefined);
       }
       stream?.getTracks().forEach((track) => track.stop());
       if (video) video.srcObject = null;
@@ -622,6 +636,7 @@ export function CaptureScreen({
     if (!canvas || !stage || !captureFrame || (!live && !studio)) return;
 
     const raw = document.createElement("canvas");
+    const reelCanvas = document.createElement("canvas");
     const ctx = raw.getContext("2d");
     if (!ctx) return;
 
@@ -638,7 +653,7 @@ export function CaptureScreen({
     const nativeAbort = new AbortController();
 
     function draw() {
-      if (!canvas || !ctx || !bounds.width || !bounds.height || !frameRect.width || !frameRect.height) return;
+      if (!canvas || !ctx || !bounds.width || !bounds.height || !frameRect.width || !frameRect.height || (live && document.hidden)) return;
       const curRecipe = recipeRef.current;
       const curZoom = residualZoomRef.current;
       const curMirror = mirrorPreviewRef.current;
@@ -695,6 +710,18 @@ export function CaptureScreen({
         opticsFrame: slot,
         seed,
       });
+      if (live && videoModeRef.current) {
+        const raster = takeSize.current ?? videoRaster({ width: slot.width, height: slot.height }, previewCapRef.current);
+        if (reelCanvas.width !== raster.width) reelCanvas.width = raster.width;
+        if (reelCanvas.height !== raster.height) reelCanvas.height = raster.height;
+        const reelCtx = reelCanvas.getContext("2d");
+        if (reelCtx) {
+          reelCtx.drawImage(canvas, slot.x, slot.y, slot.width, slot.height, 0, 0, raster.width, raster.height);
+          videoFrameRef.current = reelCanvas;
+        }
+      } else {
+        videoFrameRef.current = null;
+      }
       if (live) {
         const dt = performance.now() - renderStart;
         renderEmaRef.current = renderEmaRef.current * 0.85 + dt * 0.15;
@@ -761,7 +788,13 @@ export function CaptureScreen({
               nativeFrameRef.current = { bitmap: next.bitmap, frontCamera: next.frontCamera };
               if (prev && "close" in prev.bitmap) prev.bitmap.close();
               if (next.width && next.height) setVideoRatio(next.width / next.height);
-              draw();
+              const now = performance.now();
+              const fpsCap = videoModeRef.current ? videoFpsRef.current : renderEmaRef.current > 30 ? 15 : 24;
+              const interval = 1000 / fpsCap;
+              if (now >= last + interval - 1) {
+                last = videoModeRef.current && now - last < 2 * interval ? last + interval : now;
+                draw();
+              }
               continue;
             }
           } catch {
@@ -789,9 +822,10 @@ export function CaptureScreen({
         window.clearTimeout(frameTimeout);
         schedule();
         const fpsCap = videoModeRef.current ? videoFpsRef.current : 30;
-        if (document.hidden || now - last < (1000 / fpsCap) - 2) return;
+        const interval = 1000 / fpsCap;
+        if (document.hidden || now - last < interval - 2) return;
         if (!useVideoFrames && video?.currentTime === lastVideoTime) return;
-        last = now;
+        last = videoModeRef.current && now - last < 2 * interval ? last + interval : now;
         lastVideoTime = video?.currentTime ?? -1;
         draw();
       }
@@ -801,6 +835,7 @@ export function CaptureScreen({
 
     return () => {
       disposed = true;
+      videoFrameRef.current = null;
       studioRedrawRef.current = undefined;
       nativeAbort.abort();
       observer.disconnect();
@@ -813,7 +848,7 @@ export function CaptureScreen({
 
   useEffect(() => {
     studioRedrawRef.current?.();
-  }, [studio, recipe, effectiveZoom, mirrorPreview, activeSlot, doubleExposure, doubleBlend, doubleOpacity]);
+  }, [studio, recipe, effectiveZoom, mirrorPreview, activeSlot, doubleExposure, doubleBlend, doubleOpacity, videoMode, facing]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("native-preview-active", nativePreviewActive);
@@ -908,16 +943,48 @@ export function CaptureScreen({
     setRemaining(0);
   }, []);
 
-  useEffect(() => {
-    videoClipRef.current = videoClip;
+  useEffect(() => () => {
+    if (videoClip) URL.revokeObjectURL(videoClip.url);
   }, [videoClip]);
+
+  useEffect(() => () => {
+    const session = recorderSession.current;
+    recorderSession.current = undefined;
+    session?.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!recording) return;
+    const startedAt = performance.now();
+    const timer = window.setInterval(() => {
+      setRecordingSeconds(Math.floor((performance.now() - startedAt) / 1000));
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [recording]);
+
+  const interruptVideo = useCallback(() => {
+    const session = recorderSession.current;
+    if (!session || session.signal.aborted) return;
+    session.abort();
+    if (recorderStarted.current) {
+      setVideoPhase("finishing");
+    } else {
+      recorderSession.current = undefined;
+      takeSize.current = undefined;
+      setVideoPhase("idle");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!live) interruptVideo();
+  }, [live, interruptVideo]);
 
   useEffect(() => {
     const handleVisibility = () => {
       if (document.hidden) {
         cancelCountdown();
         torchExposure.current?.abort();
-        if (mediaRecorder.current?.state === "recording") mediaRecorder.current.stop();
+        interruptVideo();
       } else if (wantsCamera && camera === "unavailable") {
         setAttempt((v) => v + 1);
       }
@@ -928,13 +995,9 @@ export function CaptureScreen({
       window.clearInterval(shutterTimer.current);
       window.clearTimeout(flashTimer.current);
       window.clearTimeout(zoomDialTimer.current);
-      window.clearInterval(recordingTimer.current);
-      if (mediaRecorder.current?.state === "recording") mediaRecorder.current.stop();
-      micStreamRef.current?.getTracks().forEach((track) => track.stop());
-      if (videoClipRef.current) URL.revokeObjectURL(videoClipRef.current.url);
       torchExposure.current?.abort();
     };
-  }, [cancelCountdown, wantsCamera, camera]);
+  }, [cancelCountdown, wantsCamera, camera, interruptVideo]);
 
   useEffect(() => {
     if (!live || full) cancelCountdown();
@@ -1093,15 +1156,10 @@ export function CaptureScreen({
       ...(autoTone && !doubleExposure ? { autoTone } : {}),
     };
     const jpegQuality = highResExport ? 0.96 : 0.93;
-    playShutterSound();
     if (doubleExposure) {
       if (!firstExposure) {
         firstExposureUsedFlash.current = flashFired;
         setFirstExposure(dataUrl);
-        void triggerHaptic("light");
-        window.clearTimeout(flashTimer.current);
-        setFlash(true);
-        flashTimer.current = window.setTimeout(() => setFlash(false), 180);
         return;
       }
       const finalizeDouble = (baseImg: HTMLImageElement) => {
@@ -1123,13 +1181,7 @@ export function CaptureScreen({
           maskDataUrl,
         });
         setOpticsSeed((seed) => (seed + 1) >>> 0);
-        void triggerHaptic("heavy");
-        window.clearTimeout(flashTimer.current);
-        setFlash(true);
-        flashTimer.current = window.setTimeout(() => {
-          setFlash(false);
-          openComp?.();
-        }, 240);
+        openComp?.();
       };
       if (firstExposureImgRef.current) {
         finalizeDouble(firstExposureImgRef.current);
@@ -1143,13 +1195,7 @@ export function CaptureScreen({
     const preview = makeDevelopedPreview(image, captureRecipe);
     const openComposition = onCaptureFrame(dataUrl, captureRecipe, preview, { rotation, maskDataUrl });
     setOpticsSeed((seed) => (seed + 1) >>> 0);
-    void triggerHaptic("heavy");
-    window.clearTimeout(flashTimer.current);
-    setFlash(true);
-    flashTimer.current = window.setTimeout(() => {
-      setFlash(false);
-      openComposition?.();
-    }, 240);
+    openComposition?.();
   };
 
   const takePhoto = (flashFired = false) => {
@@ -1193,137 +1239,153 @@ export function CaptureScreen({
   };
 
   const fireShutter = async () => {
-    if (torchExposure.current || switchingLens) return;
+    if (captureInFlight.current || torchExposure.current || switchingLens || !live || full) return;
+    captureInFlight.current = true;
 
-    if (usingNative && live) {
-      const stage = stageRef.current?.getBoundingClientRect();
-      const frame = frameRef.current?.getBoundingClientRect();
-      if (full || !stage?.width || !stage.height || !frame?.width || !frame.height) return;
-      const exposure = new AbortController();
-      torchExposure.current = exposure;
-      setLighting(true);
-      try {
-        const photoDims = nativePhotoSizeRef.current.width && nativePhotoSizeRef.current.height
-          ? nativePhotoSizeRef.current
-          : { width: 3024, height: 4032 };
-        const cropPx = getCaptureCrop(
-          photoDims,
-          stage,
-          getViewfinderFrame(stage, frame, activeSlot),
-          residualZoom,
-          mirrorPreview,
-        );
-        const normalizedCrop = {
-          x: Math.max(0, Math.min(1, cropPx.x / photoDims.width)),
-          y: Math.max(0, Math.min(1, cropPx.y / photoDims.height)),
-          width: Math.max(0.01, Math.min(1, cropPx.width / photoDims.width)),
-          height: Math.max(0.01, Math.min(1, cropPx.height / photoDims.height)),
-        };
-        const res = await TrouvailleCamera.capturePhoto({
-          flashMode: flashArmed ? "on" : "off",
-          maxEdge: highResExport ? 0 : 3072,
-          quality: highResExport ? 0.96 : 0.95,
-          crop: normalizedCrop,
-          mirror: mirrorCapture,
-        });
-        if (exposure.signal.aborted) return;
-        const [dataUrl, maskDataUrl] = await Promise.all([
-          fetchNativeAsDataUrl(res.photoUrl, exposure.signal),
-          res.maskUrl ? fetchNativeAsDataUrl(res.maskUrl, exposure.signal).catch(() => undefined) : Promise.resolve(undefined),
-        ]);
-        if (exposure.signal.aborted) return;
-        const decoded = new Image();
-        decoded.src = dataUrl;
-        await decoded.decode();
-        if (exposure.signal.aborted) return;
-        const maskImg = maskDataUrl ? await loadSubjectMaskImage(maskDataUrl) : undefined;
-        if (exposure.signal.aborted) return;
-        const autoTone = analyzeAutoTone(decoded, maskImg, {
-          flashFired: res.flashFired,
-          frontCamera: res.frontCamera,
-        });
-        commitCaptured({
-          dataUrl,
-          image: decoded,
-          flashFired: res.flashFired,
-          rotation: res.rotation,
-          maskDataUrl,
-          autoTone,
-        });
-      } catch {
-        // Ignore cancelled or transient capture errors.
-      } finally {
-        torchExposure.current = undefined;
-        setLighting(false);
-      }
-      return;
-    }
+    // Feedback belongs to the accepted tap, not the later image processing callback.
+    playShutterSound();
+    void triggerHaptic(doubleExposure && !firstExposure ? "light" : "heavy");
+    window.clearTimeout(flashTimer.current);
+    setFlash(true);
+    flashTimer.current = window.setTimeout(() => setFlash(false), 180);
 
-    if (flashArmed && frontCamera) {
-      const video = videoRef.current;
-      if (!video || video.readyState < 2 || document.hidden) return;
-      const exposure = new AbortController();
-      torchExposure.current = exposure;
-      setLighting(true);
-      setRetinaFlash(true);
-      try {
-        await waitForRetinaFlashExposure(exposure.signal, video, 240);
-        if (!exposure.signal.aborted) takePhoto(true);
-      } finally {
-        setRetinaFlash(false);
-        torchExposure.current = undefined;
-        setLighting(false);
-      }
-      return;
-    }
-
-    if (!flashEnabled || !hasTorch) {
-      takePhoto(false);
-      return;
-    }
-
-    const video = videoRef.current;
-    const stream = video?.srcObject as MediaStream | null | undefined;
-    const track = stream?.getVideoTracks()[0];
-    if (!video || !track || track.readyState !== "live" || document.hidden) return;
-
-    const exposure = new AbortController();
-    torchExposure.current = exposure;
-    setLighting(true);
-    let torchLit = false;
     try {
+      if (usingNative && live) {
+        const stage = stageRef.current?.getBoundingClientRect();
+        const frame = frameRef.current?.getBoundingClientRect();
+        if (full || !stage?.width || !stage.height || !frame?.width || !frame.height) return;
+        const exposure = new AbortController();
+        torchExposure.current = exposure;
+        setLighting(true);
+        try {
+          const photoDims = nativePhotoSizeRef.current.width && nativePhotoSizeRef.current.height
+            ? nativePhotoSizeRef.current
+            : { width: 3024, height: 4032 };
+          const cropPx = getCaptureCrop(
+            photoDims,
+            stage,
+            getViewfinderFrame(stage, frame, activeSlot),
+            residualZoom,
+            mirrorPreview,
+          );
+          const normalizedCrop = {
+            x: Math.max(0, Math.min(1, cropPx.x / photoDims.width)),
+            y: Math.max(0, Math.min(1, cropPx.y / photoDims.height)),
+            width: Math.max(0.01, Math.min(1, cropPx.width / photoDims.width)),
+            height: Math.max(0.01, Math.min(1, cropPx.height / photoDims.height)),
+          };
+          const res = await TrouvailleCamera.capturePhoto({
+            flashMode: flashArmed ? "on" : "off",
+            maxEdge: highResExport ? 0 : 3072,
+            quality: highResExport ? 0.96 : 0.95,
+            crop: normalizedCrop,
+            mirror: mirrorCapture,
+          });
+          if (exposure.signal.aborted) return;
+          const [dataUrl, maskDataUrl] = await Promise.all([
+            fetchNativeAsDataUrl(res.photoUrl, exposure.signal),
+            res.maskUrl ? fetchNativeAsDataUrl(res.maskUrl, exposure.signal).catch(() => undefined) : Promise.resolve(undefined),
+          ]);
+          if (exposure.signal.aborted) return;
+          const decoded = new Image();
+          decoded.src = dataUrl;
+          await decoded.decode();
+          if (exposure.signal.aborted) return;
+          const maskImg = maskDataUrl ? await loadSubjectMaskImage(maskDataUrl) : undefined;
+          if (exposure.signal.aborted) return;
+          const autoTone = analyzeAutoTone(decoded, maskImg, {
+            flashFired: res.flashFired,
+            frontCamera: res.frontCamera,
+          });
+          commitCaptured({
+            dataUrl,
+            image: decoded,
+            flashFired: res.flashFired,
+            rotation: res.rotation,
+            maskDataUrl,
+            autoTone,
+          });
+        } catch {
+          if (!exposure.signal.aborted) {
+            setCameraNotice("Could not capture photo. Please try again.");
+            window.clearTimeout(cameraNoticeTimer.current);
+            cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 2600);
+          }
+        } finally {
+          if (torchExposure.current === exposure) torchExposure.current = undefined;
+          setLighting(false);
+        }
+        return;
+      }
+
+      if (flashArmed && frontCamera) {
+        const video = videoRef.current;
+        if (!video || video.readyState < 2 || document.hidden) return;
+        const exposure = new AbortController();
+        torchExposure.current = exposure;
+        setLighting(true);
+        setRetinaFlash(true);
+        try {
+          await waitForRetinaFlashExposure(exposure.signal, video, 240);
+          if (!exposure.signal.aborted) takePhoto(true);
+        } finally {
+          setRetinaFlash(false);
+          if (torchExposure.current === exposure) torchExposure.current = undefined;
+          setLighting(false);
+        }
+        return;
+      }
+
+      if (!flashEnabled || !hasTorch) {
+        takePhoto(false);
+        return;
+      }
+
+      const video = videoRef.current;
+      const stream = video?.srcObject as MediaStream | null | undefined;
+      const track = stream?.getVideoTracks()[0];
+      if (!video || !track || track.readyState !== "live" || document.hidden) return;
+
+      const exposure = new AbortController();
+      torchExposure.current = exposure;
+      setLighting(true);
+      let torchLit = false;
       try {
-        await setCameraTorch(track, true, readTrackZoom(track));
-        torchLit = true;
-      } catch {
-        if (!exposure.signal.aborted && track.readyState === "live") {
-          await new Promise((resolve) => window.setTimeout(resolve, 60));
-          try {
-            await setCameraTorch(track, true, readTrackZoom(track));
-            torchLit = true;
-          } catch {
-            if (!canUseCameraTorch(track)) setHasTorch(false);
+        try {
+          await setCameraTorch(track, true, readTrackZoom(track));
+          torchLit = true;
+        } catch {
+          if (!exposure.signal.aborted && track.readyState === "live") {
+            await new Promise((resolve) => window.setTimeout(resolve, 60));
+            try {
+              await setCameraTorch(track, true, readTrackZoom(track));
+              torchLit = true;
+            } catch {
+              if (!canUseCameraTorch(track)) setHasTorch(false);
+            }
           }
         }
-      }
-      if (torchLit) {
-        await waitForTorchExposure(exposure.signal, video);
-      }
-      if (!exposure.signal.aborted && video.srcObject === stream && track.readyState === "live") takePhoto(torchLit);
-    } finally {
-      try {
-        if (torchLit && track.readyState === "live") {
-          await setCameraTorch(track, false, readTrackZoom(track));
+        if (torchLit) {
+          await waitForTorchExposure(exposure.signal, video);
         }
-      } catch {
-        track.stop();
-        if (video.srcObject === stream) {
-          openCamera();
-        }
+        if (!exposure.signal.aborted && video.srcObject === stream && track.readyState === "live") takePhoto(torchLit);
       } finally {
-        torchExposure.current = undefined;
-        setLighting(false);
+        try {
+          if (torchLit && track.readyState === "live") {
+            await setCameraTorch(track, false, readTrackZoom(track));
+          }
+        } catch {
+          track.stop();
+          if (video.srcObject === stream) {
+            openCamera();
+          }
+        } finally {
+          if (torchExposure.current === exposure) torchExposure.current = undefined;
+          setLighting(false);
+        }
       }
+    } finally {
+      captureInFlight.current = false;
     }
   };
 
@@ -1332,13 +1394,39 @@ export function CaptureScreen({
     const frame = frameRef.current?.getBoundingClientRect();
     if (!live || switchingLens || !stage?.width || !stage.height || !frame?.width || !frame.height) return false;
 
+    const slot = activeSlot ?? { x: 0, y: 0, w: 1, h: 1 };
+    const localPoint = {
+      x: (point.x - slot.x) / slot.w,
+      y: (point.y - slot.y) / slot.h,
+    };
+    const bitmap = nativeFrameRef.current?.bitmap;
+    const sourceSize = usingNative
+      ? (bitmap?.width && bitmap?.height
+        ? { width: bitmap.width, height: bitmap.height }
+        : nativePhotoSizeRef.current.width && nativePhotoSizeRef.current.height
+          ? nativePhotoSizeRef.current
+          : { width: Math.round(videoRatio * 4000), height: 4000 })
+      : { width: videoRef.current?.videoWidth ?? 0, height: videoRef.current?.videoHeight ?? 0 };
+    if (!sourceSize.width || !sourceSize.height) return false;
+
+    const cropPx = getCaptureCrop(
+      sourceSize,
+      stage,
+      getViewfinderFrame(stage, frame, activeSlot),
+      residualZoom,
+      mirrorPreview,
+    );
+    const crop = normalizeFrameCrop(cropPx, sourceSize);
+    const sensorPoint = getFrameFocusPoint(crop, localPoint, mirrorPreview);
+    if (!sensorPoint) return false;
+
     if (usingNative) {
       if (!requestedMode && (lockedPoint || changingLock.current)) return false;
       try {
-        const sensorX = mirrorPreview ? 1 - point.x : point.x;
+        const isUnlock = requestedMode === "continuous";
         const res = await TrouvailleCamera.setFocusPoint({
-          x: sensorX,
-          y: point.y,
+          x: isUnlock ? 0.5 : sensorPoint.x,
+          y: isUnlock ? 0.5 : sensorPoint.y,
           lock: requestedMode === "single-shot",
         });
         return res.focused;
@@ -1353,22 +1441,9 @@ export function CaptureScreen({
     if (!video?.videoWidth || !video.videoHeight || !track || track.readyState !== "live") return false;
 
     const mode = requestedMode ?? (focusModes.includes("continuous") ? "continuous" : focusModes[0]);
-    if (!mode || (!requestedMode && (lockedPoint || changingLock.current))) return false;
+    if (!canSelectFocusPoint || !mode || (!requestedMode && (lockedPoint || changingLock.current))) return false;
 
     try {
-      const source = { width: video.videoWidth, height: video.videoHeight };
-      const crop = getCaptureCrop(
-        source,
-        stage,
-        getViewfinderFrame(stage, frame, activeSlot),
-        residualZoom,
-        mirrorPreview,
-      );
-      const sensorPointX = mirrorPreview ? 1 - point.x : point.x;
-      const sensorPoint = {
-        x: (crop.x + crop.width * sensorPointX) / source.width,
-        y: (crop.y + crop.height * point.y) / source.height,
-      };
       const previousConstraints = track.getConstraints();
       const constraints = {
         ...previousConstraints,
@@ -1442,71 +1517,62 @@ export function CaptureScreen({
       openCamera();
       return;
     }
-    const canvas = viewfinder.current;
-    if (!canvas || typeof canvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
-      setVideoNotice("Video recording unavailable on this device.");
+    if (recorderSession.current || videoClip || document.hidden) return;
+    studioRedrawRef.current?.();
+    const reel = videoFrameRef.current;
+    if (!reel || !reel.width || !reel.height) {
+      setVideoNotice("Waiting for the first camera frame.");
       return;
     }
-    const mimeType = [
-      "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
-      "video/mp4;codecs=h264",
-      "video/mp4",
-      "video/webm;codecs=vp9",
-      "video/webm",
-    ].find((type) => MediaRecorder.isTypeSupported(type));
-    if (!mimeType) {
-      setVideoNotice("Video encoding unavailable on this device.");
-      return;
-    }
+    takeSize.current = lockVideoTakeSize(reel, captureRatio, previewCapRef.current);
+    const session = new AbortController();
+    recorderSession.current = session;
+    setVideoPhase("starting");
     setVideoNotice("");
-    if (videoClip) {
-      URL.revokeObjectURL(videoClip.url);
-      setVideoClip(undefined);
-    }
-
-    const canvasStream = canvas.captureStream(videoFps);
-    const combinedTracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
-    if (micEnabled && navigator.mediaDevices?.getUserMedia) {
-      try {
-        const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-        micStreamRef.current = audioStream;
-        combinedTracks.push(...audioStream.getAudioTracks());
-      } catch {
-        setVideoNotice("Microphone denied. Recording silent reel.");
+    try {
+      const blob = await recordCameraClip(
+        reel,
+        undefined,
+        micEnabled,
+        session.signal,
+        () => {
+          studioRedrawRef.current?.();
+          recorderStarted.current = true;
+          setVideoPhase("recording");
+          setRecordingSeconds(0);
+          void triggerHaptic("light");
+        },
+        () => {
+          setMicEnabled(false);
+          setVideoNotice("Microphone unavailable. Recording silent reel.");
+        },
+      );
+      if (recorderSession.current !== session) return;
+      setVideoClip({
+        url: URL.createObjectURL(blob),
+        blob,
+        ext: blob.type.includes("mp4") ? "mp4" : "webm",
+        look: getRecipeLookName(recipe),
+        fps: videoFps,
+      });
+    } catch (error) {
+      if (recorderSession.current === session && !(error instanceof DOMException && error.name === "AbortError")) {
+        setVideoNotice(error instanceof Error ? error.message : "Could not record video.");
+      }
+    } finally {
+      if (recorderSession.current === session) {
+        recorderSession.current = undefined;
+        recorderStarted.current = false;
+        takeSize.current = undefined;
+        setVideoPhase("idle");
       }
     }
-
-    const combinedStream = new MediaStream(combinedTracks);
-    const ext = mimeType.includes("mp4") ? "mp4" : "webm";
-    const recorder = new MediaRecorder(combinedStream, { mimeType, videoBitsPerSecond: 8_000_000 });
-    videoChunks.current = [];
-    recorder.ondataavailable = (event) => {
-      if (event.data.size > 0) videoChunks.current.push(event.data);
-    };
-    recorder.onstop = () => {
-      const blob = new Blob(videoChunks.current, { type: mimeType });
-      canvasStream.getTracks().forEach((track) => track.stop());
-      micStreamRef.current?.getTracks().forEach((track) => track.stop());
-      micStreamRef.current = undefined;
-      const url = URL.createObjectURL(blob);
-      setVideoClip({ url, blob, ext });
-      setRecording(false);
-      setRecordingSeconds(0);
-      window.clearInterval(recordingTimer.current);
-    };
-    mediaRecorder.current = recorder;
-    recorder.start(200);
-    setRecording(true);
-    setRecordingSeconds(0);
-    recordingTimer.current = window.setInterval(() => setRecordingSeconds((seconds) => seconds + 1), 1000);
-    void triggerHaptic("light");
   };
 
   const stopVideoRecording = () => {
-    if (mediaRecorder.current?.state === "recording") {
-      mediaRecorder.current.stop();
-      void triggerHaptic("heavy");
-    }
+    if (recorderSession.current?.signal.aborted) return;
+    interruptVideo();
+    void triggerHaptic("heavy");
   };
 
   const saveOrShareVideoClip = async () => {
@@ -1543,11 +1609,14 @@ export function CaptureScreen({
 
   const pressShutter = () => {
     closeZoomDial();
-    if (flash || torchExposure.current || switchingLens) return;
+    if (recorderSession.current) {
+      if (recording) stopVideoRecording();
+      return;
+    }
+    if (flash || torchExposure.current || switchingLens || videoClip) return;
     if (shutterTimer.current !== undefined) return cancelCountdown();
     if (videoMode) {
-      if (recording) stopVideoRecording();
-      else void startVideoRecording();
+      void startVideoRecording();
       return;
     }
     if (!live) return openCamera();
@@ -1568,10 +1637,14 @@ export function CaptureScreen({
     }, 90);
   };
 
-  const shutterLabel = remaining ? "Cancel timer"
-    : videoMode ? (recording ? "Stop recording" : live ? "Start recording" : "Open camera")
-    : live ? full ? "Roll complete. Open contact sheet" : "Shutter"
-    : camera === "unavailable" || camera === "denied" ? "Retry camera" : "Open camera";
+  const shutterLabel = videoClip ? "Clip ready"
+    : videoPhase === "finishing" ? "Finishing clip"
+    : recording ? "Stop recording"
+    : videoPhase === "starting" ? "Starting recording"
+    : remaining ? "Cancel timer"
+    : !live ? (camera === "unavailable" || camera === "denied" ? "Retry camera" : "Open camera")
+    : videoMode ? "Start recording"
+    : full ? "Roll complete. Open contact sheet" : "Shutter";
 
   return (
     <main className="screen-dark-locked capture-screen" aria-label="Capture" onKeyDown={(event) => {
@@ -1642,7 +1715,7 @@ export function CaptureScreen({
                 {guide === "grid" && <div className="capture-grid" aria-hidden="true"><span /><span /><span /><span /></div>}
                 {levelEnabled && orientationAllowed && <CaptureHorizon />}
                 {guide === "center" && <div className="capture-center-guide" aria-hidden="true" />}
-                {dateStamp && (
+                {dateStamp && !videoMode && (
                   <span className="capture-date" data-position={datePosition ?? "bottom-right"} aria-hidden="true"
                     style={{ "--stamp-ink": stampPalette.ink, "--stamp-shadow": stampPalette.shadow } as CSSProperties}>
                     {formatFilmDateStamp(stampDate, dateStyle)}
@@ -1683,53 +1756,89 @@ export function CaptureScreen({
                   zoom={effectiveZoom} onZoomChange={applyZoom} />
               )}
             </div>
+            {videoMode && !panel && !videoClip && (
+              <div className="video-hud-stack">
+                <div className="liquid-glass video-hud-bar" role="group" aria-label="Film video settings">
+                  <div className="video-hud-cadence" role="group" aria-label="Frame rate cadence">
+                    {VIDEO_CADENCES.map(({ fps, label }) => {
+                      const active = videoFps === fps;
+                      return (
+                        <button
+                          key={fps}
+                          type="button"
+                          aria-label={label}
+                          aria-pressed={active}
+                          disabled={controlsDisabled}
+                          onClick={() => {
+                            setVideoFps(fps);
+                            void triggerSelectionHaptic();
+                          }}
+                        >
+                          {active ? `${fps}fps` : String(fps)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="video-hud-divider" aria-hidden="true" />
+                  <button
+                    type="button"
+                    className="video-hud-mic"
+                    aria-pressed={micEnabled}
+                    disabled={controlsDisabled}
+                    aria-label={micEnabled ? "Mute microphone" : "Record ambient audio"}
+                    onClick={() => {
+                      setMicEnabled((v) => !v);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    {micEnabled ? <Mic size={13} aria-hidden="true" /> : <MicOff size={13} aria-hidden="true" />}
+                    <span>{micEnabled ? "Audio" : "Muted"}</span>
+                  </button>
+                </div>
+                {(recording || videoPhase === "finishing") && (
+                  <span className="liquid-glass video-hud-rec-pill" role="timer" aria-label="Recording duration">
+                    <span className="video-hud-rec-dot" aria-hidden="true" />
+                    {videoPhase === "finishing"
+                      ? "Saving…"
+                      : `REC ${String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:${String(recordingSeconds % 60).padStart(2, "0")}`}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
         <div className="capture-shade" data-full={fullFrame || undefined} aria-hidden="true" />
 
         <header className="capture-header" inert={dockOpen}>
           <h1 className="sr-only">Trouvaille</h1>
-          <div className="capture-header-actions capture-header-left liquid-glass">
-            <button
-              type="button"
-              aria-label="Flip camera"
-              title={live ? "Flip camera" : "Camera inactive"}
-              disabled={controlsDisabled || !live}
-              onClick={() => {
-                cancelCountdown();
-                setLockedPoint(undefined);
-                setHasTorch(false);
-                setCamera("starting");
-                setZoom(1);
-                closeZoomDial();
-                setFacing(facing === "environment" ? "user" : "environment");
-                void triggerSelectionHaptic();
-              }}
-            >
-              <SwitchCamera size={18} strokeWidth={1.7} aria-hidden="true" />
-            </button>
-          </div>
+          <button
+            ref={(element) => focusTrigger("frame", element)}
+            type="button"
+            className="liquid-glass capture-aspect-pill"
+            data-active={Boolean(preset) || undefined}
+            aria-label="Framing and templates"
+            aria-expanded={panel === "frame"}
+            disabled={controlsDisabled || Boolean(firstExposure)}
+            onClick={openFramePanel}
+          >
+            {preset ? (
+              <>
+                <LayoutTemplate size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{preset.count > 1 ? `${capturedForPreset}/${preset.count}` : "Frame"}</span>
+              </>
+            ) : (
+              <>
+                <Scan size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{fullFrame ? "Full" : ratio}</span>
+              </>
+            )}
+          </button>
           <div className="capture-header-actions liquid-glass">
             <button
               type="button"
-              className="capture-video-trigger"
-              aria-label={videoMode ? "Switch to photo mode" : "Switch to video mode"}
-              aria-pressed={videoMode}
-              title={videoMode ? "Photo mode" : "Film video mode"}
-              disabled={controlsDisabled || recording}
-              onClick={() => {
-                closeZoomDial();
-                closePanel();
-                setVideoNotice("");
-                setVideoMode((cur) => !cur);
-                void triggerSelectionHaptic();
-              }}
-            >
-              {videoMode ? <Film size={18} strokeWidth={1.7} aria-hidden="true" /> : <Video size={18} strokeWidth={1.7} aria-hidden="true" />}
-            </button>
-            <button
-              type="button" className="capture-flash-trigger"
-              aria-label="Flash" aria-pressed={flashArmed}
+              className="capture-flash-trigger"
+              aria-label="Flash"
+              aria-pressed={flashArmed}
               title={flashAvailable ? undefined : "Flash unavailable on this camera"}
               disabled={controlsDisabled || !flashAvailable || videoMode}
               onClick={() => {
@@ -1737,61 +1846,23 @@ export function CaptureScreen({
                 void triggerSelectionHaptic();
               }}
             >
-              {flashArmed ? <Zap size={18} strokeWidth={1.7} aria-hidden="true" /> : <ZapOff size={18} strokeWidth={1.7} aria-hidden="true" />}
+              {flashArmed ? <Zap size={17} strokeWidth={1.75} aria-hidden="true" /> : <ZapOff size={17} strokeWidth={1.75} aria-hidden="true" />}
             </button>
             <button
               ref={(element) => focusTrigger("settings", element)}
               type="button"
-              aria-label="Camera settings" aria-expanded={panel === "settings"} disabled={controlsDisabled || recording}
+              aria-label="Camera settings"
+              aria-expanded={panel === "settings"}
+              disabled={controlsDisabled}
               onClick={() => { closeZoomDial(); setPanel("settings"); }}
             >
-              <SlidersHorizontal size={18} strokeWidth={1.7} aria-hidden="true" />
+              <SlidersHorizontal size={17} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </div>
           {camera === "starting" && (
             <p className="capture-source" role="status">Opening camera…</p>
           )}
         </header>
-
-        {videoMode && !panel && (
-          <div className="liquid-glass video-hud-bar" role="group" aria-label="Film video settings">
-            <div className="video-hud-cadence" role="group" aria-label="Frame rate cadence">
-              {VIDEO_CADENCES.map(({ fps, label }) => (
-                <button
-                  key={fps}
-                  type="button"
-                  aria-pressed={videoFps === fps}
-                  disabled={recording}
-                  onClick={() => {
-                    setVideoFps(fps);
-                    void triggerSelectionHaptic();
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="video-hud-mic"
-              aria-pressed={micEnabled}
-              disabled={recording}
-              aria-label={micEnabled ? "Mute microphone" : "Record ambient audio"}
-              onClick={() => {
-                setMicEnabled((v) => !v);
-                void triggerSelectionHaptic();
-              }}
-            >
-              {micEnabled ? <Mic size={13} aria-hidden="true" /> : <MicOff size={13} aria-hidden="true" />}
-              <span>{micEnabled ? "Mic" : "Silent"}</span>
-            </button>
-            {recording && (
-              <span className="video-hud-rec" role="status">
-                REC 00:{String(recordingSeconds).padStart(2, "0")}
-              </span>
-            )}
-          </div>
-        )}
         {videoNotice && <p className="capture-hud-toast liquid-glass" role="status">{videoNotice}</p>}
         {cameraNotice && <p className="capture-hud-toast liquid-glass" role="status">{cameraNotice}</p>}
         {lookSavedNotice && <p className="capture-hud-toast liquid-glass" role="status">Saved to your looks</p>}
@@ -1802,15 +1873,15 @@ export function CaptureScreen({
           <aside className="video-clip-card liquid-glass" aria-label="Recorded clip">
             <video src={videoClip.url} controls playsInline preload="metadata" />
             <div className="video-clip-meta">
-              <span>{getRecipeLookName(recipe)} · {videoFps}fps</span>
+              <span>{videoClip.look} · {videoClip.fps}fps</span>
               <div className="video-clip-actions">
                 <button type="button" onClick={() => void saveOrShareVideoClip()} aria-label="Save recorded clip">
                   <Download size={14} aria-hidden="true" />
                   <span>{Capacitor.isNativePlatform() ? "Save" : "Export"}</span>
                 </button>
                 <button type="button" aria-label="Dismiss clip" onClick={() => {
-                  URL.revokeObjectURL(videoClip.url);
                   setVideoClip(undefined);
+                  setVideoNotice("");
                 }}>
                   <X size={14} aria-hidden="true" />
                 </button>
@@ -1823,13 +1894,13 @@ export function CaptureScreen({
           className="capture-controls"
           data-panel-open={dockOpen || undefined}
           onTouchStart={(event) => {
-            if (!dockOpen) swipeStartY.current = event.touches[0]?.clientY ?? null;
+            if (!dockOpen && !controlsDisabled && !recorderSession.current) swipeStartY.current = event.touches[0]?.clientY ?? null;
           }}
           onTouchEnd={(event) => {
             const start = swipeStartY.current;
             swipeStartY.current = null;
             const end = event.changedTouches[0]?.clientY;
-            if (start !== null && typeof end === "number" && start - end > 58 && !dockOpen) {
+            if (start !== null && typeof end === "number" && start - end > 58 && !dockOpen && !controlsDisabled && !recorderSession.current) {
               void triggerSelectionHaptic();
               onOpenRoll();
             }
@@ -1958,7 +2029,7 @@ export function CaptureScreen({
               {frameTools ? (
                 <div className="capture-picker" data-picker="aspect" role="group" aria-label="Aspect ratio">
                   {aspectChoices.map((choice) => (
-                    <button key={choice} type="button" aria-pressed={!preset && ratio === choice} onClick={() => {
+                    <button key={choice} type="button" aria-pressed={!selectedPreset && ratio === choice} onClick={() => {
                       setRatio(choice);
                       onChangeFramePreset(undefined);
                       closePanel();
@@ -2207,53 +2278,88 @@ export function CaptureScreen({
                   ref={(element) => focusTrigger("film", element)}
                   type="button"
                   className="capture-tool-pill liquid-glass liquid-pill"
+                  data-original={isOriginalLook || undefined}
                   data-toned={looks.length > 1 || Boolean(activeMoodId) || Boolean(activeToneId) || Boolean(recipe.optics) ? "" : undefined}
                   aria-label="Camera presets"
                   aria-expanded={false}
                   disabled={controlsDisabled}
                   onClick={() => { closeZoomDial(); snapshotLookScene(); setPanel("film"); }}
                 >
-                  <Aperture size={16} />
+                  <span className="capture-film-dot" aria-hidden="true" />
                   <span>{getRecipeLookName(recipe)}</span>
                   {dualPreset && <em className="capture-moat-badge">2×</em>}
                   {doubleExposure && <em className="capture-moat-badge">DBL</em>}
+                  <ChevronDown size={13} strokeWidth={2} className="capture-film-chevron" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="liquid-glass capture-mode-capsule" role="group" aria-label="Capture mode">
+                <button
+                  type="button"
+                  aria-pressed={!videoMode}
+                  disabled={controlsDisabled || switchingLens || Boolean(firstExposure)}
+                  onClick={() => {
+                    if (!videoMode || recorderSession.current || torchExposure.current) return;
+                    closeZoomDial();
+                    setVideoNotice("");
+                    setVideoMode(false);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  Photo
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={videoMode}
+                  disabled={controlsDisabled || switchingLens || Boolean(firstExposure)}
+                  onClick={() => {
+                    if (videoMode || recorderSession.current || torchExposure.current) return;
+                    closeZoomDial();
+                    setVideoNotice("");
+                    setVideoMode(true);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  {videoMode && <span className="capture-mode-rec-dot" aria-hidden="true" />}
+                  Video
                 </button>
               </div>
               <div className="capture-actions">
-                <button type="button" className="liquid-glass capture-side-button capture-roll" onClick={openGallery}
-                  disabled={flash || lighting} aria-label="Open Roll gallery">
+                <button
+                  type="button"
+                  className="liquid-glass capture-side-button capture-roll"
+                  onClick={openGallery}
+                  disabled={controlsDisabled}
+                  aria-label="Open Roll gallery"
+                >
                   {lastPhoto ? <img src={lastPhoto.previewDataUrl ?? lastPhoto.originalDataUrl} alt="" /> : <Images size={20} strokeWidth={1.6} />}
                 </button>
                 <button
                   type="button"
-                  className={`capture-shutter${recording ? " is-recording" : ""}`}
+                  className={`capture-shutter${videoMode ? " is-video" : ""}${recording || videoPhase === "finishing" ? " is-recording" : ""}`}
                   aria-label={shutterLabel}
-                  disabled={camera === "starting" || switchingLens || flash || lighting}
+                  disabled={!recording && (videoBusy || Boolean(videoClip) || camera === "starting" || switchingLens || flash || lighting)}
                   onClick={pressShutter}
                 >
-                  {recording ? <Square size={22} fill="currentColor" strokeWidth={1.5} aria-hidden="true" /> : <span />}
+                  <span className="capture-shutter-core" aria-hidden="true" />
                 </button>
                 <button
-                  ref={(element) => focusTrigger("frame", element)}
                   type="button"
-                  className="liquid-glass capture-side-button capture-frame-trigger"
-                  data-active={Boolean(preset) || undefined}
-                  aria-label="Framing and templates"
-                  aria-expanded={false}
-                  disabled={controlsDisabled || recording}
-                  onClick={openFramePanel}
+                  className="liquid-glass capture-side-button capture-flip-button"
+                  aria-label="Flip camera"
+                  title={live ? "Flip camera" : "Camera inactive"}
+                  disabled={controlsDisabled || !live}
+                  onClick={() => {
+                    cancelCountdown();
+                    setLockedPoint(undefined);
+                    setHasTorch(false);
+                    setCamera("starting");
+                    setZoom(1);
+                    closeZoomDial();
+                    setFacing(facing === "environment" ? "user" : "environment");
+                    void triggerSelectionHaptic();
+                  }}
                 >
-                  {preset ? (
-                    <>
-                      <LayoutTemplate size={16} strokeWidth={1.65} aria-hidden="true" />
-                      <small>{preset.count > 1 ? `${capturedForPreset}/${preset.count}` : "FRAME"}</small>
-                    </>
-                  ) : (
-                    <>
-                      <Scan size={15} strokeWidth={1.7} aria-hidden="true" />
-                      <small>{fullFrame ? "FULL" : ratio}</small>
-                    </>
-                  )}
+                  <SwitchCamera size={20} strokeWidth={1.65} aria-hidden="true" />
                 </button>
               </div>
             </>

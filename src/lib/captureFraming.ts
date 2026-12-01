@@ -43,3 +43,65 @@ export function getCaptureCrop(source: Size, viewfinder: Size, frame: Rect, zoom
     height: Math.min(source.height, Math.max(1, frame.height * pixelsPerPoint)),
   };
 }
+
+/** Largest centered sensor rectangle for the selected format and software zoom. */
+export function getFrameCrop(source: Size, aspect: number, zoom: number): Rect {
+  const scale = Math.max(1, clampCameraZoom(zoom));
+  const maxHeight = Math.min(source.height, source.width / aspect) / scale;
+  let height = Math.max(1, Math.round(maxHeight));
+  let width = Math.max(1, Math.round(maxHeight * aspect));
+  // Fit whole units of a standard format (e.g. 9 x 16) even on odd-sized sensors.
+  for (let denominator = 1; denominator <= 16; denominator++) {
+    const numerator = Math.round(aspect * denominator);
+    if (Math.abs(numerator / denominator - aspect) > 1e-8) continue;
+    const units = Math.floor(maxHeight / denominator + 1e-8);
+    if (units > 0) {
+      width = units * numerator;
+      height = units * denominator;
+    }
+    break;
+  }
+  return {
+    x: Math.floor((source.width - width) / 2),
+    y: Math.floor((source.height - height) / 2),
+    width,
+    height,
+  };
+}
+
+export function normalizeFrameCrop(crop: Rect, source: Size): Rect {
+  return {
+    x: crop.x / source.width,
+    y: crop.y / source.height,
+    width: crop.width / source.width,
+    height: crop.height / source.height,
+  };
+}
+
+export function drawFrameCrop(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  crop: Rect,
+  frame: Size,
+  mirrored: boolean,
+): void {
+  ctx.save();
+  if (mirrored) {
+    ctx.translate(frame.width, 0);
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(source, crop.x, crop.y, crop.width, crop.height, 0, 0, frame.width, frame.height);
+  ctx.restore();
+}
+
+export function getFrameFocusPoint(
+  crop: Rect,
+  point: { x: number; y: number },
+  mirrored: boolean,
+): { x: number; y: number } | undefined {
+  if (point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1) return undefined;
+  return {
+    x: crop.x + (mirrored ? 1 - point.x : point.x) * crop.width,
+    y: crop.y + point.y * crop.height,
+  };
+}

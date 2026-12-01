@@ -224,6 +224,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var lastEncodedTime: CFTimeInterval = 0
 
   private var pendingPhotoCall: CAPPluginCall?
+  private var pendingPhotoID: Int64?
+  private var pendingPhotoProcessing = false
   private var pendingMaxEdge: CGFloat = 2560
   private var pendingQuality: CGFloat = 0.92
   private var pendingCropRect: CGRect?
@@ -232,6 +234,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var pendingWasRawCapture = false
   private var pendingScreenFlashFired = false
   private var pendingLockedFlashExposure = false
+  private var priorFlashExposureMode: AVCaptureDevice.ExposureMode?
+  private var priorFlashWhiteBalanceMode: AVCaptureDevice.WhiteBalanceMode?
+  private var isFocusExposureLocked = false
   private var screenFlashView: UIView?
   private weak var flashScreen: UIScreen?
   private var previousBrightness: CGFloat?
@@ -249,22 +254,66 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       name: AVCaptureSession.interruptionEndedNotification,
       object: nil
     )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleSubjectAreaDidChange(_:)),
+      name: AVCaptureDevice.subjectAreaDidChangeNotification,
+      object: nil
+    )
   }
 
   deinit {
     NotificationCenter.default.removeObserver(self)
   }
 
+  @objc private func handleSubjectAreaDidChange(_ notification: Notification) {
+    sessionQueue.async { [weak self] in
+      guard let self, !self.isFocusExposureLocked, let device = self.currentDevice else { return }
+      if let notifiedDevice = notification.object as? AVCaptureDevice, notifiedDevice !== device { return }
+      do {
+        try device.lockForConfiguration()
+        let center = CGPoint(x: 0.5, y: 0.5)
+        if device.isFocusPointOfInterestSupported {
+          device.focusPointOfInterest = center
+          if device.isFocusModeSupported(.continuousAutoFocus) {
+            device.focusMode = .continuousAutoFocus
+          }
+        }
+        if device.isExposurePointOfInterestSupported {
+          device.exposurePointOfInterest = center
+          if device.isExposureModeSupported(.continuousAutoExposure) {
+            device.exposureMode = .continuousAutoExposure
+          }
+        }
+        device.isSubjectAreaChangeMonitoringEnabled = false
+        device.unlockForConfiguration()
+      } catch {
+        // Best-effort AF/AE center restore when scene changes.
+      }
+    }
+  }
+
   @objc private func handleSessionInterrupted(_ notification: Notification) {
-    DispatchQueue.main.async { [weak self] in
-      self?.notifyListeners("cameraInterrupted", data: ["interrupted": true])
+    sessionQueue.async { [weak self] in
+      guard let self, let session = self.captureSession,
+            let interruptedSession = notification.object as? AVCaptureSession,
+            interruptedSession === session else { return }
+      self.cancelPendingCapture(reason: "CAMERA_INTERRUPTED")
+      DispatchQueue.main.async {
+        self.notifyListeners("cameraInterrupted", data: ["interrupted": true])
+      }
     }
   }
 
   @objc private func handleSessionInterruptionEnded(_ notification: Notification) {
     sessionQueue.async { [weak self] in
-      guard let self, let session = self.captureSession, !session.isRunning else { return }
-      session.startRunning()
+      guard let self, let session = self.captureSession,
+            let interruptedSession = notification.object as? AVCaptureSession,
+            interruptedSession === session else { return }
+      if !session.isRunning {
+        session.startRunning()
+      }
+      guard session.isRunning else { return }
       DispatchQueue.main.async {
         self.notifyListeners("cameraInterrupted", data: ["interrupted": false])
       }
@@ -304,6 +353,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         call.resolve()
         return
       }
+      self.cancelPendingCapture(reason: "CAMERA_STOPPED")
+      self.isFocusExposureLocked = false
       self.stopMotionTracking()
       self.captureSession?.stopRunning()
       self.captureSession = nil
@@ -515,35 +566,56 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let x = CGFloat(min(1.0, max(0.0, call.getDouble("x") ?? 0.5)))
     let y = CGFloat(min(1.0, max(0.0, call.getDouble("y") ?? 0.5)))
     let lock = call.getBool("lock") ?? false
+    let explicitReset = call.getBool("reset") ?? false
 
     sessionQueue.async { [weak self] in
       guard let self, let device = self.currentDevice else {
         call.resolve(["focused": false])
         return
       }
-      let sensorPoint = CGPoint(x: y, y: self.isFrontCamera ? x : (1.0 - x))
+      let unlocking = !lock && (self.isFocusExposureLocked || explicitReset)
+      let sensorPoint = unlocking
+        ? CGPoint(x: 0.5, y: 0.5)
+        : CGPoint(x: y, y: self.isFrontCamera ? x : (1.0 - x))
+      var didFocus = false
+      var didExpose = false
       do {
         try device.lockForConfiguration()
         if device.isFocusPointOfInterestSupported {
           device.focusPointOfInterest = sensorPoint
           if lock && device.isFocusModeSupported(.autoFocus) {
             device.focusMode = .autoFocus
+            didFocus = true
           } else if device.isFocusModeSupported(.continuousAutoFocus) {
             device.focusMode = .continuousAutoFocus
+            didFocus = true
           } else if device.isFocusModeSupported(.autoFocus) {
             device.focusMode = .autoFocus
+            didFocus = true
           }
         }
         if device.isExposurePointOfInterestSupported {
           device.exposurePointOfInterest = sensorPoint
           if lock && device.isExposureModeSupported(.autoExpose) {
             device.exposureMode = .autoExpose
+            didExpose = true
           } else if device.isExposureModeSupported(.continuousAutoExposure) {
             device.exposureMode = .continuousAutoExposure
+            didExpose = true
+          } else if device.isExposureModeSupported(.autoExpose) {
+            device.exposureMode = .autoExpose
+            didExpose = true
           }
         }
+        if lock {
+          device.isSubjectAreaChangeMonitoringEnabled = false
+          self.isFocusExposureLocked = true
+        } else {
+          device.isSubjectAreaChangeMonitoringEnabled = true
+          self.isFocusExposureLocked = false
+        }
         device.unlockForConfiguration()
-        call.resolve(["focused": true])
+        call.resolve(["focused": didFocus || didExpose])
       } catch {
         call.resolve(["focused": false])
       }
@@ -585,7 +657,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     }
 
     sessionQueue.async { [weak self] in
-      guard let self, let photoOutput = self.photoOutput else {
+      guard let self, let photoOutput = self.photoOutput, self.captureSession?.isRunning == true else {
         call.reject("CAMERA_UNAVAILABLE")
         return
       }
@@ -595,6 +667,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       }
 
       self.pendingPhotoCall = call
+      self.pendingPhotoID = nil
+      self.pendingPhotoProcessing = false
+      self.sessionQueue.asyncAfter(deadline: .now() + 30) { [weak self] in
+        guard let self, self.pendingPhotoCall === call else { return }
+        self.cancelPendingCapture(reason: "CAPTURE_TIMEOUT")
+      }
       self.pendingMaxEdge = maxEdge
       self.pendingQuality = quality
       self.pendingCropRect = cropRect
@@ -614,15 +692,16 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         DispatchQueue.main.async {
           self.presentRetinaFlashOverlay(color: overlayColor) { illuminated in
             self.sessionQueue.async {
+              guard self.pendingPhotoCall === call else { return }
               self.pendingScreenFlashFired = illuminated
-              self.waitForFrontFlashExposureAndFire(photoOutput: photoOutput, startedAt: CACurrentMediaTime(), settledCount: 0)
+              self.waitForFrontFlashExposureAndFire(call: call, photoOutput: photoOutput, startedAt: CACurrentMediaTime(), settledCount: 0)
             }
           }
         }
         return
       }
 
-      self.fireNativePhotoOutput(photoOutput: photoOutput, flashMode: flashMode)
+      self.fireNativePhotoOutput(photoOutput: photoOutput, flashMode: self.isFrontCamera ? "off" : flashMode)
     }
   }
 
@@ -662,11 +741,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   }
 
   private func waitForFrontFlashExposureAndFire(
+    call: CAPPluginCall,
     photoOutput: AVCapturePhotoOutput,
     startedAt: CFTimeInterval,
     settledCount: Int
   ) {
-    guard pendingPhotoCall != nil else { return }
+    guard pendingPhotoCall === call else { return }
     let elapsed = CACurrentMediaTime() - startedAt
     let isAdjusting = currentDevice?.isAdjustingExposure ?? false
     let nextSettled = (elapsed >= 0.35 && !isAdjusting) ? (settledCount + 1) : 0
@@ -674,6 +754,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       if let device = currentDevice {
         do {
           try device.lockForConfiguration()
+          priorFlashExposureMode = device.exposureMode
+          priorFlashWhiteBalanceMode = device.whiteBalanceMode
           if device.isExposureModeSupported(.locked) {
             device.exposureMode = .locked
           }
@@ -690,26 +772,36 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       return
     }
     sessionQueue.asyncAfter(deadline: .now() + 0.03) { [weak self] in
-      self?.waitForFrontFlashExposureAndFire(photoOutput: photoOutput, startedAt: startedAt, settledCount: nextSettled)
+      self?.waitForFrontFlashExposureAndFire(call: call, photoOutput: photoOutput, startedAt: startedAt, settledCount: nextSettled)
     }
   }
 
   private func restoreContinuousExposureIfNeeded() {
     guard pendingLockedFlashExposure else { return }
     pendingLockedFlashExposure = false
-    guard let device = currentDevice else { return }
+    guard let device = currentDevice else {
+      priorFlashExposureMode = nil
+      priorFlashWhiteBalanceMode = nil
+      return
+    }
     do {
       try device.lockForConfiguration()
-      if device.isExposureModeSupported(.continuousAutoExposure) {
+      if let prior = priorFlashExposureMode, device.isExposureModeSupported(prior) {
+        device.exposureMode = prior
+      } else if device.isExposureModeSupported(.continuousAutoExposure) {
         device.exposureMode = .continuousAutoExposure
       }
-      if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+      if let prior = priorFlashWhiteBalanceMode, device.isWhiteBalanceModeSupported(prior) {
+        device.whiteBalanceMode = prior
+      } else if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
         device.whiteBalanceMode = .continuousAutoWhiteBalance
       }
       device.unlockForConfiguration()
     } catch {
       // Best-effort restore.
     }
+    priorFlashExposureMode = nil
+    priorFlashWhiteBalanceMode = nil
   }
 
   private func fireNativePhotoOutput(photoOutput: AVCapturePhotoOutput, flashMode: String) {
@@ -754,10 +846,13 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         conn.isVideoMirrored = false
       }
     }
+    pendingPhotoID = settings.uniqueID
     photoOutput.capturePhoto(with: settings, delegate: self)
   }
 
   private func configureAndStartSession(facing: String, wantsRaw: Bool, call: CAPPluginCall) {
+    cancelPendingCapture(reason: "CAMERA_RECONFIGURED")
+    isFocusExposureLocked = false
     captureSession?.stopRunning()
     CameraFrameBufferStore.shared.resetFrames()
 
@@ -858,6 +953,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       if device.isExposureModeSupported(.continuousAutoExposure) {
         device.exposureMode = .continuousAutoExposure
       }
+      if device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+        device.whiteBalanceMode = .continuousAutoWhiteBalance
+      }
+      if device.isLowLightBoostSupported {
+        device.automaticallyEnablesLowLightBoostWhenAvailable = true
+      }
       device.unlockForConfiguration()
 
       self.captureSession = session
@@ -899,6 +1000,10 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         "photoWidth": photoPortraitW,
         "photoHeight": photoPortraitH,
         "rawAvailable": rawAvailable,
+        "lowLightBoostSupported": device.isLowLightBoostSupported,
+        "continuousFocusSupported": device.isFocusModeSupported(.continuousAutoFocus),
+        "continuousExposureSupported": device.isExposureModeSupported(.continuousAutoExposure),
+        "continuousWhiteBalanceSupported": device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance),
       ])
     } catch {
       session.commitConfiguration()
@@ -1026,129 +1131,165 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     )
   }
 
-  func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
-    DispatchQueue.main.async {
-      self.dismissRetinaFlashOverlay()
-    }
-    sessionQueue.async { [weak self] in
-      self?.restoreContinuousExposureIfNeeded()
-    }
-    guard let call = pendingPhotoCall else { return }
-    let flashFired = pendingScreenFlashFired || photo.resolvedSettings.isFlashEnabled
-    let frontCam = isFrontCamera
-    let crop = pendingCropRect
-    let mirror = pendingMirror
-    let rotation = pendingRotation
-    let maxEdge = pendingMaxEdge
-    let quality = pendingQuality
-    let wasRaw = pendingWasRawCapture || photo.isRawPhoto
+  // All pending capture ownership is managed on sessionQueue. The photo ID
+  // prevents an old delegate callback from completing a newer request.
+  private func cancelPendingCapture(reason: String) {
+    restoreContinuousExposureIfNeeded()
+    let call = pendingPhotoCall
     pendingPhotoCall = nil
+    pendingPhotoID = nil
+    pendingPhotoProcessing = false
     pendingCropRect = nil
     pendingMirror = false
     pendingRotation = 0
     pendingWasRawCapture = false
+    pendingScreenFlashFired = false
+    DispatchQueue.main.async { self.dismissRetinaFlashOverlay() }
+    call?.reject(reason)
+  }
 
-    if let error {
-      call.reject(error.localizedDescription)
-      return
+  private func finishCapture(_ call: CAPPluginCall, payload: [String: Any]? = nil, error: String? = nil) {
+    sessionQueue.async { [weak self] in
+      guard let self, self.pendingPhotoCall === call else { return }
+      self.pendingPhotoCall = nil
+      self.pendingPhotoID = nil
+      self.pendingPhotoProcessing = false
+      self.pendingCropRect = nil
+      self.pendingMirror = false
+      self.pendingRotation = 0
+      self.pendingWasRawCapture = false
+      self.pendingScreenFlashFired = false
+      if let error {
+        call.reject(error)
+      } else if let payload {
+        call.resolve(payload)
+      } else {
+        call.reject("CAPTURE_FAILED")
+      }
     }
-    guard let rawData = photo.fileDataRepresentation() else {
-      call.reject("Couldn’t decode captured photo.")
-      return
-    }
+  }
 
-    processingQueue.async { [weak self] in
-      guard let self else { return }
-      let decodedImg: CIImage?
-      if wasRaw {
-        if let rawFilter = CIRAWFilter(imageData: rawData, identifierHint: "com.adobe.raw-image") {
-          rawFilter.boostAmount = 0.3
-          rawFilter.sharpnessAmount = 0.15
-          rawFilter.luminanceNoiseReductionAmount = 0.35
-          rawFilter.colorNoiseReductionAmount = 0.6
-          rawFilter.isLensCorrectionEnabled = true
-          rawFilter.extendedDynamicRangeAmount = 0.0
-          if rawFilter.isLocalToneMapSupported {
-            rawFilter.localToneMapAmount = 0.0
+  func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+    sessionQueue.async { [weak self] in
+      guard let self, let call = self.pendingPhotoCall,
+            self.pendingPhotoID == photo.resolvedSettings.uniqueID,
+            !self.pendingPhotoProcessing else { return }
+      self.pendingPhotoProcessing = true
+      DispatchQueue.main.async {
+        self.dismissRetinaFlashOverlay()
+      }
+      self.restoreContinuousExposureIfNeeded()
+      let flashFired = self.pendingScreenFlashFired || photo.resolvedSettings.isFlashEnabled
+      let frontCam = self.isFrontCamera
+      let crop = self.pendingCropRect
+      let mirror = self.pendingMirror
+      let rotation = self.pendingRotation
+      let maxEdge = self.pendingMaxEdge
+      let quality = self.pendingQuality
+      let wasRaw = self.pendingWasRawCapture || photo.isRawPhoto
+
+      if let error {
+        self.finishCapture(call, error: error.localizedDescription)
+        return
+      }
+      guard let rawData = photo.fileDataRepresentation() else {
+        self.finishCapture(call, error: "Couldn’t decode captured photo.")
+        return
+      }
+
+      self.processingQueue.async { [weak self] in
+        guard let self else { return }
+        let decodedImg: CIImage?
+        if wasRaw {
+          if let rawFilter = CIRAWFilter(imageData: rawData, identifierHint: "com.adobe.raw-image") {
+            rawFilter.boostAmount = 0.3
+            rawFilter.sharpnessAmount = 0.15
+            rawFilter.luminanceNoiseReductionAmount = 0.35
+            rawFilter.colorNoiseReductionAmount = 0.6
+            rawFilter.isLensCorrectionEnabled = true
+            rawFilter.extendedDynamicRangeAmount = 0.0
+            if rawFilter.isLocalToneMapSupported {
+              rawFilter.localToneMapAmount = 0.0
+            }
+            decodedImg = rawFilter.outputImage
+          } else {
+            decodedImg = CIImage(data: rawData, options: [.applyOrientationProperty: true])
           }
-          decodedImg = rawFilter.outputImage
         } else {
           decodedImg = CIImage(data: rawData, options: [.applyOrientationProperty: true])
         }
-      } else {
-        decodedImg = CIImage(data: rawData, options: [.applyOrientationProperty: true])
-      }
-      guard var img = decodedImg else {
-        call.reject("Couldn’t decode captured photo.")
-        return
-      }
-      if let c = crop, c.width > 0.001, c.height > 0.001 {
-        let e = img.extent
-        let cx = max(0.0, min(1.0, c.origin.x))
-        let cy = max(0.0, min(1.0, c.origin.y))
-        let cw = max(0.001, min(1.0 - cx, c.size.width))
-        let ch = max(0.001, min(1.0 - cy, c.size.height))
-        let rect = CGRect(
-          x: e.minX + cx * e.width,
-          y: e.minY + (1.0 - cy - ch) * e.height,
-          width: cw * e.width,
-          height: ch * e.height
-        ).integral.intersection(e)
-        if !rect.isEmpty {
-          img = img.cropped(to: rect)
+        guard var img = decodedImg else {
+          self.finishCapture(call, error: "Couldn’t decode captured photo.")
+          return
         }
-      }
-      if rotation != 0 {
-        img = img.transformed(by: CGAffineTransform(rotationAngle: CGFloat(rotation) * .pi / 180.0))
-      }
-      if mirror {
-        img = img.transformed(by: CGAffineTransform(scaleX: -1, y: 1))
-      }
-      img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
-      let preScaleImg = img
-
-      let longest = max(img.extent.width, img.extent.height)
-      if maxEdge > 0 && longest > maxEdge {
-        let scale = maxEdge / longest
-        if let lanczos = CIFilter(name: "CILanczosScaleTransform") {
-          lanczos.setValue(img, forKey: kCIInputImageKey)
-          lanczos.setValue(scale, forKey: kCIInputScaleKey)
-          lanczos.setValue(1.0, forKey: kCIInputAspectRatioKey)
-          if let scaled = lanczos.outputImage {
-            img = scaled.transformed(by: CGAffineTransform(translationX: -scaled.extent.minX, y: -scaled.extent.minY))
+        if let c = crop, c.width > 0.001, c.height > 0.001 {
+          let e = img.extent
+          let cx = max(0.0, min(1.0, c.origin.x))
+          let cy = max(0.0, min(1.0, c.origin.y))
+          let cw = max(0.001, min(1.0 - cx, c.size.width))
+          let ch = max(0.001, min(1.0 - cy, c.size.height))
+          let rect = CGRect(
+            x: e.minX + cx * e.width,
+            y: e.minY + (1.0 - cy - ch) * e.height,
+            width: cw * e.width,
+            height: ch * e.height
+          ).integral.intersection(e)
+          if !rect.isEmpty {
+            img = img.cropped(to: rect)
           }
-        } else {
-          img = img.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-          img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
         }
-      }
+        if rotation != 0 {
+          img = img.transformed(by: CGAffineTransform(rotationAngle: CGFloat(rotation) * .pi / 180.0))
+        }
+        if mirror {
+          img = img.transformed(by: CGAffineTransform(scaleX: -1, y: 1))
+        }
+        img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+        let preScaleImg = img
 
-      let outW = Int(round(img.extent.width))
-      let outH = Int(round(img.extent.height))
-      let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-      guard let jpeg = self.ciContext.jpegRepresentation(
-        of: img,
-        colorSpace: colorSpace,
-        options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality]
-      ) else {
-        call.reject("Couldn’t encode captured photo.")
-        return
+        let longest = max(img.extent.width, img.extent.height)
+        if maxEdge > 0 && longest > maxEdge {
+          let scale = maxEdge / longest
+          if let lanczos = CIFilter(name: "CILanczosScaleTransform") {
+            lanczos.setValue(img, forKey: kCIInputImageKey)
+            lanczos.setValue(scale, forKey: kCIInputScaleKey)
+            lanczos.setValue(1.0, forKey: kCIInputAspectRatioKey)
+            if let scaled = lanczos.outputImage {
+              img = scaled.transformed(by: CGAffineTransform(translationX: -scaled.extent.minX, y: -scaled.extent.minY))
+            }
+          } else {
+            img = img.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+            img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+          }
+        }
+
+        let outW = Int(round(img.extent.width))
+        let outH = Int(round(img.extent.height))
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let jpeg = self.ciContext.jpegRepresentation(
+          of: img,
+          colorSpace: colorSpace,
+          options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality]
+        ) else {
+          self.finishCapture(call, error: "Couldn’t encode captured photo.")
+          return
+        }
+        let photoId = CameraFrameBufferStore.shared.storePhoto(data: jpeg)
+        var payload: [String: Any] = [
+          "photoUrl": "trouvaille-cam://photo/\(photoId)",
+          "width": outW,
+          "height": outH,
+          "flashFired": flashFired,
+          "frontCamera": frontCam,
+          "rotation": rotation,
+        ]
+        if let seg = self.generateSubjectMask(for: preScaleImg, outputWidth: outW, outputHeight: outH) {
+          let maskId = CameraFrameBufferStore.shared.storePhoto(data: seg.jpeg)
+          payload["maskUrl"] = "trouvaille-cam://photo/\(maskId)"
+          payload["faceCount"] = seg.faceCount
+        }
+        self.finishCapture(call, payload: payload)
       }
-      let photoId = CameraFrameBufferStore.shared.storePhoto(data: jpeg)
-      var payload: [String: Any] = [
-        "photoUrl": "trouvaille-cam://photo/\(photoId)",
-        "width": outW,
-        "height": outH,
-        "flashFired": flashFired,
-        "frontCamera": frontCam,
-        "rotation": rotation,
-      ]
-      if let seg = self.generateSubjectMask(for: preScaleImg, outputWidth: outW, outputHeight: outH) {
-        let maskId = CameraFrameBufferStore.shared.storePhoto(data: seg.jpeg)
-        payload["maskUrl"] = "trouvaille-cam://photo/\(maskId)"
-        payload["faceCount"] = seg.faceCount
-      }
-      call.resolve(payload)
     }
   }
 

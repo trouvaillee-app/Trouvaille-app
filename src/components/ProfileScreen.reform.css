@@ -1,0 +1,996 @@
+/* ==========================================================================
+   ProfileScreen — Option 3 "Immersive Spatial Glass" (Apple iOS 26 Liquid Glass)
+   Scoped cleanly to .profile-spatial & .profile-sheet so src/index.css stays untouched.
+   ========================================================================== */
+
+.profile-screen.profile-spatial {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  background: #0b0d12;
+  color: rgba(255, 255, 255, 0.96);
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] {
+  background: #e9ecf2;
+  color: #121419;
+}
+
+/* ── Full-Screen Color-Matched Heavily Blurred Spatial Ambient Backdrop ── */
+.profile-spatial-ambient {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 85% 48% at 50% 18%, rgba(86, 98, 122, 0.32), transparent 68%),
+    linear-gradient(180deg, #181c24 0%, #0e1016 48%, #090b0f 100%);
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-spatial-ambient {
+  background:
+    radial-gradient(ellipse 85% 48% at 50% 18%, rgba(168, 182, 206, 0.42), transparent 68%),
+    linear-gradient(180deg, #dfe4ee 0%, #ebeef4 50%, #f4f5f8 100%);
+}
+
+.profile-spatial-ambient-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 44%;
+  transform: scale(1.28);
+  filter: blur(56px) saturate(165%) brightness(0.46);
+  opacity: 0.96;
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-spatial-ambient-img {
+  filter: blur(58px) saturate(145%) brightness(0.96);
+  opacity: 0.44;
+}
+
+.profile-spatial-ambient-tint {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(360px 300px at 50% 42%, rgba(214, 206, 194, 0.16), transparent 72%),
+    linear-gradient(
+      180deg,
+      rgba(12, 14, 18, 0.08) 0%,
+      rgba(14, 17, 22, 0.36) 44%,
+      rgba(10, 12, 16, 0.64) 100%
+    );
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-spatial-ambient-tint {
+  background:
+    radial-gradient(360px 300px at 50% 42%, rgba(255, 255, 255, 0.42), transparent 72%),
+    linear-gradient(
+      180deg,
+      rgba(240, 243, 249, 0.06) 0%,
+      rgba(242, 244, 249, 0.56) 44%,
+      rgba(244, 246, 250, 0.84) 100%
+    );
+}
+
+/* ── Scrollable Foreground Layer ── */
+.profile-spatial-scroll {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  padding-bottom: calc(var(--bottom-inset) + 92px);
+}
+
+.profile-spatial-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* ── Top ~38% Crisp Gallery Hero Melting Seamlessly Into Ambient Canvas ── */
+.profile-spatial-hero {
+  position: relative;
+  width: 100%;
+  height: clamp(282px, 39.5dvh, 352px);
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 80% 70% at 50% 24%, rgba(112, 124, 148, 0.28), transparent 72%),
+    linear-gradient(180deg, #1d212b 0%, #10131a 68%, transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    #000000 0%,
+    #000000 56%,
+    rgba(0, 0, 0, 0.56) 76%,
+    rgba(0, 0, 0, 0) 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    #000000 0%,
+    #000000 56%,
+    rgba(0, 0, 0, 0.56) 76%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+.profile-spatial-hero-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+  display: block;
+}
+
+.profile-spatial-top-scrim {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: calc(var(--top-inset) + 52px);
+  z-index: 3;
+  background: linear-gradient(180deg, rgba(10, 12, 16, 0.42) 0%, rgba(10, 12, 16, 0) 100%);
+  pointer-events: none;
+}
+
+/* ── Centered Floating Studio Identity Over Soft Lower Transition ── */
+.profile-spatial-content {
+  position: relative;
+  z-index: 5;
+  margin-top: -54px;
+  padding: 0 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.profile-spatial-title {
+  margin: 0;
+  max-width: 100%;
+  text-align: center;
+  font-family: var(--font-ui);
+  font-size: 27px;
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.38);
+  overflow-wrap: anywhere;
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-spatial-title {
+  color: #111318;
+  text-shadow: 0 2px 16px rgba(255, 255, 255, 0.72);
+}
+
+.profile-spatial-actions {
+  margin-top: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Crisp White Sign In Pill */
+.profile-signin-pill {
+  height: 34px;
+  padding: 0 18px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffffff 0%, #eceef2 100%);
+  color: #0b0c0f;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-shrink: 0;
+  box-shadow:
+    0 6px 20px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 #ffffff;
+  transition: transform 150ms var(--spring), opacity 150ms ease;
+}
+
+.profile-signin-pill:active {
+  transform: scale(0.96);
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-signin-pill {
+  background: linear-gradient(180deg, #1b1d24 0%, #0d0e12 100%);
+  color: #ffffff;
+  box-shadow:
+    0 6px 18px rgba(15, 20, 32, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+/* Signed-in Account Handle Chip */
+.profile-account-chip {
+  height: 34px;
+  max-width: min(210px, 60vw);
+  padding: 0 14px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: #0b0c0f;
+  background: linear-gradient(180deg, #ffffff 0%, #eceef2 100%);
+  box-shadow:
+    0 6px 20px rgba(0, 0, 0, 0.30),
+    inset 0 1px 0 #ffffff;
+  transition: transform 150ms var(--spring);
+}
+
+.profile-account-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-account-chip:active {
+  transform: scale(0.96);
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-account-chip {
+  background: linear-gradient(180deg, #1b1d24 0%, #0d0e12 100%);
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(15, 20, 32, 0.20);
+}
+
+/* Frosted Liquid Glass Pro Badge Button */
+.profile-pro-chip {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.95);
+  background-color: rgba(255, 255, 255, 0.12);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.20), rgba(255, 255, 255, 0.06));
+  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.36),
+    0 6px 18px rgba(0, 0, 0, 0.24);
+  transition: transform 150ms var(--spring);
+}
+
+.profile-pro-chip:active {
+  transform: scale(0.96);
+}
+
+.profile-pro-chip[data-active="true"] {
+  border-color: rgba(255, 255, 255, 0.34);
+  background-color: rgba(255, 255, 255, 0.18);
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-pro-chip {
+  color: #121419;
+  background-color: rgba(255, 255, 255, 0.68);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(235, 239, 247, 0.58));
+  border-color: rgba(15, 20, 32, 0.12);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.96),
+    0 6px 16px rgba(15, 20, 32, 0.10);
+}
+
+/* Inline Handle Edit Drawer (Only visible when tapping @handle) */
+.profile-spatial-handle-form {
+  margin-top: 12px;
+  width: 100%;
+  max-width: 320px;
+  padding: 6px 6px 6px 12px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background-color: rgba(20, 23, 31, 0.62);
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+.profile-spatial-handle-form > span {
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.64);
+}
+
+.profile-spatial-handle-form input {
+  min-width: 0;
+  flex: 1;
+  height: 34px;
+  background: transparent;
+  border: 0;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.profile-spatial-handle-form input:focus {
+  outline: none;
+}
+
+.profile-spatial-handle-save {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #0b0c0f;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.profile-spatial-handle-save:disabled {
+  opacity: 0.45;
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-spatial-handle-form {
+  background-color: rgba(255, 255, 255, 0.82);
+  border-color: rgba(15, 20, 32, 0.14);
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-spatial-handle-form > span {
+  color: rgba(18, 20, 25, 0.56);
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-spatial-handle-form input {
+  color: #121419;
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-spatial-handle-save {
+  background: #121419;
+  color: #ffffff;
+}
+
+.profile-spatial-handle-error {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #ffb8ac;
+  text-align: center;
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-spatial-handle-error {
+  color: #b42318;
+}
+
+/* ── Single-Line Translucent Liquid Glass Stat Pill ── */
+.profile-stat-pill {
+  margin-top: 14px;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background-color: rgba(255, 255, 255, 0.10);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.15), rgba(255, 255, 255, 0.05));
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.30);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.68);
+  max-width: 100%;
+}
+
+.profile-stat-pill button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-height: 32px;
+  align-items: center;
+  color: inherit;
+  white-space: nowrap;
+}
+
+.profile-stat-pill strong {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.profile-stat-dot {
+  width: 2.5px;
+  height: 2.5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.34);
+  flex-shrink: 0;
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-stat-pill {
+  background-color: rgba(255, 255, 255, 0.66);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(235, 239, 247, 0.54));
+  border-color: rgba(15, 20, 32, 0.11);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.96),
+    0 6px 16px rgba(15, 20, 32, 0.08);
+  color: rgba(18, 20, 25, 0.62);
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-stat-pill strong {
+  color: #121419;
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-stat-dot {
+  background: rgba(18, 20, 25, 0.28);
+}
+
+/* ── ONE Unified Frosted Liquid Glass 3-Row Group ── */
+.profile-unified-group {
+  margin-top: 22px;
+  width: 100%;
+  border-radius: 26px;
+  background-color: rgba(255, 255, 255, 0.08);
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.055) 50%,
+    rgba(255, 255, 255, 0.09) 100%
+  );
+  backdrop-filter: blur(34px) saturate(190%);
+  -webkit-backdrop-filter: blur(34px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.19);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.34),
+    0 18px 42px rgba(0, 0, 0, 0.34);
+  overflow: hidden;
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-unified-group {
+  background-color: rgba(255, 255, 255, 0.72);
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.90) 0%,
+    rgba(241, 244, 250, 0.64) 55%,
+    rgba(255, 255, 255, 0.80) 100%
+  );
+  border-color: rgba(15, 20, 32, 0.11);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.98),
+    0 14px 34px rgba(15, 20, 32, 0.10);
+}
+
+.profile-unified-row {
+  width: 100%;
+  min-height: 58px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  transition: background-color 140ms ease;
+}
+
+.profile-unified-row:active {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-unified-row:active {
+  background-color: rgba(15, 20, 32, 0.05);
+}
+
+.profile-unified-row + .profile-unified-row {
+  border-top: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-unified-row + .profile-unified-row {
+  border-top-color: rgba(15, 20, 32, 0.08);
+}
+
+.profile-unified-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  font-size: 14px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.96);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.profile-unified-left svg {
+  color: rgba(255, 255, 255, 0.72);
+  flex-shrink: 0;
+}
+
+.profile-unified-right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.58);
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-unified-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-unified-right svg {
+  flex-shrink: 0;
+  opacity: 0.76;
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-unified-left {
+  color: #121419;
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-unified-left svg {
+  color: rgba(18, 20, 25, 0.62);
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-unified-right {
+  color: rgba(18, 20, 25, 0.56);
+}
+
+@media (max-width: 382px) {
+  .profile-spatial-content {
+    padding: 0 15px;
+  }
+  .profile-unified-row {
+    padding: 0 14px;
+    gap: 8px;
+  }
+  .profile-unified-left {
+    font-size: 13.5px;
+    gap: 9px;
+  }
+  .profile-unified-right {
+    font-size: 11px;
+  }
+}
+
+/* ── Subtle Quiet Legal Footer Below the 3-Row Group ── */
+.profile-quiet-legal {
+  margin-top: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.46);
+}
+
+.profile-quiet-legal a {
+  padding: 6px 4px;
+  color: inherit;
+  text-decoration: none;
+  transition: color 140ms ease;
+}
+
+.profile-quiet-legal a:hover,
+.profile-quiet-legal a:active {
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-quiet-legal {
+  color: rgba(18, 20, 25, 0.52);
+}
+
+.profile-screen.profile-spatial[data-appearance="light"] .profile-quiet-legal a:hover,
+.profile-screen.profile-spatial[data-appearance="light"] .profile-quiet-legal a:active {
+  color: #121419;
+}
+
+/* ==========================================================================
+   Liquid Glass Sheets (Saved Looks & LUTs + Settings & Privacy)
+   ========================================================================== */
+.profile-sheet {
+  --glass-base: rgba(16, 20, 28, 0.82);
+  --glass-blur: 32px;
+}
+
+.profile-sheet.glass-sheet-light {
+  --glass-base: rgba(242, 245, 250, 0.88);
+}
+
+.profile-sheet .glass-sheet-content > header h2 {
+  font-family: var(--font-ui);
+  font-size: 21px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+}
+
+.profile-sheet .glass-sheet-footer {
+  padding: 8px 16px 11px;
+}
+
+.profile-sheet-body {
+  display: grid;
+  gap: 12px;
+  padding-top: 10px;
+}
+
+.profile-sheet-section {
+  display: grid;
+  gap: 6px;
+}
+
+.profile-sheet-kicker {
+  margin: 0;
+  padding-inline: 4px;
+  font-size: 10.5px;
+  font-weight: 620;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.profile-sheet.glass-sheet-light .profile-sheet-kicker {
+  color: rgba(18, 20, 25, 0.52);
+}
+
+/* Grouped Glass List inside Sheets */
+.profile-sheet-group {
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.profile-sheet.glass-sheet-light .profile-sheet-group {
+  background: rgba(255, 255, 255, 0.68);
+  border-color: rgba(15, 20, 32, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.profile-sheet-row,
+.profile-sheet-link {
+  width: 100%;
+  min-height: 41px;
+  padding: 7px 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 540;
+  transition: background-color 140ms ease;
+}
+
+.profile-sheet-dual {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.profile-sheet.glass-sheet-light .profile-sheet-dual {
+  border-top-color: rgba(15, 20, 32, 0.08);
+}
+
+.profile-sheet-dual > button {
+  min-height: 41px;
+  padding: 7px 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 560;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 140ms ease;
+}
+
+.profile-sheet-dual > button:active {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.profile-sheet-dual > button + button {
+  border-left: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.profile-sheet.glass-sheet-light .profile-sheet-dual > button + button {
+  border-left-color: rgba(15, 20, 32, 0.08);
+}
+
+.profile-sheet-dual svg {
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+
+/* Compact 3-pill Legal & Support Bar */
+.profile-sheet-legal-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.profile-sheet-legal-pill {
+  min-height: 38px;
+  padding: 0 8px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: background-color 140ms ease;
+}
+
+.profile-sheet-legal-pill:active {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.profile-sheet.glass-sheet-light .profile-sheet-legal-pill {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(15, 20, 32, 0.10);
+  color: #121419;
+  box-shadow: inset 0 1px 0 #ffffff;
+}
+
+.profile-sheet-legal-pill svg {
+  flex-shrink: 0;
+  opacity: 0.74;
+}
+
+.profile-sheet-row:active,
+.profile-sheet-link:active {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.profile-sheet.glass-sheet-light .profile-sheet-row:active,
+.profile-sheet.glass-sheet-light .profile-sheet-link:active {
+  background: rgba(15, 20, 32, 0.05);
+}
+
+.profile-sheet-row + .profile-sheet-row,
+.profile-sheet-row + .profile-sheet-link,
+.profile-sheet-link + .profile-sheet-row,
+.profile-sheet-link + .profile-sheet-link {
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.profile-sheet.glass-sheet-light .profile-sheet-row + .profile-sheet-row,
+.profile-sheet.glass-sheet-light .profile-sheet-row + .profile-sheet-link,
+.profile-sheet.glass-sheet-light .profile-sheet-link + .profile-sheet-row,
+.profile-sheet.glass-sheet-light .profile-sheet-link + .profile-sheet-link {
+  border-top-color: rgba(15, 20, 32, 0.08);
+}
+
+.profile-sheet-row-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.profile-sheet-row-label svg {
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+
+.profile-sheet-row-label strong {
+  font-size: 13.5px;
+  font-weight: 560;
+}
+
+.profile-sheet-row-sub {
+  display: block;
+  font-size: 11px;
+  font-weight: 480;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.profile-sheet.glass-sheet-light .profile-sheet-row-sub {
+  color: rgba(18, 20, 25, 0.54);
+}
+
+.profile-sheet-row-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 560;
+  color: rgba(255, 255, 255, 0.60);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-sheet.glass-sheet-light .profile-sheet-row-value {
+  color: rgba(18, 20, 25, 0.58);
+}
+
+.profile-sheet-row.profile-delete-action {
+  color: #ffb4a8;
+}
+
+.profile-sheet.glass-sheet-light .profile-sheet-row.profile-delete-action {
+  color: #b42318;
+}
+
+/* Segmented Appearance Switcher Inside Settings Sheet */
+.profile-sheet-segment {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 3px;
+  gap: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.profile-sheet.glass-sheet-light .profile-sheet-segment {
+  background: rgba(15, 20, 32, 0.06);
+  border-color: rgba(15, 20, 32, 0.09);
+}
+
+.profile-sheet-segment button {
+  min-height: 38px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 560;
+  color: rgba(255, 255, 255, 0.66);
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.profile-sheet-segment button[aria-pressed="true"] {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0.12));
+  color: #ffffff;
+  font-weight: 620;
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.36), 0 2px 8px rgba(0, 0, 0, 0.20);
+}
+
+.profile-sheet.glass-sheet-light .profile-sheet-segment button {
+  color: rgba(18, 20, 25, 0.62);
+}
+
+.profile-sheet.glass-sheet-light .profile-sheet-segment button[aria-pressed="true"] {
+  background: #ffffff;
+  color: #121419;
+  box-shadow: 0 2px 8px rgba(15, 20, 32, 0.12);
+}
+
+/* Saved Looks & LUTs Import Actions Bar */
+.profile-looks-import-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.profile-looks-import-btn {
+  min-height: 42px;
+  padding: 0 12px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transition: background-color 140ms ease, transform 140ms var(--spring);
+}
+
+.profile-looks-import-btn:active {
+  transform: scale(0.97);
+}
+
+.profile-looks-import-btn[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.20);
+  border-color: rgba(255, 255, 255, 0.30);
+}
+
+.profile-sheet.glass-sheet-light .profile-looks-import-btn {
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(15, 20, 32, 0.12);
+  color: #121419;
+  box-shadow: inset 0 1px 0 #ffffff, 0 2px 8px rgba(15, 20, 32, 0.06);
+}
+
+.profile-trv1-panel {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.profile-sheet.glass-sheet-light .profile-trv1-panel {
+  background: rgba(255, 255, 255, 0.68);
+  border-color: rgba(15, 20, 32, 0.10);
+}
+
+.profile-trv1-panel label {
+  font-size: 12px;
+  line-height: 1.4;
+  opacity: 0.78;
+}
+
+.profile-trv1-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.profile-trv1-actions button {
+  min-height: 38px;
+  padding: 0 15px;
+}
+
+.profile-sheet-note {
+  margin: 0;
+  padding-inline: 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.56);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.profile-sheet-note svg {
+  flex-shrink: 0;
+}
+
+.profile-sheet.glass-sheet-light .profile-sheet-note {
+  color: rgba(18, 20, 25, 0.58);
+}
+
+.profile-sheet-version {
+  margin: 2px 0 0;
+  text-align: center;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.42);
+  font-variant-numeric: tabular-nums;
+}
+
+.profile-sheet.glass-sheet-light .profile-sheet-version {
+  color: rgba(18, 20, 25, 0.46);
+}
+
+/* Parked Rolls strip inside Settings Film Locker */
+.profile-sheet-parked {
+  padding: 10px 14px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  display: grid;
+  gap: 8px;
+}
+
+.profile-sheet.glass-sheet-light .profile-sheet-parked {
+  border-top-color: rgba(15, 20, 32, 0.08);
+}
+
+.profile-sheet-parked-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  opacity: 0.62;
+}
