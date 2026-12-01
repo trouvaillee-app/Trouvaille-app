@@ -2342,8 +2342,11 @@ async function drawFramePreset(
 
     // Bottom glowing orange triangle arrows (► 2  ►  ►)
     const botSpace = H - (py + ph);
-    const botOffset = Math.min(38, Math.max(26, Math.round(botSpace * 0.44)));
-    const botRebY = Math.min(H - 22, py + ph + botOffset);
+    const tightBotRebate = botSpace < 105;
+    const botOffset = tightBotRebate
+      ? Math.max(18, Math.round(botSpace * 0.34))
+      : Math.min(38, Math.max(26, Math.round(botSpace * 0.44)));
+    const botRebY = Math.min(H - (tightBotRebate && creditsText ? 34 : 22), py + ph + botOffset);
     const triW = Math.round(Math.max(20, Math.min(26, botOffset * 0.72)));
     const triH = Math.round(triW * 0.54);
     const drawArrow = (ax: number, ay: number) => {
@@ -2377,7 +2380,17 @@ async function drawFramePreset(
       ctx.fillText(options.title.trim(), W / 2, Math.min(H - 28, botRebY + Math.max(26, Math.round(botSpace * 0.34))), pw);
       ctx.restore();
     }
-    drawCreditMark(ctx, W / 2, H - 12, creditsText, "rgba(244,240,232,0.46)", logoDark);
+    if (tightBotRebate && creditsText.trim()) {
+      ctx.save();
+      ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+      ctx.fillStyle = "rgba(244,240,232,0.4)";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillText(creditsText.split("").join("\u200A"), W / 2, H - 9, W * 0.88);
+      ctx.restore();
+    } else {
+      drawCreditMark(ctx, W / 2, H - 12, creditsText, "rgba(244,240,232,0.46)", logoDark);
+    }
     return;
   }
 
@@ -2566,7 +2579,8 @@ async function drawFramePreset(
     if (options.title.trim()) {
       drawFrameTitle(ctx, options, Math.min(H - 42, py + ph + 52), pw, "rgba(244,240,232,0.9)", env.scale);
     }
-    drawCreditMark(ctx, W / 2, H - 18, creditsText, "rgba(244,240,232,0.48)", logoDark);
+    const super8BotSpace = H - (py + ph);
+    drawCreditMark(ctx, W / 2, H - 18, creditsText, "rgba(244,240,232,0.48)", super8BotSpace >= 96 ? logoDark : null);
     return;
   }
 
@@ -3379,7 +3393,8 @@ async function drawFramePreset(
       if (options.title.trim()) {
         drawFrameTitle(ctx, options, H - 14, W * 0.78, "#26231e", env.scale);
       } else {
-        drawCreditMark(ctx, W / 2, H - 12, creditsText, "rgba(76,72,66,0.52)", logoLight);
+        const lightBotSpace = H - (s2.y + s2.h);
+        drawCreditMark(ctx, W / 2, H - 14, creditsText, "rgba(76,72,66,0.52)", lightBotSpace >= 76 ? logoLight : null);
       }
       return;
     }
@@ -3504,7 +3519,8 @@ async function drawFramePreset(
     if (options.title.trim()) {
       drawFrameTitle(ctx, options, H - 14, W * 0.78, "#f4efe6", env.scale);
     } else {
-      drawCreditMark(ctx, W / 2, H - 12, creditsText, "rgba(244,240,232,0.46)", logoDark);
+      const darkBotSpace = H - (d2.y + d2.h);
+      drawCreditMark(ctx, W / 2, H - 14, creditsText, "rgba(244,240,232,0.46)", darkBotSpace >= 76 ? logoDark : null);
     }
     return;
   }

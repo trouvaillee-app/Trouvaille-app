@@ -357,6 +357,7 @@ export function ComposeScreen({
           if (
             draft.titleFont === "instrument-italic"
             || draft.layout === "magazine-cover"
+            || draft.layout === "monograph"
             || draft.layout === "poetry-frames"
             || draft.layout === "photo-dump"
             || draft.layout === "spiral-journal"
