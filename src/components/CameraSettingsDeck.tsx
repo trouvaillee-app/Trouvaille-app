@@ -347,7 +347,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     { id: "wb", label: "WB", Icon: Contrast, dot: wbIsCustom },
     { id: "ev", label: "EV", Icon: Sun, dot: lightOffset !== 0 },
     { id: "timer", label: "Timer", Icon: Timer, dot: delay > 0 },
-    { id: "guides", label: "Guides", Icon: Grid2x2, dot: guide !== "off" || levelEnabled },
+    { id: "guides", label: "Guides", Icon: Grid2x2, dot: modeMeta.guides.modified },
     { id: "tune", label: "Tune", Icon: SlidersHorizontal, dot: anyTuneCustom },
     { id: "stamp", label: "Stamp", Icon: CalendarDays, dot: Boolean(cameraDateStamp.dateStamp) },
     { id: "prefs", label: "Prefs", Icon: Settings2, dot: mirrorCamera || doubleExposure || preserveCameraSettings },

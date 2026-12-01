@@ -4,8 +4,9 @@ import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
 import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, CircleDot, Contrast, Crop, Download, Droplet, Focus, Layers2, Maximize2, Minimize2, Palette, Pause, Play, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload, Volume2, VolumeX, X } from "lucide-react";
 import type { FilmStockId, RecipeCrop, RecipeValues, RollPhotoItem, SavedLookPreset, VideoMediaMeta } from "@/types";
-import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
-import { getFilmMood } from "@/lib/filmMoods";
+import { createDefaultRecipe, FILM_STOCKS, getFilmStock, getStocksForTab } from "@/lib/filmStocks";
+import { FILM_MOODS, getFilmMood } from "@/lib/filmMoods";
+import { FILM_TONES } from "@/lib/filmTones";
 import {
   createLayeredLookRecipe,
   createLookRecipe,
@@ -27,8 +28,6 @@ import { triggerSelectionHaptic } from "@/lib/haptics";
 import { playDialTick } from "@/lib/soundEffects";
 import { FilmCanvas } from "./FilmCanvas";
 import { FilmVideoCanvas } from "./FilmVideoCanvas";
-import { FilmMoodPicker } from "./FilmMoodPicker";
-import { FilmTonePicker } from "./FilmTonePicker";
 import { OpticPresetPicker } from "./OpticPresetPicker";
 import { GlassSheet } from "./GlassSheet";
 import { DateStampSheet } from "./DateStampControls";
@@ -64,9 +63,14 @@ function grainSizeToSlider(scale: number): number {
   return Math.max(0, Math.min(100, Math.round(((scale - 0.55) / 1.35) * 100)));
 }
 
-const stockPreviews = FILM_STOCKS.map((film) => createDefaultRecipe(film.id, false));
+const filmTabStocks = getStocksForTab("film");
+const moodTabStocks = getStocksForTab("mood");
+const toneTabStocks = getStocksForTab("tone");
+const stockPreviewRecipes = new Map<FilmStockId, RecipeValues>(
+  FILM_STOCKS.map((film) => [film.id, createDefaultRecipe(film.id, false)]),
+);
 const originalPreview = createLookRecipe("aster-400", { kind: "original" }, false);
-const filmSections = ["Emulsion", "Mood", "Hues", "LUTs"] as const;
+const filmSections = ["Film", "Mood", "Tones", "LUTs"] as const;
 const MAX_HISTORY = 25;
 
 export function DevelopScreen({
@@ -535,7 +539,7 @@ export function DevelopScreen({
   const [tool, setTool] = useState<ToolId>("light");
   const [original, setOriginal] = useState(false);
   const [stockPicker, setStockPicker] = useState(false);
-  const [filmSection, setFilmSection] = useState<(typeof filmSections)[number]>("Emulsion");
+  const [filmSection, setFilmSection] = useState<(typeof filmSections)[number]>("Film");
   const [opticCategory, setOpticCategory] = useState<ActiveFilmOpticCategory>();
   const [cropOpen, setCropOpen] = useState(false);
   const [stampOpen, setStampOpen] = useState(false);
@@ -743,12 +747,37 @@ export function DevelopScreen({
           opticsIntensity: recipe.opticsIntensity,
         }));
       }
+      void triggerSelectionHaptic();
       setStockPicker(false);
       return;
     }
     const nextLayers = updateLookLayers(activeLayers, { kind: "stock" }, true, { keepIfSameStock: id !== recipe.stock });
     commitRecipe(withPreservedMetadata(createLayeredLookRecipe(id, nextLayers, recipe.dateStamp, opticsIntensity)));
     void triggerSelectionHaptic();
+  };
+
+  const moodPreviewRecipes = useMemo(
+    () =>
+      FILM_MOODS.map((mood) => ({
+        ...createLookRecipe(recipe.stock, { kind: "mood", id: mood.id }, false),
+        flashFired: recipe.flashFired,
+      })),
+    [recipe.stock, recipe.flashFired],
+  );
+
+  const tonePreviewRecipes = useMemo(
+    () => FILM_TONES.map((tone) => createLookRecipe(recipe.stock, { kind: "tone", id: tone.id }, false)),
+    [recipe.stock],
+  );
+
+  const openStockPicker = () => {
+    if (recipe.customLutData) setFilmSection("LUTs");
+    else if (!stockLook && recipe.mood) setFilmSection("Mood");
+    else if (!stockLook && recipe.tone) setFilmSection("Tones");
+    else if (stockLook && moodTabStocks.some((s) => s.id === recipe.stock)) setFilmSection("Mood");
+    else if (stockLook && toneTabStocks.some((s) => s.id === recipe.stock)) setFilmSection("Tones");
+    else setFilmSection("Film");
+    setStockPicker(true);
   };
 
   const changeLook = (look: CameraLook) => {
@@ -905,12 +934,15 @@ export function DevelopScreen({
             >
               {hudMinimized ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
             </button>
+          </div>
+
+          <div className="develop-header-center">
             <h1 className="sr-only">Develop</h1>
             <button
               type="button"
               className="liquid-glass liquid-pill develop-look-pill"
               aria-label={`Film settings: ${displayedLook}`}
-              onClick={() => setStockPicker(true)}
+              onClick={openStockPicker}
             >
               <span className="develop-emulsion-dot" data-original={originalLook ? "" : undefined} aria-hidden="true" />
               <span>{recipe.customLutName ?? displayedLook}</span>
@@ -919,49 +951,24 @@ export function DevelopScreen({
           </div>
 
           <div className="develop-header-right">
-            {isVideo && (
+            {!hudMinimized && (
               <button
                 type="button"
-                className={`liquid-glass develop-top-orb${effectiveMuted ? " is-muted" : ""}`}
-                aria-label={effectiveMuted ? "Unmute audio" : "Mute audio"}
-                aria-pressed={!effectiveMuted}
-                onClick={() => {
-                  patchVideoMeta({ muted: !effectiveMuted });
-                  void triggerSelectionHaptic();
-                }}
+                className="develop-save-pill"
+                aria-label={isVideo ? "Export graded video" : "Save to Photos"}
+                disabled={savingDirect || exporting}
+                onClick={() => void saveDirectToPhotos()}
               >
-                {effectiveMuted ? <VolumeX size={15} aria-hidden="true" /> : <Volume2 size={15} aria-hidden="true" />}
+                {savedDirectNotice ? (
+                  <>
+                    <Check size={13} aria-hidden="true" />
+                    <span>Saved</span>
+                  </>
+                ) : (
+                  <span>Save</span>
+                )}
               </button>
             )}
-            <button
-              type="button"
-              className={`liquid-glass develop-top-orb${hasDateStamp ? " is-amber" : ""}`}
-              aria-label="Date stamp"
-              aria-pressed={hasDateStamp}
-              aria-expanded={stampOpen}
-              onClick={() => {
-                setStampOpen(true);
-                void triggerSelectionHaptic();
-              }}
-            >
-              <CalendarDays size={15} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="develop-save-pill"
-              aria-label={isVideo ? "Export graded video" : "Save to Photos"}
-              disabled={savingDirect || exporting}
-              onClick={() => void saveDirectToPhotos()}
-            >
-              {savedDirectNotice ? (
-                <>
-                  <Check size={13} aria-hidden="true" />
-                  <span>Saved</span>
-                </>
-              ) : (
-                <span>Save</span>
-              )}
-            </button>
             <button
               type="button"
               className="liquid-glass develop-top-orb"
@@ -976,33 +983,53 @@ export function DevelopScreen({
 
         {hudMinimized && (
           <div className="hud-restore-bar">
-            {(exportError || savingDirect || savedDirectNotice) && (
-              <p className="editor-note text-center" role={exportError ? "alert" : "status"}>
-                {exportError || (savingDirect ? "Saving to Photos…" : savedDirectNotice)}
+            {exportError && (
+              <p className="editor-note text-center" role="alert">
+                {exportError}
               </p>
             )}
+            {videoExportProgress !== null ? (
+              <div className="liquid-glass flex items-center justify-between gap-3 rounded-full px-3.5 py-2 text-xs text-white" role="status">
+                <span>Exporting graded video · {Math.round(videoExportProgress * 100)}%</span>
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold"
+                  onClick={() => videoExportAbortRef.current?.abort()}
+                >
+                  <X size={12} aria-hidden="true" /> Cancel
+                </button>
+              </div>
+            ) : (savingDirect || savedDirectNotice) ? (
+              <p className="editor-note text-center" role="status">
+                {savingDirect ? "Saving to Photos…" : savedDirectNotice}
+              </p>
+            ) : null}
             <div className="hud-restore-pills">
               <button
                 type="button"
-                className="liquid-glass liquid-pill hud-restore-btn"
-                onClick={() => { setHudMinimized(false); void triggerSelectionHaptic(); }}
-              >
-                <SlidersHorizontal size={14} aria-hidden="true" /> Show controls
-              </button>
-              <button
-                type="button"
                 className="liquid-glass liquid-pill hud-restore-save"
+                aria-label={isVideo ? "Export graded video" : "Save to Photos"}
                 disabled={savingDirect || exporting}
                 onClick={() => void saveDirectToPhotos()}
               >
                 {savedDirectNotice ? <Check size={14} aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}
-                {savedDirectNotice ? "Saved" : "Save"}
+                <span>{savedDirectNotice ? "Saved" : "Save"}</span>
+              </button>
+              <button
+                type="button"
+                className="liquid-glass liquid-pill hud-restore-btn"
+                aria-label="Show controls"
+                onClick={() => { setHudMinimized(false); void triggerSelectionHaptic(); }}
+              >
+                <SlidersHorizontal size={14} aria-hidden="true" />
+                <span>Controls</span>
               </button>
             </div>
           </div>
         )}
 
-        <div className="develop-dock" aria-hidden={hudMinimized || undefined}>
+        {!hudMinimized && (
+        <div className="develop-dock">
           {photo.parentRecipe && <p className="editor-note">Remix of {photo.parentRecipe.title} by @{photo.parentRecipe.authorHandle}</p>}
           {exportError && <p className="editor-note text-center" role="alert">{exportError}</p>}
           {videoExportProgress !== null ? (
@@ -1020,6 +1047,44 @@ export function DevelopScreen({
             <p className="editor-note text-center" role="status">{savingDirect ? "Saving to Photos…" : isVideo ? "Preparing video…" : "Preparing photo…"}</p>
           ) : null}
           {savedDirectNotice && !savingDirect && <p className="editor-note text-center" role="status">{savedDirectNotice}</p>}
+
+          <div className="develop-utility-row" role="group" aria-label="Preview controls">
+            <button
+              type="button"
+              className="liquid-glass develop-utility-pill is-compare"
+              aria-label="Compare with original"
+              aria-pressed={original}
+              onPointerDown={(event) => {
+                if (event.button !== 0) return;
+                event.currentTarget.setPointerCapture(event.pointerId);
+                setOriginal(true);
+              }}
+              onLostPointerCapture={() => setOriginal(false)}
+              onPointerUp={() => setOriginal(false)}
+              onPointerCancel={() => setOriginal(false)}
+              onBlur={() => setOriginal(false)}
+              onClick={(event) => { if (event.detail === 0) setOriginal(!original); }}
+            >
+              <Contrast size={14} strokeWidth={1.85} aria-hidden="true" />
+              <span>Original</span>
+            </button>
+
+            {isVideo && (
+              <button
+                type="button"
+                className={`liquid-glass develop-utility-pill develop-sound-pill${effectiveMuted ? " is-muted" : ""}`}
+                aria-label={effectiveMuted ? "Unmute sound" : "Mute sound"}
+                aria-pressed={!effectiveMuted}
+                onClick={() => {
+                  patchVideoMeta({ muted: !effectiveMuted });
+                  void triggerSelectionHaptic();
+                }}
+              >
+                {effectiveMuted ? <VolumeX size={14} strokeWidth={1.85} aria-hidden="true" /> : <Volume2 size={14} strokeWidth={1.85} aria-hidden="true" />}
+                <span>Sound</span>
+              </button>
+            )}
+          </div>
 
           {isVideo && (
             <div
@@ -1321,25 +1386,6 @@ export function DevelopScreen({
             <div className="develop-bottom-tools" role="group" aria-label="Develop mode actions">
               <button
                 type="button"
-                className="develop-bottom-tool is-compare"
-                aria-label="Compare with original"
-                aria-pressed={original}
-                onPointerDown={(event) => {
-                  if (event.button !== 0) return;
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                  setOriginal(true);
-                }}
-                onLostPointerCapture={() => setOriginal(false)}
-                onPointerUp={() => setOriginal(false)}
-                onPointerCancel={() => setOriginal(false)}
-                onBlur={() => setOriginal(false)}
-                onClick={(event) => { if (event.detail === 0) setOriginal(!original); }}
-              >
-                <Contrast size={15} strokeWidth={1.8} aria-hidden="true" />
-                <span>Original</span>
-              </button>
-              <button
-                type="button"
                 className="develop-bottom-tool"
                 aria-label="Crop & straighten"
                 aria-pressed={cropOpen}
@@ -1351,12 +1397,24 @@ export function DevelopScreen({
               </button>
               <button
                 type="button"
-                className={`develop-bottom-tool${!original && !cropOpen ? " is-active" : ""}`}
-                aria-pressed={!original && !cropOpen}
+                className={`develop-bottom-tool${!cropOpen && !stampOpen ? " is-active" : ""}`}
+                aria-pressed={!cropOpen && !stampOpen}
                 onClick={() => { setOriginal(false); void triggerSelectionHaptic(); }}
               >
                 <Sun size={15} strokeWidth={1.85} aria-hidden="true" />
                 <span>Adjust</span>
+              </button>
+              <button
+                type="button"
+                className="develop-bottom-tool"
+                aria-label="Date stamp"
+                aria-pressed={stampOpen}
+                aria-expanded={stampOpen}
+                data-modified={hasDateStamp ? "" : undefined}
+                onClick={() => { setStampOpen(true); void triggerSelectionHaptic(); }}
+              >
+                <CalendarDays size={15} strokeWidth={1.8} aria-hidden="true" />
+                <span>Date</span>
               </button>
               <button
                 type="button"
@@ -1369,6 +1427,7 @@ export function DevelopScreen({
             </div>
           </div>
         </div>
+        )}
       </div>
       {stockPicker && (
         <GlassSheet
@@ -1387,49 +1446,140 @@ export function DevelopScreen({
           {dualPreset && (
             <p className="editor-note">Dual preset active · {displayedLook}</p>
           )}
-          {filmSection === "Emulsion" && <div className="capture-film-picker capture-stock-strip" role="group" aria-label="Film stocks">
-            <button type="button" aria-pressed={originalLook} onClick={() => changeLook({ kind: "original" })}>
-              <span className="capture-film-thumbnail">
-                <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={originalPreview} targetWidth={126} targetHeight={160} />
-              </span>
-              <span>Original</span>
-            </button>
-            {FILM_STOCKS.map((film, idx) => {
-              const active = stockLook && recipe.stock === film.id;
-              const badge = active ? getLayerBadge((layer) => layer.kind === "stock") : undefined;
-              return (
-                <button
-                  key={film.id}
-                  type="button"
-                  aria-pressed={active}
-                  aria-label={`${film.name} ${film.iso}`}
-                  onClick={() => switchStock(film.id)}
-                >
-                  <span className="capture-film-thumbnail">
-                    <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={stockPreviews[idx]} targetWidth={126} targetHeight={160} />
-                    {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
-                  </span>
-                  <span>{film.name}</span>
-                  <small>{film.iso}</small>
-                </button>
-              );
-            })}
-          </div>}
+          {filmSection === "Film" && (
+            <div key="film" className="capture-film-picker capture-stock-strip" role="group" aria-label="Film stocks">
+              <button type="button" aria-pressed={originalLook} onClick={() => changeLook({ kind: "original" })}>
+                <span className="capture-film-thumbnail">
+                  <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={originalPreview} targetWidth={126} targetHeight={160} />
+                </span>
+                <span>Original</span>
+              </button>
+              {filmTabStocks.map((film) => {
+                const active = stockLook && recipe.stock === film.id;
+                const badge = active ? getLayerBadge((layer) => layer.kind === "stock") : undefined;
+                const previewRecipe = stockPreviewRecipes.get(film.id) ?? createDefaultRecipe(film.id, false);
+                return (
+                  <button
+                    key={film.id}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={`${film.name} ${film.iso}`}
+                    onClick={() => switchStock(film.id)}
+                  >
+                    <span className="capture-film-thumbnail">
+                      <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={previewRecipe} targetWidth={126} targetHeight={160} />
+                      {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
+                    </span>
+                    <span>{film.name}</span>
+                    <small>{film.iso}</small>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
-          {filmSection === "Mood" && <FilmMoodPicker stock={recipe.stock} source={photo.originalDataUrl} flashFired={recipe.flashFired}
-            selected={recipe.mood}
-            original={originalLook}
-            layerBadge={getLayerBadge((layer) => layer.kind === "mood")}
-            onSelect={(id) => changeLook(id ? { kind: "mood", id } : { kind: "stock" })} />}
+          {filmSection === "Mood" && (
+            <div key="mood" className="capture-film-picker capture-stock-strip" role="group" aria-label="Mood presets">
+              <button type="button" aria-pressed={originalLook} onClick={() => changeLook({ kind: "original" })}>
+                <span className="capture-film-thumbnail">
+                  <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={originalPreview} targetWidth={126} targetHeight={160} />
+                </span>
+                <span>Original</span>
+              </button>
+              {moodTabStocks.map((film) => {
+                const active = stockLook && recipe.stock === film.id;
+                const badge = active ? getLayerBadge((layer) => layer.kind === "stock") : undefined;
+                const previewRecipe = stockPreviewRecipes.get(film.id) ?? createDefaultRecipe(film.id, false);
+                return (
+                  <button
+                    key={film.id}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={`${film.name} ${film.iso}`}
+                    onClick={() => switchStock(film.id)}
+                  >
+                    <span className="capture-film-thumbnail">
+                      <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={previewRecipe} targetWidth={126} targetHeight={160} />
+                      {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
+                    </span>
+                    <span>{film.name}</span>
+                    <small>{film.iso}</small>
+                  </button>
+                );
+              })}
+              {FILM_MOODS.map((mood, idx) => {
+                const active = recipe.mood === mood.id;
+                const badge = active ? getLayerBadge((layer) => layer.kind === "mood") : undefined;
+                return (
+                  <button
+                    key={mood.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => changeLook({ kind: "mood", id: mood.id })}
+                  >
+                    <span className="capture-film-thumbnail">
+                      <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={moodPreviewRecipes[idx]} targetWidth={126} targetHeight={160} />
+                      {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
+                    </span>
+                    <span>{mood.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
-          {filmSection === "Hues" && <FilmTonePicker stock={recipe.stock} source={photo.originalDataUrl}
-            selected={recipe.tone}
-            original={originalLook}
-            layerBadge={getLayerBadge((layer) => layer.kind === "tone")}
-            onSelect={(id) => changeLook(id ? { kind: "tone", id } : { kind: "stock" })} />}
+          {filmSection === "Tones" && (
+            <div key="tone" className="capture-film-picker capture-stock-strip" role="group" aria-label="Film tones">
+              <button type="button" aria-pressed={originalLook} onClick={() => changeLook({ kind: "original" })}>
+                <span className="capture-film-thumbnail">
+                  <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={originalPreview} targetWidth={126} targetHeight={160} />
+                </span>
+                <span>Original</span>
+              </button>
+              {toneTabStocks.map((film) => {
+                const active = stockLook && recipe.stock === film.id;
+                const badge = active ? getLayerBadge((layer) => layer.kind === "stock") : undefined;
+                const previewRecipe = stockPreviewRecipes.get(film.id) ?? createDefaultRecipe(film.id, false);
+                return (
+                  <button
+                    key={film.id}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={`${film.name} ${film.iso}`}
+                    onClick={() => switchStock(film.id)}
+                  >
+                    <span className="capture-film-thumbnail">
+                      <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={previewRecipe} targetWidth={126} targetHeight={160} />
+                      {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
+                    </span>
+                    <span>{film.name}</span>
+                    <small>{film.iso}</small>
+                  </button>
+                );
+              })}
+              {FILM_TONES.map((tone, idx) => {
+                const active = recipe.tone === tone.id;
+                const badge = active ? getLayerBadge((layer) => layer.kind === "tone") : undefined;
+                return (
+                  <button
+                    key={tone.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => changeLook({ kind: "tone", id: tone.id })}
+                  >
+                    <span className="capture-film-thumbnail">
+                      <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={tonePreviewRecipes[idx]} targetWidth={126} targetHeight={160} />
+                      {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
+                    </span>
+                    <span>{tone.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {filmSection === "LUTs" && (
-              <div className="capture-film-picker capture-stock-strip" role="group" aria-label="Custom LUTs and saved looks">
+              <div key="luts" className="capture-film-picker capture-stock-strip" role="group" aria-label="Custom LUTs and saved looks">
                 <input
                   ref={cubeInputRef}
                   type="file"

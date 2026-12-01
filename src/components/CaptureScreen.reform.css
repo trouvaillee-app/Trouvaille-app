@@ -53,7 +53,16 @@
 }
 
 .capture-screen .capture-aspect-pill[data-active] {
-  --glass-base: rgba(255, 255, 255, 0.22);
+  --glass-base: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.44),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28),
+    0 4px 12px rgba(0, 0, 0, 0.34);
+}
+
+.capture-screen .capture-aspect-pill:hover:not(:disabled) {
+  --glass-base: rgba(34, 40, 52, 0.60);
   color: #ffffff;
 }
 
@@ -84,13 +93,21 @@
   width: 32px;
   height: 32px;
   border-radius: 50%;
+  border: 1px solid transparent;
   color: rgba(255, 253, 248, 0.90);
-  transition: background-color 140ms ease, color 140ms ease, transform 140ms var(--spring);
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 140ms var(--spring);
+}
+
+.capture-screen .capture-header-actions button:hover:not(:disabled) {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.08) 100%);
+  border-color: rgba(255, 255, 255, 0.20);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.26);
+  color: #ffffff;
 }
 
 .capture-screen .capture-header-actions button:active {
-  background: rgba(255, 255, 255, 0.16);
-  transform: scale(0.94);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.12) 100%);
+  transform: scale(0.93);
 }
 
 .capture-screen .capture-header-actions button:disabled {
@@ -98,14 +115,19 @@
 }
 
 .capture-screen .capture-header-actions button.is-amber {
-  background: rgba(255, 148, 54, 0.22);
-  color: #ffb267;
-  box-shadow: inset 0 0 0 1px rgba(255, 148, 54, 0.36);
+  background: linear-gradient(180deg, rgba(255, 166, 76, 0.30) 0%, rgba(255, 140, 44, 0.16) 100%);
+  border-color: rgba(255, 166, 76, 0.44);
+  color: #ffc07a;
+  box-shadow: inset 0 1px 0.5px rgba(255, 214, 166, 0.46), 0 3px 10px rgba(0, 0, 0, 0.30);
 }
 
 .capture-screen .capture-flash-trigger[aria-pressed="true"] {
-  color: #fff8dc;
-  background: rgba(255, 255, 255, 0.20);
+  color: #fff9e2;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.30) 0%, rgba(255, 255, 255, 0.15) 100%);
+  border-color: rgba(255, 255, 255, 0.30);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(22px) saturate(185%);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.44), 0 4px 12px rgba(0, 0, 0, 0.34);
 }
 
 /* Unified Spatial Video Capsule (Top-Right: [24fps v] | [Mic] | [Torch] | [Date]) */
@@ -131,18 +153,20 @@
   height: 32px;
   padding: 0 10px;
   border-radius: 999px;
-  border: 0;
+  border: 1px solid rgba(255, 255, 255, 0.28);
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.14));
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.44), 0 2px 8px rgba(0, 0, 0, 0.25);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.14) 100%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(22px) saturate(185%);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.42), 0 4px 12px rgba(0, 0, 0, 0.34);
   font: 600 11.5px/1 var(--font-ui);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
   color: #ffffff;
   white-space: nowrap;
-  transition: transform 140ms var(--spring), opacity 140ms ease;
+  transition: transform 140ms var(--spring), opacity 140ms ease, background 140ms ease;
 }
 
 .capture-screen .vc-fps-btn:active {
@@ -165,12 +189,18 @@
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  border: 0;
+  border: 1px solid transparent;
   background: transparent;
   display: grid;
   place-items: center;
   color: rgba(255, 253, 248, 0.88);
-  transition: background-color 140ms ease, color 140ms ease, transform 140ms var(--spring);
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 140ms var(--spring);
+}
+
+.capture-screen .vc-icon-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.08) 100%);
+  border-color: rgba(255, 255, 255, 0.20);
+  color: #ffffff;
 }
 
 .capture-screen .vc-icon-btn:active {
@@ -182,7 +212,9 @@
 }
 
 .capture-screen .vc-icon-btn.is-active {
-  background: rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.14) 100%);
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.42), 0 4px 12px rgba(0, 0, 0, 0.34);
   color: #ffffff;
 }
 
@@ -191,9 +223,10 @@
 }
 
 .capture-screen .vc-icon-btn.is-amber {
-  background: rgba(255, 148, 54, 0.22);
-  color: #ffb267;
-  box-shadow: inset 0 0 0 1px rgba(255, 148, 54, 0.36);
+  background: linear-gradient(180deg, rgba(255, 166, 76, 0.30) 0%, rgba(255, 140, 44, 0.16) 100%);
+  border-color: rgba(255, 166, 76, 0.44);
+  color: #ffc07a;
+  box-shadow: inset 0 1px 0.5px rgba(255, 214, 166, 0.46), 0 3px 10px rgba(0, 0, 0, 0.30);
 }
 
 /* Compact Vertical Frosted FPS Popover Docked Directly Below [24fps v] */
@@ -241,7 +274,7 @@
 .capture-screen .fps-option {
   height: 30px;
   border-radius: 11px;
-  border: 0;
+  border: 1px solid transparent;
   background: transparent;
   display: flex;
   align-items: center;
@@ -250,12 +283,23 @@
   font: 600 12.5px/1 var(--font-ui);
   font-variant-numeric: tabular-nums;
   color: rgba(255, 253, 248, 0.64);
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 140ms var(--spring);
+}
+
+.capture-screen .fps-option:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.07) 100%);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: rgba(255, 253, 248, 0.94);
+}
+
+.capture-screen .fps-option:active {
+  transform: scale(0.95);
 }
 
 .capture-screen .fps-option.is-selected {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.13));
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.42), 0 2px 8px rgba(0, 0, 0, 0.24);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.14) 100%);
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.42), 0 4px 12px rgba(0, 0, 0, 0.34);
   color: #ffffff;
 }
 
@@ -435,10 +479,11 @@
   height: 32px;
   padding-inline: 4px;
   border-radius: 999px;
+  border: 1px solid transparent;
   font: 620 11px/1 var(--font-ui);
   font-variant-numeric: tabular-nums;
   color: rgba(255, 253, 248, 0.78);
-  transition: background-color 150ms ease, color 150ms ease, transform 140ms var(--spring);
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease, transform 140ms var(--spring);
 }
 
 .capture-screen .capture-zoom-stop::after {
@@ -447,10 +492,26 @@
   inset: -6px 0;
 }
 
+.capture-screen .capture-zoom-stop:hover:not(:disabled) {
+  color: rgba(255, 253, 248, 0.96);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.17) 0%, rgba(255, 255, 255, 0.08) 100%);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.capture-screen .capture-zoom-stop:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
 .capture-screen .capture-zoom-stop[aria-pressed="true"] {
   color: #ffffff;
-  background: rgba(255, 255, 255, 0.24);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.42), inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.14) 100%);
+  border-color: rgba(255, 255, 255, 0.28);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(22px) saturate(185%);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.42),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.14),
+    0 4px 12px rgba(0, 0, 0, 0.34);
 }
 
 .capture-screen .capture-zoom-stop:disabled {
@@ -510,10 +571,11 @@
   height: 30px;
   padding: 0 14px;
   border-radius: 999px;
+  border: 1px solid transparent;
   font: 600 12px/1 var(--font-ui);
   letter-spacing: 0.01em;
   color: rgba(255, 253, 248, 0.66);
-  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+  transition: background 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 160ms ease, transform 140ms var(--spring);
 }
 
 .capture-screen .capture-mode-capsule button::after {
@@ -522,12 +584,31 @@
   inset: -6px -2px;
 }
 
+.capture-screen .capture-mode-capsule button:hover:not(:disabled) {
+  color: rgba(255, 253, 248, 0.94);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.07) 100%);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.capture-screen .capture-mode-capsule button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
 .capture-screen .capture-mode-capsule button[aria-pressed="true"] {
   color: #ffffff;
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.14));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.14) 100%);
+  border-color: rgba(255, 255, 255, 0.28);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  backdrop-filter: blur(22px) saturate(185%);
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.44),
-    0 2px 8px rgba(0, 0, 0, 0.24);
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.42),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.14),
+    0 4px 12px rgba(0, 0, 0, 0.34);
+}
+
+.capture-screen .capture-dock-panel {
+  --glass-base: rgba(14, 17, 24, 0.62);
+  --glass-blur: 30px;
 }
 
 .capture-screen .capture-mode-capsule button:disabled {

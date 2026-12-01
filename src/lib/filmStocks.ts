@@ -1,4 +1,6 @@
-import type { FilmStockId, FilmStockSpec, RecipeValues } from "@/types";
+import type { FilmDrawerTab, FilmStockId, FilmStockSpec, RecipeValues } from "@/types";
+
+export type { FilmDrawerTab };
 
 const CURRENT_STOCK_SPECS: FilmStockSpec[] = [
   {
@@ -1281,7 +1283,49 @@ const ACTIVE_STOCK_IDS: FilmStockId[] = [
   "noir-800",
 ];
 
-export const FILM_STOCKS: FilmStockSpec[] = ACTIVE_STOCK_IDS.map((id) => ALL_STOCK_SPECS.find((s) => s.id === id)!);
+/** Curated partition of the 23 active stocks across Film (13), Mood (5), and Tones (5) drawer tabs. */
+const DRAWER_TAB_STOCK_IDS: Record<FilmDrawerTab, readonly FilmStockId[]> = {
+  film: [
+    "cine-2383",      // Meraki
+    "eterna-3513",    // Solace
+    "portra-atelier", // Aurelia
+    "classic-chrome", // Sonder
+    "tokyo-neg",      // Flaneur
+    "koda-64",        // Heirloom
+    "selenium-400",   // Elegy
+    "aster-400",      // Reverie
+    "portrait-400",   // Halcyon
+    "inst-c",         // Saudade
+    "flash-35",       // Candid
+    "ccd-200",        // Luster
+    "silver-50",      // Vellum
+  ],
+  mood: [
+    "halide-800t",    // Vesper
+    "pastel-400h",    // Ephemeral
+    "silver-bleach",  // Argent
+    "teal-200",       // Mirage
+    "noir-800",       // Umbra
+  ],
+  tone: [
+    "deepblue-200",   // Limerence
+    "superia-200",    // Verdant
+    "gold-100",       // Apricity
+    "chrome-200",     // Lucid
+    "aero-400",       // Vermilion
+  ],
+};
+
+const STOCK_DRAWER_TAB: Partial<Record<FilmStockId, FilmDrawerTab>> = {};
+for (const [tab, ids] of Object.entries(DRAWER_TAB_STOCK_IDS) as [FilmDrawerTab, readonly FilmStockId[]][]) {
+  for (const id of ids) STOCK_DRAWER_TAB[id] = tab;
+}
+
+export const FILM_STOCKS: FilmStockSpec[] = ACTIVE_STOCK_IDS.map((id) => {
+  const spec = ALL_STOCK_SPECS.find((s) => s.id === id)!;
+  const drawerTab = STOCK_DRAWER_TAB[id];
+  return drawerTab ? { ...spec, drawerTab } : spec;
+});
 export const LEGACY_FILM_STOCKS: FilmStockSpec[] = ALL_STOCK_SPECS.filter((s) => !ACTIVE_STOCK_IDS.includes(s.id));
 
 const STOCK_MAP: Record<FilmStockId, FilmStockSpec> = [...FILM_STOCKS, ...LEGACY_FILM_STOCKS].reduce(
@@ -1291,6 +1335,16 @@ const STOCK_MAP: Record<FilmStockId, FilmStockSpec> = [...FILM_STOCKS, ...LEGACY
   },
   {} as Record<FilmStockId, FilmStockSpec>,
 );
+
+const STOCKS_BY_TAB: Record<FilmDrawerTab, readonly FilmStockSpec[]> = {
+  film: DRAWER_TAB_STOCK_IDS.film.map((id) => STOCK_MAP[id]),
+  mood: DRAWER_TAB_STOCK_IDS.mood.map((id) => STOCK_MAP[id]),
+  tone: DRAWER_TAB_STOCK_IDS.tone.map((id) => STOCK_MAP[id]),
+};
+
+export function getStocksForTab(tab: FilmDrawerTab): readonly FilmStockSpec[] {
+  return STOCKS_BY_TAB[tab];
+}
 
 export function getFilmStock(id: FilmStockId): FilmStockSpec {
   return STOCK_MAP[id] ?? STOCK_MAP["aster-400"] ?? FILM_STOCKS[0];

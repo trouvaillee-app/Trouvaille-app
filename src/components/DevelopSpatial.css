@@ -534,26 +534,57 @@
 /* ==========================================================================
    2. Concept B: Minimal Edge-Scrub Video HUD & Unified Control Tray (Develop)
    ========================================================================== */
+.develop-screen.develop-spatial {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
+  box-sizing: border-box;
+}
+
+.develop-screen.develop-spatial .editor-content {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--top-inset, 12px) 12px var(--bottom-inset, 12px);
+  box-sizing: border-box;
+}
+
 .develop-screen.develop-spatial .editor-header {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .develop-screen.develop-spatial .develop-header-left {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  flex-shrink: 0;
+  justify-self: start;
+}
+
+.develop-screen.develop-spatial .develop-header-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   min-width: 0;
-  flex: 1 1 auto;
+  max-width: 100%;
+  width: 100%;
+  justify-self: stretch;
 }
 
 .develop-screen.develop-spatial .develop-header-right {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex-shrink: 0;
+  justify-self: end;
 }
 
 .develop-screen.develop-spatial .develop-top-orb {
@@ -573,25 +604,28 @@
   transform: scale(0.93);
 }
 
-.develop-screen.develop-spatial .develop-top-orb.is-muted {
-  color: rgba(255, 253, 248, 0.52);
-}
-
-.develop-screen.develop-spatial .develop-top-orb.is-amber {
-  color: #ffb267;
-  --glass-base: rgba(52, 32, 16, 0.62);
-  box-shadow: inset 0 0 0 1px rgba(255, 148, 54, 0.42);
-}
-
 .develop-screen.develop-spatial .develop-look-pill {
   height: 36px;
   min-height: 36px;
-  max-width: min(44vw, 172px);
+  min-width: 0;
+  max-width: 100%;
   padding: 0 11px 0 10px;
   gap: 6px;
   font-size: 12px;
   font-weight: 600;
+  overflow: hidden;
   --glass-base: rgba(18, 21, 28, 0.54);
+}
+
+.develop-screen.develop-spatial .develop-look-pill > span:not(.develop-emulsion-dot) {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.develop-screen.develop-spatial .develop-look-pill svg {
+  flex-shrink: 0;
 }
 
 .develop-screen.develop-spatial .develop-emulsion-dot {
@@ -636,46 +670,140 @@
   opacity: 0.52;
 }
 
-/* Give the video/photo canvas maximum upper-stage breathing room above the unified dock */
+/* Give the video/photo canvas maximum upper-stage breathing room above the utility row & unified dock */
 .develop-screen.develop-spatial .develop-photo {
-  inset: calc(var(--top-inset, 12px) + 52px) 12px calc(var(--bottom-inset, 12px) + 264px);
+  inset: calc(var(--top-inset, 12px) + 50px) 12px calc(var(--bottom-inset, 12px) + 304px);
   width: calc(100% - 24px);
-  height: calc(100% - var(--top-inset, 12px) - var(--bottom-inset, 12px) - 316px);
+  height: calc(100% - var(--top-inset, 12px) - var(--bottom-inset, 12px) - 354px);
   object-fit: contain;
   object-position: center center;
   border-radius: 20px;
 }
 
+.develop-screen.develop-spatial .develop-swipe-zone {
+  inset: calc(var(--top-inset, 12px) + 50px) 0 calc(var(--bottom-inset, 12px) + 304px) 0;
+}
+
 .develop-screen.develop-spatial[data-is-photo] .develop-photo {
-  inset: calc(var(--top-inset, 12px) + 52px) 12px calc(var(--bottom-inset, 12px) + 216px);
-  height: calc(100% - var(--top-inset, 12px) - var(--bottom-inset, 12px) - 268px);
+  inset: calc(var(--top-inset, 12px) + 50px) 12px calc(var(--bottom-inset, 12px) + 254px);
+  height: calc(100% - var(--top-inset, 12px) - var(--bottom-inset, 12px) - 304px);
+}
+
+.develop-screen.develop-spatial[data-is-photo] .develop-swipe-zone {
+  inset: calc(var(--top-inset, 12px) + 50px) 0 calc(var(--bottom-inset, 12px) + 254px) 0;
 }
 
 .develop-screen.develop-spatial[data-minimized] .develop-photo {
-  inset: calc(var(--top-inset, 12px) + 52px) 8px calc(var(--bottom-inset, 12px) + 58px);
+  inset: calc(var(--top-inset, 12px) + 50px) 8px calc(var(--bottom-inset, 12px) + 60px);
   width: calc(100% - 16px);
   height: calc(100% - var(--top-inset, 12px) - var(--bottom-inset, 12px) - 110px);
 }
 
+.develop-screen.develop-spatial[data-minimized] .develop-swipe-zone {
+  inset: calc(var(--top-inset, 12px) + 50px) 0 calc(var(--bottom-inset, 12px) + 66px) 0;
+}
+
 .develop-screen.develop-spatial[data-stamp-open] .develop-photo {
-  inset: calc(var(--top-inset, 12px) + 52px) 16px min(45dvh, 376px);
+  inset: calc(var(--top-inset, 12px) + 50px) 16px min(45dvh, 376px);
   width: calc(100% - 32px);
-  height: calc(100% - var(--top-inset, 12px) - 52px - min(45dvh, 376px));
+  height: calc(100% - var(--top-inset, 12px) - 50px - min(45dvh, 376px));
 }
 
 .develop-screen.develop-spatial .develop-dock {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   margin-top: auto;
+  box-sizing: border-box;
+}
+
+/* ─── Floating Utility Row ABOVE Video Duration / Scrubber HUD (Original Left · Sound Right) ─── */
+.develop-screen.develop-spatial .develop-utility-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.develop-screen.develop-spatial .develop-utility-pill {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: rgba(255, 253, 248, 0.94);
+  white-space: nowrap;
+  --glass-base: rgba(18, 21, 30, 0.66);
+  --glass-blur: 22px;
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.34),
+    0 4px 12px rgba(0, 0, 0, 0.34);
+  transition: transform 140ms var(--spring, ease), background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.develop-screen.develop-spatial .develop-utility-pill:active {
+  transform: scale(0.95);
+}
+
+.develop-screen.develop-spatial .develop-utility-pill.is-compare {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.develop-screen.develop-spatial .develop-utility-pill.is-compare[aria-pressed="true"] {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.15) 100%);
+  border-color: rgba(255, 255, 255, 0.34);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.46),
+    0 4px 14px rgba(0, 0, 0, 0.36);
+  color: #ffffff;
+}
+
+.develop-screen.develop-spatial .develop-sound-pill[aria-pressed="true"] {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.11) 100%);
+  border-color: rgba(255, 255, 255, 0.26);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.40),
+    0 4px 12px rgba(0, 0, 0, 0.34);
+  color: #ffffff;
+}
+
+.develop-screen.develop-spatial .develop-sound-pill.is-muted {
+  color: rgba(255, 253, 248, 0.56);
+  --glass-base: rgba(14, 17, 24, 0.50);
+  border-color: rgba(255, 255, 255, 0.14);
 }
 
 /* ─── Slim Edge-Scrub Filmstrip Rail (~42px tall) ─── */
 .develop-edge-scrubber {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   height: 42px;
   padding: 5px 8px;
   border-radius: 16px;
   display: flex;
   align-items: center;
   gap: 8px;
+  box-sizing: border-box;
+  overflow: hidden;
   --glass-base: rgba(14, 17, 24, 0.64);
   --glass-blur: 24px;
 }
@@ -722,8 +850,8 @@
 
 .develop-filmstrip-track {
   position: relative;
-  flex: 1 1 auto;
-  min-width: 96px;
+  flex: 1 1 0;
+  min-width: 44px;
   height: 28px;
   border-radius: 7px;
   overflow: hidden;
@@ -862,14 +990,35 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 12px 14px 10px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 12px 12px 10px;
   border-radius: 26px;
+  box-sizing: border-box;
+  overflow: hidden;
   --glass-base: rgba(18, 20, 28, 0.66);
   --glass-blur: 32px;
 }
 
 .develop-unified-tray .develop-value {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  gap: 8px;
   padding: 0 2px;
+  box-sizing: border-box;
+}
+
+.develop-unified-tray .develop-value label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.develop-unified-tray .develop-value-meta {
+  flex-shrink: 0;
 }
 
 .develop-unified-tray .develop-value output {
@@ -877,24 +1026,35 @@
   font-size: 13px;
   font-weight: 600;
   color: #f5b461;
+  flex-shrink: 0;
 }
 
 .develop-unified-tray .develop-ticks {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   margin-block: -2px;
 }
 
 .develop-unified-tray .develop-range {
+  width: 100%;
   height: 34px;
 }
 
 .develop-param-strip {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 4px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
   overscroll-behavior-inline: contain;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
   padding: 1px 0;
+  box-sizing: border-box;
 }
 
 .develop-param-strip::-webkit-scrollbar {
@@ -905,23 +1065,25 @@
   position: relative;
   flex: 0 0 auto;
   height: 26px;
-  padding: 0 10px;
+  padding: 0 9px;
   border-radius: 999px;
-  border: 0;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   background: rgba(255, 255, 255, 0.05);
-  color: rgba(255, 253, 248, 0.62);
+  color: rgba(255, 253, 248, 0.64);
   font-family: var(--font-ui);
   font-size: 11px;
   font-weight: 560;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 
 .develop-param-chip[aria-pressed="true"] {
-  background: rgba(255, 255, 255, 0.18);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.14) 100%);
+  border-color: rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.42), 0 3px 10px rgba(0, 0, 0, 0.28);
   color: #ffffff;
   font-weight: 620;
 }
@@ -937,13 +1099,24 @@
 
 .develop-unified-tray .develop-group-tabs {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   margin: 0;
-  background: rgba(7, 8, 12, 0.44);
+  background: rgba(7, 8, 12, 0.46);
+  box-sizing: border-box;
 }
 
 .develop-unified-tray .develop-group-tabs button {
   min-height: 28px;
+  min-width: 0;
   font-size: 11.5px;
+}
+
+.develop-unified-tray .develop-group-tabs button[aria-pressed="true"] {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.14) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.42), 0 3px 10px rgba(0, 0, 0, 0.30);
+  color: #ffffff;
 }
 
 .develop-tray-hairline {
@@ -956,13 +1129,18 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 
 .develop-bottom-tool {
   position: relative;
   height: 42px;
+  min-width: 0;
   padding: 2px 4px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 13px;
   background: transparent;
   color: rgba(255, 255, 255, 0.60);
@@ -976,17 +1154,14 @@
   justify-content: center;
   gap: 3px;
   touch-action: manipulation;
-  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
-}
-
-.develop-bottom-tool.is-compare {
-  touch-action: none;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
 }
 
 .develop-bottom-tool[aria-pressed="true"],
 .develop-bottom-tool.is-active {
-  background: rgba(255, 255, 255, 0.13);
-  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.11) 100%);
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.38), 0 3px 10px rgba(0, 0, 0, 0.26);
   color: #ffffff;
   font-weight: 600;
 }
@@ -1000,4 +1175,27 @@
   height: 4px;
   border-radius: 50%;
   background: #f5b461;
+}
+
+/* ─── Minimized HUD Restore Bar (Bottom: Save + Controls) ─── */
+.develop-screen.develop-spatial .hud-restore-bar {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin-top: auto;
+  box-sizing: border-box;
+}
+
+.develop-screen.develop-spatial .hud-restore-save {
+  background: linear-gradient(180deg, #ffffff 0%, #edeae3 100%);
+  color: #0b0c0f;
+  border: 0;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38), inset 0 1px 0 #ffffff;
+}
+
+.develop-screen.develop-spatial .hud-restore-btn {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.12) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.40), 0 4px 12px rgba(0, 0, 0, 0.34);
+  color: #ffffff;
 }

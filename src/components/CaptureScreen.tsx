@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowUpRight, CalendarDays, ChevronDown, ImagePlus, Images, LayoutTemplate, Mic, MicOff, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, Upload, X, Zap, ZapOff } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
-import type { AutoTone, CameraFramePreset, CameraPreservedSettings, CaptureAspect, DateStampSettings, FilmRollSession, FilmStockId, FinderStyle, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, VideoMediaMeta, WhiteBalancePreset } from "@/types";
+import type { AutoTone, CameraFramePreset, CameraPreservedSettings, CaptureAspect, DateStampSettings, FilmRollSession, FilmStockId, FilmStockSpec, FinderStyle, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, VideoMediaMeta, WhiteBalancePreset } from "@/types";
 import { analyzeAutoTone } from "@/lib/autoTone";
 import { enableContinuousAutofocus, getFocusModes, type FocusMode } from "@/lib/cameraAutofocus";
 import { recordCameraClip } from "@/lib/cameraRecording";
@@ -11,7 +11,9 @@ import { extractVideoPosterAndMeta, saveWebVideoBlob } from "@/lib/videoStorage"
 import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, clampCameraZoom, formatZoomFactor, getCaptureCrop, getFrameFocusPoint, normalizeFrameCrop } from "@/lib/captureFraming";
 import { canUseCameraTorch, setCameraTorch, waitForRetinaFlashExposure, waitForTorchExposure } from "@/lib/cameraFlash";
 import { encodeLut33ToBase64, parseCubeLutFile } from "@/lib/cubeLutParser";
-import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
+import { createDefaultRecipe, FILM_STOCKS, getFilmStock, getStocksForTab } from "@/lib/filmStocks";
+import { FILM_MOODS } from "@/lib/filmMoods";
+import { FILM_TONES } from "@/lib/filmTones";
 import { DEFAULT_OPTICS_INTENSITY, NEW_OPTICS_INTENSITY, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
 import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe, getRecipeLookName, selectOpticLayer, updateLookLayers, type CameraLook, type CameraLookLayer } from "@/lib/cameraLooks";
 import type { OpticsFrame } from "@/lib/filmOpticsRenderer";
@@ -29,8 +31,6 @@ import { CameraSettingsDeck, WB_PRESETS, type FrameGuide } from "./CameraSetting
 import { CaptureHorizon } from "./CaptureHorizon";
 import { DateStampSheet } from "./DateStampControls";
 import { FilmCanvas } from "./FilmCanvas";
-import { FilmMoodPicker } from "./FilmMoodPicker";
-import { FilmTonePicker } from "./FilmTonePicker";
 import { OpticPresetPicker } from "./OpticPresetPicker";
 import { GlassSheet } from "./GlassSheet";
 import { ViewfinderLight } from "./ViewfinderLight";
@@ -116,7 +116,12 @@ const frameCategories = TEMPLATE_CATEGORIES;
 const frameRatios = VIDEO_ASPECT_RATIOS;
 type FrameRatio = CaptureAspect;
 const quickZoomStops = [0.5, 1, 2, 3];
-const filmPreviews = FILM_STOCKS.map((film) => createDefaultRecipe(film.id, false));
+const filmTabStocks = getStocksForTab("film");
+const moodTabStocks = getStocksForTab("mood");
+const toneTabStocks = getStocksForTab("tone");
+const stockPreviewRecipes = new Map<FilmStockId, RecipeValues>(
+  FILM_STOCKS.map((film) => [film.id, createDefaultRecipe(film.id, false)]),
+);
 const originalPreview = createLookRecipe("aster-400", { kind: "original" });
 type Point = { x: number; y: number };
 type ZoomConstraints = MediaTrackConstraints & { zoom?: ConstrainDouble };
@@ -272,7 +277,9 @@ export function CaptureScreen({
   const [remaining, setRemaining] = useState(0);
   const [studioStock, setStudioStock] = useState(activeRoll.stock);
   const [panel, setPanel] = useState<CapturePanel>();
-  const [presetCategory, setPresetCategory] = useState<(typeof presetCategories)[number]["id"]>("film");
+  const [presetCategory, setPresetCategory] = useState<(typeof presetCategories)[number]["id"]>(
+    () => getFilmStock(activeRoll.stock).drawerTab ?? "film",
+  );
   const dockOpen = panel === "film" || panel === "frame" || panel === "settings";
   const [frameTools, setFrameTools] = useState(false);
   const [frameCategory, setFrameCategory] = useState<TemplateCategory>("all");
@@ -329,6 +336,14 @@ export function CaptureScreen({
     };
   }, [stockId, dateStamp, dateStyle, dateColor, datePosition, opticsSeed, lookVersion, lightOffset, grainOverride, fadeOverride, halationOverride, bloomOverride, tempOverride, tintOverride, contrastOverride, vignetteOverride, customLut]);
   const recipe = useMemo(() => buildRecipe(looks, opticsIntensity), [buildRecipe, looks, opticsIntensity]);
+  const moodPreviewRecipes = useMemo(
+    () => FILM_MOODS.map((mood) => createLookRecipe(stockId, { kind: "mood", id: mood.id }, false)),
+    [stockId],
+  );
+  const tonePreviewRecipes = useMemo(
+    () => FILM_TONES.map((tone) => createLookRecipe(stockId, { kind: "tone", id: tone.id }, false)),
+    [stockId],
+  );
   const previewOptic = (id?: FilmOpticId) => buildRecipe(
     selectOpticLayer(looks, activeOpticCat, id, dualPreset),
     recipe.optics ? opticsIntensity : NEW_OPTICS_INTENSITY,
@@ -394,8 +409,10 @@ export function CaptureScreen({
   };
 
   useEffect(() => {
-    if (panel === "film" && presetCategory === "film") selectedStock.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [panel, presetCategory, stockId, hasStockLook, isOriginalLook]);
+    if (panel === "film" && (presetCategory === "film" || presetCategory === "mood" || presetCategory === "tone")) {
+      selectedStock.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [panel, presetCategory, stockId, hasStockLook, isOriginalLook, activeMoodId, activeToneId]);
 
   const recipeRef = useRef(recipe);
   const residualZoomRef = useRef(residualZoom);
@@ -1827,6 +1844,58 @@ export function CaptureScreen({
     : videoMode ? "Start recording"
     : full ? "Roll complete. Open contact sheet" : "Shutter";
 
+  const lookPreviewSource = (live && opticPreviewUrl) || CAMERA_SAMPLE_IMAGE;
+  const activeStockTab = stock.drawerTab ?? "film";
+  const sortTabStocks = (items: readonly FilmStockSpec[]) =>
+    items.map((film, idx) => ({ film, idx })).sort((a, b) => {
+      const aPin = pinnedStocks.includes(a.film.id) ? 0 : 1;
+      const bPin = pinnedStocks.includes(b.film.id) ? 0 : 1;
+      return aPin - bPin || a.idx - b.idx;
+    });
+  const renderStockCard = (film: FilmStockSpec) => {
+    const active = hasStockLook && stockId === film.id;
+    const pinned = pinnedStocks.includes(film.id);
+    const badge = active ? getLayerBadge((item) => item.kind === "stock") : undefined;
+    return (
+      <div key={film.id} className="capture-stock-item">
+        <button
+          ref={active ? selectedStock : undefined}
+          type="button"
+          aria-pressed={active}
+          aria-label={`${film.name} ${film.iso}`}
+          onClick={() => changeStock(film.id)}
+        >
+          <span className="capture-film-thumbnail">
+            <FilmCanvas
+              sourceUrl={lookPreviewSource}
+              recipe={stockPreviewRecipes.get(film.id) ?? createDefaultRecipe(film.id, false)}
+              targetWidth={126}
+              targetHeight={160}
+            />
+            {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
+          </span>
+          <span>{film.name}</span>
+          <small>{film.iso}</small>
+        </button>
+        {(active || pinned) && (
+          <button
+            type="button"
+            className="capture-pin-btn"
+            aria-pressed={pinned}
+            aria-label={pinned ? `Unpin ${film.name}` : `Pin ${film.name}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onTogglePinStock(film.id);
+              void triggerSelectionHaptic();
+            }}
+          >
+            <Star size={10} fill={pinned ? "currentColor" : "none"} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
     <main
       className="screen-dark-locked capture-screen"
@@ -2338,11 +2407,11 @@ export function CaptureScreen({
                 <div className="capture-preset-tabs" role="group" aria-label="Preset categories">
                   {presetCategories.map(({ id, label }) => {
                     const hasActiveLayer = id === "film"
-                      ? hasStockLook
+                      ? hasStockLook && activeStockTab === "film"
                       : id === "mood"
-                        ? Boolean(activeMoodId)
+                        ? Boolean(activeMoodId) || (hasStockLook && activeStockTab === "mood")
                         : id === "tone"
-                          ? Boolean(activeToneId)
+                          ? Boolean(activeToneId) || (hasStockLook && activeStockTab === "tone")
                           : id === "leak"
                             ? Boolean(getActiveOpticId("leak"))
                             : id === "flare"
@@ -2354,7 +2423,10 @@ export function CaptureScreen({
                         type="button"
                         aria-pressed={presetCategory === id}
                         data-active-layer={hasActiveLayer ? "" : undefined}
-                        onClick={() => { setPresetCategory(id); }}
+                        onClick={() => {
+                          setPresetCategory(id);
+                          void triggerSelectionHaptic();
+                        }}
                       >
                         {label}
                       </button>
@@ -2369,64 +2441,78 @@ export function CaptureScreen({
               </div>
 
               {presetCategory === "film" ? (
-                <div className="capture-film-picker capture-stock-strip" role="group" aria-label="Film stocks">
+                <div key="film" className="capture-film-picker capture-stock-strip" role="group" aria-label="Film stocks">
                   <button ref={isOriginalLook ? selectedStock : undefined}
                     type="button" aria-pressed={isOriginalLook} onClick={() => selectLook({ kind: "original" })}>
                     <span className="capture-film-thumbnail">
-                      <FilmCanvas sourceUrl={(live && opticPreviewUrl) || CAMERA_SAMPLE_IMAGE} recipe={originalPreview} targetWidth={126} targetHeight={160} />
+                      <FilmCanvas sourceUrl={lookPreviewSource} recipe={originalPreview} targetWidth={126} targetHeight={160} />
                     </span>
                     <span>Original</span>
                   </button>
-                  {[...FILM_STOCKS.map((film, idx) => ({ film, idx }))].sort((a, b) => {
-                    const aPin = pinnedStocks.includes(a.film.id) ? 0 : 1;
-                    const bPin = pinnedStocks.includes(b.film.id) ? 0 : 1;
-                    return aPin - bPin || a.idx - b.idx;
-                  }).map(({ film, idx }) => {
-                    const active = hasStockLook && stockId === film.id;
-                    const pinned = pinnedStocks.includes(film.id);
-                    const badge = active ? getLayerBadge((item) => item.kind === "stock") : undefined;
+                  {sortTabStocks(filmTabStocks).map(({ film }) => renderStockCard(film))}
+                </div>
+              ) : presetCategory === "mood" ? (
+                <div key="mood" className="capture-film-picker capture-stock-strip" role="group" aria-label="Mood presets">
+                  <button ref={isOriginalLook ? selectedStock : undefined}
+                    type="button" aria-pressed={isOriginalLook} onClick={() => selectLook({ kind: "original" })}>
+                    <span className="capture-film-thumbnail">
+                      <FilmCanvas sourceUrl={lookPreviewSource} recipe={originalPreview} targetWidth={126} targetHeight={160} />
+                    </span>
+                    <span>Original</span>
+                  </button>
+                  {sortTabStocks(moodTabStocks).map(({ film }) => renderStockCard(film))}
+                  {FILM_MOODS.map((mood, idx) => {
+                    const active = activeMoodId === mood.id;
+                    const badge = active ? getLayerBadge((item) => item.kind === "mood") : undefined;
                     return (
-                      <div key={film.id} className="capture-stock-item">
-                        <button ref={active ? selectedStock : undefined}
-                          type="button" aria-pressed={active} aria-label={`${film.name} ${film.iso}`} onClick={() => changeStock(film.id)}>
-                          <span className="capture-film-thumbnail">
-                            <FilmCanvas sourceUrl={(live && opticPreviewUrl) || CAMERA_SAMPLE_IMAGE} recipe={filmPreviews[idx]} targetWidth={126} targetHeight={160} />
-                            {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
-                          </span>
-                          <span>{film.name}</span>
-                          <small>{film.iso}</small>
-                        </button>
-                        {(active || pinned) && (
-                          <button
-                            type="button"
-                            className="capture-pin-btn"
-                            aria-pressed={pinned}
-                            aria-label={pinned ? `Unpin ${film.name}` : `Pin ${film.name}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onTogglePinStock(film.id);
-                              void triggerSelectionHaptic();
-                            }}
-                          >
-                            <Star size={10} fill={pinned ? "currentColor" : "none"} aria-hidden="true" />
-                          </button>
-                        )}
-                      </div>
+                      <button
+                        key={mood.id}
+                        ref={active ? selectedStock : undefined}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => selectLook({ kind: "mood", id: mood.id })}
+                      >
+                        <span className="capture-film-thumbnail">
+                          <FilmCanvas sourceUrl={lookPreviewSource} recipe={moodPreviewRecipes[idx]} targetWidth={126} targetHeight={160} />
+                          {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
+                        </span>
+                        <span>{mood.name}</span>
+                      </button>
                     );
                   })}
                 </div>
-              ) : presetCategory === "mood" ? (
-                <FilmMoodPicker source={(live && opticPreviewUrl) || CAMERA_SAMPLE_IMAGE} stock={stockId} selected={activeMoodId}
-                  original={isOriginalLook}
-                  layerBadge={getLayerBadge((item) => item.kind === "mood")}
-                  onSelect={(id) => selectLook(id ? { kind: "mood", id } : hasStockLook ? { kind: "stock" } : { kind: "original" })} />
               ) : presetCategory === "tone" ? (
-                <FilmTonePicker source={(live && opticPreviewUrl) || CAMERA_SAMPLE_IMAGE} stock={stockId} selected={activeToneId}
-                  original={isOriginalLook}
-                  layerBadge={getLayerBadge((item) => item.kind === "tone")}
-                  onSelect={(id) => selectLook(id ? { kind: "tone", id } : hasStockLook ? { kind: "stock" } : { kind: "original" })} />
+                <div key="tone" className="capture-film-picker capture-stock-strip" role="group" aria-label="Film tones">
+                  <button ref={isOriginalLook ? selectedStock : undefined}
+                    type="button" aria-pressed={isOriginalLook} onClick={() => selectLook({ kind: "original" })}>
+                    <span className="capture-film-thumbnail">
+                      <FilmCanvas sourceUrl={lookPreviewSource} recipe={originalPreview} targetWidth={126} targetHeight={160} />
+                    </span>
+                    <span>Original</span>
+                  </button>
+                  {sortTabStocks(toneTabStocks).map(({ film }) => renderStockCard(film))}
+                  {FILM_TONES.map((tone, idx) => {
+                    const active = activeToneId === tone.id;
+                    const badge = active ? getLayerBadge((item) => item.kind === "tone") : undefined;
+                    return (
+                      <button
+                        key={tone.id}
+                        ref={active ? selectedStock : undefined}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => selectLook({ kind: "tone", id: tone.id })}
+                      >
+                        <span className="capture-film-thumbnail">
+                          <FilmCanvas sourceUrl={lookPreviewSource} recipe={tonePreviewRecipes[idx]} targetWidth={126} targetHeight={160} />
+                          {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
+                        </span>
+                        <span>{tone.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               ) : presetCategory === "saved" ? (
-                <div className="capture-film-picker capture-stock-strip" role="group" aria-label="Saved custom looks">
+                <div key="saved" className="capture-film-picker capture-stock-strip" role="group" aria-label="Saved custom looks">
                   <input
                     ref={cubeInputRef}
                     type="file"

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FILM_STOCKS, LEGACY_FILM_STOCKS, getFilmStock } from "../filmStocks";
+import { FILM_STOCKS, LEGACY_FILM_STOCKS, getFilmStock, getStocksForTab } from "../filmStocks";
 import {
   CAMERA_FRAME_PRESETS,
   getComposedSlotRects,
@@ -51,6 +51,28 @@ describe("v1.8 Polish: Poetic 1-Word Stocks, Dynamic Frame Slots & Real Template
     expect(getFilmStock("pastel-400h").name).toBe("Ephemeral");
     expect(getFilmStock("deepblue-200").name).toBe("Limerence");
     expect(getFilmStock("inst-c").name).toBe("Saudade");
+  });
+
+  it("partitions all 23 active stocks cleanly across Film (13), Mood (5), and Tones (5) with 0 duplicates", () => {
+    const film = getStocksForTab("film");
+    const mood = getStocksForTab("mood");
+    const tone = getStocksForTab("tone");
+
+    expect(film).toHaveLength(13);
+    expect(mood).toHaveLength(5);
+    expect(tone).toHaveLength(5);
+
+    const combined = [...film, ...mood, ...tone];
+    expect(combined).toHaveLength(23);
+
+    const uniqueIds = new Set(combined.map((stock) => stock.id));
+    expect(uniqueIds.size).toBe(23);
+
+    const activeIds = new Set(FILM_STOCKS.map((stock) => stock.id));
+    expect(uniqueIds).toEqual(activeIds);
+
+    expect(mood.map((s) => s.name)).toEqual(["Vesper", "Ephemeral", "Argent", "Mirage", "Umbra"]);
+    expect(tone.map((s) => s.name)).toEqual(["Limerence", "Verdant", "Apricity", "Lucid", "Vermilion"]);
   });
 
   it("unlocks dynamic multi-photo bounds and valid 0..1 slot rects for calendar-recap, contact-sheet, polaroid-pinboard, and binder-9", () => {

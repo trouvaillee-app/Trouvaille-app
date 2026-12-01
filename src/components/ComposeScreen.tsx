@@ -54,7 +54,7 @@ import {
   PAPER_SWATCHES,
   TEMPLATE_CATEGORIES,
 } from "@/lib/framePresets";
-import { createDefaultRecipe, FILM_STOCKS } from "@/lib/filmStocks";
+import { createDefaultRecipe, getFilmStock, getStocksForTab, type FilmDrawerTab } from "@/lib/filmStocks";
 import { renderComposedPieceToDataUrl, type ComposeRenderOptions } from "@/lib/posterComposer";
 import {
   buildAudioPlan,
@@ -159,6 +159,12 @@ const ASPECT_LABELS: Record<PosterAspect, string> = {
 
 type ComposeSheet = "format" | "paper" | "look" | "photos";
 
+const COMPOSE_LOOK_TABS: readonly { id: FilmDrawerTab; label: string }[] = [
+  { id: "film", label: "Film" },
+  { id: "mood", label: "Mood" },
+  { id: "tone", label: "Tones" },
+];
+
 function loadLogo(url: string) {
   return new Promise<HTMLImageElement | null>((resolve) => {
     const image = new Image();
@@ -237,6 +243,9 @@ export function ComposeScreen({
 }) {
   const missingCount = draft.photoIds.length - photos.length;
   const [sheet, setSheet] = useState<ComposeSheet | undefined>(missingCount ? "photos" : undefined);
+  const [lookTab, setLookTab] = useState<FilmDrawerTab>(() => (
+    draft.stockOverride ? (getFilmStock(draft.stockOverride).drawerTab ?? "film") : "film"
+  ));
   const [hudMinimized, setHudMinimized] = useState(false);
   const [templateCategory, setTemplateCategory] = useState<TemplateCategory>("all");
   const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
@@ -274,6 +283,7 @@ export function ComposeScreen({
   const textSnapshotRef = useRef<Pick<ComposeDraft, "title" | "subtitle" | "textFields" | "titleFont" | "showTitle"> | null>(null);
   const zoneSwipeStartXRef = useRef<number | null>(null);
   const scrollResetTimersRef = useRef<number[]>([]);
+  const templateStripRef = useRef<HTMLDivElement>(null);
   const thumbRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const gestureRef = useRef<ActiveGesture | null>(null);
@@ -462,8 +472,20 @@ export function ComposeScreen({
   );
 
   useEffect(() => {
+    const strip = templateStripRef.current;
     const activeBtn = thumbRefs.current[draft.layout];
-    activeBtn?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+    if (!strip || !activeBtn) return;
+    const stripRect = strip.getBoundingClientRect();
+    const btnRect = activeBtn.getBoundingClientRect();
+    const targetLeft =
+      strip.scrollLeft + (btnRect.left - stripRect.left) - (strip.clientWidth - btnRect.width) / 2;
+    const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+    const clampedLeft = Math.max(0, Math.min(maxScroll, targetLeft));
+    if (typeof strip.scrollTo === "function") {
+      strip.scrollTo({ left: clampedLeft, behavior: "smooth" });
+    } else {
+      strip.scrollLeft = clampedLeft;
+    }
   }, [draft.layout, templateCategory]);
 
   const resetViewportScroll = () => {
@@ -1197,7 +1219,11 @@ export function ComposeScreen({
   return (
     <main className="screen-dark-locked editor-screen compose-screen compose-reform" data-minimized={hudMinimized ? "" : undefined}>
       <div className="editor-content">
-        {usedPhotos[0] && <img className="editor-ambience" src={usedPhotos[0].originalDataUrl} alt="" />}
+        {usedPhotos[0] && (
+          <div className="compose-ambience-wrap" aria-hidden="true">
+            <img className="editor-ambience" src={usedPhotos[0].originalDataUrl} alt="" />
+          </div>
+        )}
         <header className="editor-header compose-reform-header">
           <div className="compose-header-left">
             <button
@@ -1727,7 +1753,7 @@ export function ComposeScreen({
 
               <span className="compose-strip-divider" aria-hidden="true" />
 
-              <div className="compose-template-strip" role="group" aria-label="Frame templates">
+              <div ref={templateStripRef} className="compose-template-strip" role="group" aria-label="Frame templates">
                 {visiblePresets.map((preset) => {
                   const active = draft.layout === preset.id;
                   return (
@@ -1846,6 +1872,7 @@ export function ComposeScreen({
                 aria-pressed={sheet === "look" || Boolean(draft.stockOverride)}
                 onClick={() => {
                   setCategoryMenuOpen(false);
+                  setLookTab(draft.stockOverride ? (getFilmStock(draft.stockOverride).drawerTab ?? "film") : "film");
                   setSheet("look");
                   void triggerSelectionHaptic();
                 }}
@@ -2161,7 +2188,24 @@ export function ComposeScreen({
       {sheet === "look" && (
         <GlassSheet title="Film look" onClose={() => setSheet(undefined)}>
           <p className="editor-note mt-2">Apply one consistent film stock across all frames in this piece.</p>
-          <div className="compose-look-strip" role="group" aria-label="Film stock override">
+          <div className="compose-look-tabs" role="tablist" aria-label="Film look categories">
+            {COMPOSE_LOOK_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={lookTab === tab.id}
+                aria-pressed={lookTab === tab.id}
+                onClick={() => {
+                  setLookTab(tab.id);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          <div key={lookTab} className="compose-look-strip" role="group" aria-label="Film stock override">
             <button
               type="button"
               className="compose-look-pill"
@@ -2170,7 +2214,7 @@ export function ComposeScreen({
             >
               Keep original
             </button>
-            {FILM_STOCKS.map((film) => (
+            {getStocksForTab(lookTab).map((film) => (
               <button
                 key={film.id}
                 type="button"

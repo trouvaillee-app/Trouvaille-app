@@ -159,11 +159,14 @@ export interface AutoTone {
   detail: number;
 }
 
+export type FilmDrawerTab = "film" | "mood" | "tone";
+
 export interface FilmStockSpec {
   id: FilmStockId;
   name: string;
   iso: string;
   subtitle: string;
+  drawerTab?: FilmDrawerTab;
   defaultLight: number;
   defaultColor: number;
   defaultGrain: number;
