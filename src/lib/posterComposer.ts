@@ -34,6 +34,18 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+let logoMarkDarkPromise: Promise<HTMLImageElement | null> | undefined;
+
+function getLogoMarkDark(): Promise<HTMLImageElement | null> {
+  if (!logoMarkDarkPromise) {
+    logoMarkDarkPromise = loadImage("/logo-mark-dark.png").catch(() => {
+      logoMarkDarkPromise = undefined;
+      return null;
+    });
+  }
+  return logoMarkDarkPromise;
+}
+
 interface RenderEnv {
   scale: number;
   photoOffsets?: Record<string, PhotoCropOffset>;
@@ -231,6 +243,7 @@ export interface ComposeRenderOptions {
   photos: RollPhotoItem[];
   logoDark?: HTMLImageElement | null;
   logoLight?: HTMLImageElement | null;
+  logoMarkDark?: HTMLImageElement | null;
 }
 
 function getTitleFontCss(titleFont: PosterTitleFont, size: number): string {
@@ -2648,35 +2661,9 @@ async function drawFramePreset(
     // - Dark/default tones (black, obsidian, royal-blue, burgundy): dark auto-sampled atmospheric gradient + 1:1 matte warm-taupe card
     // - Light/paper tones (ivory, white, sage): clean solid off-white gallery canvas + flat matte warm-taupe portrait ~3:4 card
     const darkMode = isDarkPaper(resolvedTone);
-    const drawGeometricEmblem = (ex: number, ey: number, size: number, color: string) => {
-      ctx.save();
-      ctx.fillStyle = color;
-      const cx0 = ex + size * 0.5;
-      // Clean modernist double-chevron / pine-arrow gallery mark (zero third-party trademarks)
-      ctx.beginPath();
-      ctx.moveTo(cx0, ey - size);
-      ctx.lineTo(ex + size * 0.96, ey - size * 0.44);
-      ctx.lineTo(ex + size * 0.72, ey - size * 0.34);
-      ctx.lineTo(cx0, ey - size * 0.68);
-      ctx.lineTo(ex + size * 0.28, ey - size * 0.34);
-      ctx.lineTo(ex + size * 0.04, ey - size * 0.44);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.moveTo(cx0, ey - size * 0.6);
-      ctx.lineTo(ex + size * 0.96, ey - size * 0.06);
-      ctx.lineTo(ex + size * 0.74, ey);
-      ctx.lineTo(cx0 + size * 0.08, ey - size * 0.34);
-      ctx.lineTo(cx0 + size * 0.08, ey);
-      ctx.lineTo(cx0 - size * 0.08, ey);
-      ctx.lineTo(cx0 - size * 0.08, ey - size * 0.34);
-      ctx.lineTo(ex + size * 0.26, ey);
-      ctx.lineTo(ex + size * 0.04, ey - size * 0.06);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    };
+    const logoMarkDark = options.logoMarkDark !== undefined
+      ? options.logoMarkDark
+      : await getLogoMarkDark();
     const drawWideTrackedRight = (
       raw: string,
       rightX: number,
@@ -2819,7 +2806,7 @@ async function drawFramePreset(
     ctx.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1);
     ctx.restore();
 
-    // Chin layout: left-aligned series text, bottom-left geometric emblem, bottom-right wide-tracked title
+    // Chin layout: left-aligned series text, bottom-left transparent Trouvaille flower-hand mark, bottom-right wide-tracked title
     const chinTop = py + ph;
     const chinH = cy + cardH - chinTop;
     const ink = "#171614";
@@ -2837,7 +2824,16 @@ async function drawFramePreset(
       ctx.textBaseline = "alphabetic";
       ctx.fillText(series.toUpperCase(), px, chinTop + Math.round(chinH * 0.28), pw * 0.94);
     }
-    drawGeometricEmblem(px, bottomRowY, Math.round(Math.max(20, Math.min(27, chinH * 0.165))), ink);
+    if (logoMarkDark && logoMarkDark.naturalWidth > 0 && logoMarkDark.naturalHeight > 0) {
+      const markH = Math.round(Math.max(28, Math.min(34, chinH * 0.175)));
+      const markW = Math.round(markH * (logoMarkDark.naturalWidth / logoMarkDark.naturalHeight));
+      ctx.save();
+      ctx.globalAlpha = 0.82;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(logoMarkDark, px, bottomRowY - markH + 2, markW, markH);
+      ctx.restore();
+    }
     if (printTitle) {
       drawWideTrackedRight(printTitle, px + pw, bottomRowY, titleFont, ink, pw * 0.56);
     }
