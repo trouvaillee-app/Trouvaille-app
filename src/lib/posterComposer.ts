@@ -569,54 +569,110 @@ async function drawInterlude(
 async function drawMonograph(
   ctx: CanvasRenderingContext2D, options: ComposeRenderOptions, creditsText: string, dark: boolean, env: RenderEnv,
 ) {
-  // Asymmetric editorial story column: vertical rotated serif margin on the left, 3 stacked frames on the right
+  // Asymmetric pure-white gallery monograph: wide clean left column with 2-line rotated -90deg italic serif poetry,
+  // right ~65% column with 3 full-bleed photos flush top/right/bottom in short-tall-short rhythm (zero divider / zero numbers)
   const { width: W, height: H } = canvasSize(ctx, env.scale);
   const slots = getComposedSlotRects("monograph", options.aspect);
-  const firstSlot = slots[0];
-  const lastSlot = slots[slots.length - 1];
-  const leftMargin = Math.round(W * firstSlot.x);
-  const startY = Math.round(H * firstSlot.y);
-  const totalH = Math.round(H * (lastSlot.y + lastSlot.h - firstSlot.y));
+  const leftColW = Math.round(W * slots[0].x);
+  const fg = dark ? "#f4efe6" : "#1c1a17";
+  const creditColor = dark ? "rgba(244, 239, 230, 0.56)" : "#5e5850";
 
-  const fg = dark ? "#f4efe6" : "#26211b";
-  const muted = dark ? "rgba(244,239,230,0.64)" : "#6e6454";
-  const rule = dark ? "rgba(244,239,230,0.22)" : "rgba(38, 33, 27, 0.18)";
-  const accent = dark ? "rgba(244,239,230,0.68)" : "rgba(130, 134, 142, 0.72)";
-  const creditColor = dark ? "rgba(244,239,230,0.60)" : "#4c463e";
+  // Ensure crisp clean left gallery surface when pure white paper is active
+  if (!dark && (options.paperTone === undefined || options.paperTone === "white")) {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, W, H);
+  }
 
   for (const [index, slot] of slots.entries()) {
     const photo = options.photos[index] ?? options.photos[options.photos.length - 1];
     const x = Math.round(W * slot.x);
-    const y = Math.round(H * slot.y);
-    const w = Math.round(W * slot.w);
-    const h = Math.round(H * slot.h);
+    const y = index === 0 ? 0 : Math.round(H * slot.y);
+    const w = W - x;
+    const h = index === slots.length - 1 ? H - y : Math.round(H * slot.h);
     const tile = await renderDevelopedTile(photo, w, h, env);
     ctx.drawImage(tile, x, y, w, h);
-    ctx.fillStyle = muted;
-    ctx.font = "500 20px ui-monospace, Menlo, monospace";
-    ctx.textAlign = "right";
-    ctx.fillText(String(index + 1).padStart(2, "0"), x - 16, y + 24);
   }
 
-  // Fine vertical register rule in left editorial gutter
-  ctx.fillStyle = rule;
-  ctx.fillRect(leftMargin - 52, startY, 1.5, totalH);
-  ctx.fillStyle = accent;
-  ctx.fillRect(leftMargin - 53, startY, 3.5, 44);
-
-  if (options.title.trim()) {
+  const poetry = getFieldText(options, "title");
+  if (poetry) {
     ctx.save();
-    ctx.translate(98, startY + totalH / 2);
+    const useItalicSerif = options.titleFont === "instrument-italic";
+    const maxSpan = Math.round(H * 0.66);
+    let fontSize = Math.max(30, Math.min(48, Math.round(H * 0.0255)));
+    const buildFont = (sz: number) =>
+      useItalicSerif
+        ? `italic 400 ${sz}px "Instrument Serif", "New York", Georgia, serif`
+        : getTitleFontCss(options.titleFont, sz);
+
+    const wrapPoetry = (sz: number): string[] => {
+      ctx.font = buildFont(sz);
+      const paragraphs = poetry.split(/\r?\n/);
+      const out: string[] = [];
+      for (const para of paragraphs) {
+        const words = para.trim().split(/\s+/).filter(Boolean);
+        if (words.length === 0) continue;
+        let current = words[0];
+        for (let i = 1; i < words.length; i++) {
+          const test = `${current} ${words[i]}`;
+          if (ctx.measureText(test).width <= maxSpan) {
+            current = test;
+          } else {
+            out.push(current);
+            current = words[i];
+            if (out.length >= 3) break;
+          }
+        }
+        if (out.length < 3) out.push(current);
+        if (out.length >= 3) break;
+      }
+      return out.slice(0, 3);
+    };
+
+    let lines = wrapPoetry(fontSize);
+    // Keep 2-line poetic rhythm balanced if user text wrapped gently onto a 3rd line at default size
+    if (lines.length > 2 && !poetry.includes("\n\n")) {
+      const compactSize = Math.max(28, Math.round(fontSize * 0.86));
+      const compactLines = wrapPoetry(compactSize);
+      if (compactLines.length <= 2) {
+        fontSize = compactSize;
+        lines = compactLines;
+      } else {
+        ctx.font = buildFont(fontSize);
+      }
+    }
+
+    ctx.font = buildFont(fontSize);
+    let widest = 0;
+    for (const line of lines) {
+      widest = Math.max(widest, ctx.measureText(line).width);
+    }
+    if (widest > maxSpan) {
+      fontSize = Math.max(24, Math.floor((fontSize * maxSpan) / widest));
+      ctx.font = buildFont(fontSize);
+      widest = 0;
+      for (const line of lines) {
+        widest = Math.max(widest, ctx.measureText(line).width);
+      }
+    }
+
+    const lineGap = Math.round(fontSize * 1.42);
+    const centerX = Math.round(leftColW * 0.61);
+    const centerY = Math.round(H * 0.5);
+    const startX = -Math.round(widest / 2);
+    const firstLineY = -((lines.length - 1) * lineGap) / 2;
+
+    ctx.translate(centerX, centerY);
     ctx.rotate(-Math.PI / 2);
     ctx.fillStyle = fg;
-    ctx.textAlign = "center";
+    ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.font = getTitleFontCss(options.titleFont, 58);
-    ctx.fillText(options.title.trim(), 0, 0, totalH * 0.85);
+    for (let i = 0; i < lines.length; i++) {
+      ctx.fillText(lines[i], startX, firstLineY + i * lineGap, maxSpan);
+    }
     ctx.restore();
   }
 
-  drawCreditMark(ctx, W / 2, H - Math.min(82, Math.round(H * 0.045)), creditsText, creditColor);
+  drawCreditMark(ctx, Math.round(leftColW * 0.5), H - 30, creditsText, creditColor);
 }
 
 async function drawProof(
@@ -1896,54 +1952,187 @@ async function drawFramePreset(
   }
 
   if (preset.id === "viewfinder") {
-    // Ground-glass optical rangefinder frame adapting cleanly across 3:2, 4:5, 1:1, and 9:16
-    ctx.fillStyle = "#101312";
+    // Authentic optical ground-glass rangefinder with smoothly feathered aperture, glowing AF brightlines & analog grain
+    ctx.fillStyle = "#0d110f";
     ctx.fillRect(0, 0, W, H);
     const slot = activeSlots[0];
     const px = Math.round(W * slot.x);
     const py = Math.round(H * slot.y);
     const pw = Math.round(W * slot.w);
     const ph = Math.round(H * slot.h);
-    const fullTile = await renderDevelopedTile(photos[0], W, H, env);
+
+    const feather = Math.max(24, Math.round(Math.min(pw, ph) * 0.088));
+    const overscan = Math.round(feather * 0.65);
+    const innerTile = await renderDevelopedTile(photos[0], pw + overscan * 2, ph + overscan * 2, env);
+
+    // Very subtle ambient prism tone on dark ground-glass surround
     ctx.save();
-    ctx.filter = "blur(14px) brightness(0.36) saturate(0.9)";
-    ctx.drawImage(fullTile, -16, -16, W + 32, H + 32);
+    ctx.globalAlpha = 0.035;
+    drawSoftBackdrop(ctx, innerTile, W, H, 0);
     ctx.restore();
 
-    const innerTile = await renderDevelopedTile(photos[0], pw, ph, env);
-    drawRecessedPhoto(ctx, innerTile, px, py, pw, ph, 22, true);
+    // Smooth Gaussian-feathered optical aperture mask (blurs inward & outward cleanly)
+    const maskCanvas = document.createElement("canvas");
+    maskCanvas.width = W;
+    maskCanvas.height = H;
+    const mctx = maskCanvas.getContext("2d");
+    const photoLayer = document.createElement("canvas");
+    photoLayer.width = W;
+    photoLayer.height = H;
+    const pctx = photoLayer.getContext("2d");
 
-    // Warm amber optical AF corner brackets + center split-image matte patch
-    const bx = px + Math.round(pw * 0.24);
-    const by = py + Math.round(ph * 0.22);
-    const bw = Math.round(pw * 0.52);
-    const bh = Math.round(ph * 0.56);
-    const arm = Math.round(Math.min(bw, bh) * 0.2);
-    ctx.save();
-    ctx.shadowColor = "rgba(232, 186, 86, 0.55)";
-    ctx.shadowBlur = 10;
-    ctx.strokeStyle = "rgba(238, 198, 96, 0.88)";
-    ctx.lineWidth = 4;
-    ctx.lineCap = "round";
+    if (mctx && pctx) {
+      const inset = Math.round(feather * 0.44);
+      const rad = Math.max(16, Math.round(Math.min(pw, ph) * 0.072));
+      mctx.save();
+      mctx.filter = `blur(${Math.max(10, Math.round(feather * 0.44))}px)`;
+      mctx.fillStyle = "#000000";
+      mctx.shadowColor = "#000000";
+      mctx.shadowBlur = Math.round(feather * 0.55);
+      mctx.beginPath();
+      mctx.roundRect(px + inset, py + inset, Math.max(1, pw - inset * 2), Math.max(1, ph - inset * 2), rad);
+      mctx.fill();
+      mctx.restore();
+
+      pctx.drawImage(innerTile, px - overscan, py - overscan, pw + overscan * 2, ph + overscan * 2);
+      pctx.globalCompositeOperation = "destination-in";
+      pctx.drawImage(maskCanvas, 0, 0);
+      ctx.drawImage(photoLayer, 0, 0, W, H);
+    } else {
+      ctx.drawImage(innerTile, px, py, pw, ph);
+    }
+
+    // Subtle optical ground-glass corner vignette inside the bright window
+    const cxCenter = px + pw / 2;
+    const cyCenter = py + ph / 2;
+    const optVig = ctx.createRadialGradient(
+      cxCenter,
+      cyCenter,
+      Math.min(pw, ph) * 0.28,
+      cxCenter,
+      cyCenter,
+      Math.hypot(pw, ph) * 0.56,
+    );
+    optVig.addColorStop(0, "rgba(10, 14, 12, 0)");
+    optVig.addColorStop(0.75, "rgba(10, 14, 12, 0.12)");
+    optVig.addColorStop(1, "rgba(8, 11, 10, 0.38)");
+    ctx.fillStyle = optVig;
+    ctx.fillRect(0, 0, W, H);
+
+    // 4 thickened, smoothly rounded amber-yellow optical AF corner brackets with soft halation glow
+    const bw = Math.round(pw * 0.56);
+    const bh = Math.round(ph * 0.58);
+    const bx = Math.round(px + (pw - bw) / 2);
+    const by = Math.round(py + (ph - bh) / 2);
+    const armX = Math.round(bw * 0.26);
+    const armY = Math.round(bh * 0.235);
+    const elbowR = Math.round(Math.min(armX, armY) * 0.35);
+    const strokeW = Math.max(7, Math.round(Math.min(pw, ph) * 0.02));
     const corners: [number, number, number, number][] = [
       [bx, by, 1, 1],
       [bx + bw, by, -1, 1],
       [bx, by + bh, 1, -1],
       [bx + bw, by + bh, -1, -1],
     ];
-    for (const [cx, cy, sx, sy] of corners) {
-      ctx.beginPath();
-      ctx.moveTo(cx + sx * arm, cy);
-      ctx.lineTo(cx, cy);
-      ctx.lineTo(cx, cy + sy * arm);
-      ctx.stroke();
-    }
-    const midX = px + pw / 2;
-    const midY = py + ph / 2;
-    ctx.fillStyle = "rgba(238, 198, 96, 0.68)";
+
+    const traceBrackets = () => {
+      for (const [cx, cy, sx, sy] of corners) {
+        ctx.beginPath();
+        ctx.moveTo(cx + sx * armX, cy);
+        ctx.arcTo(cx, cy, cx, cy + sy * armY, elbowR);
+        ctx.lineTo(cx, cy + sy * armY);
+        ctx.stroke();
+      }
+    };
+
+    ctx.save();
+    ctx.lineCap = "butt";
+    ctx.lineJoin = "round";
+    // Wide optical halation pass
+    ctx.shadowColor = "rgba(235, 198, 66, 0.62)";
+    ctx.shadowBlur = 22;
+    ctx.strokeStyle = "rgba(232, 194, 62, 0.36)";
+    ctx.lineWidth = strokeW + 3;
+    traceBrackets();
+    // Luminous brightline core pass
+    ctx.shadowColor = "rgba(244, 214, 96, 0.72)";
+    ctx.shadowBlur = 9;
+    ctx.strokeStyle = "rgba(238, 206, 82, 0.9)";
+    ctx.lineWidth = strokeW;
+    traceBrackets();
+
+    // Luminous translucent glowing center rangefinder focus patch
+    const retW = Math.max(46, Math.round(pw * 0.118));
+    const retH = Math.max(30, Math.round(retW * 0.68));
+    const retX = cxCenter - retW / 2;
+    const retY = cyCenter - retH / 2;
+    // Soft outer optical bloom
+    ctx.shadowColor = "rgba(238, 202, 72, 0.72)";
+    ctx.shadowBlur = 26;
+    ctx.fillStyle = "rgba(228, 192, 66, 0.28)";
     ctx.beginPath();
-    ctx.roundRect(midX - 20, midY - 12, 40, 24, 3);
+    ctx.roundRect(retX, retY, retW, retH, 5);
     ctx.fill();
+    // Translucent radial glowing core
+    const retGrad = ctx.createRadialGradient(cxCenter, cyCenter, 2, cxCenter, cyCenter, Math.max(retW, retH) * 0.68);
+    retGrad.addColorStop(0, "rgba(246, 222, 112, 0.64)");
+    retGrad.addColorStop(0.7, "rgba(234, 198, 76, 0.48)");
+    retGrad.addColorStop(1, "rgba(218, 180, 56, 0.22)");
+    ctx.shadowColor = "rgba(244, 212, 92, 0.68)";
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = retGrad;
+    ctx.beginPath();
+    ctx.roundRect(retX, retY, retW, retH, 5);
+    ctx.fill();
+    ctx.globalCompositeOperation = "screen";
+    ctx.globalAlpha = 0.55;
+    ctx.fill();
+    ctx.restore();
+
+    // Rich subtle analog film grain tiled over the ground-glass matte & viewfinder
+    const cacheHost = drawFramePreset as unknown as { _vfGrain?: HTMLCanvasElement };
+    if (!cacheHost._vfGrain) {
+      const gTile = document.createElement("canvas");
+      gTile.width = 512;
+      gTile.height = 512;
+      const gctx = gTile.getContext("2d");
+      if (gctx) {
+        const imgData = gctx.createImageData(512, 512);
+        const d = imgData.data;
+        let s = 0x9e3779b9;
+        const nextByte = () => {
+          s ^= s << 13;
+          s ^= s >>> 17;
+          s ^= s << 5;
+          return (s >>> 24) & 255;
+        };
+        for (let i = 0; i < d.length; i += 4) {
+          const n = (nextByte() + nextByte() + nextByte()) / 3;
+          if (n > 132) {
+            d[i] = 204;
+            d[i + 1] = 216;
+            d[i + 2] = 207;
+            d[i + 3] = Math.min(42, Math.round((n - 132) * 0.52));
+          } else if (n < 122) {
+            d[i] = 6;
+            d[i + 1] = 9;
+            d[i + 2] = 8;
+            d[i + 3] = Math.min(46, Math.round((122 - n) * 0.52));
+          } else {
+            d[i + 3] = 0;
+          }
+        }
+        gctx.putImageData(imgData, 0, 0);
+      }
+      cacheHost._vfGrain = gTile;
+    }
+    ctx.save();
+    const grainPat = ctx.createPattern(cacheHost._vfGrain, "repeat");
+    if (grainPat) {
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = grainPat;
+      ctx.fillRect(0, 0, W, H);
+    }
     ctx.restore();
 
     if (options.title.trim()) {
@@ -3321,37 +3510,115 @@ async function drawFramePreset(
   }
 
   if (preset.id === "cinephile") {
-    // Full-bleed movie title card with bottom vignette, bold condensed headline & editable synopsis (zero SWIPE badge)
+    // Full-bleed dramatic cinema title card with feathered dark scrim, optical full-width condensed title & justified synopsis (zero SWIPE button)
     const tile = await renderDevelopedTile(photos[0], W, H, env);
     ctx.drawImage(tile, 0, 0, W, H);
 
     const headline = getFieldText(options, "title");
     const body = getFieldText(options, "body");
     if (headline || body || creditsText) {
-      const scrim = ctx.createLinearGradient(0, H * 0.48, 0, H);
-      scrim.addColorStop(0, "rgba(8, 8, 10, 0)");
-      scrim.addColorStop(0.55, "rgba(8, 8, 10, 0.62)");
-      scrim.addColorStop(1, "rgba(6, 6, 8, 0.92)");
+      const scrimTop = Math.round(H * 0.38);
+      const scrim = ctx.createLinearGradient(0, scrimTop, 0, H);
+      scrim.addColorStop(0, "rgba(5, 5, 7, 0)");
+      scrim.addColorStop(0.28, "rgba(5, 5, 7, 0.16)");
+      scrim.addColorStop(0.52, "rgba(5, 5, 7, 0.56)");
+      scrim.addColorStop(0.74, "rgba(4, 4, 6, 0.85)");
+      scrim.addColorStop(1, "rgba(3, 3, 5, 0.96)");
       ctx.fillStyle = scrim;
-      ctx.fillRect(0, H * 0.48, W, H * 0.52);
+      ctx.fillRect(0, scrimTop, W, H - scrimTop);
     }
 
-    const padX = 56;
-    const maxW = W - padX * 2;
+    const padX = Math.round(W * 0.05);
+    const blockW = W - padX * 2;
+    const titleBaselineY = Math.round(H * 0.728);
     ctx.save();
     if (headline) {
-      ctx.fillStyle = "#ffffff";
+      const upperHeadline = headline.toUpperCase();
+      const useCondensedCinema = options.titleFont === "instrument-italic" || options.titleFont === "condensed";
+      const maxTitleSize = Math.min(188, Math.round(H * 0.148));
+      const refSize = 100;
+      ctx.font = useCondensedCinema
+        ? `400 ${refSize}px "Bebas Neue", "Avenir Next Condensed", "Arial Narrow", sans-serif`
+        : getTitleFontCss(options.titleFont, refSize);
+      const refW = Math.max(1, ctx.measureText(upperHeadline).width);
+      const targetW = blockW * 0.992;
+      const titleSize = Math.max(62, Math.min(maxTitleSize, Math.round((targetW / refW) * refSize)));
+
+      ctx.font = useCondensedCinema
+        ? `400 ${titleSize}px "Bebas Neue", "Avenir Next Condensed", "Arial Narrow", sans-serif`
+        : getTitleFontCss(options.titleFont, titleSize);
       ctx.textAlign = "center";
-      const size = options.titleFont === "instrument-italic" ? 112 : 96;
-      ctx.font = options.titleFont === "instrument-italic"
-        ? `400 ${size}px "Bebas Neue", "Avenir Next Condensed", "Arial Narrow", sans-serif`
-        : getTitleFontCss(options.titleFont, size);
-      ctx.fillText(headline.toUpperCase(), W / 2, Math.round(H * 0.815), maxW);
+      ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = "#ffffff";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.45)";
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetY = 4;
+
+      if (useCondensedCinema) {
+        // Subtle stroke weight boost lifts Bebas Neue to dramatic theatrical condensed weight
+        ctx.lineJoin = "round";
+        ctx.miterLimit = 2;
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = Math.max(2, titleSize * 0.028);
+        ctx.strokeText(upperHeadline, W / 2, titleBaselineY, blockW);
+      }
+      ctx.fillText(upperHeadline, W / 2, titleBaselineY, blockW);
     }
+
     if (body) {
-      ctx.fillStyle = "rgba(246, 244, 238, 0.88)";
-      ctx.font = '500 22px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-      drawWrappedText(ctx, body.toUpperCase(), W / 2, Math.round(H * 0.86), maxW * 0.94, 30, 3, "center");
+      const bodySize = Math.max(22, Math.round(W * 0.0252));
+      const lineHeight = Math.round(bodySize * 1.4);
+      const bodyStartY = titleBaselineY + Math.round(bodySize * 1.72);
+      ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
+      ctx.shadowBlur = 6;
+      ctx.shadowOffsetY = 2;
+      ctx.fillStyle = "rgba(248, 246, 240, 0.92)";
+      ctx.font = `500 ${bodySize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif`;
+      ctx.textBaseline = "alphabetic";
+
+      // Wrap into up to 3 lines across exact blockW and justify non-final wrapped lines
+      const paragraphs = body.toUpperCase().trim().split(/\r?\n/);
+      const wrapped: { words: string[]; justify: boolean }[] = [];
+      for (const para of paragraphs) {
+        const words = para.trim().split(/\s+/).filter(Boolean);
+        if (words.length === 0) continue;
+        let lineWords: string[] = [words[0]];
+        for (let i = 1; i < words.length; i++) {
+          const candidate = [...lineWords, words[i]].join(" ");
+          if (ctx.measureText(candidate).width <= blockW) {
+            lineWords.push(words[i]);
+          } else {
+            wrapped.push({ words: lineWords, justify: true });
+            lineWords = [words[i]];
+            if (wrapped.length >= 3) break;
+          }
+        }
+        if (wrapped.length < 3) {
+          wrapped.push({ words: lineWords, justify: false });
+        }
+        if (wrapped.length >= 3) break;
+      }
+
+      const visible = wrapped.slice(0, 3);
+      ctx.textAlign = "left";
+      for (let idx = 0; idx < visible.length; idx++) {
+        const { words, justify } = visible[idx];
+        const y = bodyStartY + idx * lineHeight;
+        const joined = words.join(" ");
+        const naturalW = ctx.measureText(joined).width;
+        if (justify && words.length > 1 && naturalW >= blockW * 0.56 && naturalW < blockW) {
+          let totalWordsW = 0;
+          for (const w of words) totalWordsW += ctx.measureText(w).width;
+          const gapW = (blockW - totalWordsW) / (words.length - 1);
+          let cursorX = padX;
+          for (let wIdx = 0; wIdx < words.length; wIdx++) {
+            ctx.fillText(words[wIdx], cursorX, y);
+            cursorX += ctx.measureText(words[wIdx]).width + gapW;
+          }
+        } else {
+          ctx.fillText(joined, padX, y, blockW);
+        }
+      }
     }
     ctx.restore();
     drawCreditMark(ctx, W / 2, H - 24, creditsText, "rgba(255,253,248,0.52)", logoDark);
@@ -3418,64 +3685,208 @@ async function drawFramePreset(
   }
 
   if (preset.id === "magazine-cover") {
-    // Independent photography magazine cover (zero barcodes / zero publisher logos)
-    const fg = darkPaper ? "#f5f1e8" : "#181715";
-    const mu = darkPaper ? "rgba(245, 241, 232, 0.68)" : "#5c5851";
+    // Independent European photography magazine cover: Swiss editorial header grid + 100% full-bleed cover print
     const slot = activeSlots[0];
-    const px = Math.round(W * slot.x);
-    const py = Math.round(H * slot.y);
-    const pw = Math.round(W * slot.w);
-    const ph = Math.round(H * slot.h);
+    const headerH = Math.round(H * slot.y);
+    const ph = H - headerH;
+    const headerBg = darkPaper
+      ? getPaperColor(resolvedTone)
+      : resolvedTone === "white"
+        ? "#f3f3f1"
+        : "#eaeae6";
+    const fg = darkPaper ? "#f5f1e8" : "#1c1b19";
+    const mu = darkPaper ? "rgba(245, 241, 232, 0.72)" : "#4c4a45";
+    const ruleColor = darkPaper ? "rgba(245, 241, 232, 0.28)" : "rgba(28, 27, 25, 0.28)";
+
+    // Crisp editorial header surface
+    ctx.fillStyle = headerBg;
+    ctx.fillRect(0, 0, W, headerH);
+    paintPaperMicroTexture(ctx, W, headerH, darkPaper, pureBlack);
+
+    // Full-bleed edge-to-edge cover photograph (ZERO left/right/bottom margins)
+    const tile = await renderDevelopedTile(photos[0], W, ph, env);
+    ctx.drawImage(tile, 0, headerH, W, ph);
 
     const issue = getFieldText(options, "issue");
     const masthead = getFieldText(options, "masthead");
     const credits = getFieldText(options, "credits");
     const featureTitle = getFieldText(options, "title");
 
+    // Swiss header grid rules: sharp vertical split + right-column horizontal hairline
+    const splitX = Math.round(W * 0.305);
+    const horizY = Math.round(headerH * 0.665);
+    const leftPad = Math.round(W * 0.048);
+    const leftColW = splitX - Math.round(leftPad * 1.85);
+    const rightPad = Math.round(W * 0.068);
+    const mastX = splitX + rightPad;
+    const mastMaxW = W - mastX - Math.round(W * 0.055);
+
     ctx.save();
+    ctx.fillStyle = ruleColor;
+    ctx.fillRect(splitX, 0, 1.5, headerH);
+    ctx.fillRect(splitX, horizY, W - splitX, 1.5);
+    ctx.fillRect(0, headerH - 1, W, 1);
+
+    // Left column: classic serif issue number, stacked issue info lines, and crisp vertical barcode
     if (issue) {
+      const issueSize = Math.round(Math.min(82, headerH * 0.235));
+      const issueY = Math.round(headerH * 0.345);
       ctx.fillStyle = fg;
       ctx.textAlign = "left";
-      ctx.font = '300 84px -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif';
-      ctx.fillText(issue, px, Math.round(H * 0.125), W * 0.22);
-    }
-    if (masthead) {
+      ctx.textBaseline = "alphabetic";
+      ctx.font = `400 ${issueSize}px "New York", Georgia, "Times New Roman", serif`;
+      ctx.fillText(issue, leftPad, issueY, leftColW);
+
+      // Stacked editorial subtitle & publication colophon
+      const tagSize = Math.max(14, Math.round(headerH * 0.05));
+      ctx.font = `400 ${tagSize}px "New York", Georgia, serif`;
       ctx.fillStyle = fg;
-      ctx.textAlign = "left";
-      ctx.font = options.titleFont === "instrument-italic"
-        ? '600 108px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", sans-serif'
-        : getTitleFontCss(options.titleFont, 108);
-      ctx.fillText(masthead.toUpperCase(), Math.round(W * 0.31), Math.round(H * 0.132), W * 0.62);
-    }
-    if (credits) {
+      ctx.fillText("Seeing photography.", leftPad, issueY + Math.round(headerH * 0.098), leftColW);
+
+      const metaSize = Math.max(11, Math.round(headerH * 0.034));
+      const metaLH = Math.round(metaSize * 1.32);
+      const metaY = issueY + Math.round(headerH * 0.172);
+      ctx.font = `400 ${metaSize}px "New York", Georgia, serif`;
       ctx.fillStyle = mu;
-      ctx.font = '400 21px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-      drawWrappedText(ctx, credits, Math.round(W * 0.31), Math.round(H * 0.18), W * 0.61, 28, 3, "left");
+      ctx.fillText("Volume XII · 2026", leftPad, metaY, leftColW);
+      ctx.fillText("Edition 04 / EUR 9.50", leftPad, metaY + metaLH, leftColW);
+      ctx.fillText("trouvaille.press", leftPad, metaY + metaLH * 2, leftColW);
+
+      // Crisp vertical EAN/ISSN editorial barcode underneath
+      const barTop = Math.round(headerH * 0.72);
+      const barH = Math.round(headerH * 0.175);
+      const mainBarPattern = [
+        2, 1, 2, 2, 2, 1, 1, 3, 1, 1, 2, 1, 2, 2, 1, 3, 1, 2, 1, 1, 2, 3,
+        1, 1, 2, 1, 2, 1, 1, 1, 1, 1,
+        2, 1, 3, 1, 1, 2, 2, 1, 3, 1, 1, 2, 1, 3, 2, 1, 1, 2, 1, 2, 2, 1, 2,
+      ];
+      const totalUnits = mainBarPattern.reduce((a, b) => a + b, 0);
+      const mainBarW = Math.round(leftColW * 0.74);
+      const unitW = mainBarW / totalUnits;
+      ctx.fillStyle = fg;
+      let bx = leftPad + 12;
+      for (let i = 0; i < mainBarPattern.length; i++) {
+        const w = mainBarPattern[i] * unitW;
+        if (i % 2 === 0) {
+          const isGuard = i < 3 || (i >= 27 && i <= 31) || i >= mainBarPattern.length - 3;
+          ctx.fillRect(bx, barTop, Math.max(1, w), isGuard ? barH + 5 : barH);
+        }
+        bx += w;
+      }
+
+      // 2-digit issue add-on bars to the right of main barcode
+      const addOnX = bx + Math.round(unitW * 6);
+      const addOnTop = barTop + Math.round(barH * 0.16);
+      const addOnH = Math.round(barH * 0.84);
+      const addOnPattern = [1, 1, 2, 2, 1, 2, 1, 1, 3, 1, 2];
+      let ax = addOnX;
+      for (let i = 0; i < addOnPattern.length; i++) {
+        const w = addOnPattern[i] * unitW;
+        if (i % 2 === 0) {
+          ctx.fillRect(ax, addOnTop, Math.max(1, w), addOnH);
+        }
+        ax += w;
+      }
+
+      const codeFont = Math.max(9, Math.round(headerH * 0.029));
+      ctx.font = `500 ${codeFont}px ui-monospace, "SF Mono", Menlo, monospace`;
+      ctx.textAlign = "left";
+      ctx.fillText("9 772026 027004", leftPad + 2, barTop + barH + Math.round(codeFont * 1.25), mainBarW + 14);
+      ctx.textAlign = "center";
+      ctx.fillText(issue.slice(0, 3), (addOnX + ax) / 2, addOnTop - 4, Math.max(24, ax - addOnX + 10));
     }
-    // Delicate editorial hairline above cover image
-    ctx.fillStyle = darkPaper ? "rgba(245,241,232,0.18)" : "rgba(24,23,21,0.16)";
-    ctx.fillRect(px, py - 14, pw, 1);
+
+    // Right column upper cell: bold wide geometric sans masthead
+    if (masthead) {
+      const upperMast = masthead.toUpperCase();
+      const useGeoSans = options.titleFont === "instrument-italic";
+      const maxMastSize = Math.round(horizY * 0.56);
+      const refSize = 100;
+      ctx.font = useGeoSans
+        ? `700 ${refSize}px "SF Pro Display", "Helvetica Neue", "Avenir Next", Arial, sans-serif`
+        : getTitleFontCss(options.titleFont, refSize);
+      const trackRatio = useGeoSans ? 0.075 : 0.02;
+      const chars = Array.from(upperMast);
+      let refW = 0;
+      for (let i = 0; i < chars.length; i++) {
+        refW += ctx.measureText(chars[i]).width + (i < chars.length - 1 ? refSize * trackRatio : 0);
+      }
+      const targetMastW = mastMaxW * 0.94;
+      const mastSize = Math.max(48, Math.min(maxMastSize, Math.round((targetMastW / Math.max(1, refW)) * refSize)));
+
+      ctx.fillStyle = fg;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      ctx.font = useGeoSans
+        ? `700 ${mastSize}px "SF Pro Display", "Helvetica Neue", "Avenir Next", Arial, sans-serif`
+        : getTitleFontCss(options.titleFont, mastSize);
+      const mastY = Math.round(horizY * 0.52 + mastSize * 0.34);
+      let cursorX = mastX;
+      const trackPx = mastSize * trackRatio;
+      for (let i = 0; i < chars.length; i++) {
+        ctx.fillText(chars[i], cursorX, mastY);
+        cursorX += ctx.measureText(chars[i]).width + trackPx;
+      }
+    }
+
+    // Right column lower cell: neat 3-row contributor & feature list
+    if (credits) {
+      const lowerCellH = headerH - horizY;
+      const listSize = Math.max(15, Math.round(lowerCellH * 0.165));
+      const listLH = Math.round(listSize * 1.46);
+      const listY = horizY + Math.round(lowerCellH * 0.29);
+      ctx.fillStyle = fg;
+      ctx.font = `400 ${listSize}px "New York", Georgia, serif`;
+      drawWrappedText(ctx, credits, mastX, listY, mastMaxW, listLH, 3, "left");
+    }
     ctx.restore();
 
-    const tile = await renderDevelopedTile(photos[0], pw, ph, env);
-    drawRecessedPhoto(ctx, tile, px, py, pw, ph, 0, darkPaper);
-
+    // Lower cover feature title in crisp thin wide-tracked sans-serif over gentle bottom legibility gradient
     if (featureTitle) {
       ctx.save();
-      const scrim = ctx.createLinearGradient(0, py + ph * 0.72, 0, py + ph);
-      scrim.addColorStop(0, "rgba(10,10,12,0)");
-      scrim.addColorStop(1, "rgba(10,10,12,0.68)");
+      const gradTop = Math.round(H - ph * 0.24);
+      const scrim = ctx.createLinearGradient(0, gradTop, 0, H);
+      scrim.addColorStop(0, "rgba(10, 10, 12, 0)");
+      scrim.addColorStop(0.55, "rgba(10, 10, 12, 0.28)");
+      scrim.addColorStop(1, "rgba(8, 8, 10, 0.58)");
       ctx.fillStyle = scrim;
-      ctx.fillRect(px, py + ph * 0.72, pw, ph * 0.28);
+      ctx.fillRect(0, gradTop, W, H - gradTop);
 
-      ctx.fillStyle = "#fffdf8";
-      ctx.textAlign = "center";
-      ctx.font = '400 40px "New York", Georgia, serif';
-      const tracked = featureTitle.toUpperCase().split("").join("\u200A");
-      ctx.fillText(tracked, W / 2, py + ph - 48, pw * 0.88);
+      const upperFeat = featureTitle.toUpperCase();
+      let featSize = Math.max(24, Math.round(W * 0.031));
+      const trackRatio = 0.22;
+      const featChars = Array.from(upperFeat);
+      const measureTracked = (sz: number) => {
+        ctx.font = `300 ${sz}px "SF Pro Display", "Segoe UI Light", "Helvetica Neue", "Avenir Next", -apple-system, sans-serif`;
+        let total = 0;
+        for (let i = 0; i < featChars.length; i++) {
+          total += ctx.measureText(featChars[i]).width + (i < featChars.length - 1 ? sz * trackRatio : 0);
+        }
+        return total;
+      };
+      let totalW = measureTracked(featSize);
+      const maxFeatW = W * 0.88;
+      if (totalW > maxFeatW) {
+        featSize = Math.max(18, Math.floor((featSize * maxFeatW) / totalW));
+        totalW = measureTracked(featSize);
+      }
+
+      ctx.fillStyle = "rgba(255, 253, 248, 0.94)";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.36)";
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetY = 2;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      let fx = (W - totalW) / 2;
+      const fy = H - Math.round(H * 0.056);
+      const trackPx = featSize * trackRatio;
+      for (let i = 0; i < featChars.length; i++) {
+        ctx.fillText(featChars[i], fx, fy);
+        fx += ctx.measureText(featChars[i]).width + trackPx;
+      }
       ctx.restore();
     }
-    drawCreditMark(ctx, W / 2, H - 22, creditsText, mu, darkPaper ? logoDark : logoLight);
+    drawCreditMark(ctx, W / 2, H - 18, creditsText, "rgba(255,253,248,0.56)", logoDark);
     return;
   }
 
@@ -3620,130 +4031,351 @@ async function drawFramePreset(
   }
 
   if (preset.id === "spiral-journal") {
-    // Open spiral-bound photo field notebook with realistic metallic twin-wire rings & 2-column editable notes
-    const pageBg = resolvedTone === "burgundy"
-      ? "#571a22"
+    // Full-bleed open 4-ring archive portfolio binder: glossy clear photo sleeve, reinforced punch strips, 4 steel rings & refined archival notes
+    const sheetBg = resolvedTone === "burgundy"
+      ? "#521820"
       : resolvedTone === "royal-blue"
-        ? "#1b3e8c"
+        ? "#183982"
         : darkPaper
-          ? "#19191b"
+          ? "#18181a"
           : resolvedTone === "white"
             ? "#ffffff"
-            : "#f7f5f0";
-    const ink = darkPaper ? "#f2eee6" : "#1f1d1a";
-    const mu = darkPaper ? "rgba(242,238,230,0.68)" : "#4c4943";
+            : "#f5f4f0";
+    const stripBg = darkPaper ? "#26262a" : "#f7f7f5";
+    const sleeveLipBg = darkPaper ? "#101012" : "#e3e2de";
+    const ink = darkPaper ? "#f3efe8" : "#1c1b19";
+    const mu = darkPaper ? "rgba(243, 239, 232, 0.78)" : "#282724";
+
     const slot = activeSlots[0];
     const px = Math.round(W * slot.x);
-    const py = Math.round(H * slot.y);
     const pw = Math.round(W * slot.w);
-    const ph = Math.round(H * slot.h);
+    const photoH = Math.round(H * slot.h);
+    const topStripY = photoH;
+    const topStripH = Math.round(H * 0.05);
+    const spineY = topStripY + topStripH;
+    const spineH = Math.round(H * 0.032);
+    const botStripY = spineY + spineH;
+    const botStripH = Math.round(H * 0.048);
+    const lowerPageY = botStripY + botStripH;
+    const lowerPageH = H - lowerPageY;
 
-    // Upper photo page sheet
-    ctx.save();
-    ctx.shadowColor = "rgba(0,0,0,0.22)";
-    ctx.shadowBlur = 18;
-    ctx.shadowOffsetY = 6;
-    ctx.fillStyle = pageBg;
-    ctx.beginPath();
-    ctx.roundRect(px, py, pw, ph + 28, 10);
-    ctx.fill();
-    ctx.restore();
+    // Outer translucent plastic binder edge backdrop
+    ctx.fillStyle = sleeveLipBg;
+    ctx.fillRect(0, 0, W, H);
 
-    const tile = await renderDevelopedTile(photos[0], pw, ph, env);
+    // Top half: full-bleed edge-to-edge photograph inside clear glossy plastic binder sleeve
+    const tile = await renderDevelopedTile(photos[0], pw, photoH, env);
+    ctx.drawImage(tile, px, 0, pw, photoH);
+
+    // Glossy clear polypropylene binder sleeve specular sheen & heat-seal seams on top half
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(px, py, pw, ph, [10, 10, 0, 0]);
+    ctx.rect(px, 0, pw, photoH);
     ctx.clip();
-    ctx.drawImage(tile, px, py, pw, ph);
-    // Subtle lower page shadow right above spine
-    const topFold = ctx.createLinearGradient(0, py + ph - 36, 0, py + ph);
-    topFold.addColorStop(0, "rgba(0,0,0,0)");
-    topFold.addColorStop(1, "rgba(0,0,0,0.26)");
-    ctx.fillStyle = topFold;
-    ctx.fillRect(px, py + ph - 36, pw, 36);
+    // Broad diagonal ambient window sheen across plastic sleeve
+    const diagSheen1 = ctx.createLinearGradient(px, 0, px + pw * 0.78, photoH * 0.92);
+    diagSheen1.addColorStop(0, "rgba(255, 255, 255, 0.13)");
+    diagSheen1.addColorStop(0.24, "rgba(255, 255, 255, 0.02)");
+    diagSheen1.addColorStop(0.46, "rgba(255, 255, 255, 0.09)");
+    diagSheen1.addColorStop(0.54, "rgba(255, 255, 255, 0.01)");
+    diagSheen1.addColorStop(0.76, "rgba(255, 255, 255, 0.06)");
+    diagSheen1.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = diagSheen1;
+    ctx.fillRect(px, 0, pw, photoH);
+
+    // Crisp organic specular highlight glare patches on the glossy sleeve
+    const glare1 = ctx.createRadialGradient(px + pw * 0.48, photoH * 0.34, 8, px + pw * 0.48, photoH * 0.34, pw * 0.22);
+    glare1.addColorStop(0, "rgba(255, 255, 255, 0.16)");
+    glare1.addColorStop(0.55, "rgba(255, 255, 255, 0.04)");
+    glare1.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = glare1;
+    ctx.fillRect(px, 0, pw, photoH);
+
+    const glare2 = ctx.createLinearGradient(px, photoH * 0.56, px + pw * 0.52, photoH);
+    glare2.addColorStop(0, "rgba(255, 255, 255, 0)");
+    glare2.addColorStop(0.46, "rgba(255, 255, 255, 0.09)");
+    glare2.addColorStop(0.68, "rgba(255, 255, 255, 0.02)");
+    glare2.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = glare2;
+    ctx.fillRect(px, 0, pw, photoH);
+
+    // Subtle sleeve inner crease shadow right above punch strip
+    const topLipShadow = ctx.createLinearGradient(0, photoH - 18, 0, photoH);
+    topLipShadow.addColorStop(0, "rgba(0, 0, 0, 0)");
+    topLipShadow.addColorStop(1, "rgba(0, 0, 0, 0.18)");
+    ctx.fillStyle = topLipShadow;
+    ctx.fillRect(px, photoH - 18, pw, 18);
     ctx.restore();
 
-    // Lower journal page sheet
-    const lowerY = Math.round(H * 0.495);
-    const lowerH = Math.round(H * 0.48);
+    // Left & right plastic sleeve heat-seal border lines on top half
     ctx.save();
-    ctx.shadowColor = "rgba(0,0,0,0.2)";
-    ctx.shadowBlur = 18;
-    ctx.shadowOffsetY = 8;
-    ctx.fillStyle = pageBg;
-    ctx.beginPath();
-    ctx.roundRect(px, lowerY, pw, lowerH, 10);
-    ctx.fill();
+    ctx.fillStyle = darkPaper ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.72)";
+    ctx.fillRect(px - 2, 0, 2, photoH);
+    ctx.fillRect(px + pw, 0, 2, photoH);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.16)";
+    ctx.fillRect(px - 4, 0, 1.5, photoH);
+    ctx.fillRect(px + pw + 2.5, 0, 1.5, photoH);
     ctx.restore();
 
-    // Subtle upper spine cast shadow on bottom page
-    const botFold = ctx.createLinearGradient(0, lowerY, 0, lowerY + 34);
-    botFold.addColorStop(0, "rgba(0,0,0,0.16)");
-    botFold.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = botFold;
-    ctx.fillRect(px, lowerY, pw, 34);
+    // Top white reinforced punch strip
+    const topStripGrad = ctx.createLinearGradient(0, topStripY, 0, spineY);
+    topStripGrad.addColorStop(0, stripBg);
+    topStripGrad.addColorStop(0.84, stripBg);
+    topStripGrad.addColorStop(1, darkPaper ? "#1b1b1e" : "#e3e2de");
+    ctx.fillStyle = topStripGrad;
+    ctx.fillRect(0, topStripY, W, topStripH);
+    // Sleeve-to-strip weld line
+    ctx.fillStyle = darkPaper ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.13)";
+    ctx.fillRect(0, topStripY, W, 1.5);
+    ctx.fillStyle = darkPaper ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.85)";
+    ctx.fillRect(0, topStripY + 2, W, 1.5);
 
-    // 7 Realistic metallic twin-wire spiral binder rings + punched holes
-    const ringCount = 7;
-    const ringSpan = pw - 140;
-    const ringStep = ringSpan / (ringCount - 1);
-    const topHoleY = py + ph + 10;
-    const botHoleY = lowerY + 26;
-    for (let i = 0; i < ringCount; i++) {
-      const rx = Math.round(px + 70 + i * ringStep);
-      // Punched holes on top & bottom pages
+    // Center binder spine valley with stacked archival page-edge striations & deep spine crease
+    const spineGrad = ctx.createLinearGradient(0, spineY, 0, botStripY);
+    spineGrad.addColorStop(0, darkPaper ? "#2c2d31" : "#dcdbd7");
+    spineGrad.addColorStop(0.42, darkPaper ? "#191a1d" : "#8e8e8a");
+    spineGrad.addColorStop(0.68, "#17181b");
+    spineGrad.addColorStop(0.88, "#25262a");
+    spineGrad.addColorStop(1, darkPaper ? "#101114" : "#3a3b3e");
+    ctx.fillStyle = spineGrad;
+    ctx.fillRect(0, spineY, W, spineH);
+    // Fine stacked sleeve-page edges along upper half of spine
+    for (let s = 1; s <= 5; s++) {
+      const sy = spineY + Math.round((spineH * 0.44 * s) / 5);
+      ctx.fillStyle = darkPaper ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.42)";
+      ctx.fillRect(0, sy, W, 1);
+      ctx.fillStyle = "rgba(0, 0, 0, 0.24)";
+      ctx.fillRect(0, sy + 1.5, W, 1);
+    }
+
+    // Bottom white reinforced punch strip
+    const botStripGrad = ctx.createLinearGradient(0, botStripY, 0, lowerPageY);
+    botStripGrad.addColorStop(0, darkPaper ? "#1d1d20" : "#e9e8e4");
+    botStripGrad.addColorStop(0.18, stripBg);
+    botStripGrad.addColorStop(1, stripBg);
+    ctx.fillStyle = botStripGrad;
+    ctx.fillRect(0, botStripY, W, botStripH);
+    // Cast shadow from spine onto top of lower strip
+    const stripShadow = ctx.createLinearGradient(0, botStripY, 0, botStripY + 14);
+    stripShadow.addColorStop(0, "rgba(0, 0, 0, 0.28)");
+    stripShadow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = stripShadow;
+    ctx.fillRect(0, botStripY, W, 14);
+
+    // Bottom half: full-bleed archival paper sheet inside clear glossy sleeve
+    ctx.fillStyle = sheetBg;
+    ctx.fillRect(px, lowerPageY, pw, lowerPageH);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(px, lowerPageY, pw, lowerPageH);
+    ctx.clip();
+    ctx.translate(0, lowerPageY);
+    paintPaperMicroTexture(ctx, W, lowerPageH, darkPaper, pureBlack);
+    ctx.restore();
+
+    // Lower pocket double weld seam + subtle top inset shadow
+    ctx.fillStyle = darkPaper ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.14)";
+    ctx.fillRect(0, lowerPageY - 3, W, 1.2);
+    ctx.fillRect(0, lowerPageY + 1, W, 1.2);
+    ctx.fillStyle = darkPaper ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.8)";
+    ctx.fillRect(0, lowerPageY - 1.5, W, 1.5);
+    const botSeamShadow = ctx.createLinearGradient(0, lowerPageY + 2, 0, lowerPageY + 22);
+    botSeamShadow.addColorStop(0, "rgba(0, 0, 0, 0.08)");
+    botSeamShadow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = botSeamShadow;
+    ctx.fillRect(px, lowerPageY + 2, pw, 20);
+
+    // Left & right plastic sleeve heat-seal edges on lower sheet
+    ctx.fillStyle = darkPaper ? "rgba(255,255,255,0.1)" : "rgba(255,255,255,0.72)";
+    ctx.fillRect(px - 2, lowerPageY, 2, lowerPageH);
+    ctx.fillRect(px + pw, lowerPageY, 2, lowerPageH);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.14)";
+    ctx.fillRect(px - 4, lowerPageY, 1.5, lowerPageH);
+    ctx.fillRect(px + pw + 2.5, lowerPageY, 1.5, lowerPageH);
+
+    // Subtle glossy clear-sleeve reflection across bottom archival page
+    ctx.save();
+    const botSheen = ctx.createLinearGradient(px + pw * 0.1, lowerPageY, px + pw * 0.9, H);
+    botSheen.addColorStop(0, "rgba(255, 255, 255, 0.08)");
+    botSheen.addColorStop(0.35, "rgba(255, 255, 255, 0)");
+    botSheen.addColorStop(0.58, "rgba(255, 255, 255, 0.11)");
+    botSheen.addColorStop(0.76, "rgba(255, 255, 255, 0)");
+    botSheen.addColorStop(1, "rgba(255, 255, 255, 0.05)");
+    ctx.fillStyle = botSheen;
+    ctx.fillRect(px, lowerPageY, pw, lowerPageH);
+    ctx.restore();
+
+    // Extra multi-punched archival sleeve holes (unoccupied holes along reinforced strips)
+    const topHoleY = Math.round(topStripY + topStripH * 0.44);
+    const botHoleY = Math.round(botStripY + botStripH * 0.56);
+    const punchR = Math.max(9, Math.round(W * 0.0112));
+    const drawExtraHole = (hx: number, hy: number) => {
       ctx.save();
-      ctx.fillStyle = darkPaper ? "#060607" : "#2b2926";
-      for (const hy of [topHoleY, botHoleY]) {
-        ctx.beginPath();
-        ctx.arc(rx, hy, 9, 0, Math.PI * 2);
-        ctx.fill();
+      const holeGrad = ctx.createLinearGradient(hx, hy - punchR, hx, hy + punchR);
+      if (darkPaper) {
+        holeGrad.addColorStop(0, "#09090b");
+        holeGrad.addColorStop(1, "#1e1f23");
+      } else {
+        holeGrad.addColorStop(0, "#757679");
+        holeGrad.addColorStop(0.45, "#9c9d9f");
+        holeGrad.addColorStop(1, "#bcbdb9");
       }
-      // Twin metallic wire loops with specular highlight
-      for (const offset of [-4, 4]) {
-        const wireGrad = ctx.createLinearGradient(rx + offset - 3, topHoleY, rx + offset + 3, botHoleY);
-        wireGrad.addColorStop(0, "#767980");
-        wireGrad.addColorStop(0.35, "#f4f5f7");
-        wireGrad.addColorStop(0.65, "#9ea2aa");
-        wireGrad.addColorStop(1, "#45474d");
-        ctx.strokeStyle = wireGrad;
-        ctx.lineWidth = 4.2;
-        ctx.lineCap = "round";
+      ctx.fillStyle = holeGrad;
+      ctx.beginPath();
+      ctx.arc(hx, hy, punchR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = darkPaper ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.28)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+    };
+    for (const frac of [0.304, 0.573, 0.813]) {
+      drawExtraHole(Math.round(W * frac), topHoleY);
+    }
+    for (const frac of [0.072, 0.304, 0.573, 0.813]) {
+      drawExtraHole(Math.round(W * frac), botHoleY);
+    }
+
+    // 4 Realistic metallic silver/dark binder rings + active punched holes
+    const ringFracs = [0.134, 0.357, 0.646, 0.873];
+    const ringHoleR = Math.max(10, Math.round(W * 0.0124));
+    const ringThick = Math.max(11, Math.round(W * 0.0135));
+    for (const frac of ringFracs) {
+      const rx = Math.round(W * frac);
+      // Dark punched holes on top & bottom strips
+      ctx.save();
+      for (const hy of [topHoleY, botHoleY]) {
+        ctx.fillStyle = "#121316";
         ctx.beginPath();
-        ctx.moveTo(rx + offset, topHoleY);
-        ctx.lineTo(rx + offset, botHoleY);
+        ctx.arc(rx, hy, ringHoleR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = darkPaper ? "rgba(255,255,255,0.16)" : "rgba(0,0,0,0.42)";
+        ctx.lineWidth = 1.4;
         ctx.stroke();
       }
       ctx.restore();
+
+      // Soft directional cast shadow beside each metallic ring
+      ctx.save();
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.28)";
+      ctx.lineWidth = ringThick * 0.92;
+      ctx.lineCap = "round";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.34)";
+      ctx.shadowBlur = 9;
+      ctx.beginPath();
+      ctx.moveTo(rx - 4, topHoleY + 3);
+      ctx.quadraticCurveTo(rx - 6, (topHoleY + botHoleY) / 2 + 2, rx - 4, botHoleY + 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // 3D Chrome/Steel cylindrical binder ring arching from topHoleY to botHoleY
+      ctx.save();
+      const ringGrad = ctx.createLinearGradient(rx - ringThick / 2, 0, rx + ringThick / 2, 0);
+      ringGrad.addColorStop(0, "#1c1e21");
+      ringGrad.addColorStop(0.22, "#767a82");
+      ringGrad.addColorStop(0.42, "#f6f7f9");
+      ringGrad.addColorStop(0.6, "#adb1b8");
+      ringGrad.addColorStop(0.82, "#24262b");
+      ringGrad.addColorStop(1, "#7c8088");
+      ctx.strokeStyle = ringGrad;
+      ctx.lineWidth = ringThick;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(rx, topHoleY - 1);
+      ctx.quadraticCurveTo(rx + 2, (topHoleY + botHoleY) / 2, rx, botHoleY + 1);
+      ctx.stroke();
+
+      // Subtle vertical curvature shading (darker inside holes, bright specular crest across spine)
+      const crestGrad = ctx.createLinearGradient(0, topHoleY, 0, botHoleY);
+      crestGrad.addColorStop(0, "rgba(0, 0, 0, 0.38)");
+      crestGrad.addColorStop(0.22, "rgba(255, 255, 255, 0.22)");
+      crestGrad.addColorStop(0.5, "rgba(255, 255, 255, 0.34)");
+      crestGrad.addColorStop(0.78, "rgba(255, 255, 255, 0.16)");
+      crestGrad.addColorStop(1, "rgba(0, 0, 0, 0.42)");
+      ctx.strokeStyle = crestGrad;
+      ctx.lineWidth = ringThick * 0.72;
+      ctx.beginPath();
+      ctx.moveTo(rx, topHoleY);
+      ctx.quadraticCurveTo(rx + 2, (topHoleY + botHoleY) / 2, rx, botHoleY);
+      ctx.stroke();
+
+      // Fine crisp ring-closure seam across mid-arch
+      const midRingY = Math.round((topHoleY + botHoleY) / 2);
+      ctx.strokeStyle = "rgba(18, 19, 22, 0.55)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(rx - ringThick * 0.44, midRingY);
+      ctx.lineTo(rx + ringThick * 0.48, midRingY + 1.5);
+      ctx.stroke();
+      ctx.restore();
     }
 
-    // Editable journal typography on bottom page
-    const padInner = 46;
+    // Refined larger archival typography on bottom page
+    const padInner = Math.round(W * 0.075);
     const issue = getFieldText(options, "issue");
     const header = getFieldText(options, "title");
     const noteLeft = getFieldText(options, "noteLeft");
     const noteRight = getFieldText(options, "noteRight");
+
+    const topFontSize = Math.max(22, Math.round(W * 0.025));
+    const headerY = lowerPageY + Math.round(lowerPageH * 0.145);
+    const listSize = Math.max(20, Math.round(W * 0.0225));
+    const listLH = Math.round(listSize * 1.52);
+    const notesStartY = lowerPageY + Math.round(lowerPageH * 0.625);
+
     ctx.save();
-    ctx.fillStyle = mu;
-    ctx.font = '500 20px ui-monospace, "SF Mono", Menlo, monospace';
+    ctx.textBaseline = "alphabetic";
     if (issue) {
+      ctx.fillStyle = ink;
+      ctx.font = `400 ${topFontSize}px "SF Pro Text", "Helvetica Neue", -apple-system, sans-serif`;
       ctx.textAlign = "left";
-      ctx.fillText(issue, px + padInner, lowerY + 96, pw * 0.34);
+      ctx.fillText(issue, padInner, headerY, W * 0.34);
     }
     if (header) {
       ctx.fillStyle = ink;
-      ctx.font = '600 22px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
-      drawWrappedText(ctx, header.toUpperCase(), px + pw - padInner, lowerY + 96, pw * 0.48, 28, 2, "right");
+      ctx.font = `400 ${topFontSize}px "SF Pro Text", "Helvetica Neue", -apple-system, sans-serif`;
+      drawWrappedText(ctx, header.toUpperCase(), W - padInner, headerY, W * 0.46, Math.round(topFontSize * 1.44), 2, "right");
     }
 
-    const notesY = lowerY + lowerH - 148;
-    ctx.fillStyle = mu;
-    ctx.font = '500 19px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
     if (noteLeft) {
-      drawWrappedText(ctx, noteLeft.toUpperCase(), px + padInner, notesY, pw * 0.42, 28, 4, "left");
+      ctx.fillStyle = mu;
+      ctx.font = `400 ${listSize}px "SF Pro Text", "Helvetica Neue", -apple-system, sans-serif`;
+      drawWrappedText(ctx, noteLeft.toUpperCase(), padInner, notesStartY, W * 0.43, listLH, 4, "left");
     }
+
     if (noteRight) {
-      drawWrappedText(ctx, noteRight.toUpperCase(), px + pw - padInner, notesY, pw * 0.42, 28, 4, "right");
+      // Right column supports optional inline *italic* emphasis tokens (e.g. *HOLDS* -> italic HOLDS)
+      ctx.fillStyle = mu;
+      const rightMaxW = W * 0.47;
+      const rightEdge = W - padInner;
+      const regularFont = `400 ${listSize}px "SF Pro Text", "Helvetica Neue", -apple-system, sans-serif`;
+      const italicFont = `italic 400 ${listSize}px "SF Pro Text", "Helvetica Neue", -apple-system, sans-serif`;
+      const rawLines = noteRight.toUpperCase().trim().split(/\r?\n/).slice(0, 4);
+      ctx.textAlign = "left";
+      for (let li = 0; li < rawLines.length; li++) {
+        const line = rawLines[li].trim();
+        if (!line) continue;
+        const segments = line.split(/(\*[^*]+\*)/g).filter(Boolean).map((part) => {
+          const isItalic = part.startsWith("*") && part.endsWith("*") && part.length > 2;
+          return { text: isItalic ? part.slice(1, -1) : part, italic: isItalic };
+        });
+        let totalW = 0;
+        for (const seg of segments) {
+          ctx.font = seg.italic ? italicFont : regularFont;
+          totalW += ctx.measureText(seg.text).width;
+        }
+        const scaleX = totalW > rightMaxW ? rightMaxW / totalW : 1;
+        ctx.save();
+        ctx.translate(rightEdge - totalW * scaleX, notesStartY + li * listLH);
+        if (scaleX < 1) ctx.scale(scaleX, 1);
+        let cxPos = 0;
+        for (const seg of segments) {
+          ctx.font = seg.italic ? italicFont : regularFont;
+          ctx.fillText(seg.text, cxPos, 0);
+          cxPos += ctx.measureText(seg.text).width;
+        }
+        ctx.restore();
+      }
     }
     ctx.restore();
     drawCreditMark(ctx, W / 2, H - 14, creditsText, mu, darkPaper ? logoDark : logoLight);
@@ -3751,9 +4383,175 @@ async function drawFramePreset(
   }
 
   if (preset.id === "photo-dump") {
-    // 4 stacked centered landscape frames on rich textured paper (Burgundy default!) + left/right parenthetical tags
-    const fg = darkPaper ? "#f4efe6" : "#1d1b18";
-    const mu = darkPaper ? "rgba(244,239,230,0.62)" : "#5c544a";
+    // 4 stacked centered landscape frames (~42% width) with crisp 2px white borders on rich pebbled burgundy leather + clean modern sans side labels
+    const fg = darkPaper ? "#ffffff" : "#1d1b18";
+    const mu = darkPaper ? "rgba(255, 255, 255, 0.62)" : "#5c544a";
+
+    // Rich deep oxblood-burgundy leather base (or selected swatch base) with directional overhead lighting
+    if (resolvedTone === "burgundy") {
+      ctx.fillStyle = "#4b1218";
+      ctx.fillRect(0, 0, W, H);
+      const leatherGlow = ctx.createRadialGradient(
+        W * 0.48,
+        H * 0.36,
+        W * 0.06,
+        W * 0.5,
+        H * 0.5,
+        Math.max(W, H) * 0.78,
+      );
+      leatherGlow.addColorStop(0, "rgba(118, 28, 38, 0.42)");
+      leatherGlow.addColorStop(0.55, "rgba(68, 15, 21, 0.14)");
+      leatherGlow.addColorStop(1, "rgba(20, 3, 6, 0.54)");
+      ctx.fillStyle = leatherGlow;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // Cached seamless 256x256 procedural Voronoi leather-grain pebble bump map
+    const cacheHost = drawFramePreset as unknown as { _leatherTile?: HTMLCanvasElement };
+    if (!cacheHost._leatherTile) {
+      const size = 256;
+      const tile = document.createElement("canvas");
+      tile.width = size;
+      tile.height = size;
+      const lctx = tile.getContext("2d");
+      if (lctx) {
+        let seed = 31337;
+        const rng = () => {
+          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+          return seed / 4294967296;
+        };
+        const makeGrid = (n: number) => {
+          const pts = new Float32Array(n * n * 2);
+          for (let gy = 0; gy < n; gy++) {
+            for (let gx = 0; gx < n; gx++) {
+              const idx = (gy * n + gx) * 2;
+              pts[idx] = gx + 0.16 + rng() * 0.68;
+              pts[idx + 1] = gy + 0.16 + rng() * 0.68;
+            }
+          }
+          return pts;
+        };
+        const n1 = 30;
+        const n2 = 62;
+        const g1 = makeGrid(n1);
+        const g2 = makeGrid(n2);
+        const worleyDome = (px: number, py: number, n: number, pts: Float32Array) => {
+          const fx = (px / size) * n;
+          const fy = (py / size) * n;
+          const ix = Math.floor(fx);
+          const iy = Math.floor(fy);
+          let d1 = 99;
+          let d2 = 99;
+          for (let oy = -1; oy <= 1; oy++) {
+            const cy = ((iy + oy) % n + n) % n;
+            const wrapY = iy + oy - cy;
+            for (let ox = -1; ox <= 1; ox++) {
+              const cx = ((ix + ox) % n + n) % n;
+              const wrapX = ix + ox - cx;
+              const idx = (cy * n + cx) * 2;
+              const dx = pts[idx] + wrapX - fx;
+              const dy = pts[idx + 1] + wrapY - fy;
+              const dist = dx * dx + dy * dy;
+              if (dist < d1) {
+                d2 = d1;
+                d1 = dist;
+              } else if (dist < d2) {
+                d2 = dist;
+              }
+            }
+          }
+          const edge = Math.sqrt(d2) - Math.sqrt(d1);
+          const t = Math.min(1, edge * 2.55);
+          return t * t * (3 - 2 * t);
+        };
+
+        const heightMap = new Float32Array(size * size);
+        const twoPi = Math.PI * 2;
+        for (let y = 0; y < size; y++) {
+          for (let x = 0; x < size; x++) {
+            const p1 = worleyDome(x, y, n1, g1);
+            const p2 = worleyDome(x, y, n2, g2);
+            const wave = 0.5 + 0.5 * Math.sin(
+              (x / size) * twoPi * 2 + (y / size) * twoPi + Math.sin((y / size) * twoPi * 2) * 1.15,
+            );
+            heightMap[y * size + x] = p1 * 0.62 + p2 * 0.28 + wave * 0.1;
+          }
+        }
+
+        const imgData = lctx.createImageData(size, size);
+        const data = imgData.data;
+        for (let y = 0; y < size; y++) {
+          const ym = ((y - 1) + size) & 255;
+          const yp = (y + 1) & 255;
+          for (let x = 0; x < size; x++) {
+            const xm = ((x - 1) + size) & 255;
+            const xp = (x + 1) & 255;
+            const hC = heightMap[y * size + x];
+            const dx = heightMap[y * size + xp] - heightMap[y * size + xm];
+            const dy = heightMap[yp * size + x] - heightMap[ym * size + x];
+            const lit = dx * -0.72 + dy * -0.68;
+            const micro = (rng() - 0.5) * 16;
+            const v = Math.max(0, Math.min(255, Math.round(128 + lit * 145 + (hC - 0.54) * 58 + micro)));
+            const o = (y * size + x) * 4;
+            data[o] = v;
+            data[o + 1] = v;
+            data[o + 2] = v;
+            data[o + 3] = 255;
+          }
+        }
+        lctx.putImageData(imgData, 0, 0);
+      }
+      cacheHost._leatherTile = tile;
+    }
+
+    // Emboss pebbled leather texture across canvas + organic non-repeating hide creases
+    ctx.save();
+    const leatherPat = ctx.createPattern(cacheHost._leatherTile, "repeat");
+    if (leatherPat) {
+      ctx.globalCompositeOperation = "overlay";
+      ctx.globalAlpha = resolvedTone === "burgundy" ? 0.44 : darkPaper ? 0.36 : 0.18;
+      ctx.fillStyle = leatherPat;
+      ctx.fillRect(0, 0, W, H);
+    }
+    ctx.restore();
+
+    // Subtle full-canvas natural hide wrinkle lines to break up any tiling periodicity
+    if (darkPaper) {
+      ctx.save();
+      let cSeed = 8821;
+      const cRng = () => {
+        cSeed = (Math.imul(cSeed, 1664525) + 1013904223) >>> 0;
+        return cSeed / 4294967296;
+      };
+      ctx.lineCap = "round";
+      for (let i = 0; i < 22; i++) {
+        const x0 = cRng() * W;
+        const y0 = cRng() * H;
+        const len = 140 + cRng() * 280;
+        const ang = (cRng() - 0.5) * 1.4 - 0.55;
+        const x1 = x0 + Math.cos(ang) * len;
+        const y1 = y0 + Math.sin(ang) * len;
+        const cx = (x0 + x1) * 0.5 + (cRng() - 0.5) * 48;
+        const cy = (y0 + y1) * 0.5 + (cRng() - 0.5) * 48;
+        ctx.strokeStyle = "rgba(14, 2, 4, 0.14)";
+        ctx.lineWidth = 1.6 + cRng() * 1.8;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.quadraticCurveTo(cx, cy, x1, y1);
+        ctx.stroke();
+
+        ctx.strokeStyle = "rgba(255, 224, 228, 0.055)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x0 + 1.5, y0 + 1.5);
+        ctx.quadraticCurveTo(cx + 1.5, cy + 1.5, x1 + 1.5, y1 + 1.5);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 4 widened centered landscape frames (~42% width) with crisp 2px pure white frame border
+    const borderColor = resolvedTone === "white" ? "rgba(24, 22, 20, 0.24)" : "#ffffff";
     for (let i = 0; i < 4; i++) {
       const slot = activeSlots[i];
       const sx = Math.round(W * slot.x);
@@ -3762,24 +4560,52 @@ async function drawFramePreset(
       const sh = Math.round(H * slot.h);
       const p = photos[i] ?? photos[photos.length - 1];
       const tile = await renderDevelopedTile(p, sw, sh, env);
-      drawRecessedPhoto(ctx, tile, sx, sy, sw, sh, 2, darkPaper);
+
+      // Soft contact shadow onto pebbled leather
+      ctx.save();
+      ctx.shadowColor = darkPaper ? "rgba(12, 2, 4, 0.44)" : "rgba(24, 20, 14, 0.16)";
+      ctx.shadowBlur = 16;
+      ctx.shadowOffsetY = 6;
+      ctx.fillStyle = borderColor;
+      ctx.fillRect(sx - 2, sy - 2, sw + 4, sh + 4);
+      ctx.restore();
+
+      // Crisp developed photo inset cleanly inside the 2px pure white border
+      ctx.drawImage(tile, sx, sy, sw, sh);
+      ctx.save();
+      ctx.strokeStyle = borderColor;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sx - 1, sy - 1, sw + 2, sh + 2);
+      ctx.restore();
     }
 
+    // Symmetrical side labels "(photo dump)" and "(from Dec.)" in clean modern white sans-serif
     const first = activeSlots[0];
-    const midY = Math.round(H * 0.505);
+    const midY = Math.round(H * ((activeSlots[1].y + activeSlots[1].h + activeSlots[2].y) / 2));
     const tagLeft = getFieldText(options, "tagLeft");
     const tagRight = getFieldText(options, "tagRight");
+    const useModernSans = options.titleFont === "instrument-italic";
+    const labelSize = Math.max(24, Math.round(W * 0.0275));
+
     ctx.save();
     ctx.fillStyle = fg;
-    ctx.font = getTitleFontCss(options.titleFont, 32);
+    ctx.font = useModernSans
+      ? `400 ${labelSize}px "SF Pro Display", "Helvetica Neue", -apple-system, BlinkMacSystemFont, sans-serif`
+      : getTitleFontCss(options.titleFont, labelSize);
+    ctx.textBaseline = "middle";
+    if (darkPaper) {
+      ctx.shadowColor = "rgba(14, 2, 4, 0.36)";
+      ctx.shadowBlur = 5;
+      ctx.shadowOffsetY = 1;
+    }
     if (tagLeft) {
       ctx.textAlign = "center";
-      ctx.fillText(tagLeft, Math.round((W * first.x) / 2), midY, Math.round(W * first.x) - 24);
+      ctx.fillText(tagLeft, Math.round((W * first.x) / 2), midY, Math.round(W * first.x) - 28);
     }
     if (tagRight) {
       ctx.textAlign = "center";
       const rightStart = W * (first.x + first.w);
-      ctx.fillText(tagRight, Math.round(rightStart + (W - rightStart) / 2), midY, Math.round(W - rightStart) - 24);
+      ctx.fillText(tagRight, Math.round(rightStart + (W - rightStart) / 2), midY, Math.round(W - rightStart) - 28);
     }
     ctx.restore();
     drawCreditMark(ctx, W / 2, H - 30, creditsText, mu, darkPaper ? logoDark : logoLight);

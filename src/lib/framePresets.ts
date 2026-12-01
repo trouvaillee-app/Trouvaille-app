@@ -389,17 +389,17 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     name: "Rangefinder",
     title: "",
     subtitle: "",
-    description: "Frosted ground-glass surround framing a softly rounded optical viewfinder with warm amber AF brackets.",
+    description: "Frosted ground-glass surround framing a softly feathered optical viewfinder with glowing amber AF brackets.",
     category: "cinema",
     count: 1,
     aspect: "3:2",
     allowedAspects: ["3:2", "4:5", "1:1", "9:16"],
-    photoRatio: 1.45,
+    photoRatio: 1.5,
     defaultTone: "black",
-    previewBg: "#101312",
+    previewBg: "#0e1210",
     supportsPaper: false,
     fixedAspect: false,
-    slots: [{ x: 0.145, y: 0.14, w: 0.71, h: 0.72, radius: 0.022 }],
+    slots: [{ x: 0.17, y: 0.17, w: 0.66, h: 0.66, radius: 0.028 }],
   },
   {
     id: "cinema-poster",
@@ -482,17 +482,17 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     name: "Editorial Cover",
     title: "",
     subtitle: "",
-    description: "Independent photography magazine cover with tap-to-edit issue number, masthead, credits, and feature title.",
+    description: "Independent photography magazine cover with Swiss editorial header grid, barcode colophon, and full-bleed cover print.",
     category: "editorial",
     count: 1,
     aspect: "4:5",
     allowedAspects: ["4:5", "3:4", "9:16"],
-    photoRatio: 0.99,
+    photoRatio: 1.07,
     defaultTone: "ivory",
-    previewBg: "#efeae0",
+    previewBg: "#e8e7e3",
     supportsPaper: true,
     fixedAspect: false,
-    slots: [{ x: 0.075, y: 0.255, w: 0.85, h: 0.685 }],
+    slots: [{ x: 0, y: 0.255, w: 1, h: 0.745 }],
   },
   {
     id: "swatch-card",
@@ -533,17 +533,17 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     name: "Field Notebook",
     title: "",
     subtitle: "",
-    description: "Open spiral-bound photo journal with metallic twin-wire binder rings and two-column editable field notes.",
+    description: "Full-bleed 4-ring archive portfolio binder with glossy clear photo sleeve and two-column editable archival notes.",
     category: "editorial",
     count: 1,
     aspect: "4:5",
     allowedAspects: ["4:5", "3:4", "9:16"],
-    photoRatio: 1.75,
+    photoRatio: 1.8,
     defaultTone: "ivory",
-    previewBg: "#efeae0",
+    previewBg: "#f2f1ed",
     supportsPaper: true,
     fixedAspect: false,
-    slots: [{ x: 0.035, y: 0.025, w: 0.93, h: 0.425 }],
+    slots: [{ x: 0.014, y: 0, w: 0.972, h: 0.432 }],
   },
   {
     id: "glass-mount",
@@ -567,20 +567,20 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     name: "Monograph",
     title: "",
     subtitle: "",
-    description: "Asymmetric editorial story column with vertical serif gutter rule.",
+    description: "Asymmetric pure-white gallery monograph with rotated italic serif poetry and three full-bleed rhythmic plates.",
     category: "editorial",
     count: 3,
     aspect: "9:16",
     allowedAspects: ["9:16", "4:5", "3:4"],
-    photoRatio: 1.58,
-    defaultTone: "ivory",
-    previewBg: "#efeae0",
+    photoRatio: 0.68,
+    defaultTone: "white",
+    previewBg: "#ffffff",
     supportsPaper: true,
     fixedAspect: false,
     slots: [
-      { x: 0.19, y: 0.075, w: 0.75, h: 0.266 },
-      { x: 0.19, y: 0.357, w: 0.75, h: 0.266 },
-      { x: 0.19, y: 0.639, w: 0.75, h: 0.266 },
+      { x: 0.355, y: 0, w: 0.645, h: 0.214 },
+      { x: 0.355, y: 0.227, w: 0.645, h: 0.536 },
+      { x: 0.355, y: 0.776, w: 0.645, h: 0.224 },
     ],
   },
   {
@@ -684,21 +684,21 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     name: "Photo Dump",
     title: "",
     subtitle: "",
-    description: "Four centered landscape frames over rich textured paper with tap-to-edit parenthetical side tags.",
+    description: "Four centered white-bordered landscape frames over pebbled burgundy leather with crisp parenthetical side tags.",
     category: "strip",
     count: 4,
     aspect: "4:5",
     allowedAspects: ["4:5", "9:16", "3:4"],
-    photoRatio: 1.62,
+    photoRatio: 2.02,
     defaultTone: "burgundy",
     previewBg: "#4a151b",
     supportsPaper: true,
     fixedAspect: false,
     slots: [
-      { x: 0.33, y: 0.14, w: 0.34, h: 0.168 },
-      { x: 0.33, y: 0.323, w: 0.34, h: 0.168 },
-      { x: 0.33, y: 0.506, w: 0.34, h: 0.168 },
-      { x: 0.33, y: 0.689, w: 0.34, h: 0.168 },
+      { x: 0.29, y: 0.1505, w: 0.42, h: 0.165 },
+      { x: 0.29, y: 0.3285, w: 0.42, h: 0.165 },
+      { x: 0.29, y: 0.5065, w: 0.42, h: 0.165 },
+      { x: 0.29, y: 0.6845, w: 0.42, h: 0.165 },
     ],
   },
   {
@@ -1679,9 +1679,9 @@ export function getComposedSlotRects(
     case "cinema-rail":
       return [{ x: 0, y: 0, w: 1, h: 1 }];
     case "viewfinder": {
-      const target = ratio >= 1 ? 1.45 : 0.88;
-      const { w, h } = fitNormBox(0.74, 0.7, target, ratio);
-      return [{ x: (1 - w) / 2, y: (1 - h) / 2, w, h, radius: 0.022 }];
+      const target = ratio >= 1 ? 1.5 : 0.9;
+      const { w, h } = fitNormBox(0.7, 0.66, target, ratio);
+      return [{ x: (1 - w) / 2, y: (1 - h) / 2, w, h, radius: 0.028 }];
     }
     case "chroniques": {
       if (ratio >= 1.2) {
@@ -1690,8 +1690,10 @@ export function getComposedSlotRects(
       }
       return [{ x: 0.125, y: 0.1, w: 0.75, h: 0.65 }];
     }
-    case "magazine-cover":
-      return [{ x: 0.075, y: 0.255, w: 0.85, h: 0.685 }];
+    case "magazine-cover": {
+      const headerFrac = ratio <= 0.62 ? 0.215 : 0.255;
+      return [{ x: 0, y: headerFrac, w: 1, h: 1 - headerFrac }];
+    }
     case "swatch-card": {
       const card = getSwatchCardRect(aspect);
       const pad = card.w * 0.055;
@@ -1715,20 +1717,19 @@ export function getComposedSlotRects(
       }];
     }
     case "spiral-journal":
-      return [{ x: 0.035, y: 0.025, w: 0.93, h: 0.425 }];
+      return [{ x: 0.014, y: 0, w: 0.972, h: 0.432 }];
     case "glass-mount":
       return [{ x: 0.111, y: 0.104, w: 0.778, h: 0.749, radius: 0.018 }];
     case "monograph": {
-      const topPad = 0.075;
-      const botPad = 0.095;
-      const gap = 0.016;
-      const h = (1 - topPad - botPad - gap * 2) / 3;
-      return [0, 1, 2].map((i) => ({
-        x: 0.19,
-        y: topPad + i * (h + gap),
-        w: 0.75,
-        h,
-      }));
+      const gap = 0.013;
+      const topH = 0.214;
+      const midH = 0.536;
+      const botY = topH + gap + midH + gap;
+      return [
+        { x: 0.355, y: 0, w: 0.645, h: topH },
+        { x: 0.355, y: topH + gap, w: 0.645, h: midH },
+        { x: 0.355, y: botY, w: 0.645, h: 1 - botY },
+      ];
     }
     case "photobooth-4": {
       const topY = 0.036;
@@ -1746,10 +1747,12 @@ export function getComposedSlotRects(
       }));
     }
     case "photo-dump": {
-      const startY = 0.135;
-      const gap = 0.015;
-      const h = 0.168;
-      const w = Math.min(0.46, (h * 1.62) / ratio);
+      const w = ratio <= 0.62 ? 0.44 : 0.42;
+      const gap = ratio <= 0.62 ? 0.012 : 0.013;
+      const targetPhotoRatio = ratio <= 0.62 ? 1.86 : 2.02;
+      const h = Math.min(0.165, (w * ratio) / targetPhotoRatio);
+      const totalH = h * 4 + gap * 3;
+      const startY = (1 - totalH) / 2;
       const x = (1 - w) / 2;
       return [0, 1, 2, 3].map((i) => ({
         x,
@@ -2111,24 +2114,24 @@ export function getComposedTextZones(
           id: "title",
           label: "Film Title",
           placeholder: "Enter film title",
-          defaultText: "QUIET HOURS",
+          defaultText: "THE QUIET HOURS",
           maxLength: 36,
           x: 0.05,
-          y: 0.72,
+          y: 0.61,
           w: 0.9,
-          h: 0.11,
+          h: 0.135,
         },
         {
           id: "body",
           label: "Quote / Synopsis",
           placeholder: "Write a movie quote or caption…",
-          defaultText: "A quiet study of late afternoon light, fleeting shadows, and stillness held on 35mm film.",
+          defaultText: "An unhurried study of late afternoon light, drifting shadows, quiet streets, and timeless stillness preserved on 35mm film across a fading autumn season.",
           multiline: true,
           maxLength: 180,
           x: 0.05,
-          y: 0.835,
+          y: 0.75,
           w: 0.9,
-          h: 0.135,
+          h: 0.15,
         },
       ];
     case "cinema-rail":
@@ -2156,7 +2159,9 @@ export function getComposedTextZones(
           h: 0.09,
         },
       ];
-    case "magazine-cover":
+    case "magazine-cover": {
+      const headerFrac = getPosterRatio(aspect) <= 0.62 ? 0.215 : 0.255;
+      const horizFrac = headerFrac * 0.66;
       return [
         {
           id: "issue",
@@ -2164,10 +2169,10 @@ export function getComposedTextZones(
           placeholder: "e.g. 27",
           defaultText: "27",
           maxLength: 10,
-          x: 0.06,
-          y: 0.05,
-          w: 0.2,
-          h: 0.11,
+          x: 0.02,
+          y: 0.02,
+          w: 0.27,
+          h: headerFrac - 0.03,
         },
         {
           id: "masthead",
@@ -2175,22 +2180,22 @@ export function getComposedTextZones(
           placeholder: "e.g. ATELIER",
           defaultText: "ATELIER",
           maxLength: 18,
-          x: 0.29,
-          y: 0.04,
-          w: 0.65,
-          h: 0.11,
+          x: 0.31,
+          y: 0.02,
+          w: 0.67,
+          h: horizFrac - 0.02,
         },
         {
           id: "credits",
           label: "Issue Credits",
           placeholder: "Contributors or issue notes…",
-          defaultText: "Monographs · Light Studies · Analog Archive · Film Notes",
+          defaultText: "Clara Lindqvist — Tomas Novak — Hana Mori\n— Studio Monograph — Light Studies — Field Notes\nNocturne — Quiet Interiors — Medium Format",
           multiline: true,
-          maxLength: 110,
-          x: 0.29,
-          y: 0.155,
-          w: 0.65,
-          h: 0.09,
+          maxLength: 160,
+          x: 0.31,
+          y: horizFrac + 0.005,
+          w: 0.67,
+          h: headerFrac - horizFrac - 0.01,
         },
         {
           id: "title",
@@ -2198,12 +2203,13 @@ export function getComposedTextZones(
           placeholder: "Cover story headline",
           defaultText: "THE QUIET SEASON",
           maxLength: 42,
-          x: 0.1,
-          y: 0.835,
-          w: 0.8,
+          x: 0.08,
+          y: 0.87,
+          w: 0.84,
           h: 0.09,
         },
       ];
+    }
     case "swatch-card": {
       const card = getSwatchCardRect(aspect);
       return [
@@ -2302,45 +2308,46 @@ export function getComposedTextZones(
           placeholder: "( 001 )",
           defaultText: "( 001 )",
           maxLength: 16,
-          x: 0.06,
-          y: 0.54,
-          w: 0.32,
-          h: 0.09,
+          x: 0.05,
+          y: 0.59,
+          w: 0.3,
+          h: 0.085,
         },
         {
           id: "title",
           label: "Page Header",
-          placeholder: "FIELD JOURNAL",
-          defaultText: "FIELD JOURNAL",
-          maxLength: 34,
-          x: 0.44,
-          y: 0.54,
+          placeholder: "ARCHIVAL FIELD\nJOURNAL",
+          defaultText: "ARCHIVAL FIELD\nJOURNAL",
+          multiline: true,
+          maxLength: 44,
+          x: 0.45,
+          y: 0.59,
           w: 0.5,
-          h: 0.09,
+          h: 0.11,
         },
         {
           id: "noteLeft",
           label: "Left Notes",
           placeholder: "Write field notes…",
-          defaultText: "MORNING LIGHT\nQUIET COASTLINE\n35MM ROLL 04",
+          defaultText: "MORNING LIGHT\nCOASTAL FRAMES\n35MM ROLL 04\nSILVER GELATIN",
           multiline: true,
           maxLength: 140,
-          x: 0.06,
-          y: 0.72,
-          w: 0.42,
-          h: 0.21,
+          x: 0.05,
+          y: 0.79,
+          w: 0.43,
+          h: 0.18,
         },
         {
           id: "noteRight",
           label: "Right Notes",
           placeholder: "Write right-column notes…",
-          defaultText: "NOTES ON STILLNESS\nAND NATURAL COLOR\nSHOT ON LOCATION",
+          defaultText: "=\nQUIET OBSERVATION AND\nANALOG COLOR THAT *HOLDS*\nLIGHT BEYOND THE MOMENT",
           multiline: true,
           maxLength: 140,
-          x: 0.52,
-          y: 0.72,
-          w: 0.42,
-          h: 0.21,
+          x: 0.5,
+          y: 0.79,
+          w: 0.45,
+          h: 0.18,
         },
       ];
     case "photo-dump": {
@@ -2361,8 +2368,8 @@ export function getComposedTextZones(
         {
           id: "tagRight",
           label: "Right Tag",
-          placeholder: "(from Nov.)",
-          defaultText: "(from Nov.)",
+          placeholder: "(from Dec.)",
+          defaultText: "(from Dec.)",
           maxLength: 24,
           x: 1 - sideW - 0.02,
           y: 0.43,
@@ -2511,13 +2518,15 @@ export function getComposedTextZones(
     case "monograph":
       return [{
         id: "title",
-        label: "Vertical Title",
-        placeholder: "Add a title",
-        maxLength: 42,
-        x: 0.02,
-        y: 0.15,
-        w: 0.15,
-        h: 0.7,
+        label: "Vertical Poetry",
+        placeholder: "Write two poetic lines…",
+        defaultText: "Morning arrives like waking from a quiet dream, warm coffee\non the terrace, soft light in the breeze and unhurried hours",
+        multiline: true,
+        maxLength: 150,
+        x: 0.04,
+        y: 0.14,
+        w: 0.28,
+        h: 0.72,
       }];
     case "monolith":
       return [
