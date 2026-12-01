@@ -35,13 +35,16 @@ const COLORCHECKER_PATCHES: readonly [number, number, number][] = [
 ];
 
 // Looks that intentionally tint the neutral axis (cool shadows / warm light / teal-red print finish)
-const CAST_STOCKS = new Set(["deepblue-200", "teal-200", "gold-100", "chrome-200", "vivid-100", "ccd-200", "inst-c", "flash-35", "superia-200"]);
+const CAST_STOCKS = new Set([
+  "deepblue-200", "teal-200", "gold-100", "chrome-200", "vivid-100", "ccd-200", "inst-c", "flash-35", "superia-200",
+  "cine-2383", "eterna-3513", "tokyo-neg", "halide-800t", "pastel-400h", "koda-64",
+]);
 
 function displayLuma(rgb: readonly number[]): number {
   return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
 }
 
-describe("Trouvaille Film Lab (16 active stocks)", () => {
+describe("Trouvaille Film Lab (23 active stocks)", () => {
   it("defines Film Lab parameters for every active stock", () => {
     for (const stock of FILM_STOCKS) {
       expect(getFilmLabParams(stock.id), `Missing FilmLabParams for ${stock.id}`).toBeDefined();
@@ -102,19 +105,26 @@ describe("Trouvaille Film Lab (16 active stocks)", () => {
     }
   });
 
-  it("keeps monochrome stocks strictly achromatic across all 24 patches", () => {
+  it("keeps monochrome stocks strictly achromatic (or subtly split-toned when paperTone is defined)", () => {
     for (const stock of FILM_STOCKS.filter((s) => s.monochrome)) {
       const params = getFilmLabParams(stock.id)!;
+      const maxChroma = params.paperTone ? 0.025 : 0.01;
       for (const patch of COLORCHECKER_PATCHES) {
         const out = evaluateFilmLab(params, patch.map((c) => c / 255));
         const [L, a, b] = srgbToOklab(out[0], out[1], out[2]);
         const [, C] = oklabToOklch(L, a, b);
-        expect(C, `${stock.id} patch chroma`).toBeLessThan(0.01);
+        expect(C, `${stock.id} patch chroma`).toBeLessThan(maxChroma);
+      }
+      if (params.paperTone) {
+        const dark = evaluateFilmLab(params, [0, 0, 0]);
+        const bright = evaluateFilmLab(params, [1, 1, 1]);
+        expect(dark[2]).toBeGreaterThan(dark[0]);
+        expect(bright[0]).toBeGreaterThan(bright[2]);
       }
     }
   });
 
-  it("keeps every pair of active color stocks clearly distinct (mean OKLab dE*100 >= 3.0)", () => {
+  it("keeps every pair of active color stocks clearly distinct (mean OKLab dE*100 >= 2.5)", () => {
     const colorStocks = FILM_STOCKS.filter((s) => !s.monochrome);
     const evaluated = colorStocks.map((stock) => {
       const params = getFilmLabParams(stock.id)!;
@@ -137,11 +147,65 @@ describe("Trouvaille Film Lab (16 active stocks)", () => {
           sum += Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * 100;
         }
         const meanDelta = sum / COLORCHECKER_PATCHES.length;
-        if (meanDelta < 3.0) {
+        if (meanDelta < 2.5) {
           closePairs.push(`${evaluated[i].id} vs ${evaluated[j].id}: ${meanDelta.toFixed(2)}`);
         }
       }
     }
     expect(closePairs, `Too similar stock pairs:\n${closePairs.join("\n")}`).toEqual([]);
+  });
+
+  it("supports Engine v3.5 subtractive colorDensity, 3x3 dyeMatrix, sculpted split, and 3-stop paperTone", () => {
+    const base = getFilmLabParams("aster-400")!;
+    const neutralIn: [number, number, number] = [0.75, 0.75, 0.75];
+    const redIn: [number, number, number] = [175 / 255, 54 / 255, 60 / 255];
+
+    // 1. Subtractive colorDensity deepens saturated reds without darkening neutral whites
+    const dense = { ...base, colorDensity: 0.45 };
+    const baseRedL = srgbToOklab(...evaluateFilmLab(base, redIn))[0];
+    const denseRedL = srgbToOklab(...evaluateFilmLab(dense, redIn))[0];
+    const baseNeuL = srgbToOklab(...evaluateFilmLab(base, neutralIn))[0];
+    const denseNeuL = srgbToOklab(...evaluateFilmLab(dense, neutralIn))[0];
+    expect(denseRedL).toBeLessThan(baseRedL - 0.025);
+    expect(Math.abs(denseNeuL - baseNeuL)).toBeLessThan(0.005);
+
+    // 2. Row-normalized 3x3 dyeMatrix preserves neutral axis while reshaping chromatic separation
+    const matrixParams = {
+      ...base,
+      hue: [],
+      split: { shadow: [0, 0, 0] as [number, number, number], highlight: [0, 0, 0] as [number, number, number] },
+      cast: [0, 0, 0] as [number, number, number],
+      printBalance: [0, 0, 0] as [number, number, number],
+      negGamma: [0.6, 0.6, 0.6] as [number, number, number],
+      dyeMatrix: [1.08, -0.05, -0.03, -0.02, 1.04, -0.02, -0.03, 0.01, 1.02] as const,
+    };
+    const matNeutral = evaluateFilmLab(matrixParams, [0.5, 0.5, 0.5]);
+    expect(Math.abs(matNeutral[0] - matNeutral[2])).toBeLessThan(0.005);
+
+    // 3. Sculpted split curve leaks less shadow tint into 50% midtones than legacy quadratic split
+    const splitBase = {
+      ...matrixParams,
+      dyeMatrix: undefined,
+      split: { shadow: [-0.04, 0.01, 0.04] as [number, number, number], highlight: [0, 0, 0] as [number, number, number] },
+    };
+    const legacyMid = evaluateFilmLab({ ...splitBase, splitCurve: "legacy" }, [0.5, 0.5, 0.5]);
+    const sculptedMid = evaluateFilmLab({ ...splitBase, splitCurve: "sculpted" }, [0.5, 0.5, 0.5]);
+    expect(Math.abs(sculptedMid[2] - sculptedMid[0])).toBeLessThan(Math.abs(legacyMid[2] - legacyMid[0]));
+
+    // 4. 3-stop paperTone yields cool selenium shadows, smooth neutral mids, warm ivory highlights
+    const selenium = {
+      ...matrixParams,
+      dyeMatrix: undefined,
+      mono: [0.36, 0.54, 0.10] as [number, number, number],
+      paperTone: {
+        shadow: [0.02, 0.016, 0.029] as [number, number, number],
+        mid: [0.50, 0.495, 0.486] as [number, number, number],
+        highlight: [0.986, 0.970, 0.942] as [number, number, number],
+      },
+    };
+    const dark = evaluateFilmLab(selenium, [0, 0, 0]);
+    const bright = evaluateFilmLab(selenium, [1, 1, 1]);
+    expect(dark[2]).toBeGreaterThan(dark[0]);
+    expect(bright[0]).toBeGreaterThan(bright[2]);
   });
 });

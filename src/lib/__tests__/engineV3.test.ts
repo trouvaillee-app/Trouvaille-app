@@ -51,8 +51,8 @@ describe("Trouvaille Engine v3", () => {
     expect(out[0]).toBeLessThanOrEqual(255);
   });
 
-  it("curates 13 rich active stocks, each with a visible built-in 35mm grain", () => {
-    expect(FILM_STOCKS).toHaveLength(13);
+  it("curates 23 rich active stocks (10 Engine v3.5 flagship + 13 Dazz-grade), each with visible 35mm grain", () => {
+    expect(FILM_STOCKS).toHaveLength(23);
     const retiredIds = ["linen-160", "natsu-400", "amber-400", "moss-250", "sirocco-200"] as const;
     for (const id of retiredIds) {
       expect(FILM_STOCKS.some((s) => s.id === id)).toBe(false);

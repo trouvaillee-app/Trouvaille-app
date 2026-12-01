@@ -43,8 +43,8 @@ void main() {
   // Soft knee for lens bloom / Pro-Mist diffusion
   float bloomKnee = smoothstep(0.60, 0.98, luma);
   vec3 bloomColor = c * bloomKnee * bloomKnee;
-  // Tighter threshold for anti-halation backing reflection
-  float halKnee = smoothstep(0.72, 0.98, luma);
+  // Tighter physical threshold for anti-halation backing reflection (speculars & bright sky edges, not diffuse mid-highs)
+  float halKnee = smoothstep(0.84, 0.99, luma);
   float halEnergy = halKnee * halKnee;
   gl_FragColor = vec4(bloomColor, halEnergy);
 }

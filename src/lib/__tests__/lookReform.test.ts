@@ -22,15 +22,17 @@ const COLORCHECKER_PATCHES: readonly [number, number, number][] = [
 ];
 
 describe("v1.2.1 Look Reform", () => {
-  it("keeps active color stocks free of orange bias by default (golden-hour stock excepted)", () => {
-    const warmAllowed = new Set(["gold-100", "sunset-400", "jade-800"]);
+  it("keeps active color stocks free of orange bias by default (intentional warm heritage/print stocks excepted)", () => {
+    const warmAllowed = new Set(["gold-100", "sunset-400", "jade-800", "koda-64"]);
+    const warmIvoryPrint = new Set(["cine-2383", "tokyo-neg"]);
     const failures: string[] = [];
     for (const stock of FILM_STOCKS) {
       if (stock.monochrome || warmAllowed.has(stock.id)) continue;
+      const maxSpread = warmIvoryPrint.has(stock.id) ? 16 : 12;
       const recipe = { ...createDefaultRecipe(stock.id, false), grain: 0, vignette: 0 };
       for (const grey of [150, 200]) {
         const [r, , b] = computeFilmPixelTransform(grey, grey, grey, 0.5, 0.5, recipe, stock, 1, false);
-        if (r - b > 12) failures.push(`${stock.id} at grey ${grey}: r=${r}, b=${b}`);
+        if (r - b > maxSpread) failures.push(`${stock.id} at grey ${grey}: r=${r}, b=${b}`);
       }
     }
     expect(failures).toEqual([]);

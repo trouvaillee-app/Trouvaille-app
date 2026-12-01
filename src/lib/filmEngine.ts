@@ -995,7 +995,7 @@ export function renderFilmFrameToCanvas(
       skinFinish: clamp01((recipe.skinFinish ?? 0) / 100),
       saturation: ((recipe.color - 50) / 50) * 0.48,
       vibrance: (at?.vibrance ?? 0) + clamp01((recipe.vibrance ?? 0) / 100) * 0.6,
-      detail: (at?.detail ?? 0) + clamp01((recipe.sharpen ?? 0) / 100) * 0.5,
+      detail: (at?.detail ?? 0) + (linear ? 0 : (stockSpec.detail ?? 0)) + clamp01((recipe.sharpen ?? 0) / 100) * 0.5,
     });
 
     if (ok) {

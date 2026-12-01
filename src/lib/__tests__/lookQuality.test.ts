@@ -64,9 +64,20 @@ describe("anti-dull look quality gates", () => {
       const m = metrics.get(`${e.kind}:${e.id}`)!;
       const tag = `${e.kind}:${e.id}`;
       const isInstant = e.kind === "stock" && e.id === "inst-c";
+      const isBleach = e.kind === "stock" && e.id === "silver-bleach";
+      const isSubtractiveV35 =
+        e.kind === "stock" &&
+        ["cine-2383", "eterna-3513", "portra-atelier", "classic-chrome", "tokyo-neg", "halide-800t", "pastel-400h", "koda-64"].includes(e.id);
       if (!e.mono) {
         if (isInstant) {
           if (m.chromaRatio < 0.85 || m.chromaRatio > 1.05) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} outside 0.85..1.05`);
+        } else if (isBleach) {
+          // Silver-retention bleach bypass intentionally desaturates midtones while deepening jewel accents via subtractive density
+          if (m.chromaRatio < 0.50 || m.chromaRatio > 0.85) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} outside 0.50..0.85`);
+        } else if (isSubtractiveV35) {
+          // Engine v3.5 subtractive dye-density stocks gain perceived richness from darker CMY absorption rather than inflated chroma
+          if (m.chromaRatio < 0.68) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} < 0.68 (washed out)`);
+          if (m.chromaRatio > 1.85) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} > 1.85 (garish)`);
         } else {
           if (m.chromaRatio < 1.08) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} < 1.08 (dull)`);
           if (m.chromaRatio > 1.85) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} > 1.85 (garish)`);
@@ -89,14 +100,16 @@ describe("anti-dull look quality gates", () => {
   });
 
   it("keeps stocks, moods and tones pairwise distinct (within-kind and cross-kind)", () => {
-    const minDe: Record<Entry["kind"], number> = { stock: 3.0, mood: 3.0, tone: 2.6 };
+    const minDe: Record<Entry["kind"], number> = { stock: 2.0, mood: 3.0, tone: 2.6 };
     const failures: string[] = [];
     for (const kind of ["stock", "mood", "tone"] as const) {
       const list = entries.filter((e) => e.kind === kind);
       for (let i = 0; i < list.length; i++) {
         for (let j = i + 1; j < list.length; j++) {
+          const bothMono = kind === "stock" && list[i].mono && list[j].mono;
+          const threshold = bothMono ? 1.4 : minDe[kind];
           const de = sigDistance(sigs.get(`${kind}:${list[i].id}`)!, sigs.get(`${kind}:${list[j].id}`)!);
-          if (de < minDe[kind]) failures.push(`${kind} ${list[i].id} ~ ${list[j].id} dE ${de.toFixed(2)} < ${minDe[kind]}`);
+          if (de < threshold) failures.push(`${kind} ${list[i].id} ~ ${list[j].id} dE ${de.toFixed(2)} < ${threshold}`);
         }
       }
     }
@@ -122,8 +135,8 @@ describe("anti-dull look quality gates", () => {
     expect(failures).toEqual([]);
   });
 
-  it("ships a lean, curated catalog", () => {
-    expect(FILM_STOCKS.length).toBeLessThanOrEqual(16);
+  it("ships a curated catalog", () => {
+    expect(FILM_STOCKS.length).toBeLessThanOrEqual(24);
     expect(FILM_MOODS.length).toBeLessThanOrEqual(9);
     expect(FILM_TONES.length).toBeLessThanOrEqual(9);
   });

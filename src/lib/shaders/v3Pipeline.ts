@@ -268,13 +268,13 @@ void main() {
     c = mix(c, blurred, 0.5 * u_skinFinish * skinW * edgePreserve);
   }
 
-  // 2. GPU Halation Pass (red-orange anti-halation scatter around specular highlights)
+  // 2. GPU Halation Pass (physical ruby-orange anti-halation edge scatter around extreme highlights)
   if (u_halation > 0.001) {
     vec4 halSample = texture2D(u_halTex, v_uv);
     float baseLum = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    float spill = max(0.0, halSample.a - smoothstep(0.86, 0.99, baseLum) * 0.45);
-    vec3 halTint = u_mono > 0.5 ? vec3(0.75) : vec3(1.0, 0.29, 0.09);
-    c = 1.0 - (1.0 - c) * (1.0 - clamp(halTint * spill * u_halation * 1.15, 0.0, 0.85));
+    float spill = max(0.0, halSample.a - smoothstep(0.78, 0.95, baseLum) * 0.85);
+    vec3 halTint = u_mono > 0.5 ? vec3(0.75) : vec3(1.0, 0.22, 0.06);
+    c = 1.0 - (1.0 - c) * (1.0 - clamp(halTint * spill * u_halation * 1.10, 0.0, 0.82));
   }
 
   // 3. GPU Bloom / Pro-Mist Lens Diffusion Pass
@@ -818,7 +818,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
     bindQuad(gl, state.blurProg, state.quadBuf);
     gl.uniform1i(gl.getUniformLocation(state.blurProg, "u_tex"), 0);
     const dirLoc = gl.getUniformLocation(state.blurProg, "u_dir");
-    const halStep = Math.max(1.2, Math.max(halW, halH) / 145);
+    const halStep = Math.max(1.0, Math.max(halW, halH) / 260);
     const bloomStep = Math.max(1.8, Math.max(bloomW, bloomH) / 80);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, state.halB.fbo);

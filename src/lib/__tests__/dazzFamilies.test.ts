@@ -43,8 +43,18 @@ describe("Dazz-grade 13 active stock families", () => {
   const [, orangeInC] = toLch(PATCH_ORANGE);
   const [, skinInC] = toLch(PATCH_LIGHT_SKIN);
 
-  it("exposes all 13 curated Dazz-grade stocks with monochrome-dominant colorGrain", () => {
+  it("exposes all 23 curated active stocks (10 Engine v3.5 flagship + 13 Dazz-grade) with monochrome-dominant colorGrain", () => {
     expect(FILM_STOCKS.map((s) => s.id)).toEqual([
+      "cine-2383",
+      "eterna-3513",
+      "portra-atelier",
+      "classic-chrome",
+      "tokyo-neg",
+      "halide-800t",
+      "pastel-400h",
+      "koda-64",
+      "silver-bleach",
+      "selenium-400",
       "aster-400",
       "portrait-400",
       "gold-100",
@@ -289,5 +299,66 @@ describe("Dazz-grade 13 active stock families", () => {
       expect(c / skinInC, `${s.id} skin chroma ${(c / skinInC).toFixed(3)}`).toBeGreaterThanOrEqual(0.85);
       expect(c / skinInC, `${s.id} skin chroma ${(c / skinInC).toFixed(3)}`).toBeLessThanOrEqual(1.35);
     }
+  });
+
+  it("delivers distinct Engine v3.5 flagship signatures across all 10 new emulsions", () => {
+    // 01 Cine 2383: cool teal shadow toe + warm ivory highlights
+    const c0 = evalStock("cine-2383", [0, 0, 0]);
+    const c255 = evalStock("cine-2383", [255, 255, 255]);
+    expect(c0[2]).toBeGreaterThan(c0[0]);
+    expect(c255[0]).toBeGreaterThan(c255[2]);
+
+    // 02 Eterna 3513: emerald-cyan shadow crossover
+    const e50 = evalStock("eterna-3513", [50, 50, 50]);
+    expect(e50[1]).toBeGreaterThan(e50[0] + 4);
+    expect(e50[2]).toBeGreaterThan(e50[0] + 4);
+
+    // 03 Portra Atelier: clean neutral-warm architectural whites + radiant skin
+    const p255 = evalStock("portra-atelier", [255, 255, 255]);
+    expect(luma(p255)).toBeGreaterThanOrEqual(246);
+    expect(Math.abs(p255[0] - p255[2])).toBeLessThanOrEqual(10);
+
+    // 04 Classic Chrome: cyan-shifted documentary sky + built-in micro-detail
+    const [, , skyInH] = toLch(PATCH_BLUE_SKY);
+    const [, , ccSkyH] = toLch(evalStock("classic-chrome", PATCH_BLUE_SKY));
+    expect(hueDelta(skyInH, ccSkyH)).toBeLessThan(-10);
+    expect(getFilmStock("classic-chrome").detail).toBeGreaterThanOrEqual(0.3);
+
+    // 05 Tokyo Neg: copper-brick red shift + emerald-teal shadows
+    const [, , redInH] = toLch(PATCH_RED);
+    const [, , tnRedH] = toLch(evalStock("tokyo-neg", PATCH_RED));
+    expect(hueDelta(redInH, tnRedH)).toBeGreaterThan(8);
+    const tn40 = evalStock("tokyo-neg", [40, 40, 40]);
+    expect(tn40[1]).toBeGreaterThan(tn40[0] + 4);
+
+    // 06 Halide 800T: cool tungsten midtones + strong halation default
+    const h128 = evalStock("halide-800t", [128, 128, 128]);
+    expect(h128[2]).toBeGreaterThan(h128[0] + 20);
+    expect(getFilmStock("halide-800t").halation).toBeGreaterThanOrEqual(0.65);
+
+    // 07 Pastel 400H: lifted airy coastal midtones & shadows
+    const ps64 = evalStock("pastel-400h", [64, 64, 64]);
+    expect(luma(ps64)).toBeGreaterThanOrEqual(54);
+    expect(ps64[2]).toBeGreaterThan(ps64[0]);
+
+    // 08 Koda 64: warm heritage amber cast + deepened earthy olive foliage
+    const k128 = evalStock("koda-64", [128, 128, 128]);
+    expect(k128[0]).toBeGreaterThan(k128[2] + 14);
+    const [folInL] = toLch(PATCH_FOLIAGE);
+    const [kFolL, , kFolH] = toLch(evalStock("koda-64", PATCH_FOLIAGE));
+    expect(hueDelta(foliageInH, kFolH)).toBeLessThan(-6);
+    expect(kFolL).toBeLessThan(folInL - 0.03);
+
+    // 09 Silver Bleach: high contrast + restrained midtone chroma
+    const sb50 = evalStock("silver-bleach", [50, 50, 50]);
+    const sb200 = evalStock("silver-bleach", [200, 200, 200]);
+    expect((luma(sb200) - luma(sb50)) / 150).toBeGreaterThanOrEqual(1.15);
+    expect(getFilmStock("silver-bleach").detail).toBeGreaterThanOrEqual(0.3);
+
+    // 10 Selenium 400: 3-stop split-toned B&W (cool selenium shadows, warm ivory highlights)
+    const sel0 = evalStock("selenium-400", [0, 0, 0]);
+    const sel255 = evalStock("selenium-400", [255, 255, 255]);
+    expect(sel0[2]).toBeGreaterThan(sel0[0]);
+    expect(sel255[0]).toBeGreaterThan(sel255[2] + 6);
   });
 });

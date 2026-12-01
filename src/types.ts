@@ -43,7 +43,17 @@ export type FilmStockId =
   | "gold-100"
   | "teal-200"
   | "indigo-400"
-  | "astia-100";
+  | "astia-100"
+  | "cine-2383"
+  | "eterna-3513"
+  | "portra-atelier"
+  | "classic-chrome"
+  | "tokyo-neg"
+  | "halide-800t"
+  | "pastel-400h"
+  | "koda-64"
+  | "silver-bleach"
+  | "selenium-400";
 
 export type FilmMoodId =
   | "after-hours"
@@ -153,6 +163,7 @@ export interface FilmStockSpec {
   colorGrain?: number; // 0..1 ratio of chromatic dye-cloud grain (0 for monochrome)
   agxPunch?: number; // 0..1 AgX highlight roll-off & contrast shaping
   vignette?: number; // 0..1 optical corner falloff
+  detail?: number; // 0..1 Engine v3.5 edge-aware micro-detail / clarity (skin attenuated)
 }
 
 export interface RecipeValues extends DateStampSettings {

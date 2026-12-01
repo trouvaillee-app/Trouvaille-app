@@ -6,6 +6,7 @@ export interface FilmLabHueBand {
   shift?: number; // Hue shift in degrees (default 0)
   chroma?: number; // Chroma multiplier (default 1)
   light?: number; // Additive OKLCh L delta (default 0)
+  density?: number; // Subtractive dye density delta for this hue band (default 0)
 }
 
 export interface FilmLabParams {
@@ -14,10 +15,24 @@ export interface FilmLabParams {
     shadow: [number, number, number];
     highlight: [number, number, number];
   };
+  /** 3-stop museum darkroom paper split-toning for monochrome stocks (Engine v3.5). */
+  paperTone?: {
+    shadow: [number, number, number];
+    mid: [number, number, number];
+    highlight: [number, number, number];
+  };
   exposure: number;
   cast: [number, number, number];
   negGamma: [number, number, number];
   crosstalk: number;
+  /** Optional 3x3 row-major log-exposure interlayer dye-coupler matrix (Engine v3.5). */
+  dyeMatrix?: readonly [
+    number, number, number,
+    number, number, number,
+    number, number, number,
+  ];
+  /** Physical Beer-Lambert subtractive CMY dye darkening on saturated hues (Engine v3.5). */
+  colorDensity?: number;
   printContrast: number;
   printBalance: [number, number, number];
   toe: number;
@@ -27,8 +42,10 @@ export interface FilmLabParams {
   saturation: number;
   skinProtect: number;
   hue: FilmLabHueBand[];
+  splitCurve?: "legacy" | "sculpted";
   split: {
     shadow: [number, number, number];
+    midtone?: [number, number, number];
     highlight: [number, number, number];
   };
 }
@@ -141,9 +158,12 @@ function runDensityStage(p: FilmLabParams, lin: readonly [number, number, number
     Math.log10(Math.max(lin[2], 1e-5) / 0.18) + p.exposure * 0.30103 + p.cast[2],
   ];
   const m = (logE[0] + logE[1] + logE[2]) / 3;
+  const dm = p.dyeMatrix;
   const out: [number, number, number] = [0, 0, 0];
   for (let c = 0; c < 3; c++) {
-    const e = logE[c] + p.crosstalk * (logE[c] - m);
+    const e = dm
+      ? dm[c * 3] * logE[0] + dm[c * 3 + 1] * logE[1] + dm[c * 3 + 2] * logE[2]
+      : logE[c] + p.crosstalk * (logE[c] - m);
     const n = (1.5 * Math.tanh((p.negGamma[c] * e) / 1.5)) / 0.6;
     const z = p.printContrast * n;
     const O =
@@ -227,7 +247,8 @@ function evaluateGradeStage(
 ): [number, number, number] {
   let d = dInput;
 
-  if (!p.mono && (p.hue.length > 0 || Math.abs(p.saturation - 1) > 1e-4)) {
+  const hasDensity = Math.abs(p.colorDensity ?? 0) > 1e-4;
+  if (!p.mono && (p.hue.length > 0 || Math.abs(p.saturation - 1) > 1e-4 || hasDensity)) {
     const [L, a, b] = srgbToOklab(d[0], d[1], d[2]);
     const [, C, hDeg] = oklabToOklch(L, a, b);
     if (C > 1e-5) {
@@ -242,6 +263,7 @@ function evaluateGradeStage(
       let hShift = 0;
       let cMult = 1;
       let lAdd = 0;
+      let bandDensity = 0;
       for (const band of p.hue) {
         const sigma = Math.max(5, band.width ?? 30);
         const dist = circularDegDist(hDeg, band.at);
@@ -249,27 +271,66 @@ function evaluateGradeStage(
         hShift += (band.shift ?? 0) * w;
         cMult *= 1 + ((band.chroma ?? 1) - 1) * w;
         lAdd += (band.light ?? 0) * w;
+        if (band.density) bandDensity += band.density * w;
       }
 
       const satFactor = 1 + (p.saturation - 1) * editScale;
       const bandChroma = 1 + (cMult - 1) * editScale;
       const newH = (((hDeg + hShift * editScale) % 360) + 360) % 360;
       const newC = Math.max(0, C * bandChroma * satFactor);
-      const newL = clamp01(L + lAdd * editScale);
+
+      // Subtractive CMY dye density: saturated pigments absorb light and deepen cleanly
+      // while neutral whites/grays stay untouched and skin highlights remain luminous.
+      const subDensity = (p.colorDensity ?? 0) + bandDensity;
+      let densityDrop = 0;
+      if (Math.abs(subDensity) > 1e-4 && newC > 0.008) {
+        const hiRoll = 1 - smoothstep(0.76, 0.95, L);
+        const skinAtten = 1 - clamp01(p.skinProtect) * 0.72 * skinMask;
+        densityDrop = subDensity * Math.min(newC, 0.38) ** 1.35 * 2.1 * hiRoll * skinAtten;
+      }
+
+      const newL = clamp01(L + lAdd * editScale - densityDrop);
       const fittedLin = oklchToGamutLinearRgb(newL, newC, newH);
       d = [srgbEncode(fittedLin[0]), srgbEncode(fittedLin[1]), srgbEncode(fittedLin[2])];
     }
   }
 
   const dispL = 0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2];
-  const shW = (1 - dispL) * (1 - dispL);
-  const hiW = dispL * dispL;
-  let rOut = clamp01(d[0] + p.split.shadow[0] * shW + p.split.highlight[0] * hiW);
-  let gOut = clamp01(d[1] + p.split.shadow[1] * shW + p.split.highlight[1] * hiW);
-  let bOut = clamp01(d[2] + p.split.shadow[2] * shW + p.split.highlight[2] * hiW);
+  let rOut: number;
+  let gOut: number;
+  let bOut: number;
+  if (p.splitCurve === "sculpted") {
+    const shW = (1 - dispL) ** 3.0;
+    const hiW = dispL ** 2.4;
+    const mid = p.split.midtone;
+    const midW = mid ? 4 * dispL * (1 - dispL) * (1 - smoothstep(0.76, 0.96, dispL)) : 0;
+    rOut = clamp01(d[0] + p.split.shadow[0] * shW + (mid ? mid[0] * midW : 0) + p.split.highlight[0] * hiW);
+    gOut = clamp01(d[1] + p.split.shadow[1] * shW + (mid ? mid[1] * midW : 0) + p.split.highlight[1] * hiW);
+    bOut = clamp01(d[2] + p.split.shadow[2] * shW + (mid ? mid[2] * midW : 0) + p.split.highlight[2] * hiW);
+  } else {
+    const shW = (1 - dispL) * (1 - dispL);
+    const hiW = dispL * dispL;
+    rOut = clamp01(d[0] + p.split.shadow[0] * shW + p.split.highlight[0] * hiW);
+    gOut = clamp01(d[1] + p.split.shadow[1] * shW + p.split.highlight[1] * hiW);
+    bOut = clamp01(d[2] + p.split.shadow[2] * shW + p.split.highlight[2] * hiW);
+  }
 
   if (p.mono) {
     const monoLum = clamp01(0.2126 * rOut + 0.7152 * gOut + 0.0722 * bOut);
+    if (p.paperTone) {
+      // Smooth 3-stop darkroom fiber-paper split-toning via quadratic Bezier over [shadow, mid, highlight]
+      const t = monoLum;
+      const omt = 1 - t;
+      const w0 = omt * omt;
+      const w1 = 2 * omt * t;
+      const w2 = t * t;
+      const { shadow: s, mid: m, highlight: h } = p.paperTone;
+      return [
+        clamp01(w0 * s[0] + w1 * m[0] + w2 * h[0]),
+        clamp01(w0 * s[1] + w1 * m[1] + w2 * h[1]),
+        clamp01(w0 * s[2] + w1 * m[2] + w2 * h[2]),
+      ];
+    }
     if (p.duotone) {
       return [
         clamp01(p.duotone.shadow[0] + (p.duotone.highlight[0] - p.duotone.shadow[0]) * monoLum),
@@ -332,17 +393,24 @@ export function evaluateFilmLab(
 }
 
 type FilmLabOverride = Omit<Partial<FilmLabParams>, "split"> & {
-  split?: { shadow?: [number, number, number]; highlight?: [number, number, number] };
+  split?: {
+    shadow?: [number, number, number];
+    midtone?: [number, number, number];
+    highlight?: [number, number, number];
+  };
 };
 
 function stockParams(overrides: FilmLabOverride): FilmLabParams {
   return {
     mono: overrides.mono,
     duotone: overrides.duotone,
+    paperTone: overrides.paperTone,
     exposure: overrides.exposure ?? 0,
     cast: overrides.cast ?? [0, 0, 0],
     negGamma: overrides.negGamma ?? [0.60, 0.60, 0.60],
     crosstalk: overrides.crosstalk ?? 0.10,
+    dyeMatrix: overrides.dyeMatrix,
+    colorDensity: overrides.colorDensity,
     printContrast: overrides.printContrast ?? 1.12,
     printBalance: overrides.printBalance ?? [0, 0, 0],
     toe: overrides.toe ?? 1.0,
@@ -352,8 +420,10 @@ function stockParams(overrides: FilmLabOverride): FilmLabParams {
     saturation: overrides.saturation ?? 1.0,
     skinProtect: overrides.skinProtect ?? 0.5,
     hue: overrides.hue ?? [],
+    splitCurve: overrides.splitCurve,
     split: {
       shadow: overrides.split?.shadow ?? [0, 0, 0],
+      midtone: overrides.split?.midtone,
       highlight: overrides.split?.highlight ?? [0, 0, 0],
     },
   };
@@ -959,6 +1029,316 @@ export const FILM_LAB_STOCKS: Partial<Record<FilmStockId, FilmLabParams>> = {
     printContrast: 1.30,
     toe: 1.05,
     black: 0.006,
+  }),
+  // --- Engine v3.5 Flagship Emulsions (MIT-informed spectral curves + subtractive color density) ---
+  "cine-2383": stockParams({
+    exposure: 0.04,
+    cast: [0.008, 0.0, -0.010],
+    negGamma: [0.60, 0.59, 0.61],
+    dyeMatrix: [
+      1.06, -0.04, -0.02,
+      -0.02, 1.03, -0.01,
+      -0.03, -0.02, 1.05,
+    ],
+    colorDensity: 0.36,
+    printContrast: 1.22,
+    printBalance: [0.006, 0.0, -0.008],
+    toe: 1.02,
+    shoulder: 0.92,
+    black: 0.012,
+    white: 0.986,
+    saturation: 1.07,
+    skinProtect: 0.80,
+    splitCurve: "sculpted",
+    split: {
+      shadow: [-0.030, 0.008, 0.028],
+      midtone: [0.009, 0.003, -0.007],
+      highlight: [0.018, 0.011, -0.016],
+    },
+    hue: [
+      { at: 26, width: 26, shift: 5, chroma: 1.12, density: 0.16 },
+      { at: 56, width: 24, shift: 3, chroma: 1.00, light: 0.012 },
+      { at: 92, width: 26, shift: -5, chroma: 1.04, density: 0.08 },
+      { at: 142, width: 30, shift: 5, chroma: 0.82, density: 0.24 },
+      { at: 198, width: 28, shift: -4, chroma: 1.10, density: 0.18 },
+      { at: 248, width: 30, shift: -11, chroma: 1.16, density: 0.14 },
+    ],
+  }),
+  "eterna-3513": stockParams({
+    exposure: 0.04,
+    cast: [-0.014, 0.008, 0.006],
+    negGamma: [0.57, 0.58, 0.59],
+    dyeMatrix: [
+      1.03, -0.02, -0.01,
+      -0.02, 1.07, -0.05,
+      -0.03, 0.02, 1.01,
+    ],
+    colorDensity: 0.26,
+    printContrast: 1.07,
+    printBalance: [-0.008, 0.008, 0.005],
+    toe: 0.84,
+    shoulder: 0.82,
+    black: 0.024,
+    white: 0.974,
+    saturation: 0.92,
+    skinProtect: 0.78,
+    splitCurve: "sculpted",
+    split: {
+      shadow: [-0.028, 0.024, 0.024],
+      midtone: [-0.007, 0.007, 0.005],
+      highlight: [0.007, 0.011, -0.002],
+    },
+    hue: [
+      { at: 25, width: 26, shift: 4, chroma: 0.96, density: 0.14 },
+      { at: 56, width: 24, shift: 2, chroma: 0.94, light: 0.018 },
+      { at: 142, width: 32, shift: 14, chroma: 0.90, density: 0.18 },
+      { at: 198, width: 30, shift: -6, chroma: 1.14, density: 0.12 },
+      { at: 248, width: 30, shift: -16, chroma: 1.10, density: 0.10 },
+    ],
+  }),
+  "portra-atelier": stockParams({
+    exposure: 0.16,
+    cast: [0.008, 0.002, -0.006],
+    negGamma: [0.56, 0.56, 0.57],
+    dyeMatrix: [
+      1.04, -0.02, -0.02,
+      -0.01, 1.02, -0.01,
+      -0.01, -0.02, 1.03,
+    ],
+    colorDensity: 0.18,
+    printContrast: 1.10,
+    printBalance: [0.006, 0.002, -0.005],
+    toe: 0.80,
+    shoulder: 0.86,
+    black: 0.016,
+    white: 0.990,
+    saturation: 1.05,
+    skinProtect: 0.82,
+    splitCurve: "sculpted",
+    split: {
+      shadow: [-0.006, 0.004, 0.008],
+      midtone: [0.015, 0.006, -0.009],
+      highlight: [0.012, 0.008, -0.005],
+    },
+    hue: [
+      { at: 25, width: 26, shift: 3, chroma: 1.18, density: 0.12 },
+      { at: 55, width: 24, shift: 2, chroma: 1.02, light: 0.024 },
+      { at: 86, width: 24, shift: -4, chroma: 1.12, light: 0.010 },
+      { at: 142, width: 30, shift: 12, chroma: 0.88, density: 0.10 },
+      { at: 200, width: 28, shift: -5, chroma: 1.04, light: 0.010 },
+      { at: 246, width: 30, shift: -10, chroma: 0.96, light: 0.016 },
+    ],
+  }),
+  "classic-chrome": stockParams({
+    exposure: 0.02,
+    cast: [0.0, 0.002, -0.002],
+    negGamma: [0.60, 0.61, 0.62],
+    dyeMatrix: [
+      1.03, -0.02, -0.01,
+      -0.01, 1.03, -0.02,
+      -0.02, 0.01, 1.01,
+    ],
+    colorDensity: 0.46,
+    printContrast: 1.18,
+    printBalance: [0.0, 0.002, -0.002],
+    toe: 1.02,
+    shoulder: 0.88,
+    black: 0.014,
+    white: 0.986,
+    saturation: 0.80,
+    skinProtect: 0.78,
+    splitCurve: "sculpted",
+    split: {
+      shadow: [-0.016, 0.007, 0.014],
+      midtone: [-0.002, 0.001, 0.002],
+      highlight: [0.004, 0.004, -0.002],
+    },
+    hue: [
+      { at: 25, width: 26, shift: 3, chroma: 0.96, density: 0.24 },
+      { at: 52, width: 24, shift: 2, chroma: 0.86, density: 0.14 },
+      { at: 90, width: 26, shift: -5, chroma: 0.78, density: 0.14 },
+      { at: 140, width: 30, shift: 8, chroma: 0.72, density: 0.24 },
+      { at: 198, width: 28, shift: -10, chroma: 0.92, density: 0.14 },
+      { at: 246, width: 32, shift: -24, chroma: 0.68, density: 0.18 },
+    ],
+  }),
+  "tokyo-neg": stockParams({
+    exposure: 0.05,
+    cast: [0.012, 0.002, -0.014],
+    negGamma: [0.61, 0.60, 0.63],
+    dyeMatrix: [
+      1.08, -0.05, -0.03,
+      -0.03, 1.07, -0.04,
+      -0.04, 0.02, 1.02,
+    ],
+    colorDensity: 0.34,
+    printContrast: 1.26,
+    printBalance: [0.008, 0.002, -0.010],
+    toe: 1.02,
+    shoulder: 0.84,
+    black: 0.015,
+    white: 0.980,
+    saturation: 0.95,
+    skinProtect: 0.80,
+    splitCurve: "sculpted",
+    split: {
+      shadow: [-0.036, 0.028, 0.024],
+      midtone: [0.009, -0.003, -0.007],
+      highlight: [0.028, 0.010, -0.014],
+    },
+    hue: [
+      { at: 26, width: 26, shift: 20, chroma: 0.96, density: 0.20 },
+      { at: 56, width: 24, shift: 3, chroma: 0.94, light: 0.012 },
+      { at: 92, width: 26, shift: -10, chroma: 0.84, density: 0.12 },
+      { at: 142, width: 30, shift: -16, chroma: 0.82, density: 0.26 },
+      { at: 198, width: 28, shift: 8, chroma: 1.12, density: 0.14 },
+      { at: 245, width: 30, shift: -20, chroma: 0.90, density: 0.16 },
+    ],
+  }),
+  "halide-800t": stockParams({
+    exposure: 0.05,
+    cast: [-0.038, 0.004, 0.042],
+    negGamma: [0.60, 0.60, 0.59],
+    dyeMatrix: [
+      1.06, -0.03, -0.03,
+      -0.02, 1.04, -0.02,
+      -0.03, 0.01, 1.02,
+    ],
+    colorDensity: 0.28,
+    printContrast: 1.18,
+    printBalance: [-0.018, 0.003, 0.020],
+    toe: 0.88,
+    shoulder: 0.84,
+    black: 0.014,
+    white: 0.980,
+    saturation: 1.04,
+    skinProtect: 0.84,
+    splitCurve: "sculpted",
+    split: {
+      shadow: [-0.034, 0.012, 0.044],
+      midtone: [-0.012, 0.004, 0.014],
+      highlight: [0.024, 0.012, -0.010],
+    },
+    hue: [
+      { at: 25, width: 26, shift: 6, chroma: 1.24, density: 0.12 },
+      { at: 55, width: 24, shift: 2, chroma: 1.00, light: 0.012 },
+      { at: 142, width: 30, shift: 16, chroma: 0.86, density: 0.14 },
+      { at: 198, width: 28, shift: 6, chroma: 1.20, density: 0.14 },
+      { at: 250, width: 30, shift: -6, chroma: 1.20, density: 0.10 },
+    ],
+  }),
+  "pastel-400h": stockParams({
+    exposure: 0.34,
+    cast: [-0.008, 0.006, 0.010],
+    negGamma: [0.54, 0.55, 0.55],
+    dyeMatrix: [
+      1.01, -0.01, 0.0,
+      -0.01, 1.03, -0.02,
+      -0.02, 0.01, 1.01,
+    ],
+    colorDensity: 0.05,
+    printContrast: 0.96,
+    printBalance: [-0.004, 0.004, 0.006],
+    toe: 0.72,
+    shoulder: 0.78,
+    black: 0.032,
+    white: 0.994,
+    saturation: 0.94,
+    skinProtect: 0.82,
+    splitCurve: "sculpted",
+    split: {
+      shadow: [-0.014, 0.018, 0.028],
+      midtone: [-0.001, 0.006, 0.008],
+      highlight: [0.018, 0.010, 0.006],
+    },
+    hue: [
+      { at: 25, width: 26, shift: 5, chroma: 0.96, light: 0.024 },
+      { at: 55, width: 24, shift: 1, chroma: 0.88, light: 0.030 },
+      { at: 144, width: 32, shift: 16, chroma: 0.90, light: 0.022 },
+      { at: 198, width: 28, shift: -5, chroma: 1.14, light: 0.024 },
+      { at: 245, width: 30, shift: -16, chroma: 0.90, light: 0.032 },
+    ],
+  }),
+  "koda-64": stockParams({
+    exposure: 0.02,
+    cast: [0.022, 0.004, -0.024],
+    negGamma: [0.61, 0.61, 0.63],
+    dyeMatrix: [
+      1.08, -0.04, -0.04,
+      -0.02, 1.03, -0.01,
+      -0.02, -0.03, 1.05,
+    ],
+    colorDensity: 0.44,
+    printContrast: 1.24,
+    printBalance: [0.014, 0.004, -0.016],
+    toe: 1.06,
+    shoulder: 0.94,
+    black: 0.009,
+    white: 0.986,
+    saturation: 1.08,
+    skinProtect: 0.88,
+    splitCurve: "sculpted",
+    split: {
+      shadow: [0.016, -0.002, -0.018],
+      midtone: [0.012, 0.005, -0.010],
+      highlight: [0.022, 0.013, -0.018],
+    },
+    hue: [
+      { at: 24, width: 26, shift: 2, chroma: 1.22, density: 0.18 },
+      { at: 64, width: 26, shift: -5, chroma: 1.16, density: 0.12 },
+      { at: 140, width: 32, shift: -16, chroma: 0.72, density: 0.26 },
+      { at: 196, width: 28, shift: 6, chroma: 1.04, density: 0.18 },
+      { at: 248, width: 30, shift: 5, chroma: 1.14, density: 0.18 },
+    ],
+  }),
+  "silver-bleach": stockParams({
+    exposure: -0.02,
+    cast: [-0.010, 0.0, 0.010],
+    negGamma: [0.64, 0.64, 0.65],
+    dyeMatrix: [
+      1.03, -0.02, -0.01,
+      -0.01, 1.02, -0.01,
+      -0.02, 0.0, 1.02,
+    ],
+    colorDensity: 0.52,
+    printContrast: 1.38,
+    printBalance: [-0.006, 0.0, 0.006],
+    toe: 1.16,
+    shoulder: 0.94,
+    black: 0.008,
+    white: 0.990,
+    saturation: 0.52,
+    skinProtect: 0.62,
+    splitCurve: "sculpted",
+    split: {
+      shadow: [-0.020, -0.005, 0.022],
+      midtone: [-0.005, 0.0, 0.005],
+      highlight: [0.010, 0.008, -0.002],
+    },
+    hue: [
+      { at: 25, width: 26, shift: 0, chroma: 1.30, density: 0.24 },
+      { at: 55, width: 24, shift: 2, chroma: 1.10, light: 0.014 },
+      { at: 118, width: 42, shift: -6, chroma: 0.62, density: 0.22 },
+      { at: 225, width: 45, shift: -8, chroma: 1.18, density: 0.20 },
+    ],
+  }),
+  "selenium-400": stockParams({
+    mono: [0.36, 0.54, 0.10],
+    paperTone: {
+      shadow: [0.022, 0.018, 0.032],
+      mid: [0.502, 0.496, 0.486],
+      highlight: [0.986, 0.970, 0.942],
+    },
+    exposure: 0.03,
+    negGamma: [0.61, 0.61, 0.61],
+    printContrast: 1.26,
+    toe: 1.06,
+    shoulder: 0.92,
+    black: 0.010,
+    white: 0.986,
+    saturation: 0,
+    skinProtect: 0,
+    splitCurve: "sculpted",
   }),
 };
 
