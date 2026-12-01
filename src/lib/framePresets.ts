@@ -1152,6 +1152,125 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
       { x: 0, y: 2 / 3, w: 1, h: 1 / 3 },
     ],
   },
+  {
+    id: "trip-overlay",
+    name: "Horizon Trio",
+    title: "",
+    subtitle: "",
+    description: "Full-bleed landscape backdrop overlaid across the horizon with three white-bordered 4:3 inset snapshots.",
+    category: "strip",
+    count: 4,
+    aspect: "3:2",
+    allowedAspects: ["3:2", "4:5", "1:1"],
+    photoRatio: 4 / 3,
+    defaultTone: "white",
+    previewBg: "#161918",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0, y: 0, w: 1, h: 1 },
+      { x: 0.011, y: 0.317, w: 0.3167, h: 0.3563 },
+      { x: 0.3417, y: 0.317, w: 0.3167, h: 0.3563 },
+      { x: 0.6723, y: 0.317, w: 0.3167, h: 0.3563 },
+    ],
+  },
+  {
+    id: "moodboard-4",
+    name: "Moodboard",
+    title: "",
+    subtitle: "",
+    description: "Gapless asymmetric 3-row editorial moodboard pairing four full-bleed plates with quiet quote panels and a warm sand block.",
+    category: "archive",
+    count: 4,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 0.72,
+    defaultTone: "white",
+    previewBg: "#ffffff",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0, y: 0, w: 0.33, h: 0.331 },
+      { x: 0.33, y: 0.331, w: 0.283, h: 0.312 },
+      { x: 0.613, y: 0.331, w: 0.387, h: 0.312 },
+      { x: 0, y: 0.643, w: 0.613, h: 0.357 },
+    ],
+  },
+  {
+    id: "masonry-9",
+    name: "Dark Masonry",
+    title: "",
+    subtitle: "",
+    description: "Pure-black 3-column staggered masonry contact grid with nine rounded cards and crisp uniform dark gutters.",
+    category: "archive",
+    count: 9,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 0.72,
+    defaultTone: "black",
+    previewBg: "#000000",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.015, y: 0.0084, w: 0.3147, h: 0.3002, radius: 0.02 },
+      { x: 0.3427, y: 0.0084, w: 0.3147, h: 0.2324, radius: 0.02 },
+      { x: 0.6703, y: 0.0084, w: 0.3147, h: 0.368, radius: 0.02 },
+      { x: 0.015, y: 0.316, w: 0.3147, h: 0.2905, radius: 0.02 },
+      { x: 0.3427, y: 0.2482, w: 0.3147, h: 0.4455, radius: 0.02 },
+      { x: 0.6703, y: 0.3838, w: 0.3147, h: 0.2615, radius: 0.02 },
+      { x: 0.015, y: 0.6138, w: 0.3147, h: 0.3777, radius: 0.02 },
+      { x: 0.3427, y: 0.701, w: 0.3147, h: 0.2905, radius: 0.02 },
+      { x: 0.6703, y: 0.6526, w: 0.3147, h: 0.339, radius: 0.02 },
+    ],
+  },
+  {
+    id: "grid-15",
+    name: "Feed 3×5",
+    title: "",
+    subtitle: "",
+    description: "Seamless full-bleed 3×5 fifteen-tile visual moodboard grid with zero gaps and zero margins.",
+    category: "archive",
+    count: 15,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 0.94,
+    defaultTone: "black",
+    previewBg: "#0a0a0b",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: Array.from({ length: 15 }, (_, idx) => ({
+      x: (idx % 3) / 3,
+      y: Math.floor(idx / 3) / 5,
+      w: 1 / 3,
+      h: 1 / 5,
+    })),
+  },
+  {
+    id: "sonder-collage",
+    name: "Definition",
+    title: "",
+    subtitle: "",
+    description: "Full-bleed overlapping 8-photo street collage anchoring a crisp floating centered dictionary definition card.",
+    category: "archive",
+    count: 8,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 0.9,
+    defaultTone: "white",
+    previewBg: "#121214",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0, y: 0, w: 0.49, h: 0.22 },
+      { x: 0.46, y: 0, w: 0.54, h: 0.205 },
+      { x: 0, y: 0.195, w: 0.6, h: 0.265 },
+      { x: 0.58, y: 0.19, w: 0.42, h: 0.345 },
+      { x: 0, y: 0.44, w: 0.6, h: 0.185 },
+      { x: 0, y: 0.61, w: 0.51, h: 0.175 },
+      { x: 0.48, y: 0.52, w: 0.52, h: 0.48 },
+      { x: 0, y: 0.77, w: 0.54, h: 0.23 },
+    ],
+  },
 ] as const;
 
 /**
@@ -1806,6 +1925,17 @@ export function getMagazineSpreadRects(aspect: PosterAspect): TemplateSlotRect[]
   ];
 }
 
+export function getSonderCardRect(aspect: PosterAspect): TemplateSlotRect {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(0.39, 0.42, 0.69, ratio);
+  return {
+    x: (1 - w) / 2,
+    y: (1 - h) / 2 - 0.006,
+    w,
+    h,
+  };
+}
+
 /**
  * Single source of truth for normalized (0..1) photo slot coordinates for any (layout, aspect).
  * Shared by posterComposer.ts, FrameTemplateArt.tsx, and ComposeScreen interactive drag/pinch overlay.
@@ -2368,6 +2498,75 @@ export function getComposedSlotRects(
     }
     case "knockout-poster":
       return [{ x: 0, y: 0, w: 1, h: 1 }];
+    case "moodboard-4":
+      return [
+        { x: 0, y: 0, w: 0.33, h: 0.331 },
+        { x: 0.33, y: 0.331, w: 0.283, h: 0.312 },
+        { x: 0.613, y: 0.331, w: 0.387, h: 0.312 },
+        { x: 0, y: 0.643, w: 0.613, h: 0.357 },
+      ];
+    case "masonry-9": {
+      const padX = 0.015;
+      const gapX = 0.013;
+      const colW = (1 - padX * 2 - gapX * 2) / 3;
+      const padY = padX * ratio;
+      const gapY = gapX * ratio;
+      const availH = 1 - padY * 2 - gapY * 2;
+      const colWeights: readonly (readonly [number, number, number])[] = [
+        [0.31, 0.3, 0.39],
+        [0.24, 0.46, 0.3],
+        [0.38, 0.27, 0.35],
+      ];
+      const rects: TemplateSlotRect[] = [];
+      for (let row = 0; row < 3; row++) {
+        for (let col = 0; col < 3; col++) {
+          let prevFrac = 0;
+          for (let r = 0; r < row; r++) prevFrac += colWeights[col][r];
+          rects.push({
+            x: padX + col * (colW + gapX),
+            y: padY + prevFrac * availH + row * gapY,
+            w: colW,
+            h: colWeights[col][row] * availH,
+            radius: 0.02,
+          });
+        }
+      }
+      return rects;
+    }
+    case "grid-15":
+      return Array.from({ length: 15 }, (_, idx) => ({
+        x: (idx % 3) / 3,
+        y: Math.floor(idx / 3) / 5,
+        w: 1 / 3,
+        h: 1 / 5,
+      }));
+    case "trip-overlay": {
+      const outerPadX = 0.011;
+      const gapX = 0.014;
+      const cellW = (1 - outerPadX * 2 - gapX * 2) / 3;
+      const cellH = Math.min(0.42, (cellW * ratio) / (4 / 3));
+      const y = 0.495 - cellH / 2;
+      return [
+        { x: 0, y: 0, w: 1, h: 1 },
+        ...[0, 1, 2].map((i) => ({
+          x: outerPadX + i * (cellW + gapX),
+          y,
+          w: cellW,
+          h: cellH,
+        })),
+      ];
+    }
+    case "sonder-collage":
+      return [
+        { x: 0, y: 0, w: 0.49, h: 0.22 },
+        { x: 0.46, y: 0, w: 0.54, h: 0.205 },
+        { x: 0, y: 0.195, w: 0.6, h: 0.265 },
+        { x: 0.58, y: 0.19, w: 0.42, h: 0.345 },
+        { x: 0, y: 0.44, w: 0.6, h: 0.185 },
+        { x: 0, y: 0.61, w: 0.51, h: 0.175 },
+        { x: 0.48, y: 0.52, w: 0.52, h: 0.48 },
+        { x: 0, y: 0.77, w: 0.54, h: 0.23 },
+      ];
     case "poster":
       return [{ x: 0.035, y: 0.028, w: 0.93, h: 0.78 }];
     case "diptych":
@@ -4050,6 +4249,106 @@ export function getComposedTextZones(
         },
       ];
     }
+    case "moodboard-4":
+      return [
+        {
+          id: "title",
+          label: "Editorial Quote",
+          placeholder: "Write a quiet quote…",
+          defaultText: "“Wait for the afternoon light to\nsoften the room; that is when\neverything worth keeping appears.”",
+          multiline: true,
+          maxLength: 140,
+          x: 0.35,
+          y: 0.04,
+          w: 0.63,
+          h: 0.26,
+        },
+        {
+          id: "note",
+          label: "Handwritten Note",
+          placeholder: "Write a handwritten note…",
+          defaultText: "keep the quiet mornings,\nthe warm cup by the window,\nand every soft light\nthat stayed a little longer.",
+          multiline: true,
+          maxLength: 140,
+          x: 0.02,
+          y: 0.35,
+          w: 0.29,
+          h: 0.27,
+        },
+      ];
+    case "masonry-9":
+    case "grid-15":
+      return [{
+        id: "title",
+        label: "Optional Caption",
+        placeholder: "Add a subtle caption",
+        maxLength: 42,
+        x: 0.14,
+        y: 0.88,
+        w: 0.72,
+        h: 0.085,
+      }];
+    case "trip-overlay":
+      return [{
+        id: "title",
+        label: "Optional Caption",
+        placeholder: "Add a location or note",
+        maxLength: 42,
+        x: 0.14,
+        y: 0.84,
+        w: 0.72,
+        h: 0.11,
+      }];
+    case "sonder-collage": {
+      const card = getSonderCardRect(aspect);
+      return [
+        {
+          id: "title",
+          label: "Word",
+          placeholder: "sonder",
+          defaultText: "sonder",
+          maxLength: 24,
+          x: card.x + card.w * 0.08,
+          y: card.y + card.h * 0.34,
+          w: card.w * 0.84,
+          h: card.h * 0.13,
+        },
+        {
+          id: "phonetic",
+          label: "Pronunciation",
+          placeholder: "[son-der] noun",
+          defaultText: "[son-der] noun",
+          maxLength: 32,
+          x: card.x + card.w * 0.08,
+          y: card.y + card.h * 0.47,
+          w: card.w * 0.84,
+          h: card.h * 0.07,
+        },
+        {
+          id: "body",
+          label: "Definition",
+          placeholder: "Write a poetic definition…",
+          defaultText: "the profound realization that every person you encounter is living a life as vivid and complex as your own; a humbling reminder of the interconnectedness of all beings.",
+          multiline: true,
+          maxLength: 210,
+          x: card.x + card.w * 0.08,
+          y: card.y + card.h * 0.55,
+          w: card.w * 0.84,
+          h: card.h * 0.28,
+        },
+        {
+          id: "subtitle",
+          label: "See Also",
+          placeholder: "see also: empathy, stillness, light",
+          defaultText: "see also: empathy, stillness, light",
+          maxLength: 60,
+          x: card.x + card.w * 0.08,
+          y: card.y + card.h * 0.84,
+          w: card.w * 0.84,
+          h: card.h * 0.12,
+        },
+      ];
+    }
     default:
       return [{
         id: "title",
@@ -4184,11 +4483,49 @@ const presetSamples: Partial<Record<CameraFramePreset, readonly (typeof STUDIO_R
   "carousel-3": [STUDIO_ROLL_PHOTOS[9], STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[3]],
   "magazine-spread": [STUDIO_ROLL_PHOTOS[11], STUDIO_ROLL_PHOTOS[1]],
   "knockout-poster": [STUDIO_ROLL_PHOTOS[0]],
+  "moodboard-4": [STUDIO_ROLL_PHOTOS[8], STUDIO_ROLL_PHOTOS[6], STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[10]],
+  "masonry-9": [
+    STUDIO_ROLL_PHOTOS[3],
+    STUDIO_ROLL_PHOTOS[5],
+    STUDIO_ROLL_PHOTOS[11],
+    STUDIO_ROLL_PHOTOS[7],
+    STUDIO_ROLL_PHOTOS[4],
+    STUDIO_ROLL_PHOTOS[9],
+    STUDIO_ROLL_PHOTOS[0],
+    STUDIO_ROLL_PHOTOS[10],
+    STUDIO_ROLL_PHOTOS[8],
+  ],
+  "grid-15": [
+    STUDIO_ROLL_PHOTOS[0],
+    STUDIO_ROLL_PHOTOS[1],
+    STUDIO_ROLL_PHOTOS[2],
+    STUDIO_ROLL_PHOTOS[3],
+    STUDIO_ROLL_PHOTOS[4],
+    STUDIO_ROLL_PHOTOS[5],
+    STUDIO_ROLL_PHOTOS[6],
+    STUDIO_ROLL_PHOTOS[7],
+    STUDIO_ROLL_PHOTOS[8],
+    STUDIO_ROLL_PHOTOS[9],
+    STUDIO_ROLL_PHOTOS[10],
+    STUDIO_ROLL_PHOTOS[11],
+  ],
+  "trip-overlay": [STUDIO_ROLL_PHOTOS[11], STUDIO_ROLL_PHOTOS[0], STUDIO_ROLL_PHOTOS[7], STUDIO_ROLL_PHOTOS[9]],
+  "sonder-collage": [
+    STUDIO_ROLL_PHOTOS[5],
+    STUDIO_ROLL_PHOTOS[10],
+    STUDIO_ROLL_PHOTOS[7],
+    STUDIO_ROLL_PHOTOS[4],
+    STUDIO_ROLL_PHOTOS[2],
+    STUDIO_ROLL_PHOTOS[0],
+    STUDIO_ROLL_PHOTOS[3],
+    STUDIO_ROLL_PHOTOS[11],
+  ],
 };
 const samplePath = (file: string) => `/studio-roll/${file}.jpg`;
 
 export function getFramePreviewImages(preset: CameraFramePreset, count: number) {
-  return (presetSamples[preset] ?? defaultSamples).slice(0, count).map(({ file }) => samplePath(file));
+  const pool = presetSamples[preset] ?? defaultSamples;
+  return Array.from({ length: count }, (_, idx) => samplePath(pool[idx % pool.length].file));
 }
 
 export function createFramePreviewPhotos(
@@ -4198,12 +4535,16 @@ export function createFramePreviewPhotos(
   const spec = getCameraFramePreset(preset);
   if (!spec) return [];
   const createdAt = new Date().toISOString();
-  return (presetSamples[preset] ?? defaultSamples).slice(0, spec.count).map(({ id, caption, file }) => ({
-    id: `frame-preview-${id}`,
-    originalDataUrl: samplePath(file),
-    caption,
-    source: "import",
-    createdAt,
-    recipe: { ...recipe, dateStamp: false },
-  }));
+  const pool = presetSamples[preset] ?? defaultSamples;
+  return Array.from({ length: spec.count }, (_, idx) => {
+    const { id, caption, file } = pool[idx % pool.length];
+    return {
+      id: idx < pool.length ? `frame-preview-${id}` : `frame-preview-${id}-${idx}`,
+      originalDataUrl: samplePath(file),
+      caption,
+      source: "import",
+      createdAt,
+      recipe: { ...recipe, dateStamp: false },
+    };
+  });
 }

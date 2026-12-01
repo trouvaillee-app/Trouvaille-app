@@ -89,7 +89,10 @@ function clamp(value: number, min: number, max: number) {
 
 function getLayoutLimits(layout: ComposeLayout) {
   const preset = getCameraFramePreset(layout);
-  if (preset) return { id: preset.id, name: preset.name, minPhotos: preset.count, maxPhotos: preset.count };
+  if (preset) {
+    const cyclic = preset.id === "grid-15" || preset.id === "masonry-9" || preset.id === "sonder-collage";
+    return { id: preset.id, name: preset.name, minPhotos: cyclic ? 1 : preset.count, maxPhotos: preset.count };
+  }
   if (layout === "diptych") return { id: layout, name: "Diptych", minPhotos: 2, maxPhotos: 2 };
   if (layout === "strip") return { id: layout, name: "Strip", minPhotos: 3, maxPhotos: 3 };
   if (layout === "contact") return { id: layout, name: "Sheet", minPhotos: 1, maxPhotos: 24 };
@@ -364,8 +367,12 @@ export function ComposeScreen({
             || draft.layout === "cinema-poster"
             || draft.layout === "editorial-letter"
             || draft.layout === "quad-strip"
+            || draft.layout === "sonder-collage"
           ) {
             loads.push(document.fonts.load('italic 16px "Instrument Serif"'));
+            if (draft.layout === "sonder-collage") {
+              loads.push(document.fonts.load('400 24px "Instrument Serif"'));
+            }
           }
           if (
             draft.titleFont === "handwritten"
@@ -373,6 +380,7 @@ export function ComposeScreen({
             || draft.layout === "film-diary"
             || draft.layout === "polaroid-pinboard"
             || draft.layout === "editorial-scribble"
+            || draft.layout === "moodboard-4"
           ) {
             loads.push(document.fonts.load('500 24px "Caveat"'));
           }
@@ -664,7 +672,9 @@ export function ComposeScreen({
     }
   };
 
-  const selectedPhoto = selectedSlot !== null ? (usedPhotos[selectedSlot] ?? usedPhotos[0]) : undefined;
+  const selectedPhoto = selectedSlot !== null && usedPhotos.length > 0
+    ? usedPhotos[selectedSlot % usedPhotos.length]
+    : undefined;
   const selectedPhotoOffset = selectedPhoto ? (draft.photoOffsets?.[selectedPhoto.id] ?? { x: 0, y: 0, zoom: 1 }) : undefined;
   const selectedPhotoModified = Boolean(
     selectedPhotoOffset && (Math.abs(selectedPhotoOffset.x) > 0.005 || Math.abs(selectedPhotoOffset.y) > 0.005 || selectedPhotoOffset.zoom > 1.01),
@@ -841,7 +851,7 @@ export function ComposeScreen({
               />
               <div className="compose-interactive-layer" aria-label="Drag or pinch any frame to reposition">
                 {slotRects.map((slot, slotIndex) => {
-                  const photo = usedPhotos[slotIndex] ?? usedPhotos[usedPhotos.length - 1];
+                  const photo = usedPhotos.length > 0 ? usedPhotos[slotIndex % usedPhotos.length] : undefined;
                   if (!photo) return null;
                   const isDragging = dragVisual?.slotIndex === slotIndex;
                   const isActive = selectedSlot === slotIndex;

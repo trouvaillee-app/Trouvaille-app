@@ -8,6 +8,7 @@ import {
   getPinboardCardRects,
   getPolaroidStackFrontCard,
   getPosterRatio,
+  getSonderCardRect,
   getSpecimenCardRect,
   getSwatchCardRect,
   isDarkPaper,
@@ -88,6 +89,7 @@ export function FrameTemplateArt({
   const polaroidStackFront = preset.id === "polaroid-stack" ? getPolaroidStackFrontCard(aspect) : undefined;
   const filmDiaryCard = preset.id === "film-diary" ? getFilmDiaryCardRect(aspect) : undefined;
   const pinboardCards = preset.id === "polaroid-pinboard" ? getPinboardCardRects(aspect) : undefined;
+  const sonderCard = preset.id === "sonder-collage" ? getSonderCardRect(aspect) : undefined;
   const slot0 = slots[0];
   const isHorizontalFilmTrio = preset.id === "film-trio" && aspectRatio >= 0.95;
 
@@ -220,11 +222,12 @@ export function FrameTemplateArt({
       {preset.id === "glass-mount" && <span className="tpl-art-glass-slab" />}
 
       {slots.map((slot, index) => {
-        const src = images[index] ?? images[0];
+        const src = images.length ? images[index % images.length] : undefined;
         if (!src) return null;
         const isStackFrontPhoto = preset.id === "polaroid-stack" && index === 1;
         const pinAngle = pinboardCards?.[index]?.angle;
         const isReviewInset = preset.id === "cinema-review" && index > 0;
+        const isTripInset = preset.id === "trip-overlay" && index > 0;
         return (
           <img
             key={`${preset.id}-slot-${index}`}
@@ -239,12 +242,40 @@ export function FrameTemplateArt({
               height: `${slot.h * 100}%`,
               borderRadius: slot.radius ? `${Math.max(1, Math.round(slot.radius * 100))}px` : undefined,
               transform: pinAngle ? `rotate(${(pinAngle * 180) / Math.PI}deg)` : undefined,
-              border: isReviewInset ? "1px solid rgba(255,255,255,0.85)" : undefined,
-              zIndex: isStackFrontPhoto || isReviewInset ? 3 : 1,
+              border: isReviewInset || isTripInset ? "1px solid rgba(255,255,255,0.92)" : undefined,
+              boxShadow: isTripInset ? "0 1px 4px rgba(0,0,0,0.35)" : undefined,
+              zIndex: isStackFrontPhoto || isReviewInset || isTripInset ? 3 : 1,
             }}
           />
         );
       })}
+      {preset.id === "moodboard-4" && (
+        <span
+          style={{
+            position: "absolute",
+            left: "61.3%",
+            top: "64.3%",
+            width: "38.7%",
+            height: "35.7%",
+            background: darkPaper ? "#2a2621" : "#d4c6b1",
+            zIndex: 1,
+          }}
+        />
+      )}
+      {sonderCard && (
+        <span
+          style={{
+            position: "absolute",
+            left: `${sonderCard.x * 100}%`,
+            top: `${sonderCard.y * 100}%`,
+            width: `${sonderCard.w * 100}%`,
+            height: `${sonderCard.h * 100}%`,
+            background: darkPaper ? getPaperHex(paperTone) : "#ffffff",
+            boxShadow: "0 2px 8px rgba(0,0,0,0.38)",
+            zIndex: 4,
+          }}
+        />
+      )}
 
       {polaroidStackFront && (
         <span

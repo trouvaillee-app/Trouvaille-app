@@ -343,7 +343,12 @@ export type CameraFramePreset =
   | "lookbook-3"
   | "carousel-3"
   | "magazine-spread"
-  | "knockout-poster";
+  | "knockout-poster"
+  | "moodboard-4"
+  | "masonry-9"
+  | "grid-15"
+  | "trip-overlay"
+  | "sonder-collage";
 
 export type TemplateCategory = "all" | "film" | "cinema" | "editorial" | "strip" | "archive";
 
