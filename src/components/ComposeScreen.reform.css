@@ -539,8 +539,10 @@
   box-shadow: 0 0 6px rgba(255, 255, 255, 0.65);
 }
 
-/* Preserve 16px inputs in text modal & sheets to prevent iOS WKWebView auto-zoom */
-.compose-reform .compose-text-modal-input,
+/* Preserve >=16px inputs in text modal & sheets to prevent iOS WKWebView auto-zoom */
+.compose-reform .compose-stage-rail-input {
+  font-size: 16.5px !important;
+}
 .compose-reform .editor-field input,
 .compose-reform .editor-field textarea {
   font-size: 16px;

@@ -119,8 +119,10 @@ interface CameraSettingsDeckProps {
   onChangeVignette: (value?: number) => void;
   onChangeContrast: (value?: number) => void;
   stampDate: string;
+  customStampDateActive?: boolean;
   cameraDateStamp: DateStampSettings;
   onChangeDateStamp: (changes: Partial<DateStampSettings>) => void;
+  onChangeStampDate?: (isoDate?: string) => void;
   mirrorCamera: boolean;
   onToggleMirror: (enabled: boolean) => void;
   doubleExposure: boolean;
@@ -219,8 +221,10 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     onChangeVignette,
     onChangeContrast,
     stampDate,
+    customStampDateActive = false,
     cameraDateStamp,
     onChangeDateStamp,
+    onChangeStampDate,
     mirrorCamera,
     onToggleMirror,
     doubleExposure,
@@ -635,7 +639,13 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
         )}
 
         {mode === "stamp" && (
-          <DateStampControls date={stampDate} settings={cameraDateStamp} onChange={onChangeDateStamp} />
+          <DateStampControls
+            date={stampDate}
+            customDateActive={customStampDateActive}
+            settings={cameraDateStamp}
+            onChange={onChangeDateStamp}
+            onDateChange={onChangeStampDate}
+          />
         )}
 
         {mode === "prefs" && (

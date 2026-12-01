@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, CircleDot, Contrast, Crop, Download, Droplet, Film, Focus, Layers2, Maximize2, Minimize2, Palette, Pause, Play, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload, Volume2, VolumeX, X } from "lucide-react";
+import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, CircleDot, Contrast, Crop, Download, Droplet, Focus, Layers2, Maximize2, Minimize2, Palette, Pause, Play, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload, Volume2, VolumeX, X } from "lucide-react";
 import type { FilmStockId, RecipeCrop, RecipeValues, RollPhotoItem, SavedLookPreset, VideoMediaMeta } from "@/types";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
 import { getFilmMood } from "@/lib/filmMoods";
@@ -31,8 +31,9 @@ import { FilmMoodPicker } from "./FilmMoodPicker";
 import { FilmTonePicker } from "./FilmTonePicker";
 import { OpticPresetPicker } from "./OpticPresetPicker";
 import { GlassSheet } from "./GlassSheet";
-import { DateStampControls } from "./DateStampControls";
+import { DateStampSheet } from "./DateStampControls";
 import { InteractiveCropStage } from "./InteractiveCropStage";
+import "./DevelopSpatial.css";
 
 const toolGroups = ["Light", "Color", "Effects"] as const;
 type ToolGroup = (typeof toolGroups)[number];
@@ -111,8 +112,10 @@ export function DevelopScreen({
   const [videoSeekTime, setVideoSeekTime] = useState<number | null>(null);
   const [localVideoMeta, setLocalVideoMeta] = useState<Partial<VideoMediaMeta>>({});
   const [hudMinimized, setHudMinimized] = useState(false);
+  const [customStampDate, setCustomStampDate] = useState<string>();
   const [past, setPast] = useState<RecipeValues[]>([]);
   const [future, setFuture] = useState<RecipeValues[]>([]);
+  const filmstripRef = useRef<HTMLDivElement>(null);
   const sliderBatchRef = useRef(false);
   const sliderBatchTimer = useRef<number>(undefined);
   const directSaveTimer = useRef<number>(undefined);
@@ -126,6 +129,7 @@ export function DevelopScreen({
       setPast([]);
       setFuture([]);
       setHudMinimized(false);
+      setCustomStampDate(undefined);
       setVideoPlaying(true);
       setVideoTime(0);
       setVideoDuration(photo.videoMeta?.durationSec ?? 0);
@@ -142,6 +146,11 @@ export function DevelopScreen({
     window.clearTimeout(sliderBatchTimer.current);
   }, []);
 
+  const effectiveStampDate = customStampDate ?? photo.createdAt;
+  const videoPhoto = useMemo(
+    () => (customStampDate ? { ...photo, createdAt: customStampDate } : photo),
+    [photo, customStampDate],
+  );
   const effectiveDuration = Math.max(videoDuration, photo.videoMeta?.durationSec ?? 0);
   const effectiveMuted = localVideoMeta.muted ?? photo.videoMeta?.muted ?? false;
   const effectiveGateWeave = localVideoMeta.gateWeave ?? photo.videoMeta?.gateWeave ?? false;
@@ -276,7 +285,7 @@ export function DevelopScreen({
       exportCanvas.height = outH;
       const exportCtx = exportCanvas.getContext("2d");
       const scratchCanvas = effectiveGateWeave || effectiveShutterFlicker ? document.createElement("canvas") : null;
-      const dateText = formatFilmDateStamp(photo.createdAt, photo.recipe.dateStyle);
+      const dateText = formatFilmDateStamp(effectiveStampDate, photo.recipe.dateStyle);
 
       const paintFrame = (frameIdx: number) => {
         if (!video) return;
@@ -482,7 +491,7 @@ export function DevelopScreen({
     setExportError("");
     try {
       const quality = canExportFullResolution ? "high" : "standard";
-      const jpeg = await renderPhotoForExport(photo, quality);
+      const jpeg = await renderPhotoForExport({ ...photo, createdAt: effectiveStampDate }, quality);
       const result = await saveImageToGallery(jpeg, "trouvaille-photo.jpg");
       setSavedDirectNotice(result.target === "photos" ? "Saved to Photos" : "Saved");
       window.clearTimeout(directSaveTimer.current);
@@ -504,7 +513,7 @@ export function DevelopScreen({
     setExporting(true);
     setExportError("");
     try {
-      const jpeg = await renderPhotoForExport(photo, quality);
+      const jpeg = await renderPhotoForExport({ ...photo, createdAt: effectiveStampDate }, quality);
       if (Capacitor.isNativePlatform()) {
         const path = "trouvaille-develop/" + crypto.randomUUID() + ".jpg";
         const { uri } = await Filesystem.writeFile({ path, data: jpeg.split(",")[1], directory: Directory.Cache, recursive: true });
@@ -790,13 +799,33 @@ export function DevelopScreen({
     return idx >= 0 ? idx + 1 : undefined;
   };
 
+  const safeDur = Math.max(0.25, effectiveDuration || 1);
+  const trimInPct = effectiveDuration > 0 ? Math.max(0, Math.min(92, (effectiveTrimStart / safeDur) * 100)) : 0;
+  const trimOutPct = effectiveDuration > 0 ? Math.max(trimInPct + 5, Math.min(100, (effectiveTrimEnd / safeDur) * 100)) : 100;
+  const playheadPct = effectiveDuration > 0 ? Math.max(trimInPct, Math.min(trimOutPct, (videoTime / safeDur) * 100)) : 0;
+  const activeScrubModeRef = useRef<"scrub" | "in" | "out" | null>(null);
+
+  const timeFromClientX = (clientX: number): number => {
+    const track = filmstripRef.current;
+    if (!track || safeDur <= 0) return 0;
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return 0;
+    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    return Number((pct * safeDur).toFixed(2));
+  };
+
   return (
-    <main className="screen-dark-locked editor-screen develop-screen" data-minimized={hudMinimized ? "" : undefined}>
+    <main
+      className="screen-dark-locked editor-screen develop-screen develop-spatial"
+      data-minimized={hudMinimized ? "" : undefined}
+      data-is-photo={!isVideo ? "" : undefined}
+      data-stamp-open={stampOpen ? "" : undefined}
+    >
       <div className="editor-content">
         <img className="develop-backdrop" src={photo.originalDataUrl} alt="" />
         {isVideo ? (
           <FilmVideoCanvas
-            photo={photo}
+            photo={videoPhoto}
             recipe={recipe}
             showOriginal={original}
             playing={videoPlaying && !exporting && !savingDirect}
@@ -820,7 +849,7 @@ export function DevelopScreen({
           <FilmCanvas
             sourceUrl={photo.originalDataUrl}
             subjectMaskUrl={photo.subjectMaskDataUrl}
-            createdAt={photo.createdAt}
+            createdAt={effectiveStampDate}
             recipe={recipe}
             showOriginal={original}
             fitSource
@@ -842,7 +871,11 @@ export function DevelopScreen({
             const dy = event.clientY - start.y;
             const dt = Date.now() - start.time;
             if (Math.hypot(dx, dy) < 12 && dt < 320) {
-              setHudMinimized((prev) => !prev);
+              if (isVideo) {
+                setVideoPlaying((prev) => !prev);
+              } else {
+                setHudMinimized((prev) => !prev);
+              }
               void triggerSelectionHaptic();
               return;
             }
@@ -857,22 +890,21 @@ export function DevelopScreen({
           }}
           onPointerCancel={() => { swipeStartRef.current = null; }}
         />
+
         <header className="editor-header">
-          <div className="develop-header-side">
-            <button type="button" className="liquid-glass liquid-circle" onClick={onBack} aria-label="Back">
-              <ChevronLeft size={19} />
+          <div className="develop-header-left">
+            <button type="button" className="liquid-glass develop-top-orb" onClick={onBack} aria-label="Back">
+              <ChevronLeft size={18} />
             </button>
             <button
               type="button"
-              className="liquid-glass liquid-circle"
+              className="liquid-glass develop-top-orb"
               aria-label={hudMinimized ? "Show controls" : "Minimize controls for full preview"}
               aria-pressed={hudMinimized}
               onClick={() => { setHudMinimized((prev) => !prev); void triggerSelectionHaptic(); }}
             >
-              {hudMinimized ? <Minimize2 size={16} aria-hidden="true" /> : <Maximize2 size={16} aria-hidden="true" />}
+              {hudMinimized ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
             </button>
-          </div>
-          <div className="develop-heading">
             <h1 className="sr-only">Develop</h1>
             <button
               type="button"
@@ -880,29 +912,64 @@ export function DevelopScreen({
               aria-label={`Film settings: ${displayedLook}`}
               onClick={() => setStockPicker(true)}
             >
-              <Aperture size={14} strokeWidth={1.75} aria-hidden="true" />
+              <span className="develop-emulsion-dot" data-original={originalLook ? "" : undefined} aria-hidden="true" />
               <span>{recipe.customLutName ?? displayedLook}</span>
-              <ChevronDown size={13} strokeWidth={1.8} aria-hidden="true" />
+              <ChevronDown size={12} strokeWidth={1.9} aria-hidden="true" />
             </button>
           </div>
-          <div className="develop-header-side develop-header-right">
+
+          <div className="develop-header-right">
+            {isVideo && (
+              <button
+                type="button"
+                className={`liquid-glass develop-top-orb${effectiveMuted ? " is-muted" : ""}`}
+                aria-label={effectiveMuted ? "Unmute audio" : "Mute audio"}
+                aria-pressed={!effectiveMuted}
+                onClick={() => {
+                  patchVideoMeta({ muted: !effectiveMuted });
+                  void triggerSelectionHaptic();
+                }}
+              >
+                {effectiveMuted ? <VolumeX size={15} aria-hidden="true" /> : <Volume2 size={15} aria-hidden="true" />}
+              </button>
+            )}
             <button
               type="button"
-              className="liquid-glass liquid-circle"
+              className={`liquid-glass develop-top-orb${hasDateStamp ? " is-amber" : ""}`}
+              aria-label="Date stamp"
+              aria-pressed={hasDateStamp}
+              aria-expanded={stampOpen}
+              onClick={() => {
+                setStampOpen(true);
+                void triggerSelectionHaptic();
+              }}
+            >
+              <CalendarDays size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="develop-save-pill"
               aria-label={isVideo ? "Export graded video" : "Save to Photos"}
               disabled={savingDirect || exporting}
               onClick={() => void saveDirectToPhotos()}
             >
-              {savedDirectNotice ? <Check size={17} aria-hidden="true" /> : <Download size={17} aria-hidden="true" />}
+              {savedDirectNotice ? (
+                <>
+                  <Check size={13} aria-hidden="true" />
+                  <span>Saved</span>
+                </>
+              ) : (
+                <span>Save</span>
+              )}
             </button>
             <button
               type="button"
-              className="liquid-glass liquid-circle"
+              className="liquid-glass develop-top-orb"
               aria-label={isVideo ? "Share video" : "Share Photo"}
               disabled={exporting || savingDirect}
               onClick={() => setExportOpen(true)}
             >
-              <Share2 size={16} aria-hidden="true" />
+              <Share2 size={15} aria-hidden="true" />
             </button>
           </div>
         </header>
@@ -953,165 +1020,154 @@ export function DevelopScreen({
             <p className="editor-note text-center" role="status">{savingDirect ? "Saving to Photos…" : isVideo ? "Preparing video…" : "Preparing photo…"}</p>
           ) : null}
           {savedDirectNotice && !savingDirect && <p className="editor-note text-center" role="status">{savedDirectNotice}</p>}
+
           {isVideo && (
             <div
-              className="liquid-glass rounded-2xl px-3 py-2 text-white"
+              className="liquid-glass develop-edge-scrubber"
               role="region"
-              aria-label="Video transport and trim controls"
+              aria-label="Video timeline and trim"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/15"
-                    aria-label={videoPlaying ? "Pause video" : "Play video"}
-                    onClick={() => {
-                      setVideoPlaying((prev) => !prev);
-                      void triggerSelectionHaptic();
-                    }}
-                  >
-                    {videoPlaying ? <Pause size={13} aria-hidden="true" /> : <Play size={13} fill="currentColor" aria-hidden="true" />}
-                  </button>
-                  <span className="font-mono text-[11px] tabular-nums text-white/85">
-                    {formatVideoDuration(videoTime)} / {formatVideoDuration(effectiveDuration)}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium ${effectiveMuted ? "bg-white/25 text-white" : "bg-white/10 text-white/80"}`}
-                    aria-label={effectiveMuted ? "Unmute audio" : "Mute audio"}
-                    aria-pressed={effectiveMuted}
-                    onClick={() => {
-                      patchVideoMeta({ muted: !effectiveMuted });
-                      void triggerSelectionHaptic();
-                    }}
-                  >
-                    {effectiveMuted ? <VolumeX size={12} aria-hidden="true" /> : <Volume2 size={12} aria-hidden="true" />}
-                    <span>{effectiveMuted ? "Muted" : "Audio"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium ${hasDateStamp ? "bg-white/25 text-white" : "bg-white/10 text-white/80"}`}
-                    aria-label="Toggle date stamp"
-                    aria-pressed={hasDateStamp}
-                    onClick={() => {
-                      setOriginal(false);
-                      commitRecipe({ ...recipe, dateStamp: !recipe.dateStamp });
-                      void triggerSelectionHaptic();
-                    }}
-                  >
-                    <CalendarDays size={12} aria-hidden="true" />
-                    <span>Date</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[11px] font-medium ${effectiveGateWeave ? "bg-white/25 text-white" : "bg-white/10 text-white/80"}`}
-                    aria-label="Toggle Super-8 gate weave"
-                    aria-pressed={effectiveGateWeave}
-                    onClick={() => {
-                      const next = !effectiveGateWeave;
-                      patchVideoMeta({ gateWeave: next, shutterFlicker: next });
-                      void triggerSelectionHaptic();
-                    }}
-                  >
-                    <Film size={12} aria-hidden="true" />
-                    <span>S8</span>
-                  </button>
-                </div>
+              <div className="develop-scrub-transport">
+                <button
+                  type="button"
+                  className="develop-scrub-play"
+                  aria-label={videoPlaying ? "Pause video" : "Play video"}
+                  onClick={() => {
+                    setVideoPlaying((prev) => !prev);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  {videoPlaying ? <Pause size={11} aria-hidden="true" /> : <Play size={11} fill="currentColor" aria-hidden="true" />}
+                </button>
+                <span className="develop-scrub-time">
+                  {formatVideoDuration(videoTime)} <span>/ {formatVideoDuration(effectiveDuration)}</span>
+                </span>
               </div>
-              {effectiveDuration > 0.3 && (
-                <div className="mt-1.5 grid grid-cols-2 gap-2.5 text-[10.5px] text-white/75">
-                  <label className="flex items-center gap-1.5">
-                    <span className="font-mono uppercase tracking-wider text-white/60">In</span>
-                    <input
-                      type="range"
-                      className="develop-range flex-1"
-                      aria-label="Trim start"
-                      min={0}
-                      max={Math.max(0.25, Number((effectiveTrimEnd - 0.25).toFixed(2)))}
-                      step={0.05}
-                      value={Number(effectiveTrimStart.toFixed(2))}
-                      onChange={(event) => {
-                        const nextStart = Number(event.target.value);
-                        patchVideoMeta({ trimStart: nextStart });
-                        setVideoSeekTime(nextStart);
-                      }}
+
+              <div
+                ref={filmstripRef}
+                className="develop-filmstrip-track"
+                onPointerDown={(event) => {
+                  if (event.target instanceof Element && event.target.closest(".develop-trim-handle")) return;
+                  activeScrubModeRef.current = "scrub";
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  const maxT = effectiveTrimEnd > effectiveTrimStart ? effectiveTrimEnd : safeDur;
+                  setVideoSeekTime(Math.max(effectiveTrimStart, Math.min(maxT, timeFromClientX(event.clientX))));
+                }}
+                onPointerMove={(event) => {
+                  if (activeScrubModeRef.current !== "scrub") return;
+                  const maxT = effectiveTrimEnd > effectiveTrimStart ? effectiveTrimEnd : safeDur;
+                  setVideoSeekTime(Math.max(effectiveTrimStart, Math.min(maxT, timeFromClientX(event.clientX))));
+                }}
+                onPointerUp={() => { activeScrubModeRef.current = null; }}
+                onPointerCancel={() => { activeScrubModeRef.current = null; }}
+                onLostPointerCapture={() => { activeScrubModeRef.current = null; }}
+              >
+                <div className="develop-filmstrip-frames" aria-hidden="true">
+                  {[16, 28, 40, 50, 60, 72, 84].map((pos) => (
+                    <img
+                      key={pos}
+                      className="develop-filmstrip-thumb"
+                      style={{ objectPosition: `${pos}% 48%` }}
+                      src={photo.originalDataUrl}
+                      alt=""
                     />
-                    <span className="w-8 text-right font-mono tabular-nums">{effectiveTrimStart.toFixed(1)}s</span>
-                  </label>
-                  <label className="flex items-center gap-1.5">
-                    <span className="font-mono uppercase tracking-wider text-white/60">Out</span>
-                    <input
-                      type="range"
-                      className="develop-range flex-1"
-                      aria-label="Trim end"
-                      min={Math.min(effectiveDuration, Number((effectiveTrimStart + 0.25).toFixed(2)))}
-                      max={Number(effectiveDuration.toFixed(2))}
-                      step={0.05}
-                      value={Number(effectiveTrimEnd.toFixed(2))}
-                      onChange={(event) => {
-                        const nextEnd = Number(event.target.value);
-                        patchVideoMeta({ trimEnd: nextEnd });
-                        setVideoSeekTime(Math.max(effectiveTrimStart, nextEnd - 0.05));
-                      }}
-                    />
-                    <span className="w-8 text-right font-mono tabular-nums">{effectiveTrimEnd.toFixed(1)}s</span>
-                  </label>
+                  ))}
                 </div>
-              )}
+                <div className="develop-filmstrip-dim is-left" style={{ width: `${trimInPct}%` }} aria-hidden="true" />
+                <div className="develop-filmstrip-dim is-right" style={{ width: `${Math.max(0, 100 - trimOutPct)}%` }} aria-hidden="true" />
+                <div
+                  className="develop-trim-window"
+                  style={{ left: `${trimInPct}%`, right: `${Math.max(0, 100 - trimOutPct)}%` }}
+                >
+                  <button
+                    type="button"
+                    role="slider"
+                    className="develop-trim-handle is-in"
+                    aria-label="Trim start"
+                    aria-valuemin={0}
+                    aria-valuemax={Number(Math.max(0, (effectiveTrimEnd || safeDur) - 0.25).toFixed(2))}
+                    aria-valuenow={Number(effectiveTrimStart.toFixed(2))}
+                    onPointerDown={(event) => {
+                      event.stopPropagation();
+                      activeScrubModeRef.current = "in";
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                    }}
+                    onPointerMove={(event) => {
+                      if (activeScrubModeRef.current !== "in") return;
+                      const maxIn = Math.max(0, (effectiveTrimEnd || safeDur) - 0.25);
+                      const nextStart = Math.max(0, Math.min(maxIn, timeFromClientX(event.clientX)));
+                      patchVideoMeta({ trimStart: nextStart });
+                      setVideoSeekTime(nextStart);
+                    }}
+                    onPointerUp={() => { activeScrubModeRef.current = null; }}
+                    onPointerCancel={() => { activeScrubModeRef.current = null; }}
+                    onLostPointerCapture={() => { activeScrubModeRef.current = null; }}
+                    onKeyDown={(event) => {
+                      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                      event.preventDefault();
+                      const delta = event.key === "ArrowRight" ? 0.1 : -0.1;
+                      const maxIn = Math.max(0, (effectiveTrimEnd || safeDur) - 0.25);
+                      const nextStart = Number(Math.max(0, Math.min(maxIn, effectiveTrimStart + delta)).toFixed(2));
+                      patchVideoMeta({ trimStart: nextStart });
+                      setVideoSeekTime(nextStart);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    role="slider"
+                    className="develop-trim-handle is-out"
+                    aria-label="Trim end"
+                    aria-valuemin={Number(Math.min(safeDur, effectiveTrimStart + 0.25).toFixed(2))}
+                    aria-valuemax={Number(safeDur.toFixed(2))}
+                    aria-valuenow={Number((effectiveTrimEnd || safeDur).toFixed(2))}
+                    onPointerDown={(event) => {
+                      event.stopPropagation();
+                      activeScrubModeRef.current = "out";
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                    }}
+                    onPointerMove={(event) => {
+                      if (activeScrubModeRef.current !== "out") return;
+                      const minOut = Math.min(safeDur, effectiveTrimStart + 0.25);
+                      const nextEnd = Math.min(safeDur, Math.max(minOut, timeFromClientX(event.clientX)));
+                      patchVideoMeta({ trimEnd: nextEnd });
+                      setVideoSeekTime(Math.max(effectiveTrimStart, nextEnd - 0.04));
+                    }}
+                    onPointerUp={() => { activeScrubModeRef.current = null; }}
+                    onPointerCancel={() => { activeScrubModeRef.current = null; }}
+                    onLostPointerCapture={() => { activeScrubModeRef.current = null; }}
+                    onKeyDown={(event) => {
+                      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                      event.preventDefault();
+                      const delta = event.key === "ArrowRight" ? 0.1 : -0.1;
+                      const minOut = Math.min(safeDur, effectiveTrimStart + 0.25);
+                      const curOut = effectiveTrimEnd || safeDur;
+                      const nextEnd = Number(Math.min(safeDur, Math.max(minOut, curOut + delta)).toFixed(2));
+                      patchVideoMeta({ trimEnd: nextEnd });
+                      setVideoSeekTime(Math.max(effectiveTrimStart, nextEnd - 0.04));
+                    }}
+                  />
+                </div>
+                <span className="develop-playhead-needle" style={{ left: `${playheadPct}%` }} aria-hidden="true" />
+              </div>
+
+              <button
+                type="button"
+                className="develop-s8-pill"
+                aria-label="Toggle Super-8 gate weave"
+                aria-pressed={effectiveGateWeave}
+                onClick={() => {
+                  const next = !effectiveGateWeave;
+                  patchVideoMeta({ gateWeave: next, shutterFlicker: next });
+                  void triggerSelectionHaptic();
+                }}
+              >
+                S8
+              </button>
             </div>
           )}
-          <div className="develop-dock-top">
-            <button
-              type="button"
-              className="liquid-glass liquid-pill develop-compare"
-              aria-label="Compare with original"
-              aria-pressed={original}
-              onPointerDown={(event) => {
-                if (event.button !== 0) return;
-                event.currentTarget.setPointerCapture(event.pointerId);
-                setOriginal(true);
-              }}
-              onLostPointerCapture={() => setOriginal(false)}
-              onPointerUp={() => setOriginal(false)}
-              onPointerCancel={() => setOriginal(false)}
-              onBlur={() => setOriginal(false)}
-              onClick={(event) => { if (event.detail === 0) setOriginal(!original); }}
-            >
-              Original
-            </button>
-            <div className="liquid-glass develop-quick-actions" role="group" aria-label="Framing and optical tools">
-              <button
-                type="button"
-                aria-label="Crop & straighten"
-                aria-pressed={hasActiveCrop}
-                onClick={() => { setCropOpen(true); void triggerSelectionHaptic(); }}
-              >
-                <Crop size={15} strokeWidth={1.75} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label="Optics & light leaks"
-                aria-pressed={hasActiveOptics}
-                onClick={() => { setOpticCategory("leak"); void triggerSelectionHaptic(); }}
-              >
-                <Aperture size={15} strokeWidth={1.75} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label="Date stamp"
-                aria-pressed={hasDateStamp}
-                onClick={() => { setStampOpen(true); void triggerSelectionHaptic(); }}
-              >
-                <CalendarDays size={15} strokeWidth={1.75} aria-hidden="true" />
-              </button>
-            </div>
-            <button type="button" className="liquid-glass liquid-pill develop-compose" onClick={onCompose}>
-              <Layers2 size={15} aria-hidden="true" /> {isVideo ? "Frame" : "Compose"}
-            </button>
-          </div>
-          <div className="liquid-glass editor-panel develop-panel">
+
+          <div className="liquid-glass editor-panel develop-unified-tray">
             <div className="develop-value">
               <label htmlFor="develop-adjustment">{label}</label>
               <div className="develop-value-meta">
@@ -1163,6 +1219,7 @@ export function DevelopScreen({
                 <output htmlFor="develop-adjustment">{formatToolValue(activeToolSpec, currentToolValue)}</output>
               </div>
             </div>
+
             <div className="develop-ticks">
               <input
                 id="develop-adjustment"
@@ -1200,10 +1257,44 @@ export function DevelopScreen({
                 }}
               />
             </div>
+
+            <div className="develop-param-strip" role="group" aria-label="Film adjustments">
+              {visibleTools
+                .filter((item) => item.group === toolGroup)
+                .map(({ id, label: shortLabel, fullLabel }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className="develop-param-chip"
+                    aria-label={fullLabel}
+                    aria-pressed={tool === id}
+                    data-modified={getToolValue(id) !== getToolDefault(id) ? "" : undefined}
+                    onClick={() => { setTool(id); setOriginal(false); void triggerSelectionHaptic(); }}
+                  >
+                    <span>{shortLabel}</span>
+                  </button>
+                ))}
+              {toolGroup === "Effects" && (
+                <button
+                  type="button"
+                  className="develop-param-chip"
+                  aria-label="Optics & light leaks"
+                  aria-pressed={Boolean(opticCategory)}
+                  data-modified={hasActiveOptics ? "" : undefined}
+                  onClick={() => { setOpticCategory("leak"); void triggerSelectionHaptic(); }}
+                >
+                  <Aperture size={12} strokeWidth={1.8} aria-hidden="true" />
+                  <span>Optics</span>
+                </button>
+              )}
+            </div>
+
             <div className="develop-group-tabs" role="group" aria-label="Adjustment groups">
               {toolGroups.map((group) => {
                 const groupTools = visibleTools.filter((item) => item.group === group);
-                const hasModified = groupTools.some((item) => getToolValue(item.id) !== getToolDefault(item.id));
+                const hasModified =
+                  groupTools.some((item) => getToolValue(item.id) !== getToolDefault(item.id)) ||
+                  (group === "Effects" && hasActiveOptics);
                 return (
                   <button
                     key={group}
@@ -1224,22 +1315,57 @@ export function DevelopScreen({
                 );
               })}
             </div>
-            <div className="develop-tools" role="group" aria-label="Film adjustments">
-              {visibleTools
-                .filter((item) => item.group === toolGroup)
-                .map(({ id, label: shortLabel, fullLabel, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-label={fullLabel}
-                  aria-pressed={tool === id}
-                  data-modified={getToolValue(id) !== getToolDefault(id) ? "" : undefined}
-                  onClick={() => { setTool(id); setOriginal(false); void triggerSelectionHaptic(); }}
-                >
-                  <Icon size={15} strokeWidth={1.7} aria-hidden="true" />
-                  <span>{shortLabel}</span>
-                </button>
-              ))}
+
+            <div className="develop-tray-hairline" aria-hidden="true" />
+
+            <div className="develop-bottom-tools" role="group" aria-label="Develop mode actions">
+              <button
+                type="button"
+                className="develop-bottom-tool is-compare"
+                aria-label="Compare with original"
+                aria-pressed={original}
+                onPointerDown={(event) => {
+                  if (event.button !== 0) return;
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  setOriginal(true);
+                }}
+                onLostPointerCapture={() => setOriginal(false)}
+                onPointerUp={() => setOriginal(false)}
+                onPointerCancel={() => setOriginal(false)}
+                onBlur={() => setOriginal(false)}
+                onClick={(event) => { if (event.detail === 0) setOriginal(!original); }}
+              >
+                <Contrast size={15} strokeWidth={1.8} aria-hidden="true" />
+                <span>Original</span>
+              </button>
+              <button
+                type="button"
+                className="develop-bottom-tool"
+                aria-label="Crop & straighten"
+                aria-pressed={cropOpen}
+                data-modified={hasActiveCrop ? "" : undefined}
+                onClick={() => { setCropOpen(true); void triggerSelectionHaptic(); }}
+              >
+                <Crop size={15} strokeWidth={1.8} aria-hidden="true" />
+                <span>Crop</span>
+              </button>
+              <button
+                type="button"
+                className={`develop-bottom-tool${!original && !cropOpen ? " is-active" : ""}`}
+                aria-pressed={!original && !cropOpen}
+                onClick={() => { setOriginal(false); void triggerSelectionHaptic(); }}
+              >
+                <Sun size={15} strokeWidth={1.85} aria-hidden="true" />
+                <span>Adjust</span>
+              </button>
+              <button
+                type="button"
+                className="develop-bottom-tool"
+                onClick={onCompose}
+              >
+                <Layers2 size={15} strokeWidth={1.8} aria-hidden="true" />
+                <span>Frame</span>
+              </button>
             </div>
           </div>
         </div>
@@ -1366,10 +1492,17 @@ export function DevelopScreen({
         />
       )}
       {stampOpen && (
-        <GlassSheet title="Date stamp" onClose={() => setStampOpen(false)}>
-          <DateStampControls settings={recipe} date={photo.createdAt}
-            onChange={(changes) => { setOriginal(false); commitRecipe({ ...recipe, ...changes }); }} />
-        </GlassSheet>
+        <DateStampSheet
+          settings={recipe}
+          date={effectiveStampDate}
+          customDateActive={Boolean(customStampDate)}
+          onChange={(changes) => {
+            setOriginal(false);
+            commitRecipe({ ...recipe, ...changes });
+          }}
+          onDateChange={setCustomStampDate}
+          onClose={() => setStampOpen(false)}
+        />
       )}
       {exportOpen && (
         <GlassSheet title="Save & Share" onClose={() => setExportOpen(false)}>

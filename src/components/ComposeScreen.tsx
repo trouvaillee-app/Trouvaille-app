@@ -5,7 +5,7 @@ import {
   ChevronDown,
   ChevronLeft,
   Clock,
-  Eraser,
+  EyeOff,
   Film,
   ImagePlus,
   Images,
@@ -46,10 +46,10 @@ import {
   getComposedSlotRects,
   getComposedTextZones,
   getDefaultTextFields,
-  getFramePreviewImages,
   getPaperHex,
   getPolaroidStackFrontCard,
   getPosterRatio,
+  getPresetPhotoBounds,
   isDarkPaper,
   PAPER_SWATCHES,
   TEMPLATE_CATEGORIES,
@@ -70,8 +70,8 @@ import { extractVideoPosterAndMeta, saveWebVideoBlob } from "@/lib/videoStorage"
 import { saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
 import { triggerSelectionHaptic, triggerSuccessHaptic } from "@/lib/haptics";
 import { FilmCanvas } from "./FilmCanvas";
-import { FrameTemplateArt } from "./FrameTemplateArt";
 import { GlassSheet } from "./GlassSheet";
+import { RealTemplatePreview } from "./RealTemplatePreview";
 import "./ComposeScreen.reform.css";
 
 export interface ComposeImportedVideoPayload {
@@ -140,12 +140,12 @@ async function ensureComposeFontsLoaded(
   if (loads.length) await Promise.allSettled(loads);
 }
 
-const FONT_OPTIONS: { id: ComposeDraft["titleFont"]; label: string }[] = [
-  { id: "instrument-italic", label: "Instrument" },
-  { id: "new-york", label: "Editorial" },
-  { id: "handwritten", label: "Script" },
-  { id: "condensed", label: "Bold" },
-  { id: "mono", label: "Mono" },
+const FONT_OPTIONS: { id: ComposeDraft["titleFont"]; label: string; spec: string }[] = [
+  { id: "new-york", label: "Serif", spec: "Instrument Serif" },
+  { id: "instrument-italic", label: "Italic", spec: "Instrument Italic" },
+  { id: "mono", label: "Mono", spec: "Studio Mono" },
+  { id: "handwritten", label: "Script", spec: "Caveat Script" },
+  { id: "condensed", label: "Condensed", spec: "Bebas Condensed" },
 ];
 
 const ASPECT_LABELS: Record<PosterAspect, string> = {
@@ -157,7 +157,7 @@ const ASPECT_LABELS: Record<PosterAspect, string> = {
   "2.39:1": "2.39:1",
 };
 
-type ComposeSheet = "text" | "format" | "paper" | "look" | "photos";
+type ComposeSheet = "format" | "paper" | "look" | "photos";
 
 function loadLogo(url: string) {
   return new Promise<HTMLImageElement | null>((resolve) => {
@@ -175,18 +175,14 @@ function clamp(value: number, min: number, max: number) {
 
 function getLayoutLimits(layout: ComposeLayout) {
   const preset = getCameraFramePreset(layout);
+  const bounds = getPresetPhotoBounds(layout);
   if (preset) {
-    const cyclic =
-      preset.id === "grid-15"
-      || preset.id === "masonry-9"
-      || preset.id === "sonder-collage"
-      || preset.id === "film-roll-4";
-    return { id: preset.id, name: preset.name, minPhotos: cyclic ? 1 : preset.count, maxPhotos: preset.count };
+    return { id: preset.id, name: preset.name, minPhotos: bounds.min, maxPhotos: bounds.max };
   }
-  if (layout === "diptych") return { id: layout, name: "Diptych", minPhotos: 2, maxPhotos: 2 };
-  if (layout === "strip") return { id: layout, name: "Strip", minPhotos: 3, maxPhotos: 3 };
-  if (layout === "contact") return { id: layout, name: "Sheet", minPhotos: 1, maxPhotos: 24 };
-  return { id: layout, name: "Poster", minPhotos: 1, maxPhotos: 1 };
+  if (layout === "diptych") return { id: layout, name: "Diptych", minPhotos: bounds.min, maxPhotos: bounds.max };
+  if (layout === "strip") return { id: layout, name: "Strip", minPhotos: bounds.min, maxPhotos: bounds.max };
+  if (layout === "contact") return { id: layout, name: "Sheet", minPhotos: bounds.min, maxPhotos: bounds.max };
+  return { id: layout, name: "Poster", minPhotos: bounds.min, maxPhotos: bounds.max };
 }
 
 interface ActiveGesture {
@@ -266,6 +262,7 @@ export function ComposeScreen({
   const [livePlaying, setLivePlaying] = useState(true);
   const [liveTime, setLiveTime] = useState(0);
   const [liveDuration, setLiveDuration] = useState(0);
+  const [vvMetrics, setVvMetrics] = useState<{ top: number; height: number; kbInset: number } | null>(null);
 
   const fileInput = useRef<HTMLInputElement>(null);
   const videoFileInput = useRef<HTMLInputElement>(null);
@@ -274,6 +271,9 @@ export function ComposeScreen({
   const offsetsRef = useRef<Record<string, PhotoCropOffset> | undefined>(draft.photoOffsets);
   const exportAbortRef = useRef<AbortController | null>(null);
   const quickTextInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const textSnapshotRef = useRef<Pick<ComposeDraft, "title" | "subtitle" | "textFields" | "titleFont" | "showTitle"> | null>(null);
+  const zoneSwipeStartXRef = useRef<number | null>(null);
+  const scrollResetTimersRef = useRef<number[]>([]);
   const thumbRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const gestureRef = useRef<ActiveGesture | null>(null);
@@ -289,6 +289,7 @@ export function ComposeScreen({
   useEffect(() => () => {
     window.clearTimeout(savedNoticeTimer.current);
     window.clearTimeout(textHintTimer.current);
+    for (const id of scrollResetTimersRef.current) window.clearTimeout(id);
     exportAbortRef.current?.abort();
   }, []);
 
@@ -336,14 +337,31 @@ export function ComposeScreen({
     });
   }, [photos, selectedLayout, draft.stockOverride]);
 
-  const userThumbUrls = useMemo(
-    () => usedPhotos.map((p) => p.previewDataUrl ?? p.originalDataUrl),
-    [usedPhotos],
+  const needed = Math.max(0, selectedLayout.minPhotos - usedPhotos.length);
+  const waitingForPhotos = missingCount > 0 || needed > 0;
+  const showTitle = draft.showTitle !== false;
+  const effectiveTitle = showTitle ? draft.title.trim() : "";
+  const effectiveSubtitle = showTitle ? (draft.subtitle?.trim() ?? "") : "";
+  const effectiveTextFields = useMemo(
+    () => (showTitle ? (draft.textFields ?? {}) : {}),
+    [showTitle, draft.textFields],
   );
+  const hasAnyTextContent = Boolean(
+    effectiveTitle
+    || effectiveSubtitle
+    || Object.values(effectiveTextFields).some((value) => value.trim().length > 0),
+  );
+  const showCredits = draft.showCredits !== false;
+  const activePaperTone: TemplatePaperTone = draft.paperTone ?? framePreset?.defaultTone ?? "ivory";
 
   const slotRects = useMemo(
-    () => getComposedSlotRects(draft.layout, draft.aspect),
-    [draft.layout, draft.aspect],
+    () => getComposedSlotRects(
+      draft.layout,
+      draft.aspect,
+      waitingForPhotos ? undefined : usedPhotos.length,
+      effectiveTitle,
+    ),
+    [draft.layout, draft.aspect, waitingForPhotos, usedPhotos.length, effectiveTitle],
   );
 
   const textZones = useMemo(
@@ -377,22 +395,6 @@ export function ComposeScreen({
       });
     }
   };
-
-  const needed = Math.max(0, selectedLayout.minPhotos - usedPhotos.length);
-  const showTitle = draft.showTitle !== false;
-  const effectiveTitle = showTitle ? draft.title.trim() : "";
-  const effectiveSubtitle = showTitle ? (draft.subtitle?.trim() ?? "") : "";
-  const effectiveTextFields = useMemo(
-    () => (showTitle ? (draft.textFields ?? {}) : {}),
-    [showTitle, draft.textFields],
-  );
-  const hasAnyTextContent = Boolean(
-    effectiveTitle
-    || effectiveSubtitle
-    || Object.values(effectiveTextFields).some((value) => value.trim().length > 0),
-  );
-  const showCredits = draft.showCredits !== false;
-  const activePaperTone: TemplatePaperTone = draft.paperTone ?? framePreset?.defaultTone ?? "ivory";
 
   const renderKey = JSON.stringify([
     draft.layout,
@@ -442,10 +444,11 @@ export function ComposeScreen({
   );
 
   const artStyle = { "--art-ratio": getPosterRatio(draft.aspect) } as CSSProperties;
-  const waitingForPhotos = missingCount > 0 || needed > 0;
   const canAddPhoto = missingCount > 0 || usedPhotos.length < selectedLayout.maxPhotos;
   const ready = !waitingForPhotos && (hasVideo ? liveReady : preview?.key === renderKey);
   const rollCandidates = rollPhotos.filter((photo) => !photos.some((selected) => selected.id === photo.id));
+  const isFlexibleMulti = swapSourceIndex === null && selectedLayout.maxPhotos > selectedLayout.minPhotos;
+  const remainingCapacity = Math.max(0, selectedLayout.maxPhotos - usedPhotos.length);
   const missingMessage = missingCount === 1
     ? "One source photo is missing. Choose a replacement to keep editing."
     : `${missingCount} source photos are missing. Choose replacements to keep editing.`;
@@ -463,16 +466,61 @@ export function ComposeScreen({
     activeBtn?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
   }, [draft.layout, templateCategory]);
 
+  const resetViewportScroll = () => {
+    if (typeof window === "undefined") return;
+    for (const id of scrollResetTimersRef.current) window.clearTimeout(id);
+    const snap = () => {
+      window.scrollTo(0, 0);
+      document.documentElement.scrollLeft = 0;
+      document.documentElement.scrollTop = 0;
+      document.body.scrollLeft = 0;
+      document.body.scrollTop = 0;
+    };
+    snap();
+    scrollResetTimersRef.current = [
+      window.setTimeout(snap, 100),
+      window.setTimeout(snap, 320),
+    ];
+  };
+
   useEffect(() => {
-    if (!editingTextZoneId) return;
+    if (!editingTextZoneId) {
+      setVvMetrics(null);
+      return;
+    }
     const raf = window.requestAnimationFrame(() => {
       const el = quickTextInputRef.current;
       if (!el) return;
-      el.focus();
+      el.focus({ preventScroll: true });
       const len = el.value.length;
       if (typeof el.setSelectionRange === "function") el.setSelectionRange(len, len);
+      resetViewportScroll();
     });
-    return () => window.cancelAnimationFrame(raf);
+
+    const vv = typeof window !== "undefined" ? window.visualViewport : null;
+    const syncViewport = () => {
+      if (!vv) {
+        setVvMetrics(null);
+        return;
+      }
+      const kbInset = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
+      setVvMetrics({
+        top: Math.max(0, Math.round(vv.offsetTop)),
+        height: Math.round(vv.height),
+        kbInset,
+      });
+    };
+    syncViewport();
+    vv?.addEventListener("resize", syncViewport);
+    vv?.addEventListener("scroll", syncViewport);
+    window.addEventListener("resize", syncViewport);
+
+    return () => {
+      window.cancelAnimationFrame(raf);
+      vv?.removeEventListener("resize", syncViewport);
+      vv?.removeEventListener("scroll", syncViewport);
+      window.removeEventListener("resize", syncViewport);
+    };
   }, [editingTextZoneId]);
 
   useEffect(() => {
@@ -727,7 +775,7 @@ export function ComposeScreen({
         if (replaceSlotIndex !== undefined) {
           setSwapSourceIndex(null);
           setSheet(undefined);
-        } else if (missingCount <= 1 && usedPhotos.length + 1 >= selectedLayout.minPhotos) {
+        } else if (missingCount <= 1 && usedPhotos.length + 1 >= selectedLayout.maxPhotos) {
           setSheet(undefined);
         }
         void triggerSuccessHaptic();
@@ -1098,11 +1146,40 @@ export function ComposeScreen({
     selectedPhotoOffset && (Math.abs(selectedPhotoOffset.x) > 0.005 || Math.abs(selectedPhotoOffset.y) > 0.005 || selectedPhotoOffset.zoom > 1.01),
   );
 
-  const closeTextModal = () => {
-    setEditingTextZoneId(null);
-    if (typeof window !== "undefined") {
-      window.requestAnimationFrame(() => window.scrollTo(0, 0));
+  const openTextEditor = (zoneId?: string) => {
+    const targetId = zoneId ?? textZones[0]?.id ?? "title";
+    if (!editingTextZoneId) {
+      textSnapshotRef.current = {
+        title: draft.title,
+        subtitle: draft.subtitle,
+        textFields: draft.textFields ? { ...draft.textFields } : undefined,
+        titleFont: draft.titleFont,
+        showTitle: draft.showTitle,
+      };
     }
+    setSelectedSlot(null);
+    setCategoryMenuOpen(false);
+    setSheet(undefined);
+    setTextHintVisible(false);
+    if (draft.showTitle === false) {
+      update({ showTitle: true });
+    }
+    setEditingTextZoneId(targetId);
+  };
+
+  const applyTextModal = () => {
+    textSnapshotRef.current = null;
+    setEditingTextZoneId(null);
+    resetViewportScroll();
+  };
+
+  const cancelTextModal = () => {
+    if (textSnapshotRef.current) {
+      update(textSnapshotRef.current);
+      textSnapshotRef.current = null;
+    }
+    setEditingTextZoneId(null);
+    resetViewportScroll();
   };
 
   const waitingBackdrop = useMemo(() => {
@@ -1333,11 +1410,7 @@ export function ComposeScreen({
                       onPointerDown={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
-                        setSelectedSlot(null);
-                        setCategoryMenuOpen(false);
-                        setSheet(undefined);
-                        setTextHintVisible(false);
-                        setEditingTextZoneId(zone.id);
+                        openTextEditor(zone.id);
                         void triggerSelectionHaptic();
                       }}
                     >
@@ -1581,9 +1654,7 @@ export function ComposeScreen({
                     className="liquid-glass compose-text-hint-pill"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setCategoryMenuOpen(false);
-                      setTextHintVisible(false);
-                      setEditingTextZoneId(textZones[0].id);
+                      openTextEditor(textZones[0]?.id);
                       void triggerSelectionHaptic();
                     }}
                   >
@@ -1659,11 +1730,6 @@ export function ComposeScreen({
               <div className="compose-template-strip" role="group" aria-label="Frame templates">
                 {visiblePresets.map((preset) => {
                   const active = draft.layout === preset.id;
-                  const fallbackSamples = getFramePreviewImages(preset.id, preset.count);
-                  const thumbImages = Array.from(
-                    { length: preset.count },
-                    (_, idx) => userThumbUrls[idx] ?? fallbackSamples[idx] ?? userThumbUrls[0] ?? fallbackSamples[0],
-                  );
                   return (
                     <button
                       key={preset.id}
@@ -1711,11 +1777,9 @@ export function ComposeScreen({
                       }}
                     >
                       <span className="compose-template-thumb-stage" aria-hidden="true">
-                        <FrameTemplateArt
+                        <RealTemplatePreview
                           preset={preset}
-                          images={thumbImages}
                           aspect={active ? draft.aspect : preset.aspect}
-                          paperTone={active ? activePaperTone : preset.defaultTone}
                           className="compose-template-thumb-art"
                         />
                       </span>
@@ -1736,11 +1800,9 @@ export function ComposeScreen({
             >
               <button
                 type="button"
-                aria-pressed={sheet === "text" || Boolean(editingTextZoneId) || hasAnyTextContent}
+                aria-pressed={Boolean(editingTextZoneId) || hasAnyTextContent}
                 onClick={() => {
-                  setCategoryMenuOpen(false);
-                  setEditingTextZoneId(null);
-                  setSheet("text");
+                  openTextEditor(textZones[0]?.id);
                   void triggerSelectionHaptic();
                 }}
               >
@@ -1810,193 +1872,220 @@ export function ComposeScreen({
         </div>
       </div>
 
-      {activeTextZone && (
-        <div
-          className="compose-text-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Edit ${activeTextZone.label}`}
-          onClick={closeTextModal}
-        >
-          <div className="liquid-glass compose-text-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="compose-text-modal-head">
-              <div className="compose-text-modal-title">
-                <Pencil size={13} aria-hidden="true" />
-                <span>{activeTextZone.label}</span>
-              </div>
-              <div className="compose-text-modal-actions">
-                {getZoneValue(activeTextZone.id) && (
-                  <button
-                    type="button"
-                    className="compose-text-modal-clear"
-                    onClick={() => {
-                      setZoneValue(activeTextZone.id, "");
-                      void triggerSelectionHaptic();
-                    }}
-                  >
-                    <Eraser size={12} aria-hidden="true" /> Clear
-                  </button>
+      {activeTextZone && (() => {
+        const currentText = getZoneValue(activeTextZone.id);
+        const templateName = framePreset?.name ?? selectedLayout.name;
+        const activeFontMeta = FONT_OPTIONS.find((f) => f.id === draft.titleFont) ?? FONT_OPTIONS[0];
+        const backdropStyle = vvMetrics
+          ? ({
+              "--vv-top": `${vvMetrics.top}px`,
+              "--vv-height": `${vvMetrics.height}px`,
+              "--kb-pad": vvMetrics.kbInset > 0
+                ? "10px"
+                : "max(16px, var(--bottom-inset))",
+            } as CSSProperties)
+          : undefined;
+        const cycleZone = (delta: number) => {
+          if (textZones.length < 2) return;
+          const idx = textZones.findIndex((z) => z.id === activeTextZone.id);
+          const next = textZones[(idx + delta + textZones.length) % textZones.length];
+          if (next) {
+            setEditingTextZoneId(next.id);
+            void triggerSelectionHaptic();
+          }
+        };
+
+        return (
+          <div
+            className="compose-text-modal-backdrop"
+            style={backdropStyle}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Edit ${activeTextZone.label}`}
+            onClick={applyTextModal}
+          >
+            <div className="compose-stage-focus-upper" onClick={(e) => e.stopPropagation()}>
+              <div className="compose-stage-top-row">
+                {textZones.length > 1 ? (
+                  <div className="compose-stage-zone-strip" role="tablist" aria-label="Text fields">
+                    {textZones.map((zone) => {
+                      const isSelected = zone.id === activeTextZone.id;
+                      return (
+                        <button
+                          key={zone.id}
+                          type="button"
+                          role="tab"
+                          className="compose-stage-zone-pill"
+                          aria-selected={isSelected}
+                          onClick={() => {
+                            setEditingTextZoneId(zone.id);
+                            void triggerSelectionHaptic();
+                          }}
+                        >
+                          {isSelected && <span className="compose-stage-kicker-dot" aria-hidden="true" />}
+                          <span>{isSelected ? `${zone.label} · ${templateName}` : zone.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="liquid-glass compose-stage-kicker">
+                    <span className="compose-stage-kicker-dot" aria-hidden="true" />
+                    <span>{activeTextZone.label} · {templateName}</span>
+                  </div>
                 )}
+
                 <button
                   type="button"
-                  className="compose-text-modal-done"
+                  className="compose-stage-hide-pill"
+                  aria-label="Hide text on frame"
                   onClick={() => {
-                    closeTextModal();
+                    textSnapshotRef.current = null;
+                    update({ showTitle: false });
+                    setEditingTextZoneId(null);
+                    resetViewportScroll();
                     void triggerSelectionHaptic();
                   }}
                 >
-                  <Check size={13} aria-hidden="true" /> Done
+                  <EyeOff size={12} aria-hidden="true" />
                 </button>
               </div>
-            </div>
 
-            {textZones.length > 1 && (
-              <div className="compose-text-slot-pills" role="tablist" aria-label="Text fields">
-                {textZones.map((zone) => (
-                  <button
-                    key={zone.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={zone.id === activeTextZone.id}
-                    onClick={() => {
-                      setEditingTextZoneId(zone.id);
-                      void triggerSelectionHaptic();
-                    }}
-                  >
-                    {zone.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {activeTextZone.multiline ? (
-              <textarea
-                key={activeTextZone.id}
-                ref={(el) => { quickTextInputRef.current = el; }}
-                className="compose-text-modal-input"
-                rows={3}
-                value={getZoneValue(activeTextZone.id)}
-                placeholder={activeTextZone.placeholder}
-                maxLength={activeTextZone.maxLength ?? 220}
-                onChange={(event) => setZoneValue(activeTextZone.id, event.target.value)}
-                onBlur={() => window.scrollTo(0, 0)}
-              />
-            ) : (
-              <input
-                key={activeTextZone.id}
-                ref={(el) => { quickTextInputRef.current = el; }}
-                type="text"
-                className="compose-text-modal-input"
-                value={getZoneValue(activeTextZone.id)}
-                placeholder={activeTextZone.placeholder}
-                maxLength={activeTextZone.maxLength ?? 64}
-                onChange={(event) => setZoneValue(activeTextZone.id, event.target.value)}
-                onBlur={() => window.scrollTo(0, 0)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === "Escape") {
-                    event.preventDefault();
-                    closeTextModal();
-                  }
-                }}
-              />
-            )}
-
-            <div className="compose-font-strip" role="group" aria-label="Typeface">
-              {FONT_OPTIONS.map((font) => (
-                <button
-                  key={font.id}
-                  type="button"
-                  aria-pressed={draft.titleFont === font.id}
-                  onClick={() => { update({ titleFont: font.id }); void triggerSelectionHaptic(); }}
+              <div className="compose-stage-focus-center">
+                <div
+                  className="compose-elevated-text-card"
+                  onPointerDown={(e) => { zoneSwipeStartXRef.current = e.clientX; }}
+                  onPointerUp={(e) => {
+                    if (zoneSwipeStartXRef.current === null) return;
+                    const dx = e.clientX - zoneSwipeStartXRef.current;
+                    zoneSwipeStartXRef.current = null;
+                    if (Math.abs(dx) >= 36) {
+                      cycleZone(dx < 0 ? 1 : -1);
+                    }
+                  }}
                 >
-                  {font.label}
-                </button>
-              ))}
-            </div>
+                  <span className="compose-stage-reticle" data-corner="tl" aria-hidden="true" />
+                  <span className="compose-stage-reticle" data-corner="tr" aria-hidden="true" />
+                  <span className="compose-stage-reticle" data-corner="bl" aria-hidden="true" />
+                  <span className="compose-stage-reticle" data-corner="br" aria-hidden="true" />
+                  <div
+                    className="compose-elevated-type-live"
+                    data-font={draft.titleFont}
+                    data-multiline={activeTextZone.multiline ? "" : undefined}
+                    data-placeholder={currentText ? undefined : ""}
+                  >
+                    <span>{currentText || activeTextZone.placeholder}</span>
+                    <span className="compose-elevated-caret" aria-hidden="true" />
+                  </div>
+                  <span className="compose-elevated-type-spec">
+                    {activeFontMeta.spec} · {activeTextZone.label}
+                  </span>
+                </div>
 
-            <button
-              type="button"
-              className="compose-text-modal-hide"
-              onClick={() => {
-                update({ showTitle: false });
-                closeTextModal();
-                void triggerSelectionHaptic();
-              }}
-            >
-              Hide text on frame
-            </button>
-          </div>
-        </div>
-      )}
-
-      {sheet === "text" && (
-        <GlassSheet title="Typography" onClose={() => setSheet(undefined)}>
-          <div className="grid gap-3 pt-3">
-            <div className="compose-toggle-row">
-              <button
-                type="button"
-                className="control-quiet flex-1"
-                aria-pressed={showTitle}
-                onClick={() => { update({ showTitle: !showTitle }); void triggerSelectionHaptic(); }}
-              >
-                Text {showTitle ? "On" : "Off"}
-              </button>
-              <button
-                type="button"
-                className="control-quiet flex-1"
-                aria-pressed={showCredits}
-                onClick={() => { update({ showCredits: !showCredits }); void triggerSelectionHaptic(); }}
-              >
-                Credits {showCredits ? "On" : "Off"}
-              </button>
-            </div>
-            {showTitle && textZones.length > 0 && (
-              <>
-                <div className="compose-text-fields-list">
-                  {textZones.map((zone) => (
-                    <div key={zone.id} className="editor-field">
-                      <label htmlFor={`piece-field-${zone.id}`}>{zone.label}</label>
-                      {zone.multiline ? (
-                        <textarea
-                          id={`piece-field-${zone.id}`}
-                          rows={2}
-                          value={getZoneValue(zone.id)}
-                          placeholder={zone.placeholder}
-                          maxLength={zone.maxLength ?? 220}
-                          onChange={(event) => setZoneValue(zone.id, event.target.value)}
-                        />
-                      ) : (
-                        <input
-                          id={`piece-field-${zone.id}`}
-                          value={getZoneValue(zone.id)}
-                          placeholder={zone.placeholder}
-                          maxLength={zone.maxLength ?? 64}
-                          onChange={(event) => setZoneValue(zone.id, event.target.value)}
-                        />
-                      )}
-                    </div>
+                <div className="liquid-glass compose-stage-font-rail" role="group" aria-label="Typeface">
+                  {FONT_OPTIONS.map((font) => (
+                    <button
+                      key={font.id}
+                      type="button"
+                      className="compose-stage-font-chip"
+                      data-font={font.id}
+                      aria-pressed={draft.titleFont === font.id}
+                      onClick={() => {
+                        update({ titleFont: font.id });
+                        quickTextInputRef.current?.focus({ preventScroll: true });
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      {font.label}
+                    </button>
                   ))}
                 </div>
-                <div>
-                  <p className="editor-note mb-1.5">Typeface</p>
-                  <div className="compose-font-strip" role="group" aria-label="Title typeface">
-                    {FONT_OPTIONS.map((font) => (
-                      <button
-                        key={font.id}
-                        type="button"
-                        aria-pressed={draft.titleFont === font.id}
-                        onClick={() => { update({ titleFont: font.id }); void triggerSelectionHaptic(); }}
-                      >
-                        {font.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </>
-            )}
+              </div>
+            </div>
+
+            <div
+              className="liquid-glass compose-stage-input-rail"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                className="compose-stage-cancel-btn"
+                onClick={() => {
+                  cancelTextModal();
+                  void triggerSelectionHaptic();
+                }}
+              >
+                Cancel
+              </button>
+              <span className="compose-stage-rail-divider" aria-hidden="true" />
+              {activeTextZone.multiline ? (
+                <textarea
+                  key={activeTextZone.id}
+                  ref={(el) => { quickTextInputRef.current = el; }}
+                  className="compose-stage-rail-input compose-stage-rail-textarea"
+                  rows={1}
+                  value={currentText}
+                  placeholder={activeTextZone.placeholder}
+                  maxLength={activeTextZone.maxLength ?? 220}
+                  onChange={(event) => setZoneValue(activeTextZone.id, event.target.value)}
+                  onBlur={resetViewportScroll}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      cancelTextModal();
+                    }
+                  }}
+                />
+              ) : (
+                <input
+                  key={activeTextZone.id}
+                  ref={(el) => { quickTextInputRef.current = el; }}
+                  type="text"
+                  className="compose-stage-rail-input"
+                  value={currentText}
+                  placeholder={activeTextZone.placeholder}
+                  maxLength={activeTextZone.maxLength ?? 64}
+                  onChange={(event) => setZoneValue(activeTextZone.id, event.target.value)}
+                  onBlur={resetViewportScroll}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      applyTextModal();
+                    } else if (event.key === "Escape") {
+                      event.preventDefault();
+                      cancelTextModal();
+                    }
+                  }}
+                />
+              )}
+              {currentText.length > 0 && (
+                <button
+                  type="button"
+                  className="compose-stage-clear-btn"
+                  aria-label="Clear text"
+                  onClick={() => {
+                    setZoneValue(activeTextZone.id, "");
+                    quickTextInputRef.current?.focus({ preventScroll: true });
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <X size={12} aria-hidden="true" />
+                </button>
+              )}
+              <button
+                type="button"
+                className="compose-stage-apply-btn"
+                onClick={() => {
+                  applyTextModal();
+                  void triggerSelectionHaptic();
+                }}
+              >
+                Apply
+              </button>
+            </div>
           </div>
-        </GlassSheet>
-      )}
+        );
+      })()}
 
       {(sheet === "paper" || sheet === "format") && (
         <GlassSheet title={sheet === "paper" ? "Paper & format" : "Format & paper"} onClose={() => setSheet(undefined)}>
@@ -2096,284 +2185,339 @@ export function ComposeScreen({
         </GlassSheet>
       )}
 
-      {sheet === "photos" && (
-        <GlassSheet
-          title={missingCount > 0 ? "Replace media" : needed ? "Add media" : "Media"}
-          onClose={() => { setSwapSourceIndex(null); setSheet(undefined); }}
-        >
-          {missingCount > 0 && <p className="editor-note mt-2">{missingMessage}</p>}
-
-          {photos.length > 0 && (
-            <div className="mt-3">
-              <div className="compose-photos-bar-head">
-                <span className="compose-photos-bar-title">
-                  <span>
-                    {swapSourceIndex !== null
-                      ? photos.length > 1
-                        ? `Slot ${swapSourceIndex + 1} selected · tap another to swap or pick below`
-                        : "Pick media below to replace"
-                      : photos.length > 1
-                        ? "Tap two slots to swap order"
-                        : "Selected frame"}
-                  </span>
-                  {rollHasAnyVideos && (
-                    <span
-                      className="compose-video-quota-badge"
-                      data-full={videoLimitReached ? "" : undefined}
-                    >
-                      {uniqueVideos.length}/{MAX_UNIQUE_VIDEOS_PER_PIECE} videos
-                    </span>
-                  )}
-                </span>
-                {needed > 0 && rollCandidates.length > 0 ? (
-                  <button
-                    type="button"
-                    className="compose-reset-link"
-                    onClick={() => {
-                      let videoCount = uniqueVideos.length;
-                      const picked: RollPhotoItem[] = [];
-                      for (const candidate of rollCandidates) {
-                        if (picked.length >= needed) break;
-                        if (candidate.mediaType === "video") {
-                          if (videoCount >= MAX_UNIQUE_VIDEOS_PER_PIECE) continue;
-                          videoCount += 1;
-                        }
-                        picked.push(candidate);
-                      }
-                      for (const candidate of picked) onAddPhoto(candidate.id);
-                      if (picked.length >= needed) setSheet(undefined);
-                      void triggerSuccessHaptic();
-                    }}
-                  >
-                    Fill {Math.min(needed, rollCandidates.length)} from Roll
-                  </button>
-                ) : hasAnyOffsets && (
-                  <button type="button" className="compose-reset-link" onClick={resetAllOffsets}>
-                    <RotateCcw size={11} aria-hidden="true" /> Reset framing
-                  </button>
-                )}
-              </div>
-
-              <div className="compose-slot-strip" aria-label="Selected media">
-                {photos.map((photo, i) => {
-                  const isSwapSource = swapSourceIndex === i;
-                  const isVideo = photo.mediaType === "video";
-                  const isSlotAudioActive =
-                    isVideo
-                    && audioMode !== "mute"
-                    && audioMode !== "mix"
-                    && activeAudioSlotIndex === i;
-                  return (
-                    <div
-                      key={`${photo.id}-${i}`}
-                      className="compose-slot-card"
-                      data-selected={isSwapSource ? "" : undefined}
-                    >
-                      <button
-                        type="button"
-                        className="compose-slot-card-btn"
-                        aria-label={`Slot ${i + 1}${isVideo ? " video" : ""}`}
-                        aria-pressed={isSwapSource}
-                        onClick={() => {
-                          if (swapSourceIndex === null) {
-                            setSwapSourceIndex(i);
-                            void triggerSelectionHaptic();
-                          } else if (swapSourceIndex === i) {
-                            setSwapSourceIndex(null);
-                          } else {
-                            setSavedNotice("");
-                            onSwapPhotos(swapSourceIndex, i);
-                            setSwapSourceIndex(null);
-                            void triggerSuccessHaptic();
-                          }
-                        }}
-                      >
-                        <img src={photo.previewDataUrl ?? photo.originalDataUrl} alt="" loading="lazy" />
-                        <span className="compose-slot-badge">{i + 1}</span>
-                        {isVideo && (
-                          <span className="compose-media-duration-pill">
-                            <Play size={8} fill="currentColor" aria-hidden="true" />
-                            {formatDurationBadge(photo.videoMeta?.durationSec)}
-                          </span>
-                        )}
-                      </button>
-                      {isVideo && videoSlotIndices.length >= 2 && (
-                        <button
-                          type="button"
-                          className="compose-slot-audio-btn"
-                          data-active={isSlotAudioActive ? "" : undefined}
-                          aria-label={isSlotAudioActive ? `Mute slot ${i + 1}` : `Use audio from slot ${i + 1}`}
-                          aria-pressed={isSlotAudioActive}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            update(isSlotAudioActive
-                              ? { videoAudioMode: "mute" }
-                              : { videoAudioMode: "slot", videoAudioSlot: i });
-                            void triggerSelectionHaptic();
-                          }}
-                        >
-                          {isSlotAudioActive ? <Volume2 size={10} aria-hidden="true" /> : <VolumeX size={10} aria-hidden="true" />}
-                        </button>
-                      )}
-                      {photos.length > 1 && missingCount === 0 && (
-                        <button
-                          type="button"
-                          className="compose-slot-remove"
-                          aria-label={`Remove slot ${i + 1}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSavedNotice("");
-                            setSwapSourceIndex(null);
-                            onRemovePhoto(photo.id);
-                          }}
-                        >
-                          <X size={11} />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-                {canAddPhoto && (
-                  <>
-                    <button
-                      type="button"
-                      className="compose-slot-add"
-                      aria-label="Import photo"
-                      onClick={() => fileInput.current?.click()}
-                    >
-                      <ImagePlus size={18} strokeWidth={1.7} />
-                      <span>Photo</span>
-                    </button>
-                    {onImportVideo && (
-                      <button
-                        type="button"
-                        className="compose-slot-add"
-                        aria-label="Import video"
-                        disabled={videoLimitReached || importingVideo}
-                        onClick={() => void handleImportVideoAction()}
-                      >
-                        <Film size={18} strokeWidth={1.7} />
-                        <span>{importingVideo ? "Loading…" : "Video"}</span>
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-
-          <p className="compose-reframe-hint">
-            Drag or pinch directly on the preview to pan and zoom. Double-tap a frame to reset.
-          </p>
-
-          <input
-            ref={fileInput}
-            type="file"
-            accept="image/*"
-            hidden
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = "";
-              if (!file) return;
-              setImportError(false);
-              const reader = new FileReader();
-              reader.onload = () => {
-                if (typeof reader.result === "string") {
-                  onImportPhoto(reader.result);
-                  if (missingCount <= 1) setSheet(undefined);
-                }
-              };
-              reader.onerror = () => setImportError(true);
-              reader.readAsDataURL(file);
-            }}
-          />
-
-          <input
-            ref={videoFileInput}
-            type="file"
-            accept="video/*"
-            hidden
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = "";
-              if (!file) return;
-              void handleWebVideoFileChange(file);
-            }}
-          />
-
-          {!canAddPhoto && (
-            <div className="compose-import-row mt-2">
-              <button type="button" className="control-quiet flex-1" onClick={() => fileInput.current?.click()}>
-                <ImagePlus size={16} /> Import Photo
+      {sheet === "photos" && (() => {
+        const showDonePill = usedPhotos.length >= selectedLayout.minPhotos && swapSourceIndex === null;
+        const rollDisplayList = isFlexibleMulti ? rollPhotos : rollCandidates;
+        return (
+          <GlassSheet
+            title={missingCount > 0 ? "Replace media" : needed ? "Add media" : "Media"}
+            className={showDonePill ? "compose-photos-sheet compose-photos-has-done" : "compose-photos-sheet"}
+            onClose={() => { setSwapSourceIndex(null); setSheet(undefined); }}
+          >
+            {showDonePill && (
+              <button
+                type="button"
+                className="compose-photos-done-pill"
+                onClick={() => {
+                  setSwapSourceIndex(null);
+                  setSheet(undefined);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <Check size={13} strokeWidth={2.4} aria-hidden="true" />
+                <span>Done ({usedPhotos.length})</span>
               </button>
-              {onImportVideo && (
-                <button
-                  type="button"
-                  className="control-quiet flex-1"
-                  disabled={(videoLimitReached && photos[swapSourceIndex ?? 0]?.mediaType !== "video") || importingVideo}
-                  onClick={() => void handleImportVideoAction()}
-                >
-                  <Film size={16} /> {importingVideo ? "Loading…" : "Import Video"}
-                </button>
-              )}
-            </div>
-          )}
-          {importError && <p className="mt-2 text-sm" role="alert">Couldn’t open this file.</p>}
+            )}
 
-          {!!rollCandidates.length && (canAddPhoto || swapSourceIndex !== null || photos.length === 1) && (
-            <div className="mt-3">
-              <p className="editor-note mb-1.5">From your roll</p>
-              <div className="compose-roll-grid" aria-label="From your roll">
-                {rollCandidates.map((photo, i) => {
-                  const isVideo = photo.mediaType === "video";
-                  const replacingSlot = (!canAddPhoto || swapSourceIndex !== null)
-                    ? photos[swapSourceIndex ?? 0]
-                    : undefined;
-                  const replacingVideo = replacingSlot?.mediaType === "video";
-                  const blockedByLimit =
-                    isVideo
-                    && videoLimitReached
-                    && !uniqueVideoIds.has(photo.id)
-                    && !replacingVideo;
-                  return (
+            <div className="compose-photos-sheet-body">
+              {missingCount > 0 && <p className="editor-note mt-1">{missingMessage}</p>}
+
+              <div className="mt-2">
+                <div className="compose-photos-bar-head">
+                  <span className="compose-photos-bar-title">
+                    <span className="compose-capacity-badge">
+                      {usedPhotos.length} / {selectedLayout.maxPhotos} {selectedLayout.maxPhotos === 1 ? "frame" : "frames"}
+                    </span>
+                    <span>
+                      {swapSourceIndex !== null
+                        ? photos.length > 1
+                          ? `Slot ${swapSourceIndex + 1} · tap another or pick below`
+                          : "Pick media below to replace"
+                        : photos.length > 1
+                          ? "Tap two slots to swap"
+                          : ""}
+                    </span>
+                    {rollHasAnyVideos && (
+                      <span
+                        className="compose-video-quota-badge"
+                        data-full={videoLimitReached ? "" : undefined}
+                      >
+                        {uniqueVideos.length}/{MAX_UNIQUE_VIDEOS_PER_PIECE} videos
+                      </span>
+                    )}
+                  </span>
+                  {remainingCapacity > 0 && rollCandidates.length > 0 ? (
                     <button
                       type="button"
-                      key={photo.id}
-                      className="compose-roll-tile"
-                      disabled={blockedByLimit}
-                      aria-label={`Use ${photo.caption || `${isVideo ? "video" : "photo"} ${i + 1}`}`}
+                      className="compose-reset-link"
                       onClick={() => {
-                        if (blockedByLimit) return;
-                        setSavedNotice("");
-                        if ((!canAddPhoto || swapSourceIndex !== null) && onReplacePhoto) {
-                          const targetSlot = swapSourceIndex ?? 0;
-                          onReplacePhoto(targetSlot, photo.id);
-                          setSwapSourceIndex(null);
-                          setSheet(undefined);
-                        } else {
-                          onAddPhoto(photo.id);
-                          if (missingCount <= 1 && usedPhotos.length + 1 >= selectedLayout.minPhotos) {
-                            setSheet(undefined);
+                        let videoCount = uniqueVideos.length;
+                        const picked: RollPhotoItem[] = [];
+                        for (const candidate of rollCandidates) {
+                          if (picked.length >= remainingCapacity) break;
+                          if (candidate.mediaType === "video") {
+                            if (videoCount >= MAX_UNIQUE_VIDEOS_PER_PIECE) continue;
+                            videoCount += 1;
                           }
+                          picked.push(candidate);
                         }
-                        void triggerSelectionHaptic();
+                        for (const candidate of picked) onAddPhoto(candidate.id);
+                        if (usedPhotos.length + picked.length >= selectedLayout.maxPhotos) {
+                          setSheet(undefined);
+                        }
+                        void triggerSuccessHaptic();
                       }}
                     >
-                      <img src={photo.previewDataUrl ?? photo.originalDataUrl} alt="" loading="lazy" />
-                      {isVideo && (
-                        <span className="compose-media-duration-pill">
-                          <Play size={8} fill="currentColor" aria-hidden="true" />
-                          {formatDurationBadge(photo.videoMeta?.durationSec)}
-                        </span>
-                      )}
+                      Fill from Roll
                     </button>
-                  );
-                })}
+                  ) : hasAnyOffsets && (
+                    <button type="button" className="compose-reset-link" onClick={resetAllOffsets}>
+                      <RotateCcw size={11} aria-hidden="true" /> Reset framing
+                    </button>
+                  )}
+                </div>
+
+                {(photos.length > 0 || canAddPhoto) && (
+                  <div className="compose-slot-strip" aria-label="Selected media">
+                    {photos.map((photo, i) => {
+                      const isSwapSource = swapSourceIndex === i;
+                      const isVideo = photo.mediaType === "video";
+                      const isSlotAudioActive =
+                        isVideo
+                        && audioMode !== "mute"
+                        && audioMode !== "mix"
+                        && activeAudioSlotIndex === i;
+                      return (
+                        <div
+                          key={`${photo.id}-${i}`}
+                          className="compose-slot-card"
+                          data-selected={isSwapSource ? "" : undefined}
+                        >
+                          <button
+                            type="button"
+                            className="compose-slot-card-btn"
+                            aria-label={`Slot ${i + 1}${isVideo ? " video" : ""}`}
+                            aria-pressed={isSwapSource}
+                            onClick={() => {
+                              if (swapSourceIndex === null) {
+                                setSwapSourceIndex(i);
+                                void triggerSelectionHaptic();
+                              } else if (swapSourceIndex === i) {
+                                setSwapSourceIndex(null);
+                              } else {
+                                setSavedNotice("");
+                                onSwapPhotos(swapSourceIndex, i);
+                                setSwapSourceIndex(null);
+                                void triggerSuccessHaptic();
+                              }
+                            }}
+                          >
+                            <img src={photo.previewDataUrl ?? photo.originalDataUrl} alt="" loading="lazy" />
+                            <span className="compose-slot-badge">{i + 1}</span>
+                            {isVideo && (
+                              <span className="compose-media-duration-pill">
+                                <Play size={8} fill="currentColor" aria-hidden="true" />
+                                {formatDurationBadge(photo.videoMeta?.durationSec)}
+                              </span>
+                            )}
+                          </button>
+                          {isVideo && videoSlotIndices.length >= 2 && (
+                            <button
+                              type="button"
+                              className="compose-slot-audio-btn"
+                              data-active={isSlotAudioActive ? "" : undefined}
+                              aria-label={isSlotAudioActive ? `Mute slot ${i + 1}` : `Use audio from slot ${i + 1}`}
+                              aria-pressed={isSlotAudioActive}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                update(isSlotAudioActive
+                                  ? { videoAudioMode: "mute" }
+                                  : { videoAudioMode: "slot", videoAudioSlot: i });
+                                void triggerSelectionHaptic();
+                              }}
+                            >
+                              {isSlotAudioActive ? <Volume2 size={10} aria-hidden="true" /> : <VolumeX size={10} aria-hidden="true" />}
+                            </button>
+                          )}
+                          {photos.length > 1 && missingCount === 0 && (
+                            <button
+                              type="button"
+                              className="compose-slot-remove"
+                              aria-label={`Remove slot ${i + 1}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSavedNotice("");
+                                setSwapSourceIndex(null);
+                                onRemovePhoto(photo.id);
+                              }}
+                            >
+                              <X size={11} />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                    {canAddPhoto && (
+                      <>
+                        <button
+                          type="button"
+                          className="compose-slot-add"
+                          aria-label="Import photo"
+                          onClick={() => fileInput.current?.click()}
+                        >
+                          <ImagePlus size={18} strokeWidth={1.7} />
+                          <span>Photo</span>
+                        </button>
+                        {onImportVideo && (
+                          <button
+                            type="button"
+                            className="compose-slot-add"
+                            aria-label="Import video"
+                            disabled={videoLimitReached || importingVideo}
+                            onClick={() => void handleImportVideoAction()}
+                          >
+                            <Film size={18} strokeWidth={1.7} />
+                            <span>{importingVideo ? "Loading…" : "Video"}</span>
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
+
+              <p className="compose-reframe-hint">
+                Drag or pinch directly on the preview to pan and zoom. Double-tap a frame to reset.
+              </p>
+
+              <input
+                ref={fileInput}
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (!file) return;
+                  setImportError(false);
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    if (typeof reader.result === "string") {
+                      onImportPhoto(reader.result);
+                      if (missingCount <= 1 && usedPhotos.length + 1 >= selectedLayout.maxPhotos) {
+                        setSheet(undefined);
+                      }
+                    }
+                  };
+                  reader.onerror = () => setImportError(true);
+                  reader.readAsDataURL(file);
+                }}
+              />
+
+              <input
+                ref={videoFileInput}
+                type="file"
+                accept="video/*"
+                hidden
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (!file) return;
+                  void handleWebVideoFileChange(file);
+                }}
+              />
+
+              {!canAddPhoto && (
+                <div className="compose-import-row mt-2">
+                  <button type="button" className="control-quiet flex-1" onClick={() => fileInput.current?.click()}>
+                    <ImagePlus size={16} /> Import Photo
+                  </button>
+                  {onImportVideo && (
+                    <button
+                      type="button"
+                      className="control-quiet flex-1"
+                      disabled={(videoLimitReached && photos[swapSourceIndex ?? 0]?.mediaType !== "video") || importingVideo}
+                      onClick={() => void handleImportVideoAction()}
+                    >
+                      <Film size={16} /> {importingVideo ? "Loading…" : "Import Video"}
+                    </button>
+                  )}
+                </div>
+              )}
+              {importError && <p className="mt-2 text-sm" role="alert">Couldn’t open this file.</p>}
+
+              {!!rollDisplayList.length && (isFlexibleMulti || canAddPhoto || swapSourceIndex !== null || photos.length === 1) && (
+                <div className="mt-3">
+                  <p className="editor-note mb-1.5">From your roll</p>
+                  <div className="compose-roll-grid" aria-label="From your roll">
+                    {rollDisplayList.map((photo, i) => {
+                      const isVideo = photo.mediaType === "video";
+                      const pickedIndex = photos.findIndex((selected) => selected.id === photo.id);
+                      const isPicked = pickedIndex !== -1;
+                      const replacingSlot = (!canAddPhoto || swapSourceIndex !== null) && !isFlexibleMulti
+                        ? photos[swapSourceIndex ?? 0]
+                        : undefined;
+                      const replacingVideo = replacingSlot?.mediaType === "video";
+                      const blockedByLimit =
+                        !isPicked
+                        && (
+                          (isFlexibleMulti && !canAddPhoto)
+                          || (
+                            isVideo
+                            && videoLimitReached
+                            && !uniqueVideoIds.has(photo.id)
+                            && !replacingVideo
+                          )
+                        );
+                      return (
+                        <button
+                          type="button"
+                          key={photo.id}
+                          className="compose-roll-tile"
+                          data-picked={isPicked ? "" : undefined}
+                          aria-pressed={isFlexibleMulti ? isPicked : undefined}
+                          disabled={blockedByLimit}
+                          aria-label={
+                            isPicked
+                              ? `Selected frame ${pickedIndex + 1}: ${photo.caption || `${isVideo ? "video" : "photo"} ${i + 1}`}`
+                              : `Use ${photo.caption || `${isVideo ? "video" : "photo"} ${i + 1}`}`
+                          }
+                          onClick={() => {
+                            if (blockedByLimit) return;
+                            setSavedNotice("");
+                            if (isFlexibleMulti && isPicked) {
+                              if (photos.length > 1 && missingCount === 0) {
+                                onRemovePhoto(photo.id);
+                                void triggerSelectionHaptic();
+                              }
+                              return;
+                            }
+                            if ((!canAddPhoto || swapSourceIndex !== null) && !isFlexibleMulti && onReplacePhoto) {
+                              const targetSlot = swapSourceIndex ?? 0;
+                              onReplacePhoto(targetSlot, photo.id);
+                              setSwapSourceIndex(null);
+                              setSheet(undefined);
+                            } else {
+                              onAddPhoto(photo.id);
+                              if (missingCount <= 1 && usedPhotos.length + 1 >= selectedLayout.maxPhotos) {
+                                setSheet(undefined);
+                              }
+                            }
+                            void triggerSelectionHaptic();
+                          }}
+                        >
+                          <img src={photo.previewDataUrl ?? photo.originalDataUrl} alt="" loading="lazy" />
+                          {isPicked && (
+                            <span className="compose-roll-picked-badge" aria-hidden="true">
+                              {pickedIndex + 1}
+                            </span>
+                          )}
+                          {isVideo && (
+                            <span className="compose-media-duration-pill">
+                              <Play size={8} fill="currentColor" aria-hidden="true" />
+                              {formatDurationBadge(photo.videoMeta?.durationSec)}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
-          )}
-        </GlassSheet>
-      )}
+          </GlassSheet>
+        );
+      })()}
 
       {exportProgress !== null && (
         <div className="compose-export-overlay" role="dialog" aria-modal="true" aria-label="Exporting video">

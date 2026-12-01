@@ -1,6 +1,6 @@
 import type { CameraFramePreset, TemplateCategory } from "@/types";
-import { CAMERA_FRAME_PRESETS, getFramePreviewImages } from "@/lib/framePresets";
-import { FrameTemplateArt } from "./FrameTemplateArt";
+import { CAMERA_FRAME_PRESETS } from "@/lib/framePresets";
+import { RealTemplatePreview } from "./RealTemplatePreview";
 
 export function CameraFrameCards({
   selected,
@@ -20,9 +20,8 @@ export function CameraFrameCards({
       {visible.map((preset) => (
         <button key={preset.id} type="button" aria-pressed={selected === preset.id} onClick={() => onSelect(preset.id)}>
           <span className="camera-frame-card-stage" aria-hidden="true">
-            <FrameTemplateArt
+            <RealTemplatePreview
               preset={preset}
-              images={getFramePreviewImages(preset.id, preset.count)}
               className="camera-frame-card-art"
             />
           </span>

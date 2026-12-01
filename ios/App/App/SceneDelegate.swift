@@ -34,11 +34,40 @@ private class TrouvailleBridgeViewController: CAPBridgeViewController {
         return config
     }
 
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
+        if let scrollView = webView?.scrollView {
+            scrollView.isScrollEnabled = false
+            scrollView.bounces = false
+            scrollView.minimumZoomScale = 1.0
+            scrollView.maximumZoomScale = 1.0
+            scrollView.contentInsetAdjustmentBehavior = .never
+        }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleKeyboardHide(_:)),
+            name: UIResponder.keyboardWillHideNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleKeyboardHide(_:)),
+            name: UIResponder.keyboardDidHideNotification,
+            object: nil
+        )
         bridge?.registerPluginInstance(TrouvailleAppleAccountPlugin())
         bridge?.registerPluginInstance(TrouvailleCameraPlugin())
         bridge?.registerPluginInstance(TrouvailleVideoExportPlugin())
+    }
+
+    @objc private func handleKeyboardHide(_ notification: Notification) {
+        guard let scrollView = webView?.scrollView else { return }
+        scrollView.setZoomScale(1.0, animated: false)
+        scrollView.setContentOffset(.zero, animated: false)
     }
 }
 

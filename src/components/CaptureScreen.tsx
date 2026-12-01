@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ArrowUpRight, Check, ChevronDown, Download, Film, ImagePlus, Images, Layers2, LayoutTemplate, Mic, MicOff, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, Upload, X, Zap, ZapOff } from "lucide-react";
+import { ArrowUpRight, CalendarDays, ChevronDown, ImagePlus, Images, LayoutTemplate, Mic, MicOff, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, Upload, X, Zap, ZapOff } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
 import type { AutoTone, CameraFramePreset, CameraPreservedSettings, CaptureAspect, DateStampSettings, FilmRollSession, FilmStockId, FinderStyle, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, VideoMediaMeta, WhiteBalancePreset } from "@/types";
 import { analyzeAutoTone } from "@/lib/autoTone";
 import { enableContinuousAutofocus, getFocusModes, type FocusMode } from "@/lib/cameraAutofocus";
 import { recordCameraClip } from "@/lib/cameraRecording";
-import { VIDEO_CADENCES, VIDEO_PRESETS, type VideoCadenceFps, type VideoPreset } from "@/lib/videoPresets";
+import { VIDEO_CADENCES, type VideoCadenceFps } from "@/lib/videoPresets";
 import { compositeVideoFrame, drawVideoDateStamp, formatVideoDuration, PHOTO_ASPECT_CHOICES, VIDEO_ASPECT_CHOICES, VIDEO_ASPECT_RATIOS, videoRaster, videoSizeForAspect, type VideoTakeSize } from "@/lib/videoExposure";
 import { extractVideoPosterAndMeta, saveWebVideoBlob } from "@/lib/videoStorage";
-import { saveVideoToLibrary } from "@/lib/saveToGallery";
 import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, clampCameraZoom, formatZoomFactor, getCaptureCrop, getFrameFocusPoint, normalizeFrameCrop } from "@/lib/captureFraming";
 import { canUseCameraTorch, setCameraTorch, waitForRetinaFlashExposure, waitForTorchExposure } from "@/lib/cameraFlash";
 import { encodeLut33ToBase64, parseCubeLutFile } from "@/lib/cubeLutParser";
@@ -28,6 +27,7 @@ import { CameraFrameCards } from "./CameraFrameCards";
 import { CaptureHistogram, CaptureZebraOverlay } from "./CaptureHistogram";
 import { CameraSettingsDeck, WB_PRESETS, type FrameGuide } from "./CameraSettingsDeck";
 import { CaptureHorizon } from "./CaptureHorizon";
+import { DateStampSheet } from "./DateStampControls";
 import { FilmCanvas } from "./FilmCanvas";
 import { FilmMoodPicker } from "./FilmMoodPicker";
 import { FilmTonePicker } from "./FilmTonePicker";
@@ -149,7 +149,7 @@ function getViewfinderFrame(
 }
 
 export function CaptureScreen({
-  activeRoll, lastPhoto, resumeCamera, onCameraConnected, onCaptureFrame, onCaptureVideo, onDevelopPhoto, onOpenVideoInCompose, onTryStudio, onImportPhoto, onRequestSwitchStock,
+  activeRoll, lastPhoto, resumeCamera, onCameraConnected, onCaptureFrame, onCaptureVideo, onDevelopPhoto, onOpenVideoInCompose: _onOpenVideoInCompose, onTryStudio, onImportPhoto, onRequestSwitchStock,
   onConfirmSwitchStock, onOpenContactSheet, onOpenRoll, onOpenTemplates,
   framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, dualPreset, hasPro = false, onToggleDualPreset, soundEnabled, onToggleSound, hapticsEnabled, onToggleHaptics, showFocalTag, onToggleShowFocalTag, histogramEnabled = false, onToggleHistogram, zebraEnabled = false, onToggleZebra, finderStyle = "glass", onChangeFinderStyle, mirrorCamera = true, cameraDateStamp = defaultDateStamp, onChangeDateStamp, onToggleMirror, highResExport, onToggleHighResExport, preserveCameraSettings, onTogglePreserveCameraSettings, savedCameraPrefs, onChangeSavedCameraPrefs, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
 }: CaptureScreenProps) {
@@ -185,7 +185,6 @@ export function CaptureScreen({
   const recorderStarted = useRef(false);
   const nativeRecordingRef = useRef(false);
   const recordingSecondsRef = useRef(0);
-  const savedVideoTimerRef = useRef<number>(undefined);
   const takeSize = useRef<VideoTakeSize | undefined>(undefined);
   const zoomDialRef = useRef<HTMLDivElement>(null);
   const changingLock = useRef(false);
@@ -242,21 +241,21 @@ export function CaptureScreen({
   const cameraNoticeTimer = useRef<number>(undefined);
   const [lookSavedNotice, setLookSavedNotice] = useState(false);
   const [videoMode, setVideoMode] = useState(false);
-  const [activeVideoPresetId, setActiveVideoPresetId] = useState<string>(VIDEO_PRESETS[0].id);
   const [videoFps, setVideoFps] = useState<VideoCadenceFps>(24);
-  const [videoGateWeave, setVideoGateWeave] = useState(false);
-  const [videoShutterFlicker, setVideoShutterFlicker] = useState(false);
+  const [fpsPopoverOpen, setFpsPopoverOpen] = useState(false);
+  const [stampSheetOpen, setStampSheetOpen] = useState(false);
+  const [customStampDate, setCustomStampDate] = useState<string>();
+  const [videoGateWeave] = useState(false);
+  const [videoShutterFlicker] = useState(false);
   const [micEnabled, setMicEnabled] = useState(false);
   const [torchEnabled, setTorchEnabled] = useState(false);
   const [videoPhase, setVideoPhase] = useState<"idle" | "starting" | "recording" | "finishing">("idle");
   const recording = videoPhase === "recording";
   const videoBusy = videoPhase !== "idle";
   const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const [savedVideoToast, setSavedVideoToast] = useState<{
-    photo: RollPhotoItem;
-    blob?: Blob;
-    saving?: boolean;
-    saved?: boolean;
+  const [justSavedVideo, setJustSavedVideo] = useState<{
+    photoId: string;
+    durationSec: number;
   }>();
   const [videoNotice, setVideoNotice] = useState("");
   const videoModeRef = useRef(videoMode);
@@ -363,8 +362,14 @@ export function CaptureScreen({
   const residualZoom = Math.max(1, effectiveZoom / Math.max(1, appliedLensZoom));
   const switchingLens = live && Math.abs(requestedLensZoom - appliedLensZoom) >= 0.05;
   const canLockFocus = live && (usingNative || (canSelectFocusPoint && focusModes.includes("continuous") && focusModes.includes("single-shot")));
-  const stampDate = new Date().toISOString();
-  const stampPalette = DATE_STAMP_COLORS[dateColor ?? "white"] ?? DATE_STAMP_COLORS.white;
+  const stampDate = customStampDate ?? new Date().toISOString();
+  const stampDateRef = useRef(stampDate);
+  stampDateRef.current = stampDate;
+  const defaultStampColor = dateStyle === "dot" ? "amber" : "white";
+  const stampPalette = DATE_STAMP_COLORS[dateColor ?? defaultStampColor] ?? DATE_STAMP_COLORS.white;
+  const hasFreshSavedVideo = Boolean(justSavedVideo && lastPhoto?.id === justSavedVideo.photoId);
+  const showRollVideoDuration = lastPhoto?.mediaType === "video" || hasFreshSavedVideo;
+  const rollVideoDurationSec = hasFreshSavedVideo ? justSavedVideo!.durationSec : lastPhoto?.videoMeta?.durationSec;
 
   const applyZoom = (value: number) => {
     const next = clampCameraZoom(Math.max(hasHardwareUltraWide ? MIN_CAMERA_ZOOM : 1, value));
@@ -774,7 +779,7 @@ export function CaptureScreen({
               reelCtx,
               raster.width,
               raster.height,
-              formatFilmDateStamp(new Date().toISOString(), curRecipe.dateStyle),
+              formatFilmDateStamp(stampDateRef.current, curRecipe.dateStyle),
               curRecipe,
             );
           }
@@ -1046,7 +1051,6 @@ export function CaptureScreen({
   }, []);
 
   useEffect(() => () => {
-    window.clearTimeout(savedVideoTimerRef.current);
     const session = recorderSession.current;
     recorderSession.current = undefined;
     session?.abort();
@@ -1240,7 +1244,7 @@ export function CaptureScreen({
       renderFilmFrameToCanvas(thumb, sourceImage, captureRecipe, {
         targetWidth: thumbW,
         targetHeight: thumbH,
-        dateText: captureRecipe.dateStamp ? formatFilmDateStamp(new Date().toISOString(), captureRecipe.dateStyle) : undefined,
+        dateText: captureRecipe.dateStamp ? formatFilmDateStamp(stampDateRef.current, captureRecipe.dateStyle) : undefined,
       });
       return thumb.toDataURL("image/jpeg", 0.8);
     } catch {
@@ -1611,17 +1615,9 @@ export function CaptureScreen({
 
   const openFramePanel = () => {
     closeZoomDial();
+    setFpsPopoverOpen(false);
     setFrameTools(videoMode || !preset);
     setPanel("frame");
-  };
-
-  const applyVideoPreset = (presetSpec: VideoPreset) => {
-    setActiveVideoPresetId(presetSpec.id);
-    setVideoFps(presetSpec.defaultFps);
-    setVideoGateWeave(Boolean(presetSpec.gateWeave));
-    setVideoShutterFlicker(Boolean(presetSpec.shutterFlicker));
-    changeStock(presetSpec.stock);
-    void triggerSelectionHaptic();
   };
 
   const toggleVideoTorch = async () => {
@@ -1644,40 +1640,6 @@ export function CaptureScreen({
     }
   };
 
-  const showSavedVideoToast = (photo: RollPhotoItem, blob?: Blob) => {
-    window.clearTimeout(savedVideoTimerRef.current);
-    setSavedVideoToast({ photo, blob });
-    savedVideoTimerRef.current = window.setTimeout(() => {
-      setSavedVideoToast(undefined);
-    }, 8000);
-  };
-
-  const dismissSavedVideoToast = () => {
-    window.clearTimeout(savedVideoTimerRef.current);
-    setSavedVideoToast(undefined);
-  };
-
-  const saveToastVideoToPhotos = async () => {
-    if (!savedVideoToast || savedVideoToast.saving) return;
-    window.clearTimeout(savedVideoTimerRef.current);
-    const { photo, blob } = savedVideoToast;
-    setSavedVideoToast((cur) => (cur ? { ...cur, saving: true } : cur));
-    try {
-      const ext = blob?.type.includes("webm") ? "webm" : "mp4";
-      const res = await saveVideoToLibrary({
-        filePath: photo.videoFilePath,
-        blob,
-        videoUri: photo.videoUri,
-        filename: `trouvaille-reel-${Date.now()}.${ext}`,
-      });
-      setSavedVideoToast((cur) => (cur ? { ...cur, saving: false, saved: res.saved } : cur));
-      savedVideoTimerRef.current = window.setTimeout(() => setSavedVideoToast(undefined), 3500);
-    } catch {
-      setSavedVideoToast((cur) => (cur ? { ...cur, saving: false } : cur));
-      setVideoNotice("Couldn’t save video to Photos.");
-    }
-  };
-
   const focusTrigger = (target: CapturePanel, element: HTMLButtonElement | null) => {
     if (element && restorePanelFocus.current === target) {
       restorePanelFocus.current = undefined;
@@ -1695,7 +1657,8 @@ export function CaptureScreen({
       return;
     }
     if (recorderSession.current || nativeRecordingRef.current || videoBusy || document.hidden) return;
-    dismissSavedVideoToast();
+    setFpsPopoverOpen(false);
+    setJustSavedVideo(undefined);
     setVideoNotice("");
 
     if (usingNative) {
@@ -1774,7 +1737,7 @@ export function CaptureScreen({
         videoUri,
         videoMeta,
       });
-      if (saved) showSavedVideoToast(saved, blob);
+      if (saved) setJustSavedVideo({ photoId: saved.id, durationSec: videoMeta.durationSec });
     } catch (error) {
       if (recorderSession.current === session && !(error instanceof DOMException && error.name === "AbortError")) {
         setVideoNotice(error instanceof Error ? error.message : "Could not record video.");
@@ -1813,7 +1776,7 @@ export function CaptureScreen({
           videoFilePath: res.filePath,
           videoMeta,
         });
-        if (saved) showSavedVideoToast(saved);
+        if (saved) setJustSavedVideo({ photoId: saved.id, durationSec: videoMeta.durationSec });
       } catch (error) {
         setVideoNotice(error instanceof Error ? error.message : "Could not finish video recording.");
       } finally {
@@ -1865,15 +1828,23 @@ export function CaptureScreen({
     : full ? "Roll complete. Open contact sheet" : "Shutter";
 
   return (
-    <main className="screen-dark-locked capture-screen" aria-label="Capture" onKeyDown={(event) => {
-      if (event.key === "Escape" && panel && !pending) {
-        event.preventDefault();
-        closePanel();
-      } else if (event.key === "Escape" && zoomDialOpen) {
-        event.preventDefault();
-        closeZoomDial();
-      }
-    }}>
+    <main
+      className="screen-dark-locked capture-screen"
+      data-stamp-open={stampSheetOpen || undefined}
+      aria-label="Capture"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && panel && !pending) {
+          event.preventDefault();
+          closePanel();
+        } else if (event.key === "Escape" && fpsPopoverOpen) {
+          event.preventDefault();
+          setFpsPopoverOpen(false);
+        } else if (event.key === "Escape" && zoomDialOpen) {
+          event.preventDefault();
+          closeZoomDial();
+        }
+      }}
+    >
       <input
         ref={importInput}
         type="file"
@@ -1895,6 +1866,7 @@ export function CaptureScreen({
 
       <div ref={stageRef} className="capture-stage" onPointerDownCapture={(event) => {
         if (zoomDialOpen && event.target instanceof Element && !event.target.closest(".capture-zoom-hud")) closeZoomDial();
+        if (fpsPopoverOpen && event.target instanceof Element && !event.target.closest(".capture-fps-anchor")) setFpsPopoverOpen(false);
       }}>
         <video ref={videoRef} playsInline muted aria-hidden="true"
           className={live ? "capture-photo opacity-0 pointer-events-none" : "hidden"}
@@ -1974,72 +1946,14 @@ export function CaptureScreen({
                   zoom={effectiveZoom} onZoomChange={applyZoom} />
               )}
             </div>
-            {videoMode && !panel && (
+            {videoMode && !panel && (recording || videoPhase === "finishing") && (
               <div className="video-hud-stack">
-                <div className="liquid-glass video-hud-bar" role="group" aria-label="Film video settings">
-                  <div className="video-hud-cadence" role="group" aria-label="Frame rate cadence">
-                    {VIDEO_CADENCES.map(({ fps, label }) => {
-                      const active = videoFps === fps;
-                      return (
-                        <button
-                          key={fps}
-                          type="button"
-                          aria-label={label}
-                          aria-pressed={active}
-                          disabled={controlsDisabled}
-                          onClick={() => {
-                            setVideoFps(fps);
-                            void triggerSelectionHaptic();
-                          }}
-                        >
-                          {active ? `${fps}fps` : String(fps)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <span className="video-hud-divider" aria-hidden="true" />
-                  <button
-                    type="button"
-                    className="video-hud-mic"
-                    aria-pressed={micEnabled}
-                    disabled={controlsDisabled}
-                    aria-label={micEnabled ? "Mute microphone" : "Record ambient audio"}
-                    onClick={() => {
-                      setMicEnabled((v) => !v);
-                      void triggerSelectionHaptic();
-                    }}
-                  >
-                    {micEnabled ? <Mic size={13} aria-hidden="true" /> : <MicOff size={13} aria-hidden="true" />}
-                    <span>{micEnabled ? "Audio" : "Muted"}</span>
-                  </button>
-                </div>
-                {!recording && videoPhase === "idle" && (
-                  <div className="liquid-glass video-preset-strip" role="group" aria-label="Cinema video presets">
-                    {VIDEO_PRESETS.map((presetSpec) => {
-                      const active = activeVideoPresetId === presetSpec.id && stockId === presetSpec.stock && videoFps === presetSpec.defaultFps;
-                      return (
-                        <button
-                          key={presetSpec.id}
-                          type="button"
-                          aria-pressed={active}
-                          aria-label={`${presetSpec.name} ${presetSpec.defaultFps}fps`}
-                          disabled={controlsDisabled}
-                          onClick={() => applyVideoPreset(presetSpec)}
-                        >
-                          <span>{presetSpec.shortName}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-                {(recording || videoPhase === "finishing") && (
-                  <span className="liquid-glass video-hud-rec-pill" role="timer" aria-label="Recording duration">
-                    <span className="video-hud-rec-dot" aria-hidden="true" />
-                    {videoPhase === "finishing"
-                      ? "Saving…"
-                      : `REC ${String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:${String(recordingSeconds % 60).padStart(2, "0")}`}
-                  </span>
-                )}
+                <span className="liquid-glass video-hud-rec-pill" role="timer" aria-label="Recording duration">
+                  <span className="video-hud-rec-dot" aria-hidden="true" />
+                  {videoPhase === "finishing"
+                    ? "Saving…"
+                    : `REC ${String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:${String(recordingSeconds % 60).padStart(2, "0")}`}
+                </span>
               </div>
             )}
           </div>
@@ -2070,42 +1984,140 @@ export function CaptureScreen({
               </>
             )}
           </button>
-          <div className="capture-header-actions liquid-glass">
-            <button
-              type="button"
-              className="capture-flash-trigger"
-              aria-label={videoMode ? (torchEnabled ? "Turn off torch" : "Turn on torch") : "Flash"}
-              aria-pressed={videoMode ? torchEnabled : flashArmed}
-              title={
-                videoMode
-                  ? (videoTorchAvailable ? "Video torch" : "Torch unavailable on this camera")
-                  : (flashAvailable ? undefined : "Flash unavailable on this camera")
-              }
-              disabled={videoMode ? !videoTorchAvailable : (controlsDisabled || !flashAvailable)}
-              onClick={() => {
-                if (videoMode) {
+
+          {videoMode ? (
+            <div className="capture-video-capsule liquid-glass" role="group" aria-label="Video capture controls">
+              <div className="capture-fps-anchor">
+                <button
+                  type="button"
+                  className="vc-fps-btn"
+                  aria-label={`Frame rate ${videoFps}fps`}
+                  aria-expanded={fpsPopoverOpen}
+                  disabled={controlsDisabled}
+                  onClick={() => {
+                    closeZoomDial();
+                    setFpsPopoverOpen((open) => !open);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <span>{videoFps}fps</span>
+                  <ChevronDown size={11} strokeWidth={2} aria-hidden="true" />
+                </button>
+                {fpsPopoverOpen && !videoBusy && (
+                  <div className="capture-fps-popover liquid-glass" role="group" aria-label="Frame rate cadence">
+                    <span className="fps-pop-label" aria-hidden="true">FPS</span>
+                    {VIDEO_CADENCES.map(({ fps, label }) => {
+                      const selected = videoFps === fps;
+                      return (
+                        <button
+                          key={fps}
+                          type="button"
+                          className={`fps-option${selected ? " is-selected" : ""}`}
+                          aria-label={label}
+                          aria-pressed={selected}
+                          onClick={() => {
+                            setVideoFps(fps);
+                            setFpsPopoverOpen(false);
+                            void triggerSelectionHaptic();
+                          }}
+                        >
+                          {selected && <span className="fps-opt-dot" aria-hidden="true" />}
+                          <span>{fps}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              <span className="vc-divider" aria-hidden="true" />
+              <button
+                type="button"
+                className={`vc-icon-btn${micEnabled ? " is-active" : " is-muted"}`}
+                aria-label={micEnabled ? "Mute microphone" : "Record ambient audio"}
+                aria-pressed={micEnabled}
+                disabled={controlsDisabled}
+                onClick={() => {
+                  setFpsPopoverOpen(false);
+                  setMicEnabled((v) => !v);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                {micEnabled ? <Mic size={14} strokeWidth={1.9} aria-hidden="true" /> : <MicOff size={14} strokeWidth={1.9} aria-hidden="true" />}
+              </button>
+              <button
+                type="button"
+                className={`vc-icon-btn${torchEnabled ? " is-active" : " is-muted"}`}
+                aria-label={torchEnabled ? "Turn off torch" : "Turn on torch"}
+                aria-pressed={torchEnabled}
+                title={videoTorchAvailable ? "Video torch" : "Torch unavailable on this camera"}
+                disabled={controlsDisabled || !videoTorchAvailable}
+                onClick={() => {
+                  setFpsPopoverOpen(false);
                   void toggleVideoTorch();
-                  return;
-                }
-                setFlashEnabled(!flashEnabled);
-                void triggerSelectionHaptic();
-              }}
-            >
-              {(videoMode ? torchEnabled : flashArmed)
-                ? <Zap size={17} strokeWidth={1.75} aria-hidden="true" />
-                : <ZapOff size={17} strokeWidth={1.75} aria-hidden="true" />}
-            </button>
-            <button
-              ref={(element) => focusTrigger("settings", element)}
-              type="button"
-              aria-label="Camera settings"
-              aria-expanded={panel === "settings"}
-              disabled={controlsDisabled}
-              onClick={() => { closeZoomDial(); setPanel("settings"); }}
-            >
-              <SlidersHorizontal size={17} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          </div>
+                }}
+              >
+                {torchEnabled ? <Zap size={14} strokeWidth={1.9} aria-hidden="true" /> : <ZapOff size={14} strokeWidth={1.9} aria-hidden="true" />}
+              </button>
+              <button
+                type="button"
+                className={`vc-icon-btn${dateStamp ? " is-amber" : ""}`}
+                aria-label="Date stamp"
+                aria-expanded={stampSheetOpen}
+                disabled={controlsDisabled}
+                onClick={() => {
+                  setFpsPopoverOpen(false);
+                  closeZoomDial();
+                  setStampSheetOpen(true);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <CalendarDays size={14} strokeWidth={1.9} aria-hidden="true" />
+              </button>
+            </div>
+          ) : (
+            <div className="capture-header-actions liquid-glass">
+              <button
+                type="button"
+                className="capture-flash-trigger"
+                aria-label="Flash"
+                aria-pressed={flashArmed}
+                title={flashAvailable ? undefined : "Flash unavailable on this camera"}
+                disabled={controlsDisabled || !flashAvailable}
+                onClick={() => {
+                  setFlashEnabled(!flashEnabled);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                {flashArmed
+                  ? <Zap size={16} strokeWidth={1.8} aria-hidden="true" />
+                  : <ZapOff size={16} strokeWidth={1.8} aria-hidden="true" />}
+              </button>
+              <button
+                type="button"
+                className={dateStamp ? "is-amber" : undefined}
+                aria-label="Date stamp"
+                aria-expanded={stampSheetOpen}
+                disabled={controlsDisabled}
+                onClick={() => {
+                  closeZoomDial();
+                  setStampSheetOpen(true);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <CalendarDays size={16} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+              <button
+                ref={(element) => focusTrigger("settings", element)}
+                type="button"
+                aria-label="Camera settings"
+                aria-expanded={panel === "settings"}
+                disabled={controlsDisabled}
+                onClick={() => { closeZoomDial(); setPanel("settings"); }}
+              >
+                <SlidersHorizontal size={16} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            </div>
+          )}
           {camera === "starting" && (
             <p className="capture-source" role="status">Opening camera…</p>
           )}
@@ -2115,69 +2127,6 @@ export function CaptureScreen({
         {lookSavedNotice && <p className="capture-hud-toast liquid-glass" role="status">Saved to your looks</p>}
         {remaining > 0 && <output className="capture-countdown" aria-label="Shutter countdown">{remaining}</output>}
         {panel && <button type="button" className="capture-dismiss-panel" aria-label="Close camera panel" onClick={closePanel} />}
-
-        {savedVideoToast && !recording && !panel && (
-          <aside className="video-saved-pill liquid-glass" role="status" aria-label="Saved video clip">
-            <img
-              className="video-saved-thumb"
-              src={savedVideoToast.photo.originalDataUrl}
-              alt=""
-            />
-            <div className="video-saved-info">
-              <span>Saved to Roll</span>
-              <small>
-                {formatVideoDuration(savedVideoToast.photo.videoMeta?.durationSec)} · {savedVideoToast.photo.videoMeta?.fps ?? videoFps}fps
-              </small>
-            </div>
-            <div className="video-saved-actions">
-              {onDevelopPhoto && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const id = savedVideoToast.photo.id;
-                    dismissSavedVideoToast();
-                    onDevelopPhoto(id);
-                  }}
-                >
-                  <Film size={13} aria-hidden="true" />
-                  <span>Develop</span>
-                </button>
-              )}
-              {onOpenVideoInCompose && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const item = savedVideoToast.photo;
-                    dismissSavedVideoToast();
-                    onOpenVideoInCompose(item);
-                  }}
-                >
-                  <Layers2 size={13} aria-hidden="true" />
-                  <span>Frame</span>
-                </button>
-              )}
-              <button
-                type="button"
-                aria-label="Save to Photos"
-                disabled={savedVideoToast.saving}
-                onClick={() => void saveToastVideoToPhotos()}
-              >
-                {savedVideoToast.saved
-                  ? <Check size={13} aria-hidden="true" />
-                  : <Download size={13} aria-hidden="true" />}
-                <span>{savedVideoToast.saved ? "Saved" : "Photos"}</span>
-              </button>
-              <button
-                type="button"
-                className="video-saved-close"
-                aria-label="Dismiss saved clip notice"
-                onClick={dismissSavedVideoToast}
-              >
-                <X size={13} aria-hidden="true" />
-              </button>
-            </div>
-          </aside>
-        )}
 
         <div
           className="capture-controls"
@@ -2256,8 +2205,10 @@ export function CaptureScreen({
               onChangeVignette={setVignetteOverride}
               onChangeContrast={setContrastOverride}
               stampDate={stampDate}
+              customStampDateActive={Boolean(customStampDate)}
               cameraDateStamp={cameraDateStamp}
               onChangeDateStamp={onChangeDateStamp}
+              onChangeStampDate={setCustomStampDate}
               mirrorCamera={mirrorCamera}
               onToggleMirror={(val) => onToggleMirror?.(val)}
               doubleExposure={doubleExposure}
@@ -2574,7 +2525,7 @@ export function CaptureScreen({
                   aria-label="Camera presets"
                   aria-expanded={false}
                   disabled={controlsDisabled}
-                  onClick={() => { closeZoomDial(); snapshotLookScene(); setPanel("film"); }}
+                  onClick={() => { closeZoomDial(); setFpsPopoverOpen(false); snapshotLookScene(); setPanel("film"); }}
                 >
                   <span className="capture-film-dot" aria-hidden="true" />
                   <span>{getRecipeLookName(recipe)}</span>
@@ -2591,6 +2542,7 @@ export function CaptureScreen({
                   onClick={() => {
                     if (!videoMode || recorderSession.current || nativeRecordingRef.current || torchExposure.current) return;
                     closeZoomDial();
+                    setFpsPopoverOpen(false);
                     setVideoNotice("");
                     if (ratio === "16:9" || ratio === "2.39:1") setRatio("3:4");
                     setVideoMode(false);
@@ -2606,6 +2558,7 @@ export function CaptureScreen({
                   onClick={() => {
                     if (videoMode || recorderSession.current || nativeRecordingRef.current || torchExposure.current) return;
                     closeZoomDial();
+                    setFpsPopoverOpen(false);
                     setVideoNotice("");
                     setVideoMode(true);
                     void triggerSelectionHaptic();
@@ -2619,11 +2572,28 @@ export function CaptureScreen({
                 <button
                   type="button"
                   className="liquid-glass capture-side-button capture-roll"
-                  onClick={openGallery}
+                  data-fresh-video={hasFreshSavedVideo ? "" : undefined}
+                  onClick={() => {
+                    if (hasFreshSavedVideo && justSavedVideo && onDevelopPhoto) {
+                      const id = justSavedVideo.photoId;
+                      setJustSavedVideo(undefined);
+                      cancelCountdown();
+                      onDevelopPhoto(id);
+                      return;
+                    }
+                    setJustSavedVideo(undefined);
+                    openGallery();
+                  }}
                   disabled={controlsDisabled}
-                  aria-label="Open Roll gallery"
+                  aria-label={hasFreshSavedVideo ? "Develop saved video clip" : "Open Roll gallery"}
                 >
                   {lastPhoto ? <img src={lastPhoto.previewDataUrl ?? lastPhoto.originalDataUrl} alt="" /> : <Images size={20} strokeWidth={1.6} />}
+                  {hasFreshSavedVideo && <span className="capture-roll-saved-dot" aria-hidden="true" />}
+                  {showRollVideoDuration && (
+                    <span className="capture-roll-duration" aria-hidden="true">
+                      {formatVideoDuration(rollVideoDurationSec)}
+                    </span>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -2660,6 +2630,17 @@ export function CaptureScreen({
         </div>
       </div>
       {flash && <div className="animate-shutter-flash capture-flash" aria-hidden="true" />}
+
+      {stampSheetOpen && (
+        <DateStampSheet
+          settings={cameraDateStamp}
+          date={stampDate}
+          customDateActive={Boolean(customStampDate)}
+          onChange={onChangeDateStamp}
+          onDateChange={setCustomStampDate}
+          onClose={() => setStampSheetOpen(false)}
+        />
+      )}
 
       {pending && (
         <GlassSheet title={t.capture.switchRollTitle} onClose={() => setPending(undefined)}>

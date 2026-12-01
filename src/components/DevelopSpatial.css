@@ -1,0 +1,1003 @@
+/* ==========================================================================
+   Concept B: Precision Spatial Rail — Tactile Glass Dial Sheet & Minimal Edge-Scrub Develop
+   Scoped strictly to .tactile-stamp-sheet, .stamp-dial, and .develop-screen.develop-spatial
+   so src/index.css remains 100% untouched.
+   ========================================================================== */
+
+/* ─── 1. Tactile Glass Dial Date Stamp Sheet (~38–40% bottom Spatial Glass) ─── */
+.tactile-stamp-sheet {
+  position: fixed;
+  inset: auto 0 0;
+  width: min(100%, 440px);
+  max-width: none;
+  max-height: min(44dvh, 368px);
+  margin: 0 auto;
+  padding: 10px 16px calc(var(--bottom-inset, 14px) + 12px);
+  border: 0;
+  border-radius: 32px 32px 0 0;
+  color: rgba(255, 255, 255, 0.96);
+  background:
+    radial-gradient(ellipse 92% 46% at 50% 0%, rgba(255, 255, 255, 0.18), transparent 68%),
+    linear-gradient(180deg, rgba(22, 25, 34, 0.82) 0%, rgba(12, 14, 20, 0.92) 100%);
+  -webkit-backdrop-filter: blur(36px) saturate(190%);
+  backdrop-filter: blur(36px) saturate(190%);
+  box-shadow:
+    0 -18px 48px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: stamp-sheet-rise 210ms var(--spring, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.tactile-stamp-sheet::backdrop {
+  background: rgba(5, 7, 12, 0.12);
+}
+
+@keyframes stamp-sheet-rise {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.stamp-sheet-grabber {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+  margin: 0 auto 8px;
+}
+
+/* ─── Tactile Dial Controls Body (Shared by Standalone Sheet & Embedded Deck) ─── */
+.stamp-dial {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.stamp-dial-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.stamp-dial-title-group {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.stamp-dial-title {
+  margin: 0;
+  font-family: var(--font-editorial, "Instrument Serif", Georgia, serif);
+  font-size: 25px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: -0.005em;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.stamp-dial-title-embedded {
+  font-size: 19px;
+}
+
+.stamp-dial-live-preview {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  font-variant-numeric: tabular-nums;
+  color: var(--stamp-preview-ink, #ffb35c);
+  text-shadow:
+    0 0 4px rgba(255, 200, 126, 0.78),
+    0 0 12px rgba(255, 138, 42, 0.56);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stamp-dial-live-preview[data-off] {
+  color: rgba(255, 255, 255, 0.42);
+  text-shadow: none;
+}
+
+.stamp-dial-done {
+  height: 30px;
+  padding: 0 15px;
+  border-radius: 999px;
+  border: 0;
+  background: linear-gradient(180deg, #ffffff 0%, #edeae3 100%);
+  color: #0b0c0f;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32), inset 0 1px 0 #ffffff;
+  flex-shrink: 0;
+  transition: transform 140ms var(--spring, ease);
+}
+
+.stamp-dial-done:active {
+  transform: scale(0.95);
+}
+
+/* ─── Horizontal Film-Wheel Selector + Amber Optical Ticks ─── */
+.stamp-wheel-box {
+  position: relative;
+  padding: 5px 5px 9px;
+  border-radius: 20px;
+  background: rgba(7, 8, 12, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.stamp-wheel-track {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+
+.stamp-wheel-track::-webkit-scrollbar {
+  display: none;
+}
+
+.stamp-wheel-stop {
+  position: relative;
+  flex: 0 0 auto;
+  min-width: 82px;
+  height: 44px;
+  padding: 0 10px;
+  border-radius: 14px;
+  border: 0;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  color: rgba(255, 253, 248, 0.54);
+  scroll-snap-align: start;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.stamp-wheel-stop[data-off-stop] {
+  min-width: 56px;
+}
+
+.stamp-wheel-stop[aria-pressed="true"] {
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.08));
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.46),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+    0 4px 12px rgba(0, 0, 0, 0.32);
+  color: #ffffff;
+}
+
+.stamp-wheel-name {
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.stamp-wheel-sample {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.05em;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.40);
+  white-space: nowrap;
+}
+
+.stamp-wheel-stop[aria-pressed="true"] .stamp-wheel-sample {
+  color: #ffa447;
+  text-shadow: 0 0 6px rgba(255, 148, 54, 0.65);
+}
+
+.stamp-wheel-ticks {
+  height: 8px;
+  margin: 0 8px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+}
+
+.stamp-wheel-ticks span {
+  width: 1px;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.24);
+  border-radius: 1px;
+}
+
+.stamp-wheel-ticks span.is-major {
+  height: 7px;
+  background: rgba(255, 255, 255, 0.46);
+}
+
+.stamp-wheel-ticks span.is-hot {
+  width: 2px;
+  height: 8px;
+  background: #ffa447;
+  box-shadow: 0 0 6px rgba(255, 148, 54, 0.9);
+}
+
+/* ─── Middle Row: Tactile Glowing Ink Orbs + Fixed 5-Position Frame Pad ─── */
+.stamp-controls-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.stamp-module {
+  min-height: 58px;
+  padding: 6px 10px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.065);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  display: flex;
+  align-items: center;
+}
+
+.stamp-colors-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 2px;
+}
+
+.stamp-color-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: rgba(255, 255, 255, 0.56);
+  transition: color 140ms ease, transform 140ms var(--spring, ease);
+}
+
+.stamp-color-btn:active {
+  transform: scale(0.93);
+}
+
+.stamp-color-orb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: block;
+  transition: box-shadow 150ms ease, transform 150ms ease;
+}
+
+.stamp-color-orb[data-color="amber"] {
+  background: radial-gradient(circle at 35% 30%, #ffc37a 0%, #ff9436 62%, #d96514 100%);
+  box-shadow: 0 0 10px rgba(255, 148, 54, 0.45), inset 0 1px 1px rgba(255, 255, 255, 0.42);
+}
+
+.stamp-color-orb[data-color="red"] {
+  background: radial-gradient(circle at 35% 30%, #ff766e 0%, #ff3b30 62%, #ba1c14 100%);
+  box-shadow: 0 0 10px rgba(255, 59, 48, 0.42), inset 0 1px 1px rgba(255, 255, 255, 0.36);
+}
+
+.stamp-color-orb[data-color="ivory"] {
+  background: radial-gradient(circle at 35% 30%, #ffffff 0%, #f1dfbe 68%, #c9b592 100%);
+  box-shadow: 0 0 10px rgba(241, 223, 190, 0.32), inset 0 1px 1px #ffffff;
+}
+
+.stamp-color-orb[data-color="white"] {
+  background: radial-gradient(circle at 35% 30%, #ffffff 0%, #eef0f4 70%, #c8cdd6 100%);
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.28), inset 0 1px 1px #ffffff;
+}
+
+.stamp-color-orb[data-color="ink"] {
+  background: radial-gradient(circle at 35% 30%, #45423d 0%, #211f1c 68%, #100f0d 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.36);
+}
+
+.stamp-color-btn[aria-pressed="true"] .stamp-color-orb {
+  box-shadow:
+    0 0 14px var(--orb-glow, rgba(255, 148, 54, 0.72)),
+    0 0 0 2px #141720,
+    0 0 0 3.5px rgba(255, 255, 255, 0.94);
+}
+
+.stamp-color-label {
+  font-family: var(--font-ui);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.stamp-color-btn[aria-pressed="true"] {
+  color: #ffffff;
+}
+
+.stamp-color-btn[aria-pressed="true"] .stamp-color-label {
+  font-weight: 600;
+}
+
+/* Fixed 5-Position Mini Viewfinder Pad: Left Spine + 2x2 Corners (Zero 3rd-Row Overflow!) */
+.stamp-corner-module {
+  gap: 8px;
+  padding: 6px 10px;
+  flex-shrink: 0;
+}
+
+.stamp-frame-pad {
+  width: 58px;
+  height: 40px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(7, 8, 12, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.stamp-frame-cell {
+  position: relative;
+  padding: 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.stamp-frame-cell::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+}
+
+.stamp-frame-cell[data-corner="vertical-left"] {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 4px 2px 2px 4px;
+}
+
+.stamp-frame-cell[data-corner="top-left"] {
+  grid-column: 2;
+  grid-row: 1;
+  justify-content: flex-start;
+  align-items: flex-start;
+}
+
+.stamp-frame-cell[data-corner="top-right"] {
+  grid-column: 3;
+  grid-row: 1;
+  justify-content: flex-end;
+  align-items: flex-start;
+}
+
+.stamp-frame-cell[data-corner="bottom-left"] {
+  grid-column: 2;
+  grid-row: 2;
+  justify-content: flex-start;
+  align-items: flex-end;
+}
+
+.stamp-frame-cell[data-corner="bottom-right"] {
+  grid-column: 3;
+  grid-row: 2;
+  justify-content: flex-end;
+  align-items: flex-end;
+}
+
+.stamp-frame-pip {
+  width: 9px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.26);
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.stamp-frame-cell[data-corner="vertical-left"] .stamp-frame-pip {
+  width: 2.5px;
+  height: 15px;
+}
+
+.stamp-frame-cell[aria-pressed="true"] {
+  background: rgba(255, 148, 54, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(255, 148, 54, 0.56);
+}
+
+.stamp-frame-cell[aria-pressed="true"] .stamp-frame-pip {
+  background: #ffa447;
+  box-shadow: 0 0 6px rgba(255, 148, 54, 0.92);
+}
+
+.stamp-corner-readout {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 34px;
+}
+
+.stamp-corner-readout strong {
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.05;
+  color: rgba(255, 255, 255, 0.90);
+}
+
+.stamp-corner-readout span {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 9.5px;
+  line-height: 1.05;
+  color: rgba(255, 255, 255, 0.52);
+  white-space: nowrap;
+}
+
+/* ─── 1-Tap Custom Date Row (16px native input -> zero iOS WKWebView zoom!) ─── */
+.stamp-custom-date-pill {
+  position: relative;
+  min-height: 42px;
+  padding: 0 13px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.stamp-custom-date-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+  pointer-events: none;
+}
+
+.stamp-custom-date-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.72);
+  pointer-events: none;
+}
+
+.stamp-custom-date-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  border: 0;
+  font-size: 16px;
+}
+
+.stamp-custom-date-reset {
+  position: relative;
+  z-index: 2;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255, 164, 71, 0.22);
+  color: #ffb86c;
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   2. Concept B: Minimal Edge-Scrub Video HUD & Unified Control Tray (Develop)
+   ========================================================================== */
+.develop-screen.develop-spatial .editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.develop-screen.develop-spatial .develop-header-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.develop-screen.develop-spatial .develop-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.develop-screen.develop-spatial .develop-top-orb {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: rgba(255, 253, 248, 0.92);
+  --glass-base: rgba(18, 21, 28, 0.54);
+  --glass-blur: 22px;
+  transition: transform 140ms var(--spring, ease), background-color 140ms ease, color 140ms ease;
+}
+
+.develop-screen.develop-spatial .develop-top-orb:active {
+  transform: scale(0.93);
+}
+
+.develop-screen.develop-spatial .develop-top-orb.is-muted {
+  color: rgba(255, 253, 248, 0.52);
+}
+
+.develop-screen.develop-spatial .develop-top-orb.is-amber {
+  color: #ffb267;
+  --glass-base: rgba(52, 32, 16, 0.62);
+  box-shadow: inset 0 0 0 1px rgba(255, 148, 54, 0.42);
+}
+
+.develop-screen.develop-spatial .develop-look-pill {
+  height: 36px;
+  min-height: 36px;
+  max-width: min(44vw, 172px);
+  padding: 0 11px 0 10px;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  --glass-base: rgba(18, 21, 28, 0.54);
+}
+
+.develop-screen.develop-spatial .develop-emulsion-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: #f5b461;
+  box-shadow: 0 0 8px rgba(245, 180, 97, 0.85);
+  flex-shrink: 0;
+}
+
+.develop-screen.develop-spatial .develop-emulsion-dot[data-original] {
+  background: rgba(255, 255, 255, 0.62);
+  box-shadow: none;
+}
+
+.develop-screen.develop-spatial .develop-save-pill {
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 0;
+  background: linear-gradient(180deg, #ffffff 0%, #edeae3 100%);
+  color: #0b0c0f;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36), inset 0 1px 0 #ffffff;
+  flex-shrink: 0;
+  transition: transform 140ms var(--spring, ease), opacity 140ms ease;
+}
+
+.develop-screen.develop-spatial .develop-save-pill:active {
+  transform: scale(0.95);
+}
+
+.develop-screen.develop-spatial .develop-save-pill:disabled {
+  opacity: 0.52;
+}
+
+/* Give the video/photo canvas maximum upper-stage breathing room above the unified dock */
+.develop-screen.develop-spatial .develop-photo {
+  inset: calc(var(--top-inset, 12px) + 52px) 12px calc(var(--bottom-inset, 12px) + 264px);
+  width: calc(100% - 24px);
+  height: calc(100% - var(--top-inset, 12px) - var(--bottom-inset, 12px) - 316px);
+  object-fit: contain;
+  object-position: center center;
+  border-radius: 20px;
+}
+
+.develop-screen.develop-spatial[data-is-photo] .develop-photo {
+  inset: calc(var(--top-inset, 12px) + 52px) 12px calc(var(--bottom-inset, 12px) + 216px);
+  height: calc(100% - var(--top-inset, 12px) - var(--bottom-inset, 12px) - 268px);
+}
+
+.develop-screen.develop-spatial[data-minimized] .develop-photo {
+  inset: calc(var(--top-inset, 12px) + 52px) 8px calc(var(--bottom-inset, 12px) + 58px);
+  width: calc(100% - 16px);
+  height: calc(100% - var(--top-inset, 12px) - var(--bottom-inset, 12px) - 110px);
+}
+
+.develop-screen.develop-spatial[data-stamp-open] .develop-photo {
+  inset: calc(var(--top-inset, 12px) + 52px) 16px min(45dvh, 376px);
+  width: calc(100% - 32px);
+  height: calc(100% - var(--top-inset, 12px) - 52px - min(45dvh, 376px));
+}
+
+.develop-screen.develop-spatial .develop-dock {
+  gap: 8px;
+  margin-top: auto;
+}
+
+/* ─── Slim Edge-Scrub Filmstrip Rail (~42px tall) ─── */
+.develop-edge-scrubber {
+  height: 42px;
+  padding: 5px 8px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  --glass-base: rgba(14, 17, 24, 0.64);
+  --glass-blur: 24px;
+}
+
+.develop-scrub-transport {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.develop-scrub-play {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, transform 140ms ease;
+}
+
+.develop-scrub-play:active {
+  transform: scale(0.92);
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.develop-scrub-time {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.develop-scrub-time span {
+  color: rgba(255, 255, 255, 0.48);
+  font-weight: 500;
+}
+
+.develop-filmstrip-track {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 96px;
+  height: 28px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.56);
+  touch-action: none;
+  user-select: none;
+  cursor: pointer;
+}
+
+.develop-filmstrip-frames {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  width: 100%;
+  height: 100%;
+  gap: 1px;
+  background: rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+
+.develop-filmstrip-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  filter: brightness(0.88) contrast(1.05);
+}
+
+.develop-filmstrip-dim {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(5, 6, 10, 0.72);
+  z-index: 2;
+  pointer-events: none;
+}
+
+.develop-filmstrip-dim.is-left {
+  left: 0;
+}
+
+.develop-filmstrip-dim.is-right {
+  right: 0;
+}
+
+.develop-trim-window {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-top: 1.5px solid rgba(255, 255, 255, 0.95);
+  border-bottom: 1.5px solid rgba(255, 255, 255, 0.95);
+  border-radius: 5px;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.develop-trim-handle {
+  position: absolute;
+  top: -1.5px;
+  bottom: -1.5px;
+  width: 10px;
+  padding: 0;
+  border: 0;
+  background: #ffffff;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.52);
+  pointer-events: auto;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.develop-trim-handle::before {
+  content: "";
+  position: absolute;
+  inset: -6px -6px;
+}
+
+.develop-trim-handle::after {
+  content: "";
+  width: 1.5px;
+  height: 10px;
+  border-radius: 1px;
+  background: rgba(12, 14, 18, 0.58);
+}
+
+.develop-trim-handle.is-in {
+  left: -1px;
+  border-radius: 4px 0 0 4px;
+}
+
+.develop-trim-handle.is-out {
+  right: -1px;
+  border-radius: 0 4px 4px 0;
+}
+
+.develop-playhead-needle {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: #ffffff;
+  z-index: 4;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.95), 0 0 3px rgba(0, 0, 0, 0.72);
+  pointer-events: none;
+}
+
+.develop-s8-pill {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.12);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.88);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.develop-s8-pill[aria-pressed="true"] {
+  background: rgba(245, 180, 97, 0.24);
+  border-color: rgba(245, 180, 97, 0.56);
+  color: #ffc278;
+  box-shadow: 0 0 10px rgba(245, 180, 97, 0.28);
+}
+
+/* ─── Single Unified Control Tray ─── */
+.develop-unified-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px 10px;
+  border-radius: 26px;
+  --glass-base: rgba(18, 20, 28, 0.66);
+  --glass-blur: 32px;
+}
+
+.develop-unified-tray .develop-value {
+  padding: 0 2px;
+}
+
+.develop-unified-tray .develop-value output {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 13px;
+  font-weight: 600;
+  color: #f5b461;
+}
+
+.develop-unified-tray .develop-ticks {
+  margin-block: -2px;
+}
+
+.develop-unified-tray .develop-range {
+  height: 34px;
+}
+
+.develop-param-strip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+  padding: 1px 0;
+}
+
+.develop-param-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.develop-param-chip {
+  position: relative;
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 253, 248, 0.62);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.develop-param-chip[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-weight: 620;
+}
+
+.develop-param-chip[data-modified]::after {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #f5b461;
+  flex-shrink: 0;
+}
+
+.develop-unified-tray .develop-group-tabs {
+  width: 100%;
+  margin: 0;
+  background: rgba(7, 8, 12, 0.44);
+}
+
+.develop-unified-tray .develop-group-tabs button {
+  min-height: 28px;
+  font-size: 11.5px;
+}
+
+.develop-tray-hairline {
+  width: 100%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.12) 16%, rgba(255, 255, 255, 0.12) 84%, transparent);
+}
+
+.develop-bottom-tools {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.develop-bottom-tool {
+  position: relative;
+  height: 42px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.60);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 540;
+  letter-spacing: 0.005em;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  touch-action: manipulation;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.develop-bottom-tool.is-compare {
+  touch-action: none;
+}
+
+.develop-bottom-tool[aria-pressed="true"],
+.develop-bottom-tool.is-active {
+  background: rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.develop-bottom-tool[data-modified]::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 10px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #f5b461;
+}

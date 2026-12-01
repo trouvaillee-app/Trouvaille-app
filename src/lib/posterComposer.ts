@@ -10,8 +10,11 @@ import { formatFilmDateStamp, loadSubjectMaskImage, renderFilmFrameToCanvas } fr
 import { getFilmStock } from "./filmStocks";
 import { getRecipeLookName } from "./cameraLooks";
 import {
+  CALENDAR_RECAP_CURATED_CELLS,
+  getCalendarRecapGrid,
   getCameraFramePreset,
   getComposedSlotRects,
+  getContactSheetLayout,
   getFilmDiaryCardRect,
   getInstantCardRect,
   getPaperHex,
@@ -19,10 +22,12 @@ import {
   getMagazineSpreadRects,
   getPolaroidStackFrontCard,
   getPosterRatio,
+  getPresetPhotoBounds,
   getSonderCardRect,
   getSpecimenCardRect,
   getSwatchCardRect,
   isDarkPaper,
+  parseCalendarRecapMonth,
 } from "./framePresets";
 import { extractPhotoPalette, extractPhotoSwatches, type PhotoPalette } from "./colorExtract";
 
@@ -1169,7 +1174,7 @@ async function drawFramePreset(
   const paper = !darkPaper;
   const cinema = preset.id === "cinema";
   const gate = preset.id === "gate";
-  const activeSlots = getComposedSlotRects(preset.id, options.aspect);
+  const activeSlots = getComposedSlotRects(preset.id, options.aspect, photos.length);
 
   ctx.fillStyle = getPaperColor(resolvedTone);
   ctx.fillRect(0, 0, W, H);
@@ -1679,7 +1684,7 @@ async function drawFramePreset(
 
     for (let i = 0; i < 4; i++) {
       const slot = activeSlots[i];
-      const p = photos[i] ?? photos[photos.length - 1];
+      const p = photos[i % photos.length];
       const sx = Math.round(W * slot.x);
       const sy = Math.round(H * slot.y);
       const sw = Math.round(W * slot.w);
@@ -1719,17 +1724,18 @@ async function drawFramePreset(
   }
 
   if (preset.id === "contact-sheet") {
-    // Darkroom 3x2 35mm contact sheet adapting cleanly across 4:5, 3:4, 1:1, and 9:16
+    // Darkroom 35mm contact sheet supporting dynamic 1..24 photos across 4:5, 3:4, 1:1, 9:16, and 3:2
     const stockSpec = getFilmStock(photos[0].recipe.stock);
     ctx.fillStyle = "#080809";
     ctx.fillRect(0, 0, W, H);
 
-    const firstSlot = activeSlots[0];
-    const startX = Math.round(W * firstSlot.x);
-    const cellW = Math.round(W * firstSlot.w);
-    const cellH = Math.round(H * firstSlot.h);
-    const gapX = Math.round(W * (activeSlots[1].x - (firstSlot.x + firstSlot.w)));
-    const gridW = cellW * 2 + gapX;
+    const sheet = getContactSheetLayout(options.aspect, photos.length);
+    const { cols, rows, slotCount, slots } = sheet;
+    const startX = Math.round(W * sheet.startX);
+    const gridW = Math.round(W * sheet.gridW);
+    const cellW = Math.round(W * sheet.cellW);
+    const cellH = Math.round(H * sheet.cellH);
+    const rowGapPx = Math.round(H * sheet.rowGap);
 
     ctx.save();
     if (options.title.trim()) {
@@ -1746,44 +1752,57 @@ async function drawFramePreset(
     }
     ctx.restore();
 
-    const holeW = Math.max(18, Math.round(gridW * 0.03));
-    const holeH = Math.max(10, Math.round(holeW * 0.56));
+    const sprocketCols = cols * 6;
+    const holeW = Math.max(9, Math.round((gridW / sprocketCols) * 0.36));
+    const holeH = Math.max(6, Math.min(Math.round(rowGapPx * 0.27), Math.round(holeW * 0.56)));
+    const holeOffsetTop = rows >= 5 ? Math.max(3, Math.round(rowGapPx * 0.12)) : rows === 4 ? 7 : 10;
+    const codeFontPx = rows >= 5 ? Math.max(11, Math.round(rowGapPx * 0.34)) : rows === 4 ? 14 : 18;
+    const codeOffsetBot = rows >= 5 ? Math.max(11, Math.round(rowGapPx * 0.44)) : rows === 4 ? 18 : 24;
+    const penScale = cols <= 2 ? 1 : cols === 3 ? 0.84 : 0.7;
+
     const drawMicroSprocketRow = (y: number) => {
-      const cols = 12;
-      const step = gridW / cols;
+      const step = gridW / sprocketCols;
       ctx.save();
       ctx.fillStyle = "#1a1a1d";
-      for (let i = 0; i < cols; i++) {
+      for (let i = 0; i < sprocketCols; i++) {
         const hx = Math.round(startX + i * step + (step - holeW) / 2);
         ctx.beginPath();
-        ctx.roundRect(hx, y, holeW, holeH, 4);
+        ctx.roundRect(hx, y, holeW, holeH, Math.max(2, Math.round(holeH * 0.26)));
         ctx.fill();
       }
       ctx.restore();
     };
 
-    for (let row = 0; row < 3; row++) {
-      const rowSlot0 = activeSlots[row * 2];
-      const sy = Math.round(H * rowSlot0.y);
-      drawMicroSprocketRow(sy - holeH - 10);
-      for (let col = 0; col < 2; col++) {
-        const idx = row * 2 + col;
-        const slot = activeSlots[idx];
+    for (let row = 0; row < rows; row++) {
+      const rowFirstIdx = row * cols;
+      if (rowFirstIdx >= slotCount) break;
+      const sy = Math.round(H * slots[rowFirstIdx].y);
+      drawMicroSprocketRow(sy - holeH - holeOffsetTop);
+      const rowCols = Math.min(cols, slotCount - rowFirstIdx);
+      for (let col = 0; col < rowCols; col++) {
+        const idx = rowFirstIdx + col;
+        const slot = slots[idx];
         const sx = Math.round(W * slot.x);
-        const p = photos[idx] ?? photos[photos.length - 1];
+        const p = photos[idx % photos.length];
         const tile = await renderDevelopedTile(p, cellW, cellH, env);
         drawRecessedPhoto(ctx, tile, sx, sy, cellW, cellH, 3, true);
 
         ctx.save();
         ctx.fillStyle = "rgba(236,168,86,0.84)";
-        ctx.font = '600 18px ui-monospace, "SF Mono", Menlo, monospace';
+        ctx.font = `600 ${codeFontPx}px ui-monospace, "SF Mono", Menlo, monospace`;
         ctx.textAlign = "left";
-        const frameNum = `${String(p.frameNumber ?? idx + 1).padStart(2, "0")}A`;
-        ctx.fillText(frameNum, sx + 4, sy + cellH + 24);
-        if (col === 1) {
+        const numVal = slotCount <= 6 && idx < photos.length ? (p.frameNumber ?? idx + 1) : idx + 1;
+        const frameNum = `${String(numVal).padStart(2, "0")}A`;
+        ctx.fillText(frameNum, sx + 4, sy + cellH + codeOffsetBot);
+        if (col === rowCols - 1 && (cols <= 3 || rowCols > 1)) {
           ctx.textAlign = "right";
           ctx.fillStyle = "rgba(236,168,86,0.68)";
-          ctx.fillText(`${stockSpec.name.toUpperCase()} ${stockSpec.iso}`, sx + cellW - 4, sy + cellH + 24);
+          ctx.fillText(
+            `${stockSpec.name.toUpperCase()} ${stockSpec.iso}`,
+            sx + cellW - 4,
+            sy + cellH + codeOffsetBot,
+            Math.max(48, cellW * 0.68),
+          );
         }
         ctx.restore();
 
@@ -1792,13 +1811,13 @@ async function drawFramePreset(
           ctx.translate(sx + cellW / 2, sy + cellH / 2);
           ctx.rotate(-0.035);
           ctx.strokeStyle = "rgba(226, 68, 52, 0.90)";
-          ctx.lineWidth = 5;
+          ctx.lineWidth = 5 * penScale;
           ctx.lineCap = "round";
           ctx.beginPath();
           ctx.ellipse(0, 0, cellW * 0.535, cellH * 0.56, 0, -0.25, Math.PI * 1.94);
           ctx.stroke();
           ctx.strokeStyle = "rgba(226, 68, 52, 0.45)";
-          ctx.lineWidth = 2.8;
+          ctx.lineWidth = 2.8 * penScale;
           ctx.beginPath();
           ctx.ellipse(3, -2, cellW * 0.525, cellH * 0.545, 0.02, 0.1, Math.PI * 2.15);
           ctx.stroke();
@@ -1806,8 +1825,13 @@ async function drawFramePreset(
         }
       }
     }
-    const lastRowY = Math.round(H * activeSlots[4].y);
-    drawMicroSprocketRow(lastRowY + cellH + 34);
+    const lastPopulatedRow = Math.floor((slotCount - 1) / cols);
+    const lastRowY = Math.round(H * slots[lastPopulatedRow * cols].y);
+    const botSprocketY = Math.min(
+      H - 38 - holeH,
+      lastRowY + cellH + (rows >= 5 ? Math.max(16, Math.round(rowGapPx * 0.58)) : rows === 4 ? 24 : 34),
+    );
+    drawMicroSprocketRow(botSprocketY);
     drawCreditMark(ctx, W / 2, H - 22, creditsText, "rgba(244,240,232,0.58)", logoDark);
     return;
   }
@@ -1922,7 +1946,7 @@ async function drawFramePreset(
     ctx.fillStyle = "rgba(232,166,98,0.8)";
     ctx.font = '600 14px ui-monospace, "SF Mono", Menlo, monospace';
     ctx.textAlign = "center";
-    ctx.fillText(`EASTMAN ${stockSpec.name.toUpperCase()} ${stockSpec.iso}`, W / 2, 42);
+    ctx.fillText(`CINEMA ${stockSpec.name.toUpperCase()} ${stockSpec.iso}`, W / 2, 42);
     ctx.restore();
     drawCreditMark(ctx, W / 2, H - 26, creditsText, "rgba(244,240,232,0.58)", logoDark);
     return;
@@ -4878,7 +4902,7 @@ async function drawFramePreset(
       const sy = Math.round(H * slot.y);
       const sw = Math.round(W * slot.w);
       const sh = Math.round(H * slot.h);
-      const p = photos[i] ?? photos[photos.length - 1];
+      const p = photos[i % photos.length];
       const tile = await renderDevelopedTile(p, sw, sh, env);
 
       // Soft contact shadow onto pebbled leather
@@ -4942,7 +4966,7 @@ async function drawFramePreset(
       const sy = Math.round(H * slot.y);
       const sw = Math.round(W * slot.w);
       const sh = Math.round(H * slot.h);
-      const p = photos[i] ?? photos[photos.length - 1];
+      const p = photos[i % photos.length];
       const tile = await renderDevelopedTile(p, sw, sh, env);
       drawRecessedPhoto(ctx, tile, sx, sy, sw, sh, 0, darkPaper);
       ctx.save();
@@ -5047,7 +5071,7 @@ async function drawFramePreset(
       const sy = Math.round(H * slot.y);
       const sw = Math.ceil(W * slot.w);
       const sh = Math.ceil(H * slot.h);
-      const p = photos[i] ?? photos[photos.length - 1];
+      const p = photos[i % photos.length];
       const tile = await renderDevelopedTile(p, sw, sh, env);
       ctx.drawImage(tile, sx, sy, sw, sh);
     }
@@ -5170,7 +5194,7 @@ async function drawFramePreset(
       const sy = Math.round(H * slot.y);
       const sw = Math.round(W * slot.w);
       const sh = Math.round(H * slot.h);
-      const p = photos[i] ?? photos[photos.length - 1];
+      const p = photos[i % photos.length];
       const tile = await renderDevelopedTile(p, sw, sh, env);
       drawRecessedPhoto(ctx, tile, sx, sy, sw, sh, 0, darkPaper);
 
@@ -5362,7 +5386,8 @@ async function drawFramePreset(
 
   if (preset.id === "polaroid-pinboard") {
     // 4 organically tilted Polaroid prints pinned & taped over soft atmospheric backdrop
-    const backdropTile = await renderDevelopedTile(photos[0], Math.round(W * 0.5), Math.round(H * 0.5), env);
+    const backdropPhoto = photos.length >= 5 ? photos[4] : photos[0];
+    const backdropTile = await renderDevelopedTile(backdropPhoto, Math.round(W * 0.5), Math.round(H * 0.5), env);
     drawSoftBackdrop(ctx, backdropTile, W, H, 0.32, env);
 
     const cards = getPinboardCardRects(options.aspect);
@@ -5377,7 +5402,7 @@ async function drawFramePreset(
       const ch = H * card.h;
       const pw = Math.round(cw * 0.87);
       const ph = Math.round(ch * 0.71);
-      const p = photos[i] ?? photos[photos.length - 1];
+      const p = photos[i % photos.length];
       const tile = await renderDevelopedTile(p, pw, ph, env);
 
       ctx.save();
@@ -5644,7 +5669,7 @@ async function drawFramePreset(
       const sy = Math.round(H * slot.y);
       const sw = Math.round(W * slot.w);
       const sh = Math.round(H * slot.h);
-      const p = photos[i] ?? photos[photos.length - 1];
+      const p = photos[i % photos.length];
       const tile = await renderDevelopedTile(p, sw, sh, env);
       ctx.save();
       ctx.shadowColor = "rgba(0,0,0,0.45)";
@@ -5727,7 +5752,7 @@ async function drawFramePreset(
       const sy = Math.round(H * slot.y);
       const sw = Math.round(W * slot.w);
       const sh = Math.round(H * slot.h);
-      const p = photos[i] ?? photos[photos.length - 1];
+      const p = photos[i % photos.length];
       const tile = await renderDevelopedTile(p, sw, sh, env);
       drawRecessedPhoto(ctx, tile, sx, sy, sw, sh, 2, darkPaper);
 
@@ -6246,7 +6271,7 @@ async function drawFramePreset(
       const sy = Math.round(H * slot.y);
       const sw = Math.round(W * slot.w);
       const sh = Math.round(H * slot.h);
-      const p = photos[i] ?? photos[photos.length - 1];
+      const p = photos[i % photos.length];
       const tile = await renderDevelopedTile(p, sw, sh, env);
       drawRecessedPhoto(ctx, tile, sx, sy, sw, sh, 0, darkPaper);
     }
@@ -6293,19 +6318,21 @@ async function drawFramePreset(
     ctx.fillRect(0, H * 0.76, W, H * 0.24);
     ctx.restore();
 
-    // True 7x5 full monthly calendar grid derived directly from activeSlots so hitboxes stay 1:1
+    // True 7x5 full monthly calendar grid derived from shared getCalendarRecapGrid so hitboxes stay 1:1
     const cols = 7;
     const rows = 5;
-    const gridX = Math.round(W * activeSlots[1].x);
-    const gridY = Math.round(H * activeSlots[0].y);
-    const stepX = W * activeSlots[0].w;
-    const stepY = H * activeSlots[0].h;
+    const calGrid = getCalendarRecapGrid(options.aspect);
+    const gridX = Math.round(W * calGrid.startX);
+    const gridY = Math.round(H * calGrid.startY);
+    const stepX = W * calGrid.stepX;
+    const stepY = H * calGrid.stepY;
     const gridW = Math.round(stepX * cols);
     const gridH = Math.round(stepY * rows);
     const gridBottom = gridY + gridH;
 
     const monthTitle = getFieldText(options, "title");
     const reflection = getFieldText(options, "subtitle");
+    const cal = parseCalendarRecapMonth(monthTitle, photos.length);
 
     ctx.save();
     ctx.shadowColor = "rgba(0, 0, 0, 0.44)";
@@ -6335,15 +6362,26 @@ async function drawFramePreset(
     }
     ctx.restore();
 
-    // Curated distributed day positions across all 5 weeks for the 6 supplied photo slots
-    const photoCellMap = new Map<string, number>([
-      ["0,3", 0],
-      ["1,0", 1],
-      ["1,6", 2],
-      ["2,2", 3],
-      ["3,5", 4],
-      ["4,1", 5],
-    ]);
+    // <= 6 photos: iconic 6 curated cells (cycling photos[i % photos.length]);
+    // > 6 photos: sequential days 1..min(photos.length, daysInMonth) matching Monday-first calendar
+    const photoCellMap = new Map<string, number>();
+    if (photos.length <= 6) {
+      CALENDAR_RECAP_CURATED_CELLS.forEach(([r, c], idx) => {
+        photoCellMap.set(`${r},${c}`, idx);
+      });
+    } else {
+      const populatedDays = Math.min(photos.length, cal.daysInMonth);
+      for (let dayIdx = 0; dayIdx < populatedDays; dayIdx++) {
+        const cellIdx = (cal.startCol + dayIdx) % 35;
+        photoCellMap.set(`${Math.floor(cellIdx / 7)},${cellIdx % 7}`, dayIdx);
+      }
+    }
+
+    const dayNumMap = new Map<string, number>();
+    for (let d = 1; d <= cal.daysInMonth; d++) {
+      const cellIdx = (cal.startCol + d - 1) % 35;
+      dayNumMap.set(`${Math.floor(cellIdx / 7)},${cellIdx % 7}`, d);
+    }
 
     const inset = minimalOutlineMode ? Math.max(4, Math.round(stepX * 0.042)) : 0;
 
@@ -6361,7 +6399,7 @@ async function drawFramePreset(
         const photoIdx = photoCellMap.get(`${row},${col}`);
 
         if (photoIdx !== undefined) {
-          const p = photos[photoIdx] ?? photos[photos.length - 1];
+          const p = photos[photoIdx % photos.length];
           const tile = await renderDevelopedTile(p, cw, ch, env);
           ctx.drawImage(tile, cx, cy, cw, ch);
         } else if (minimalOutlineMode) {
@@ -6374,7 +6412,7 @@ async function drawFramePreset(
       }
     }
 
-    // 2. In default/dark mode, draw crisp shared thin-white grid outlines + subtle 1-31 day numerals
+    // 2. In default/dark mode, draw crisp shared thin-white grid outlines + subtle 1..daysInMonth numerals
     if (!minimalOutlineMode) {
       ctx.save();
       ctx.strokeStyle = "rgba(255, 255, 255, 0.74)";
@@ -6394,7 +6432,6 @@ async function drawFramePreset(
         ctx.stroke();
       }
 
-      // Subtle date numerals 1-31 starting Wednesday (col 2), floating cleanly top-left of each cell
       ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
       ctx.shadowColor = "rgba(0, 0, 0, 0.52)";
       ctx.shadowBlur = 5;
@@ -6403,8 +6440,8 @@ async function drawFramePreset(
       ctx.textBaseline = "alphabetic";
       for (let row = 0; row < rows; row++) {
         for (let col = 0; col < cols; col++) {
-          const dayNum = row * cols + col - 1;
-          if (dayNum < 1 || dayNum > 31) continue;
+          const dayNum = dayNumMap.get(`${row},${col}`);
+          if (dayNum === undefined) continue;
           const x0 = Math.round(gridX + col * stepX);
           const y0 = Math.round(gridY + row * stepY);
           ctx.fillText(String(dayNum), x0 + 10, y0 + 25);
@@ -8873,15 +8910,8 @@ export async function renderComposedPieceToCanvas(
   let photos = options.photos;
   let primary = photos[0];
   if (!primary) return { width: 0, height: 0 };
-  if ((layout === "diptych" && photos.length < 2) || (layout === "strip" && photos.length < 3)) {
-    return { width: 0, height: 0 };
-  }
-  const cyclesPhotos =
-    framePreset?.id === "grid-15"
-    || framePreset?.id === "masonry-9"
-    || framePreset?.id === "sonder-collage"
-    || framePreset?.id === "film-roll-4";
-  if (framePreset && !cyclesPhotos && photos.length < framePreset.count) {
+  const bounds = getPresetPhotoBounds(layout);
+  if (photos.length < bounds.min) {
     return { width: 0, height: 0 };
   }
 

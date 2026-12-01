@@ -57,7 +57,7 @@ import { AppleCredential } from "@/lib/appleCredential";
 import { getProStatus } from "@/lib/proBilling";
 import { ProSheet } from "./components/ProSheet";
 import { RECIPE_SAMPLE_IMAGE, STUDIO_FRAME_TITLE } from "@/lib/samplePhotos";
-import { createFramePreviewPhotos, getCameraFramePreset, getDefaultTextFields } from "@/lib/framePresets";
+import { createFramePreviewPhotos, getCameraFramePreset, getDefaultTextFields, getPresetPhotoBounds } from "@/lib/framePresets";
 import { createDefaultRecipe } from "@/lib/filmStocks";
 import { trimLookLayersToSingle, type CameraLookLayer } from "@/lib/cameraLooks";
 import { playFilmAdvance, setCameraSoundEnabled } from "@/lib/soundEffects";
@@ -576,7 +576,7 @@ export default function App() {
       ? createFramePreviewPhotos(options.preset, baseRecipe)
       : options.photoIds
         ? options.photoIds.map((id) => composeSources.get(id)).filter((photo): photo is RollPhotoItem => Boolean(photo))
-        : state.photos.slice(0, preset.count);
+        : state.photos.slice(0, getPresetPhotoBounds(preset.id).max);
     handleCreatePieceFromPhotos(options.preset, chosen, options.useSamples, {
       title: options.title,
       subtitle: options.subtitle,

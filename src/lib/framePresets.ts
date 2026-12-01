@@ -43,6 +43,8 @@ export interface CameraFrameSpec {
   description: string;
   category: Exclude<TemplateCategory, "all">;
   count: number;
+  minPhotos?: number;
+  maxPhotos?: number;
   aspect: PosterAspect;
   allowedAspects?: readonly PosterAspect[];
   photoRatio: number;
@@ -302,6 +304,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Four tilted Polaroid cards pinned and taped over a soft atmospheric photo backdrop with handwritten notes.",
     category: "film",
     count: 4,
+    minPhotos: 1,
+    maxPhotos: 5,
     aspect: "9:16",
     allowedAspects: ["9:16", "4:5", "3:4"],
     photoRatio: 1,
@@ -426,6 +430,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Editorial cinema study pairing a full-bleed hero frame, auto-extracted 5-color palette bar, review text, and 3 inset stills.",
     category: "cinema",
     count: 4,
+    minPhotos: 1,
+    maxPhotos: 4,
     aspect: "4:5",
     allowedAspects: ["4:5", "9:16", "3:4"],
     photoRatio: 4 / 5,
@@ -591,6 +597,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Minimal gallery paper where large editorial typography weaves through five numbered square frames.",
     category: "editorial",
     count: 5,
+    minPhotos: 1,
+    maxPhotos: 5,
     aspect: "9:16",
     allowedAspects: ["9:16", "4:5", "3:4"],
     photoRatio: 1,
@@ -785,6 +793,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Classic 4-frame vertical photobooth paper strip with subtle date imprint.",
     category: "strip",
     count: 4,
+    minPhotos: 1,
+    maxPhotos: 4,
     aspect: "9:16",
     allowedAspects: ["9:16", "4:5", "3:4"],
     photoRatio: 1.66,
@@ -807,6 +817,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Four centered white-bordered landscape frames over pebbled burgundy leather with crisp parenthetical side tags.",
     category: "strip",
     count: 4,
+    minPhotos: 1,
+    maxPhotos: 4,
     aspect: "4:5",
     allowedAspects: ["4:5", "9:16", "3:4"],
     photoRatio: 2.02,
@@ -829,6 +841,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Four crisp portraits cascading diagonally with sparse exhibition typography and date stamp.",
     category: "strip",
     count: 4,
+    minPhotos: 1,
+    maxPhotos: 4,
     aspect: "4:5",
     allowedAspects: ["4:5", "9:16", "3:4"],
     photoRatio: 0.96,
@@ -892,6 +906,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Horizontal gallery sheet holding four side-by-side vertical exposures with a delicate italic note.",
     category: "strip",
     count: 4,
+    minPhotos: 1,
+    maxPhotos: 4,
     aspect: "3:2",
     allowedAspects: ["3:2", "1:1", "4:5"],
     photoRatio: 0.65,
@@ -931,6 +947,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Darkroom 3×2 film contact sheet with sprockets, amber edge codes, and a grease-pencil hero mark.",
     category: "archive",
     count: 6,
+    minPhotos: 1,
+    maxPhotos: 24,
     aspect: "4:5",
     allowedAspects: ["4:5", "3:4", "1:1", "9:16"],
     photoRatio: 3 / 2,
@@ -955,6 +973,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Tight edge-to-edge 3×2 gallery mosaic framed in wide museum margins with subtle centered colophon.",
     category: "archive",
     count: 6,
+    minPhotos: 1,
+    maxPhotos: 6,
     aspect: "4:5",
     allowedAspects: ["4:5", "3:4", "1:1", "9:16"],
     photoRatio: 0.78,
@@ -979,6 +999,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Archival 9-frame binder sheet on cotton paper with left punch holes, fold crease, and 3-column specimen index.",
     category: "archive",
     count: 9,
+    minPhotos: 1,
+    maxPhotos: 9,
     aspect: "4:5",
     allowedAspects: ["4:5", "3:4", "9:16"],
     photoRatio: 0.96,
@@ -1006,6 +1028,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Crisp full-bleed backdrop supporting a 7×5 monthly calendar grid with curated dated photo squares.",
     category: "archive",
     count: 6,
+    minPhotos: 1,
+    maxPhotos: 31,
     aspect: "9:16",
     allowedAspects: ["9:16", "4:5", "3:4"],
     photoRatio: 1,
@@ -1113,6 +1137,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Four-row staggered continuous film roll with eight bleeding frames, crisp white rebate codes, and a diagonal translucent tape strip.",
     category: "strip",
     count: 8,
+    minPhotos: 1,
+    maxPhotos: 8,
     aspect: "9:16",
     allowedAspects: ["9:16", "4:5", "3:4"],
     photoRatio: 1.5,
@@ -1160,6 +1186,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Full-bleed landscape backdrop overlaid across the horizon with three white-bordered 4:3 inset snapshots.",
     category: "strip",
     count: 4,
+    minPhotos: 1,
+    maxPhotos: 4,
     aspect: "3:2",
     allowedAspects: ["3:2", "4:5", "1:1"],
     photoRatio: 4 / 3,
@@ -1182,6 +1210,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Gapless asymmetric 3-row editorial moodboard pairing four full-bleed plates with quiet quote panels and a warm sand block.",
     category: "archive",
     count: 4,
+    minPhotos: 1,
+    maxPhotos: 4,
     aspect: "9:16",
     allowedAspects: ["9:16", "4:5", "3:4"],
     photoRatio: 0.72,
@@ -1204,6 +1234,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Pure-black 3-column staggered masonry contact grid with nine rounded cards and crisp uniform dark gutters.",
     category: "archive",
     count: 9,
+    minPhotos: 1,
+    maxPhotos: 9,
     aspect: "9:16",
     allowedAspects: ["9:16", "4:5", "3:4"],
     photoRatio: 0.72,
@@ -1231,6 +1263,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Seamless full-bleed 3×5 fifteen-tile visual moodboard grid with zero gaps and zero margins.",
     category: "archive",
     count: 15,
+    minPhotos: 1,
+    maxPhotos: 15,
     aspect: "9:16",
     allowedAspects: ["9:16", "4:5", "3:4"],
     photoRatio: 0.94,
@@ -1253,6 +1287,8 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
     description: "Full-bleed overlapping 8-photo street collage anchoring a crisp floating centered dictionary definition card.",
     category: "archive",
     count: 8,
+    minPhotos: 1,
+    maxPhotos: 8,
     aspect: "9:16",
     allowedAspects: ["9:16", "4:5", "3:4"],
     photoRatio: 0.9,
@@ -1811,6 +1847,25 @@ export function getCameraFramePreset(layout: ComposeLayout) {
   );
 }
 
+export function getPresetPhotoBounds(layout: ComposeLayout): {
+  min: number;
+  max: number;
+  defaultCount: number;
+} {
+  const preset = getCameraFramePreset(layout);
+  if (preset) {
+    return {
+      min: preset.minPhotos ?? preset.count,
+      max: preset.maxPhotos ?? preset.count,
+      defaultCount: preset.count,
+    };
+  }
+  if (layout === "diptych") return { min: 2, max: 2, defaultCount: 2 };
+  if (layout === "strip") return { min: 3, max: 3, defaultCount: 3 };
+  if (layout === "contact") return { min: 1, max: 24, defaultCount: 6 };
+  return { min: 1, max: 1, defaultCount: 1 };
+}
+
 export function getPosterRatio(aspect: PosterAspect) {
   switch (aspect) {
     case "1:1": return 1;
@@ -1936,6 +1991,140 @@ export function getSonderCardRect(aspect: PosterAspect): TemplateSlotRect {
   };
 }
 
+export const CALENDAR_RECAP_CURATED_CELLS: readonly [number, number][] = [
+  [0, 3],
+  [1, 0],
+  [1, 6],
+  [2, 2],
+  [3, 5],
+  [4, 1],
+];
+
+const CALENDAR_MONTH_PATTERNS: readonly [RegExp, number][] = [
+  [/\bjan(?:uary)?\b/i, 0],
+  [/\bfeb(?:ruary)?\b/i, 1],
+  [/\bmar(?:ch)?\b/i, 2],
+  [/\bapr(?:il)?\b/i, 3],
+  [/\bmay\b/i, 4],
+  [/\bjun(?:e)?\b/i, 5],
+  [/\bjul(?:y)?\b/i, 6],
+  [/\baug(?:ust)?\b/i, 7],
+  [/\bsep(?:t(?:ember)?)?\b/i, 8],
+  [/\boct(?:ober)?\b/i, 9],
+  [/\bnov(?:ember)?\b/i, 10],
+  [/\bdec(?:ember)?\b/i, 11],
+];
+
+export function getCalendarRecapGrid(aspect: PosterAspect) {
+  const ratio = getPosterRatio(aspect);
+  const gridW = 0.78;
+  const stepX = gridW / 7;
+  const stepY = Math.min(0.092, stepX * ratio);
+  const totalH = stepY * 5;
+  const startX = (1 - gridW) / 2;
+  const startY = Math.max(0.24, (1 - totalH) / 2 + 0.015);
+  return { startX, startY, gridW, stepX, stepY };
+}
+
+export function parseCalendarRecapMonth(
+  title?: string,
+  minDays = 0,
+  now = new Date(),
+): { year: number; monthIndex: number; daysInMonth: number; startCol: number; explicitMonth: boolean } {
+  const raw = title?.trim() ?? "";
+  let year = now.getFullYear();
+  const yearMatch = raw.match(/\b(19\d{2}|20\d{2})\b/);
+  if (yearMatch) year = Number.parseInt(yearMatch[1], 10);
+
+  let monthIndex = -1;
+  for (const [re, idx] of CALENDAR_MONTH_PATTERNS) {
+    if (re.test(raw)) {
+      monthIndex = idx;
+      break;
+    }
+  }
+  if (monthIndex < 0) {
+    const ym = raw.match(/\b(?:19\d{2}|20\d{2})\s*[-./]\s*(0?[1-9]|1[0-2])\b/);
+    const my = raw.match(/\b(0?[1-9]|1[0-2])\s*[-./]\s*(?:19\d{2}|20\d{2})\b/);
+    if (ym) monthIndex = Number.parseInt(ym[1], 10) - 1;
+    else if (my) monthIndex = Number.parseInt(my[1], 10) - 1;
+  }
+  const explicitMonth = monthIndex >= 0;
+  if (!explicitMonth) monthIndex = now.getMonth();
+
+  const rawDays = new Date(year, monthIndex + 1, 0).getDate();
+  const daysInMonth = !explicitMonth && minDays > rawDays ? Math.min(31, minDays) : rawDays;
+  const jsDay = new Date(year, monthIndex, 1).getDay();
+  const startCol = (jsDay + 6) % 7; // Monday = 0 .. Sunday = 6
+  return { year, monthIndex, daysInMonth, startCol, explicitMonth };
+}
+
+export function getContactSheetLayout(aspect: PosterAspect, photoCount?: number) {
+  const ratio = getPosterRatio(aspect);
+  const isLandscape = ratio > 1.05;
+  const dynamic = photoCount !== undefined && photoCount > 6;
+  const slotCount = dynamic ? Math.min(24, Math.max(1, photoCount)) : 6;
+
+  let cols = 2;
+  let rows = 3;
+  let marginX = 0.14;
+  let gapX = 0.026;
+  let topArea = 0.115;
+  let botArea = 0.065;
+  let rowGap = 0.056;
+
+  if (dynamic) {
+    if (slotCount <= 9) {
+      cols = 3;
+      rows = Math.ceil(slotCount / 3);
+      marginX = 0.10;
+      gapX = 0.018;
+      topArea = 0.11;
+      botArea = 0.065;
+      rowGap = 0.046;
+    } else if (slotCount <= 12) {
+      cols = isLandscape ? 4 : 3;
+      rows = Math.ceil(slotCount / cols);
+      marginX = 0.09;
+      gapX = 0.015;
+      topArea = 0.105;
+      botArea = 0.06;
+      rowGap = 0.038;
+    } else {
+      cols = isLandscape ? 6 : 4;
+      rows = Math.ceil(slotCount / cols);
+      marginX = 0.08;
+      gapX = 0.012;
+      topArea = 0.10;
+      botArea = 0.058;
+      rowGap = rows >= 6 ? 0.026 : rows === 5 ? 0.030 : 0.034;
+    }
+  }
+
+  const maxCellW = (1 - marginX - gapX * (cols - 1)) / cols;
+  const maxCellH = (1 - topArea - botArea - rowGap * Math.max(0, rows - 1)) / rows;
+  const { w: cellW, h: cellH } = fitNormBox(maxCellW, maxCellH, 3 / 2, ratio);
+  const gridW = cellW * cols + gapX * (cols - 1);
+  const startX = (1 - gridW) / 2;
+  const totalGridH = cellH * rows + rowGap * Math.max(0, rows - 1);
+  const startY = topArea + Math.max(0, (1 - topArea - botArea - totalGridH) / 2);
+
+  const slots: TemplateSlotRect[] = [];
+  for (let idx = 0; idx < slotCount; idx++) {
+    const row = Math.floor(idx / cols);
+    const col = idx % cols;
+    slots.push({
+      x: startX + col * (cellW + gapX),
+      y: startY + row * (cellH + rowGap),
+      w: cellW,
+      h: cellH,
+      radius: 0.003,
+    });
+  }
+
+  return { cols, rows, slotCount, startX, startY, gridW, cellW, cellH, gapX, rowGap, slots };
+}
+
 /**
  * Single source of truth for normalized (0..1) photo slot coordinates for any (layout, aspect).
  * Shared by posterComposer.ts, FrameTemplateArt.tsx, and ComposeScreen interactive drag/pinch overlay.
@@ -1943,6 +2132,8 @@ export function getSonderCardRect(aspect: PosterAspect): TemplateSlotRect {
 export function getComposedSlotRects(
   layout: ComposeLayout,
   aspect: PosterAspect,
+  photoCount?: number,
+  title?: string,
 ): TemplateSlotRect[] {
   const ratio = getPosterRatio(aspect);
 
@@ -2182,29 +2373,7 @@ export function getComposedSlotRects(
       return [{ x: (1 - w) / 2, y: 0.062, w, h }];
     }
     case "contact-sheet": {
-      const gapX = 0.026;
-      const maxCellW = (1 - 0.14 - gapX) / 2;
-      const topArea = 0.115;
-      const botArea = 0.065;
-      const rowGap = 0.056;
-      const maxCellH = (1 - topArea - botArea - rowGap * 2) / 3;
-      const { w: cellW, h: cellH } = fitNormBox(maxCellW, maxCellH, 3 / 2, ratio);
-      const startX = (1 - (cellW * 2 + gapX)) / 2;
-      const totalGridH = cellH * 3 + rowGap * 2;
-      const startY = topArea + Math.max(0, (1 - topArea - botArea - totalGridH) / 2);
-      const rects: TemplateSlotRect[] = [];
-      for (let row = 0; row < 3; row++) {
-        for (let col = 0; col < 2; col++) {
-          rects.push({
-            x: startX + col * (cellW + gapX),
-            y: startY + row * (cellH + rowGap),
-            w: cellW,
-            h: cellH,
-            radius: 0.003,
-          });
-        }
-      }
-      return rects;
+      return getContactSheetLayout(aspect, photoCount).slots;
     }
     case "mosaic-6": {
       const cellW = 0.252;
@@ -2347,26 +2516,29 @@ export function getComposedSlotRects(
       }));
     }
     case "calendar-recap": {
-      const gridW = 0.78;
-      const stepX = gridW / 7;
-      const stepY = Math.min(0.092, stepX * ratio);
-      const totalH = stepY * 5;
-      const startX = (1 - gridW) / 2;
-      const startY = Math.max(0.24, (1 - totalH) / 2 + 0.015);
-      const photoCells: readonly [number, number][] = [
-        [0, 3],
-        [1, 0],
-        [1, 6],
-        [2, 2],
-        [3, 5],
-        [4, 1],
-      ];
-      return photoCells.map(([row, col]) => ({
-        x: startX + col * stepX,
-        y: startY + row * stepY,
-        w: stepX,
-        h: stepY,
-      }));
+      const { startX, startY, stepX, stepY } = getCalendarRecapGrid(aspect);
+      if (photoCount === undefined || photoCount <= 6) {
+        const take = photoCount === undefined ? 6 : Math.max(1, photoCount);
+        return CALENDAR_RECAP_CURATED_CELLS.slice(0, take).map(([row, col]) => ({
+          x: startX + col * stepX,
+          y: startY + row * stepY,
+          w: stepX,
+          h: stepY,
+        }));
+      }
+      const cal = parseCalendarRecapMonth(title, photoCount);
+      const count = Math.min(photoCount, cal.daysInMonth);
+      return Array.from({ length: count }, (_, dayIdx) => {
+        const cellIdx = (cal.startCol + dayIdx) % 35;
+        const row = Math.floor(cellIdx / 7);
+        const col = cellIdx % 7;
+        return {
+          x: startX + col * stepX,
+          y: startY + row * stepY,
+          w: stepX,
+          h: stepY,
+        };
+      });
     }
     case "cinema-reel": {
       const topPeek = 0.068;

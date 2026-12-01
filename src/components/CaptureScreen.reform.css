@@ -1,12 +1,12 @@
-/* Concept B: Airy Spatial Apple Liquid Glass Camera Relayout
+/* Concept B: Precision Spatial Rail — Camera Relayout
  * Scoped strictly to .capture-screen so no other screens or src/index.css are modified.
  * Preserves full-bleed translucent outside-the-frame live viewfinder ("View Outside the Frame").
  */
 
-/* --- Ergonomic Top Bar (Left Aspect Pill + Right Flash & Settings Capsule) --- */
+/* --- Ergonomic Top Bar (Left Aspect Pill + Right Spatial Video Capsule / Photo Capsule) --- */
 .capture-screen .capture-header {
   position: absolute;
-  z-index: 8;
+  z-index: 12;
   inset: var(--top-inset) 16px auto;
   display: flex;
   align-items: center;
@@ -25,7 +25,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 40px;
+  height: 38px;
   min-width: 68px;
   max-width: 148px;
   padding: 0 13px;
@@ -36,8 +36,8 @@
   color: rgba(255, 253, 248, 0.94);
   white-space: nowrap;
   flex-shrink: 0;
-  --glass-base: rgba(16, 20, 28, 0.42);
-  --glass-blur: 20px;
+  --glass-base: rgba(14, 17, 24, 0.50);
+  --glass-blur: 22px;
   transition: transform 150ms var(--spring), background-color 150ms ease, opacity 150ms ease;
 }
 
@@ -65,24 +65,26 @@
   opacity: 0.44;
 }
 
+/* Photo Mode Header Capsule */
 .capture-screen .capture-header-actions {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 2px;
+  height: 38px;
+  padding: 3px;
   border-radius: 999px;
   flex-shrink: 0;
-  --glass-base: rgba(16, 20, 28, 0.42);
-  --glass-blur: 20px;
+  --glass-base: rgba(14, 17, 24, 0.50);
+  --glass-blur: 22px;
 }
 
 .capture-screen .capture-header-actions button {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
-  color: rgba(255, 253, 248, 0.92);
+  color: rgba(255, 253, 248, 0.90);
   transition: background-color 140ms ease, color 140ms ease, transform 140ms var(--spring);
 }
 
@@ -95,9 +97,175 @@
   opacity: 0.42;
 }
 
+.capture-screen .capture-header-actions button.is-amber {
+  background: rgba(255, 148, 54, 0.22);
+  color: #ffb267;
+  box-shadow: inset 0 0 0 1px rgba(255, 148, 54, 0.36);
+}
+
 .capture-screen .capture-flash-trigger[aria-pressed="true"] {
   color: #fff8dc;
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.20);
+}
+
+/* Unified Spatial Video Capsule (Top-Right: [24fps v] | [Mic] | [Torch] | [Date]) */
+.capture-screen .capture-video-capsule {
+  height: 38px;
+  padding: 3px 4px 3px 3px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  --glass-base: rgba(14, 17, 24, 0.52);
+  --glass-blur: 22px;
+}
+
+.capture-screen .capture-fps-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.capture-screen .vc-fps-btn {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.14));
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.44), 0 2px 8px rgba(0, 0, 0, 0.25);
+  font: 600 11.5px/1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+  white-space: nowrap;
+  transition: transform 140ms var(--spring), opacity 140ms ease;
+}
+
+.capture-screen .vc-fps-btn:active {
+  transform: scale(0.95);
+}
+
+.capture-screen .vc-fps-btn:disabled {
+  opacity: 0.44;
+}
+
+.capture-screen .vc-divider {
+  width: 1px;
+  height: 15px;
+  background: rgba(255, 255, 255, 0.18);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.capture-screen .vc-icon-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 0;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 253, 248, 0.88);
+  transition: background-color 140ms ease, color 140ms ease, transform 140ms var(--spring);
+}
+
+.capture-screen .vc-icon-btn:active {
+  transform: scale(0.93);
+}
+
+.capture-screen .vc-icon-btn:disabled {
+  opacity: 0.36;
+}
+
+.capture-screen .vc-icon-btn.is-active {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.capture-screen .vc-icon-btn.is-muted {
+  color: rgba(255, 253, 248, 0.56);
+}
+
+.capture-screen .vc-icon-btn.is-amber {
+  background: rgba(255, 148, 54, 0.22);
+  color: #ffb267;
+  box-shadow: inset 0 0 0 1px rgba(255, 148, 54, 0.36);
+}
+
+/* Compact Vertical Frosted FPS Popover Docked Directly Below [24fps v] */
+.capture-screen .capture-fps-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 66px;
+  padding: 5px;
+  border-radius: 18px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  --glass-base: rgba(14, 17, 24, 0.72);
+  --glass-blur: 28px;
+  box-shadow:
+    0 18px 40px -8px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.36);
+  animation: capture-fps-pop 150ms var(--spring) both;
+}
+
+@keyframes capture-fps-pop {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-4px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
+.capture-screen .fps-pop-label {
+  text-align: center;
+  font: 600 8.5px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.44);
+  padding: 2px 0 3px;
+}
+
+.capture-screen .fps-option {
+  height: 30px;
+  border-radius: 11px;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font: 600 12.5px/1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 253, 248, 0.64);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.capture-screen .fps-option.is-selected {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.13));
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.42), 0 2px 8px rgba(0, 0, 0, 0.24);
+  color: #ffffff;
+}
+
+.capture-screen .fps-opt-dot {
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  background: #f59e0b;
+  box-shadow: 0 0 7px rgba(245, 158, 11, 0.92);
+  flex-shrink: 0;
 }
 
 /* --- Translucent Outside-the-Frame Viewfinder Geometry --- */
@@ -108,14 +276,24 @@
   place-items: center;
   container-type: size;
   pointer-events: none;
+  transition: inset 200ms var(--spring);
 }
 
 .capture-screen .capture-frame-space[data-full] {
   inset: 0;
 }
 
+/* Keep Live Viewfinder + Live Date Stamp Unobstructed Above Tactile Glass Dial Sheet */
+.capture-screen[data-stamp-open] .capture-frame-space:not([data-full]) {
+  inset: calc(var(--top-inset) + 56px) 22px min(45dvh, 376px);
+}
+
+.capture-screen[data-stamp-open] .capture-controls {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .capture-screen .capture-frame {
-  /* Translucent outside-the-frame dim over full-screen live feed (Apple "View Outside the Frame") */
   --outside-frame: 0 0 0 150vmax rgba(9, 11, 16, 0.42);
   border-radius: 22px;
   box-shadow: var(--outside-frame), inset 0 0 0 1px rgba(255, 255, 255, 0.42);
@@ -129,18 +307,37 @@
 .capture-screen .capture-focal-tag {
   position: absolute;
   bottom: calc(100% + 6px);
-  left: 50%;
-  translate: -50% 0;
+  left: 10px;
+  translate: none;
   z-index: 4;
-  font: 580 11px/1 var(--font-ui);
-  letter-spacing: 0.04em;
-  color: rgba(255, 253, 248, 0.8);
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.62);
+  font: 550 10px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: 0.08em;
+  color: rgba(255, 253, 248, 0.76);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.68);
   white-space: nowrap;
   pointer-events: none;
 }
 
-/* --- Video Mode Top Telemetry Pill (Inside Top Viewfinder Safe Area, Zero Overlap) --- */
+/* Live Quartz Date Stamp Placement (including Vertical-Left -90deg Spine Rotation!) */
+.capture-screen .capture-date {
+  letter-spacing: 0.11em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow:
+    0 0 3px var(--stamp-shadow, rgba(24, 24, 27, 0.9)),
+    0 0 10px rgba(255, 138, 42, 0.42);
+}
+
+.capture-screen .capture-date[data-position="vertical-left"] {
+  left: 4.8%;
+  bottom: 6%;
+  top: auto;
+  right: auto;
+  transform-origin: top left;
+  transform: translateY(100%) rotate(-90deg);
+}
+
+/* --- Active Recording Timer Pill Only (Zero Clutter When Idle!) --- */
 .capture-screen .video-hud-stack {
   position: absolute;
   top: 12px;
@@ -150,7 +347,6 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
   width: max-content;
   max-width: calc(100vw - 32px);
   pointer-events: none;
@@ -159,72 +355,6 @@
 
 .capture-screen .capture-frame-space[data-full] .video-hud-stack {
   top: calc(var(--top-inset) + 56px);
-}
-
-.capture-screen .video-hud-bar {
-  position: static;
-  transform: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 6px 3px 4px;
-  border-radius: 999px;
-  max-width: calc(100vw - 32px);
-  pointer-events: auto;
-  --glass-base: rgba(16, 20, 28, 0.48);
-  --glass-blur: 22px;
-}
-
-.capture-screen .video-hud-cadence {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.capture-screen .video-hud-cadence button {
-  min-width: 30px;
-  min-height: 28px;
-  padding: 0 8px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font: 600 11.5px/1 var(--font-ui);
-  font-variant-numeric: tabular-nums;
-  color: rgba(255, 253, 248, 0.72);
-  transition: background-color 140ms ease, color 140ms ease;
-}
-
-.capture-screen .video-hud-cadence button[aria-pressed="true"] {
-  background: rgba(255, 255, 255, 0.24);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.36);
-  color: #ffffff;
-}
-
-.capture-screen .video-hud-divider {
-  width: 1px;
-  height: 14px;
-  margin-inline: 2px;
-  background: rgba(255, 255, 255, 0.22);
-  flex: none;
-}
-
-.capture-screen .video-hud-mic {
-  min-height: 28px;
-  padding: 0 8px;
-  border-radius: 999px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font: 560 11.5px/1 var(--font-ui);
-  color: rgba(255, 253, 248, 0.78);
-  white-space: nowrap;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-
-.capture-screen .video-hud-mic[aria-pressed="true"] {
-  background: rgba(255, 255, 255, 0.22);
-  color: #ffffff;
 }
 
 .capture-screen .video-hud-rec-pill {
@@ -264,115 +394,6 @@
   text-overflow: ellipsis;
 }
 
-.capture-screen .video-clip-card {
-  bottom: calc(var(--bottom-inset) + 190px);
-}
-
-.capture-screen .video-preset-strip {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 999px;
-  max-width: calc(100vw - 32px);
-  overflow-x: auto;
-  scrollbar-width: none;
-  pointer-events: auto;
-  --glass-base: rgba(16, 20, 28, 0.44);
-  --glass-blur: 20px;
-}
-
-.capture-screen .video-preset-strip::-webkit-scrollbar {
-  display: none;
-}
-
-.capture-screen .video-preset-strip button {
-  min-height: 26px;
-  padding: 0 9px;
-  border-radius: 999px;
-  font: 580 11px/1 var(--font-ui);
-  letter-spacing: 0.01em;
-  color: rgba(255, 253, 248, 0.72);
-  white-space: nowrap;
-  flex: none;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-
-.capture-screen .video-preset-strip button[aria-pressed="true"] {
-  background: rgba(255, 255, 255, 0.24);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.36);
-  color: #ffffff;
-}
-
-.capture-screen .video-saved-pill {
-  position: absolute;
-  z-index: 14;
-  left: 50%;
-  bottom: calc(var(--bottom-inset) + 186px);
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px 6px 6px;
-  border-radius: 18px;
-  max-width: calc(100vw - 24px);
-  --glass-base: rgba(16, 20, 28, 0.72);
-  --glass-blur: 24px;
-  animation: capture-panel-enter 180ms var(--spring) both;
-}
-
-.capture-screen .video-saved-thumb {
-  width: 34px;
-  height: 44px;
-  border-radius: 10px;
-  object-fit: cover;
-  flex: none;
-  background: #101216;
-}
-
-.capture-screen .video-saved-info {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  color: rgba(255, 253, 248, 0.94);
-  font: 600 11.5px/1.1 var(--font-ui);
-  white-space: nowrap;
-}
-
-.capture-screen .video-saved-info small {
-  font: 520 10.5px/1 ui-monospace, "SF Mono", Menlo, monospace;
-  font-variant-numeric: tabular-nums;
-  color: rgba(255, 253, 248, 0.66);
-}
-
-.capture-screen .video-saved-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 2px;
-}
-
-.capture-screen .video-saved-actions button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 30px;
-  padding: 0 9px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
-  color: #ffffff;
-  font: 600 11px/1 var(--font-ui);
-  white-space: nowrap;
-}
-
-.capture-screen .video-saved-actions .video-saved-close {
-  width: 28px;
-  padding: 0;
-  justify-content: center;
-  background: transparent;
-  color: rgba(255, 253, 248, 0.7);
-}
-
 /* --- Ergonomic Thumb-Zone Bottom Controls Stack --- */
 .capture-screen .capture-controls {
   position: absolute;
@@ -381,13 +402,14 @@
   display: grid;
   justify-items: center;
   gap: 11px;
+  transition: opacity 160ms ease;
 }
 
 .capture-screen .capture-controls[data-panel-open] {
   z-index: 12;
 }
 
-/* Row 1: Compact Lens + Active Emulsion Pill (Guaranteed zero clipping at 375px & 390px) */
+/* Row 1: Compact Lens + Active Emulsion Pill */
 .capture-screen .capture-quick-controls {
   display: flex;
   align-items: center;
@@ -545,8 +567,78 @@
   transform: scale(0.93);
 }
 
+/* Roll Thumbnail + Glowing Warm ORANGE Post-Record Dot (#f59e0b) + Duration Micro-Badge */
 .capture-screen .capture-roll {
+  position: relative;
+  width: 50px;
+  height: 50px;
+  padding: 2px;
   border-radius: 14px;
+  overflow: visible;
+  --glass-base: rgba(18, 22, 30, 0.62);
+}
+
+.capture-screen .capture-roll > img {
+  width: 100%;
+  height: 100%;
+  border-radius: 11px;
+  object-fit: cover;
+  display: block;
+}
+
+.capture-screen .capture-roll[data-fresh-video] {
+  animation: capture-roll-arrive 420ms var(--spring) both;
+}
+
+@keyframes capture-roll-arrive {
+  0% { transform: scale(0.90); }
+  60% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+
+.capture-screen .capture-roll-saved-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #f59e0b;
+  border: 2px solid #0b0d12;
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.94);
+  z-index: 4;
+  pointer-events: none;
+  animation: capture-orange-dot-pulse 2s ease-in-out infinite;
+}
+
+@keyframes capture-orange-dot-pulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 10px rgba(245, 158, 11, 0.94);
+  }
+  50% {
+    transform: scale(1.14);
+    box-shadow: 0 0 15px rgba(245, 158, 11, 1), 0 0 4px rgba(251, 191, 36, 0.9);
+  }
+}
+
+.capture-screen .capture-roll-duration {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1.5px 5px;
+  border-radius: 5px;
+  background: rgba(7, 7, 9, 0.80);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border: 0.5px solid rgba(255, 255, 255, 0.24);
+  font: 600 8.5px/1.1 ui-monospace, "SF Mono", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  white-space: nowrap;
+  z-index: 3;
+  pointer-events: none;
 }
 
 .capture-screen .capture-flip-button {

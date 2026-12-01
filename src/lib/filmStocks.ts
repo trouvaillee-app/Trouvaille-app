@@ -3,7 +3,7 @@ import type { FilmStockId, FilmStockSpec, RecipeValues } from "@/types";
 const CURRENT_STOCK_SPECS: FilmStockSpec[] = [
   {
     id: "aster-400",
-    name: "Daybreak",
+    name: "Reverie",
     iso: "400",
     subtitle: "Balanced cinema daylight with clean neutrals & refined fine grain",
     defaultLight: 50,
@@ -95,7 +95,7 @@ const CURRENT_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "superia-200",
-    name: "Verde 200",
+    name: "Verdant",
     iso: "200",
     subtitle: "Everyday Japanese color negative with green-cyan shadows & crimson pop",
     defaultLight: 50,
@@ -118,7 +118,7 @@ const CURRENT_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "fxn-400",
-    name: "Fuji XN",
+    name: "Emerald XN",
     iso: "400",
     subtitle: "Crisp 4th-layer emerald shadow crossover, clean highlights & scarlet pop",
     defaultLight: 50,
@@ -233,7 +233,7 @@ const CURRENT_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "ccd-200",
-    name: "CCD R",
+    name: "Luster",
     iso: "200",
     subtitle: "Crisp early-2000s compact digicam with sparkling highlights & clean blacks",
     defaultLight: 54,
@@ -256,7 +256,7 @@ const CURRENT_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "inst-c",
-    name: "Instant",
+    name: "Saudade",
     iso: "800",
     subtitle: "Instant film chemistry: luminous pastel highlights & cobalt-plum shadows",
     defaultLight: 50,
@@ -325,7 +325,7 @@ const CURRENT_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "flash-35",
-    name: "Compact 35",
+    name: "Candid",
     iso: "400",
     subtitle: "Direct-flash point-and-shoot punch with crisp skin & teal-slate falloff",
     defaultLight: 57,
@@ -440,7 +440,7 @@ const CURRENT_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "aero-400",
-    name: "Aero IR",
+    name: "Vermilion",
     iso: "400",
     subtitle: "Editorial false-color infrared: crimson foliage against cerulean sky",
     defaultLight: 50,
@@ -463,7 +463,7 @@ const CURRENT_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "silver-50",
-    name: "Atelier",
+    name: "Vellum",
     iso: "50",
     subtitle: "Archival fine-grain monochrome with luminous midtone separation",
     defaultLight: 53,
@@ -486,7 +486,7 @@ const CURRENT_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "noir-800",
-    name: "Nightfall",
+    name: "Umbra",
     iso: "800",
     subtitle: "Crisp silver gelatin monochrome, deep contrast & fine grain",
     defaultLight: 47,
@@ -512,7 +512,7 @@ const CURRENT_STOCK_SPECS: FilmStockSpec[] = [
 const NEW_STOCK_SPECS: FilmStockSpec[] = [
   {
     id: "portrait-400",
-    name: "Portrait",
+    name: "Halcyon",
     iso: "400",
     subtitle: "Soft natural skin with gentle contrast and a clean airy finish",
     defaultLight: 50,
@@ -535,7 +535,7 @@ const NEW_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "chrome-200",
-    name: "Chrome",
+    name: "Lucid",
     iso: "200",
     subtitle: "Bright cool chrome slide with crisp contrast and rich blue-violet shadows",
     defaultLight: 50,
@@ -581,7 +581,7 @@ const NEW_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "deepblue-200",
-    name: "Deep Blue",
+    name: "Limerence",
     iso: "200",
     subtitle: "Cinematic deep-blue landscape grade with luminous highlights",
     defaultLight: 50,
@@ -604,7 +604,7 @@ const NEW_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "gold-100",
-    name: "Golden",
+    name: "Apricity",
     iso: "100",
     subtitle: "Crisp golden-hour warmth with clean blue shade",
     defaultLight: 50,
@@ -627,7 +627,7 @@ const NEW_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "teal-200",
-    name: "Teal Reel",
+    name: "Mirage",
     iso: "200",
     subtitle: "Teal shadows, rose highlights and a cinematic print finish",
     defaultLight: 50,
@@ -1005,9 +1005,9 @@ const EXISTING_LEGACY_SPECS: FilmStockSpec[] = [
 const ENGINE_V35_STOCK_SPECS: FilmStockSpec[] = [
   {
     id: "cine-2383",
-    name: "Cine 2383",
+    name: "Meraki",
     iso: "250",
-    subtitle: "Kodak Vision3 250D cinema print with subtractive dye density & teal shadows",
+    subtitle: "Daylight 250D cinema print with subtractive dye density & teal shadows",
     defaultLight: 50,
     defaultColor: 50,
     defaultGrain: 34,
@@ -1029,9 +1029,9 @@ const ENGINE_V35_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "eterna-3513",
-    name: "Eterna 3513",
+    name: "Solace",
     iso: "250",
-    subtitle: "Fuji 3513 cinema print with velvety contrast, emerald mist & ivory skin",
+    subtitle: "Velvety 3513 cinema print with gentle contrast, emerald mist & ivory skin",
     defaultLight: 50,
     defaultColor: 50,
     defaultGrain: 32,
@@ -1053,9 +1053,9 @@ const ENGINE_V35_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "portra-atelier",
-    name: "Portra Atelier",
+    name: "Aurelia",
     iso: "400",
-    subtitle: "Medium-format portrait negative with pure whites, radiant skin & Pro-Mist",
+    subtitle: "Medium-format portrait negative with pure whites, radiant skin & soft bloom",
     defaultLight: 50,
     defaultColor: 50,
     defaultGrain: 32,
@@ -1077,7 +1077,7 @@ const ENGINE_V35_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "classic-chrome",
-    name: "Classic Chrome",
+    name: "Sonder",
     iso: "200",
     subtitle: "Documentary magazine look with cyan-slate skies, deep oxblood & clarity",
     defaultLight: 50,
@@ -1101,7 +1101,7 @@ const ENGINE_V35_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "tokyo-neg",
-    name: "Tokyo Neg",
+    name: "Flaneur",
     iso: "400",
     subtitle: "Japanese street negative with copper-brick reds & deep pine-teal alleys",
     defaultLight: 50,
@@ -1125,7 +1125,7 @@ const ENGINE_V35_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "halide-800t",
-    name: "Halide",
+    name: "Vesper",
     iso: "800T",
     subtitle: "Tungsten cinema twilight with cobalt shadows & crisp ruby-orange halation",
     defaultLight: 50,
@@ -1149,7 +1149,7 @@ const ENGINE_V35_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "pastel-400h",
-    name: "Pastel",
+    name: "Ephemeral",
     iso: "400H",
     subtitle: "Overexposed coastal pastel with sea-glass aqua & luminous peach clouds",
     defaultLight: 50,
@@ -1173,9 +1173,9 @@ const ENGINE_V35_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "koda-64",
-    name: "Koda",
+    name: "Heirloom",
     iso: "64",
-    subtitle: "Archival Kodachrome slide with jewel crimson, brass gold & olive foliage",
+    subtitle: "Archival reversal slide with jewel crimson, brass gold & olive foliage",
     defaultLight: 50,
     defaultColor: 50,
     defaultGrain: 32,
@@ -1197,7 +1197,7 @@ const ENGINE_V35_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "silver-bleach",
-    name: "Silver Bleach",
+    name: "Argent",
     iso: "400",
     subtitle: "Cinema bleach bypass with metallic steel contrast & brooding jewel accents",
     defaultLight: 50,
@@ -1221,7 +1221,7 @@ const ENGINE_V35_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "selenium-400",
-    name: "Selenium",
+    name: "Elegy",
     iso: "400",
     subtitle: "Museum darkroom B&W with cool selenium blacks & warm-ivory fiber base",
     defaultLight: 50,
