@@ -7382,7 +7382,7 @@ async function drawFramePreset(
     }
 
     if (footerText) {
-      const footerY = creditsText ? H - 54 : Math.round(H * 0.95);
+      const footerY = creditsText ? H - 58 : Math.round(H * 0.948);
       const parts = footerText.split("|").map((p) => p.trim()).filter(Boolean);
       const padX = Math.round(W * 0.115);
       ctx.save();
@@ -7401,7 +7401,7 @@ async function drawFramePreset(
       ctx.restore();
     }
 
-    drawCreditMark(ctx, W / 2, H - 18, creditsText, mu, darkPaper ? logoDark : logoLight);
+    drawCreditMark(ctx, W / 2, H - 18, creditsText, mu);
     return;
   }
 
@@ -7612,7 +7612,7 @@ async function drawFramePreset(
       ctx.restore();
     }
 
-    drawCreditMark(ctx, W / 2, H - 16, creditsText, "rgba(255,252,246,0.44)", logoDark);
+    drawTightCredit(ctx, W / 2, H - 18, "rgba(255,252,246,0.48)", W * 0.88);
     return;
   }
 
@@ -8635,7 +8635,8 @@ export async function renderComposedPieceToDataUrl(
   const cyclesPhotos =
     framePreset?.id === "grid-15"
     || framePreset?.id === "masonry-9"
-    || framePreset?.id === "sonder-collage";
+    || framePreset?.id === "sonder-collage"
+    || framePreset?.id === "film-roll-4";
   if (framePreset && !cyclesPhotos && photos.length < framePreset.count) return "";
 
   const landscapeRot: 90 | 270 | 0 =

@@ -228,7 +228,7 @@ describe("Trouvaille Engine v3", () => {
     expect(rWarm - bWarm).toBeGreaterThan(rCool - bCool);
   });
 
-  it("curates 44 active unified templates with slot-accurate geometry and preserves all 27 legacy frames", () => {
+  it("curates 61 active unified templates with slot-accurate geometry and preserves all 27 legacy frames", () => {
     const heroFrames = [
       "sprocket-135",
       "over-sprocket",
@@ -274,11 +274,28 @@ describe("Trouvaille Engine v3", () => {
       "mosaic-6",
       "binder-9",
       "calendar-recap",
+      "cinema-reel",
+      "darkroom-strip",
+      "negative-roll",
+      "amber-120",
+      "film-roll-4",
+      "cinema-triptych",
+      "editorial-essay",
+      "layered-note",
+      "lookbook-3",
+      "carousel-3",
+      "magazine-spread",
+      "knockout-poster",
+      "moodboard-4",
+      "masonry-9",
+      "grid-15",
+      "trip-overlay",
+      "sonder-collage",
     ] as const;
     for (const id of heroFrames) {
       expect(CAMERA_FRAME_PRESETS.some((p) => p.id === id)).toBe(true);
     }
-    expect(CAMERA_FRAME_PRESETS).toHaveLength(44);
+    expect(CAMERA_FRAME_PRESETS).toHaveLength(61);
     for (const preset of CAMERA_FRAME_PRESETS) {
       expect(preset.slots).toHaveLength(preset.count);
       for (const slot of preset.slots) {

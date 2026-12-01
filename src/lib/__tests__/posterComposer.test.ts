@@ -16,8 +16,8 @@ import {
 import { VIDEO_CADENCES, VIDEO_PRESETS, createVideoPresetRecipe } from "../videoPresets";
 
 describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text zones", () => {
-  it("exposes 44 unified frame presets across Film, Cinema, Editorial, Strip, and Archive", () => {
-    expect(CAMERA_FRAME_PRESETS).toHaveLength(44);
+  it("exposes 61 unified frame presets across Film, Cinema, Editorial, Strip, and Archive", () => {
+    expect(CAMERA_FRAME_PRESETS).toHaveLength(61);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "film").map((p) => p.id)).toEqual([
       "sprocket-135",
       "over-sprocket",
@@ -34,6 +34,9 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       "film-diary",
       "polaroid-pinboard",
       "film-top-sprocket",
+      "darkroom-strip",
+      "negative-roll",
+      "amber-120",
     ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "cinema").map((p) => p.id)).toEqual([
       "cinema",
@@ -43,6 +46,8 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       "cinema-poster",
       "cinema-review",
       "cinema-cutout",
+      "cinema-reel",
+      "cinema-triptych",
     ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "editorial").map((p) => p.id)).toEqual([
       "chroniques",
@@ -56,6 +61,12 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       "editorial-poster",
       "editorial-scribble",
       "editorial-scale",
+      "editorial-essay",
+      "layered-note",
+      "lookbook-3",
+      "carousel-3",
+      "magazine-spread",
+      "knockout-poster",
     ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "strip").map((p) => p.id)).toEqual([
       "photobooth-4",
@@ -64,6 +75,8 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       "poetry-frames",
       "diptych-notes",
       "quad-strip",
+      "film-roll-4",
+      "trip-overlay",
     ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "archive").map((p) => p.id)).toEqual([
       "monolith",
@@ -71,10 +84,14 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       "mosaic-6",
       "binder-9",
       "calendar-recap",
+      "moodboard-4",
+      "masonry-9",
+      "grid-15",
+      "sonder-collage",
     ]);
 
     // Zero hardcoded placeholder titles on preset metadata & zero banned third-party brands in starter copy
-    const bannedBrands = /\b(pantone|kodak|polaroid|dot\s*studio|swipe|netflix|letterboxd|fujifilm|ilford)\b/i;
+    const bannedBrands = /\b(pantone|kodak|polaroid|dot\s*studio|swipe|netflix|letterboxd|fujifilm|ilford|past\s*lives|celine\s*song|themanagegram|celia|massimo\s*dutti)\b/i;
     for (const preset of CAMERA_FRAME_PRESETS) {
       expect(preset.title).toBe("");
       expect(preset.subtitle).toBe("");

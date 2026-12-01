@@ -90,7 +90,11 @@ function clamp(value: number, min: number, max: number) {
 function getLayoutLimits(layout: ComposeLayout) {
   const preset = getCameraFramePreset(layout);
   if (preset) {
-    const cyclic = preset.id === "grid-15" || preset.id === "masonry-9" || preset.id === "sonder-collage";
+    const cyclic =
+      preset.id === "grid-15"
+      || preset.id === "masonry-9"
+      || preset.id === "sonder-collage"
+      || preset.id === "film-roll-4";
     return { id: preset.id, name: preset.name, minPhotos: cyclic ? 1 : preset.count, maxPhotos: preset.count };
   }
   if (layout === "diptych") return { id: layout, name: "Diptych", minPhotos: 2, maxPhotos: 2 };
@@ -367,12 +371,17 @@ export function ComposeScreen({
             || draft.layout === "cinema-poster"
             || draft.layout === "editorial-letter"
             || draft.layout === "quad-strip"
+            || draft.layout === "layered-note"
             || draft.layout === "sonder-collage"
           ) {
             loads.push(document.fonts.load('italic 16px "Instrument Serif"'));
-            if (draft.layout === "sonder-collage") {
-              loads.push(document.fonts.load('400 24px "Instrument Serif"'));
-            }
+          }
+          if (
+            draft.layout === "editorial-essay"
+            || draft.layout === "knockout-poster"
+            || draft.layout === "sonder-collage"
+          ) {
+            loads.push(document.fonts.load('400 24px "Instrument Serif"'));
           }
           if (
             draft.titleFont === "handwritten"
