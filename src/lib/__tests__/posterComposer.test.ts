@@ -11,13 +11,14 @@ import {
   getInstantCardRect,
   getPaperHex,
   getPosterRatio,
+  getPresetPhotoBounds,
   isDarkPaper,
 } from "../framePresets";
 import { VIDEO_CADENCES, VIDEO_PRESETS, createVideoPresetRecipe } from "../videoPresets";
 
 describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text zones", () => {
-  it("exposes 61 unified frame presets across Film, Cinema, Editorial, Strip, and Archive", () => {
-    expect(CAMERA_FRAME_PRESETS).toHaveLength(61);
+  it("exposes 70 unified frame presets across Film, Cinema, Editorial, Strip, and Archive", () => {
+    expect(CAMERA_FRAME_PRESETS).toHaveLength(70);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "film").map((p) => p.id)).toEqual([
       "sprocket-135",
       "over-sprocket",
@@ -37,6 +38,8 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       "darkroom-strip",
       "negative-roll",
       "amber-120",
+      "twin-instant",
+      "taped-polaroid",
     ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "cinema").map((p) => p.id)).toEqual([
       "cinema",
@@ -48,6 +51,7 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       "cinema-cutout",
       "cinema-reel",
       "cinema-triptych",
+      "vinyl-sleeve",
     ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "editorial").map((p) => p.id)).toEqual([
       "chroniques",
@@ -67,6 +71,8 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       "carousel-3",
       "magazine-spread",
       "knockout-poster",
+      "folded-litho",
+      "horizon-triptych",
     ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "strip").map((p) => p.id)).toEqual([
       "photobooth-4",
@@ -77,6 +83,8 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       "quad-strip",
       "film-roll-4",
       "trip-overlay",
+      "weekly-reel",
+      "scrapbook-dump",
     ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "archive").map((p) => p.id)).toEqual([
       "monolith",
@@ -88,10 +96,12 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       "masonry-9",
       "grid-15",
       "sonder-collage",
+      "circle-dump",
+      "archive-365",
     ]);
 
     // Zero hardcoded placeholder titles on preset metadata & zero banned third-party brands in starter copy
-    const bannedBrands = /\b(pantone|kodak|polaroid|dot\s*studio|swipe|netflix|letterboxd|fujifilm|ilford|past\s*lives|celine\s*song|themanagegram|celia|massimo\s*dutti)\b/i;
+    const bannedBrands = /\b(pantone|kodak|polaroid|dot\s*studio|swipe|netflix|letterboxd|fujifilm|ilford|past\s*lives|celine\s*song|themanagegram|celia|massimo\s*dutti|ikea|interscope|nothing\s*records|naruto)\b/i;
     for (const preset of CAMERA_FRAME_PRESETS) {
       expect(preset.title).toBe("");
       expect(preset.subtitle).toBe("");
@@ -231,6 +241,50 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       const recipe = createVideoPresetRecipe(preset);
       expect(recipe.stock).toBe(preset.stock);
       expect(recipe.engineVersion).toBe(3);
+    }
+  });
+
+  it("supports dynamic circular photo tokens on circle-dump and rich editable zones across all 9 new templates", () => {
+    const bounds = getPresetPhotoBounds("circle-dump");
+    expect(bounds).toEqual({ min: 1, max: 32, defaultCount: 13 });
+
+    for (const aspect of ["4:5", "3:4", "9:16", "1:1"] as const) {
+      const ratio = getPosterRatio(aspect);
+      // Default (undefined) renders backdrop + 12 curated circular tokens = 13 slots
+      const defSlots = getComposedSlotRects("circle-dump", aspect);
+      expect(defSlots).toHaveLength(13);
+      expect(defSlots[0]).toEqual({ x: 0, y: 0, w: 1, h: 1 });
+      for (const circle of defSlots.slice(1)) {
+        expect(circle.shape).toBe("circle");
+        expect(circle.radius).toBe(0.5);
+        expect((circle.w / circle.h) * ratio).toBeCloseTo(1.0, 2);
+      }
+
+      // Dynamic counts up to 32 (backdrop + 31 unique calendar cells)
+      const fullSlots = getComposedSlotRects("circle-dump", aspect, 32);
+      expect(fullSlots).toHaveLength(32);
+      const smallSlots = getComposedSlotRects("circle-dump", aspect, 5);
+      expect(smallSlots).toHaveLength(5);
+    }
+
+    const newNine = [
+      ["folded-litho", 1, 5],
+      ["weekly-reel", 8, 3],
+      ["horizon-triptych", 4, 3],
+      ["twin-instant", 2, 1],
+      ["scrapbook-dump", 7, 6],
+      ["circle-dump", 13, 2],
+      ["archive-365", 11, 10],
+      ["taped-polaroid", 2, 6],
+      ["vinyl-sleeve", 2, 3],
+    ] as const;
+
+    for (const [id, expectedSlots, expectedZones] of newNine) {
+      const spec = getCameraFramePreset(id);
+      expect(spec).toBeDefined();
+      expect(spec!.count).toBe(expectedSlots);
+      expect(getComposedSlotRects(id, spec!.aspect)).toHaveLength(expectedSlots);
+      expect(getComposedTextZones(id, spec!.aspect)).toHaveLength(expectedZones);
     }
   });
 });

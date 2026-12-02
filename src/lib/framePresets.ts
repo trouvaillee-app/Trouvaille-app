@@ -17,6 +17,8 @@ export interface TemplateSlotRect {
   h: number;
   /** Optional corner radius as a fraction of container width */
   radius?: number;
+  /** Optional circular slot mask (used by circular calendar/dot templates) */
+  shape?: "circle";
 }
 
 export interface TemplateTextZone {
@@ -1307,6 +1309,232 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
       { x: 0, y: 0.77, w: 0.54, h: 0.23 },
     ],
   },
+  {
+    id: "folded-litho",
+    name: "Folded Zine",
+    title: "",
+    subtitle: "",
+    description: "Full-bleed vintage lithograph with 4-quadrant paper fold creases, linen grain, cursive signature, and crimson editorial credits.",
+    category: "editorial",
+    count: 1,
+    aspect: "3:4",
+    allowedAspects: ["3:4", "4:5", "9:16", "1:1"],
+    photoRatio: 3 / 4,
+    defaultTone: "ivory",
+    previewBg: "#1c3348",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [{ x: 0, y: 0, w: 1, h: 1 }],
+  },
+  {
+    id: "weekly-reel",
+    name: "Weekly Reel",
+    title: "",
+    subtitle: "",
+    description: "Dark top index bar with six mini square daily thumbs and vertical rotated day labels above two full-width stacked cinema frames.",
+    category: "strip",
+    count: 8,
+    minPhotos: 1,
+    maxPhotos: 8,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 1.65,
+    defaultTone: "black",
+    previewBg: "#131314",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.018, y: 0.224, w: 0.139, h: 0.078 },
+      { x: 0.183, y: 0.224, w: 0.139, h: 0.078 },
+      { x: 0.348, y: 0.224, w: 0.139, h: 0.078 },
+      { x: 0.513, y: 0.224, w: 0.139, h: 0.078 },
+      { x: 0.678, y: 0.224, w: 0.139, h: 0.078 },
+      { x: 0.843, y: 0.224, w: 0.139, h: 0.078 },
+      { x: 0, y: 0.322, w: 1, h: 0.337 },
+      { x: 0, y: 0.663, w: 1, h: 0.337 },
+    ],
+  },
+  {
+    id: "horizon-triptych",
+    name: "Horizon Triptych",
+    title: "",
+    subtitle: "",
+    description: "Full-bleed atmospheric sky backdrop crowned with airy serif typography above three centered stacked panoramic photo strips.",
+    category: "editorial",
+    count: 4,
+    minPhotos: 1,
+    maxPhotos: 4,
+    aspect: "3:4",
+    allowedAspects: ["3:4", "4:5", "9:16", "1:1"],
+    photoRatio: 3.4,
+    defaultTone: "ivory",
+    previewBg: "#4979a8",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0, y: 0, w: 1, h: 1 },
+      { x: 0.2075, y: 0.415, w: 0.585, h: 0.127 },
+      { x: 0.2075, y: 0.556, w: 0.585, h: 0.127 },
+      { x: 0.2075, y: 0.697, w: 0.585, h: 0.127 },
+    ],
+  },
+  {
+    id: "twin-instant",
+    name: "Twin Instant",
+    title: "",
+    subtitle: "",
+    description: "Minimalist white museum sheet holding two vertically stacked square matte instant prints overlapping cleanly at the seam.",
+    category: "film",
+    count: 2,
+    minPhotos: 1,
+    maxPhotos: 2,
+    aspect: "1:1",
+    allowedAspects: ["1:1", "4:5", "3:4", "9:16"],
+    photoRatio: 1,
+    defaultTone: "white",
+    previewBg: "#ffffff",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.314, y: 0.071, w: 0.372, h: 0.372 },
+      { x: 0.314, y: 0.481, w: 0.372, h: 0.372 },
+    ],
+  },
+  {
+    id: "scrapbook-dump",
+    name: "Scrapbook Dump",
+    title: "",
+    subtitle: "",
+    description: "Ambient full-bleed backdrop layered with six staggered tilted instant prints, metallic binder clip, postage stamp, and studio accents.",
+    category: "strip",
+    count: 7,
+    minPhotos: 1,
+    maxPhotos: 7,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 1,
+    defaultTone: "ivory",
+    previewBg: "#3d3b34",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0, y: 0, w: 1, h: 1 },
+      { x: 0.52, y: 0.11, w: 0.35, h: 0.2 },
+      { x: 0.12, y: 0.18, w: 0.35, h: 0.2 },
+      { x: 0.1, y: 0.44, w: 0.35, h: 0.2 },
+      { x: 0.54, y: 0.45, w: 0.35, h: 0.2 },
+      { x: 0.35, y: 0.31, w: 0.35, h: 0.2 },
+      { x: 0.31, y: 0.63, w: 0.35, h: 0.2 },
+    ],
+  },
+  {
+    id: "circle-dump",
+    name: "Monthly Dots",
+    title: "",
+    subtitle: "",
+    description: "Full-bleed backdrop overlaid with a 7-column calendar scatter of circular photo tokens framed in crisp warm-white rings.",
+    category: "archive",
+    count: 13,
+    minPhotos: 1,
+    maxPhotos: 32,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "9:16"],
+    photoRatio: 1,
+    defaultTone: "black",
+    previewBg: "#25211d",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0, y: 0, w: 1, h: 1 },
+      { x: 0.217, y: 0.369, w: 0.086, h: 0.069, radius: 0.5, shape: "circle" },
+      { x: 0.457, y: 0.369, w: 0.086, h: 0.069, radius: 0.5, shape: "circle" },
+      { x: 0.697, y: 0.369, w: 0.086, h: 0.069, radius: 0.5, shape: "circle" },
+      { x: 0.817, y: 0.369, w: 0.086, h: 0.069, radius: 0.5, shape: "circle" },
+      { x: 0.097, y: 0.467, w: 0.086, h: 0.069, radius: 0.5, shape: "circle" },
+      { x: 0.577, y: 0.467, w: 0.086, h: 0.069, radius: 0.5, shape: "circle" },
+      { x: 0.337, y: 0.565, w: 0.086, h: 0.069, radius: 0.5, shape: "circle" },
+      { x: 0.457, y: 0.565, w: 0.086, h: 0.069, radius: 0.5, shape: "circle" },
+      { x: 0.817, y: 0.565, w: 0.086, h: 0.069, radius: 0.5, shape: "circle" },
+      { x: 0.217, y: 0.663, w: 0.086, h: 0.069, radius: 0.5, shape: "circle" },
+      { x: 0.697, y: 0.663, w: 0.086, h: 0.069, radius: 0.5, shape: "circle" },
+      { x: 0.337, y: 0.761, w: 0.086, h: 0.069, radius: 0.5, shape: "circle" },
+    ],
+  },
+  {
+    id: "archive-365",
+    name: "Archive 365",
+    title: "",
+    subtitle: "",
+    description: "Atmospheric stone-tinted annual recap framing an 11-photo editorial mosaic around a central hero with archive pills and year counter.",
+    category: "archive",
+    count: 11,
+    minPhotos: 1,
+    maxPhotos: 11,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 0.85,
+    defaultTone: "black",
+    previewBg: "#2e2d27",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0.124, y: 0.214, w: 0.172, h: 0.166 },
+      { x: 0.084, y: 0.392, w: 0.212, h: 0.154 },
+      { x: 0.124, y: 0.558, w: 0.172, h: 0.166 },
+      { x: 0.31, y: 0.184, w: 0.214, h: 0.17 },
+      { x: 0.31, y: 0.366, w: 0.398, h: 0.22 },
+      { x: 0.31, y: 0.598, w: 0.158, h: 0.1 },
+      { x: 0.482, y: 0.598, w: 0.162, h: 0.118 },
+      { x: 0.538, y: 0.2, w: 0.258, h: 0.072 },
+      { x: 0.538, y: 0.282, w: 0.284, h: 0.072 },
+      { x: 0.722, y: 0.366, w: 0.188, h: 0.22 },
+      { x: 0.658, y: 0.598, w: 0.258, h: 0.104 },
+    ],
+  },
+  {
+    id: "taped-polaroid",
+    name: "Taped Note",
+    title: "",
+    subtitle: "",
+    description: "Full-bleed backdrop paired with a gently tilted rounded instant card pinned by fibrous washi tape, handwritten quote, and hairline bars.",
+    category: "film",
+    count: 2,
+    minPhotos: 1,
+    maxPhotos: 2,
+    aspect: "3:4",
+    allowedAspects: ["3:4", "4:5", "9:16", "1:1"],
+    photoRatio: 1.2,
+    defaultTone: "white",
+    previewBg: "#282e24",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0, y: 0, w: 1, h: 1 },
+      { x: 0.223, y: 0.23, w: 0.554, h: 0.326, radius: 0.012 },
+    ],
+  },
+  {
+    id: "vinyl-sleeve",
+    name: "Vinyl Sleeve",
+    title: "",
+    subtitle: "",
+    description: "Matte charcoal studio mount holding a square split-photo vinyl back sleeve with tracked uppercase title, colophon, and crisp barcode.",
+    category: "cinema",
+    count: 2,
+    minPhotos: 1,
+    maxPhotos: 2,
+    aspect: "1:1",
+    allowedAspects: ["1:1", "4:5", "3:4", "9:16"],
+    photoRatio: 1.7,
+    defaultTone: "black",
+    previewBg: "#2d2e30",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.125, y: 0.125, w: 0.75, h: 0.311 },
+      { x: 0.125, y: 0.436, w: 0.75, h: 0.439 },
+    ],
+  },
 ] as const;
 
 /**
@@ -1988,6 +2216,165 @@ export function getSonderCardRect(aspect: PosterAspect): TemplateSlotRect {
     y: (1 - h) / 2 - 0.006,
     w,
     h,
+  };
+}
+
+export function getTwinInstantCards(aspect: PosterAspect): {
+  card: TemplateSlotRect;
+  photo: TemplateSlotRect;
+}[] {
+  const ratio = getPosterRatio(aspect);
+  // Vertically stacked square matte instant prints overlapping cleanly at the mid seam
+  const sideFrac = 0.072;
+  const photoFrac = 1 - sideFrac * 2; // 0.856
+  const chinFrac = 0.245;
+  const totalRatioUnits = sideFrac + photoFrac + sideFrac * 0.22 + sideFrac + photoFrac + chinFrac;
+  const cardW = Math.min(0.68, 0.92 / (ratio * totalRatioUnits));
+  const sidePadX = cardW * sideFrac;
+  const topPadY = cardW * sideFrac * ratio;
+  const photoW = cardW * photoFrac;
+  const photoH = photoW * ratio;
+  const chinH = cardW * chinFrac * ratio;
+  const card1H = topPadY + photoH + chinH * 0.58;
+  const card2H = topPadY + photoH + chinH;
+  const totalH = (topPadY + photoH + topPadY * 0.22) + card2H;
+  const x = (1 - cardW) / 2;
+  const card1Y = Math.max(0.024, (1 - totalH) / 2);
+  const card2Y = card1Y + topPadY + photoH + topPadY * 0.22;
+  return [
+    {
+      card: { x, y: card1Y, w: cardW, h: card1H, radius: 0.002 },
+      photo: { x: x + sidePadX, y: card1Y + topPadY, w: photoW, h: photoH },
+    },
+    {
+      card: { x, y: card2Y, w: cardW, h: card2H, radius: 0.002 },
+      photo: { x: x + sidePadX, y: card2Y + topPadY, w: photoW, h: photoH },
+    },
+  ];
+}
+
+export function getScrapbookCards(aspect: PosterAspect): (TemplateSlotRect & {
+  angle: number;
+  photo: TemplateSlotRect;
+  frameNum: string;
+})[] {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(ratio <= 0.62 ? 0.41 : 0.355, 0.285, 88 / 106, ratio);
+  const defs: readonly { cx: number; cy: number; angle: number; num: string }[] = [
+    { cx: 0.695, cy: 0.208, angle: -0.105, num: "01" },
+    { cx: 0.3, cy: 0.286, angle: 0.088, num: "02" },
+    { cx: 0.278, cy: 0.548, angle: -0.075, num: "03" },
+    { cx: 0.722, cy: 0.558, angle: 0.115, num: "04" },
+    { cx: 0.522, cy: 0.418, angle: 0.055, num: "05" },
+    { cx: 0.482, cy: 0.738, angle: -0.04, num: "06" },
+  ];
+  return defs.map((d) => {
+    const x = Math.max(0.02, Math.min(0.98 - w, d.cx - w / 2));
+    const y = Math.max(0.06, Math.min(0.88 - h, d.cy - h / 2));
+    return {
+      x,
+      y,
+      w,
+      h,
+      radius: 0.003,
+      angle: d.angle,
+      frameNum: d.num,
+      photo: {
+        x: x + w * 0.068,
+        y: y + h * 0.06,
+        w: w * 0.864,
+        h: h * 0.71,
+        radius: 0.002,
+      },
+    };
+  });
+}
+
+/** 31 unique [row, col] calendar cells across 5x7 (Sun..Sat) ordered from iconic airy scatter to full month. */
+export const CIRCLE_DUMP_CELLS: readonly [number, number][] = [
+  [0, 1], [0, 3], [0, 5], [0, 6],
+  [1, 0], [1, 4],
+  [2, 2], [2, 3], [2, 6],
+  [3, 1], [3, 5],
+  [4, 2],
+  [0, 2], [0, 4],
+  [1, 1], [1, 3], [1, 5],
+  [2, 0], [2, 4],
+  [3, 2], [3, 4], [3, 6],
+  [4, 0], [4, 1],
+  [0, 0], [1, 2], [1, 6], [2, 1], [2, 5], [3, 0], [3, 3],
+];
+
+export function getCircleDumpGrid(aspect: PosterAspect) {
+  const ratio = getPosterRatio(aspect);
+  const gridW = 0.84;
+  const startX = (1 - gridW) / 2;
+  const stepX = gridW / 7;
+  const maxGridH = ratio <= 0.62 ? 0.42 : 0.49;
+  const stepY = Math.min(maxGridH / 5, stepX * ratio * 1.18);
+  const diamX = Math.min(stepX * 0.72, (stepY * 0.8) / ratio);
+  const diamY = diamX * ratio;
+  const startY = ratio <= 0.62 ? 0.365 : 0.355;
+  return { startX, startY, gridW, stepX, stepY, diamX, diamY };
+}
+
+export function getArchive365Slots(aspect: PosterAspect): TemplateSlotRect[] {
+  const ratio = getPosterRatio(aspect);
+  // Keep vertical rhythm tight & crisp across 9:16, 4:5, and 3:4
+  const yScale = ratio <= 0.62 ? 1 : 0.96;
+  const yOff = ratio <= 0.62 ? 0 : 0.012;
+  const mapY = (y: number, h: number) => ({ y: yOff + y * yScale, h: h * yScale });
+  return [
+    { x: 0.124, ...mapY(0.214, 0.166), w: 0.172 },
+    { x: 0.084, ...mapY(0.392, 0.154), w: 0.212 },
+    { x: 0.124, ...mapY(0.558, 0.166), w: 0.172 },
+    { x: 0.31, ...mapY(0.184, 0.17), w: 0.214 },
+    { x: 0.31, ...mapY(0.366, 0.22), w: 0.398 },
+    { x: 0.31, ...mapY(0.598, 0.1), w: 0.158 },
+    { x: 0.482, ...mapY(0.598, 0.118), w: 0.162 },
+    { x: 0.538, ...mapY(0.2, 0.072), w: 0.258 },
+    { x: 0.538, ...mapY(0.282, 0.072), w: 0.284 },
+    { x: 0.722, ...mapY(0.366, 0.22), w: 0.188 },
+    { x: 0.658, ...mapY(0.598, 0.104), w: 0.258 },
+  ];
+}
+
+export function getTapedPolaroidCard(aspect: PosterAspect): TemplateSlotRect & {
+  angle: number;
+  photo: TemplateSlotRect;
+} {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(ratio >= 0.95 ? 0.56 : 0.64, 0.62, 0.78, ratio);
+  const x = (1 - w) / 2;
+  const y = (1 - h) / 2 + 0.006;
+  const padX = w * 0.068;
+  const padTop = h * 0.056;
+  return {
+    x,
+    y,
+    w,
+    h,
+    radius: 0.024,
+    angle: -0.055,
+    photo: {
+      x: x + padX,
+      y: y + padTop,
+      w: w - padX * 2,
+      h: h * 0.53,
+      radius: 0.012,
+    },
+  };
+}
+
+export function getVinylSleeveCard(aspect: PosterAspect): TemplateSlotRect & { splitFrac: number } {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(0.75, 0.75, 1, ratio);
+  return {
+    x: (1 - w) / 2,
+    y: (1 - h) / 2,
+    w,
+    h,
+    splitFrac: 0.415,
   };
 }
 
@@ -2739,6 +3126,78 @@ export function getComposedSlotRects(
         { x: 0.48, y: 0.52, w: 0.52, h: 0.48 },
         { x: 0, y: 0.77, w: 0.54, h: 0.23 },
       ];
+    case "folded-litho":
+      return [{ x: 0, y: 0, w: 1, h: 1 }];
+    case "weekly-reel": {
+      const headerH = ratio <= 0.62 ? 0.322 : 0.355;
+      const padX = 0.018;
+      const gapX = 0.026;
+      const thumbW = (1 - padX * 2 - gapX * 5) / 6;
+      const thumbH = Math.min(headerH * 0.34, thumbW * ratio);
+      const thumbY = headerH - thumbH - 0.02;
+      const seam = 0.004;
+      const heroH = (1 - headerH - seam) / 2;
+      return [
+        ...Array.from({ length: 6 }, (_, i) => ({
+          x: padX + i * (thumbW + gapX),
+          y: thumbY,
+          w: thumbW,
+          h: thumbH,
+        })),
+        { x: 0, y: headerH, w: 1, h: heroH },
+        { x: 0, y: headerH + heroH + seam, w: 1, h: 1 - (headerH + heroH + seam) },
+      ];
+    }
+    case "horizon-triptych": {
+      const stripW = ratio <= 0.62 ? 0.64 : 0.585;
+      const stripX = (1 - stripW) / 2;
+      const stripH = Math.min(0.135, (stripW * ratio) / 3.45);
+      const gapY = 0.014;
+      const startY = ratio <= 0.62 ? 0.43 : 0.415;
+      return [
+        { x: 0, y: 0, w: 1, h: 1 },
+        ...[0, 1, 2].map((i) => ({
+          x: stripX,
+          y: startY + i * (stripH + gapY),
+          w: stripW,
+          h: stripH,
+        })),
+      ];
+    }
+    case "twin-instant":
+      return getTwinInstantCards(aspect).map((item) => item.photo);
+    case "scrapbook-dump":
+      return [
+        { x: 0, y: 0, w: 1, h: 1 },
+        ...getScrapbookCards(aspect).map((c) => c.photo),
+      ];
+    case "circle-dump": {
+      const { startX, startY, stepX, stepY, diamX, diamY } = getCircleDumpGrid(aspect);
+      const circleCount = photoCount === undefined ? 12 : photoCount <= 1 ? 6 : Math.min(31, photoCount - 1);
+      const circles: TemplateSlotRect[] = CIRCLE_DUMP_CELLS.slice(0, circleCount).map(([row, col]) => ({
+        x: startX + col * stepX + (stepX - diamX) / 2,
+        y: startY + row * stepY + (stepY - diamY) / 2,
+        w: diamX,
+        h: diamY,
+        radius: 0.5,
+        shape: "circle",
+      }));
+      return [{ x: 0, y: 0, w: 1, h: 1 }, ...circles];
+    }
+    case "archive-365":
+      return getArchive365Slots(aspect);
+    case "taped-polaroid": {
+      const card = getTapedPolaroidCard(aspect);
+      return [{ x: 0, y: 0, w: 1, h: 1 }, card.photo];
+    }
+    case "vinyl-sleeve": {
+      const sleeve = getVinylSleeveCard(aspect);
+      const topH = sleeve.h * sleeve.splitFrac;
+      return [
+        { x: sleeve.x, y: sleeve.y, w: sleeve.w, h: topH },
+        { x: sleeve.x, y: sleeve.y + topH, w: sleeve.w, h: sleeve.h - topH },
+      ];
+    }
     case "poster":
       return [{ x: 0.035, y: 0.028, w: 0.93, h: 0.78 }];
     case "diptych":
@@ -4521,6 +4980,478 @@ export function getComposedTextZones(
         },
       ];
     }
+    case "folded-litho":
+      return [
+        {
+          id: "title",
+          label: "Signature Title",
+          placeholder: "Maren\nSorel",
+          defaultText: "Maren\nSorel",
+          multiline: true,
+          maxLength: 36,
+          x: 0.22,
+          y: 0.45,
+          w: 0.56,
+          h: 0.16,
+        },
+        {
+          id: "kicker",
+          label: "Crimson Kicker",
+          placeholder: "ARCHIVE EDITION\nMAREN SOREL",
+          defaultText: "ARCHIVE EDITION\nMAREN SOREL",
+          multiline: true,
+          maxLength: 56,
+          x: 0.03,
+          y: 0.74,
+          w: 0.46,
+          h: 0.095,
+        },
+        {
+          id: "subhead",
+          label: "Serif Subhead",
+          placeholder: "COASTAL STUDIES",
+          defaultText: "COASTAL STUDIES",
+          maxLength: 36,
+          x: 0.03,
+          y: 0.855,
+          w: 0.48,
+          h: 0.045,
+        },
+        {
+          id: "subtitle",
+          label: "Left Description",
+          placeholder: "LITHOGRAPHS AND\nSILVER PRINTS",
+          defaultText: "LITHOGRAPHS AND\nSILVER PRINTS",
+          multiline: true,
+          maxLength: 64,
+          x: 0.03,
+          y: 0.905,
+          w: 0.48,
+          h: 0.075,
+        },
+        {
+          id: "credits",
+          label: "Right Credits",
+          placeholder: "EDITION 04\n+MONOGRAPH\nFIELD ARCHIVE",
+          defaultText: "EDITION 04\n+MONOGRAPH\nFIELD ARCHIVE",
+          multiline: true,
+          maxLength: 72,
+          x: 0.56,
+          y: 0.89,
+          w: 0.41,
+          h: 0.09,
+        },
+      ];
+    case "weekly-reel":
+      return [
+        {
+          id: "days",
+          label: "Day Labels (6, | separated)",
+          placeholder: "thursday | wednesday | saturday | monday | tuesday | sunday",
+          defaultText: "thursday | wednesday | saturday | monday | tuesday | sunday",
+          maxLength: 96,
+          x: 0.02,
+          y: 0.04,
+          w: 0.96,
+          h: 0.11,
+        },
+        {
+          id: "subtitle",
+          label: "Author / Series Credit",
+          placeholder: "Clara Lindqvist",
+          defaultText: "Clara Lindqvist",
+          maxLength: 36,
+          x: 0.04,
+          y: 0.15,
+          w: 0.92,
+          h: 0.065,
+        },
+        {
+          id: "title",
+          label: "Optional Bottom Note",
+          placeholder: "Optional caption",
+          maxLength: 42,
+          x: 0.16,
+          y: 0.92,
+          w: 0.68,
+          h: 0.06,
+        },
+      ];
+    case "horizon-triptych":
+      return [
+        {
+          id: "kicker",
+          label: "Top Kicker",
+          placeholder: "FIELD NOTES",
+          defaultText: "FIELD NOTES",
+          maxLength: 32,
+          x: 0.2,
+          y: 0.07,
+          w: 0.6,
+          h: 0.055,
+        },
+        {
+          id: "title",
+          label: "Editorial Title",
+          placeholder: "CLAIRE AND THEO",
+          defaultText: "CLAIRE AND THEO",
+          maxLength: 36,
+          x: 0.1,
+          y: 0.175,
+          w: 0.8,
+          h: 0.1,
+        },
+        {
+          id: "subtitle",
+          label: "Subtitle / Archive",
+          placeholder: "TROUVAILLE.ARCHIVE",
+          defaultText: "TROUVAILLE.ARCHIVE",
+          maxLength: 44,
+          x: 0.2,
+          y: 0.315,
+          w: 0.6,
+          h: 0.055,
+        },
+      ];
+    case "twin-instant": {
+      const [, bot] = getTwinInstantCards(aspect);
+      return [
+        {
+          id: "title",
+          label: "Chin Note",
+          placeholder: "Optional quiet note",
+          maxLength: 42,
+          x: bot.card.x + bot.card.w * 0.06,
+          y: bot.photo.y + bot.photo.h + 0.005,
+          w: bot.card.w * 0.88,
+          h: Math.max(0.05, bot.card.y + bot.card.h - (bot.photo.y + bot.photo.h) - 0.008),
+        },
+      ];
+    }
+    case "scrapbook-dump":
+      return [
+        {
+          id: "kicker",
+          label: "Top Kicker",
+          placeholder: "recap",
+          defaultText: "recap",
+          maxLength: 24,
+          x: 0.12,
+          y: 0.04,
+          w: 0.36,
+          h: 0.036,
+        },
+        {
+          id: "title",
+          label: "Scrapbook Title",
+          placeholder: "May Dumps",
+          defaultText: "May Dumps",
+          maxLength: 32,
+          x: 0.12,
+          y: 0.075,
+          w: 0.56,
+          h: 0.058,
+        },
+        {
+          id: "badge",
+          label: "Sticker Pill",
+          placeholder: "Take It\nEasy",
+          defaultText: "Take It\nEasy",
+          multiline: true,
+          maxLength: 28,
+          x: 0.34,
+          y: 0.14,
+          w: 0.28,
+          h: 0.075,
+        },
+        {
+          id: "signature",
+          label: "Print Chin Signature",
+          placeholder: "Atelier Roll",
+          defaultText: "Atelier Roll",
+          maxLength: 28,
+          x: 0.34,
+          y: 0.505,
+          w: 0.34,
+          h: 0.048,
+        },
+        {
+          id: "note",
+          label: "Cutout Quote",
+          placeholder: "Two quiet frames never meet\nby simple accident.",
+          defaultText: "Two quiet frames never meet\nby simple accident.",
+          multiline: true,
+          maxLength: 88,
+          x: 0.05,
+          y: 0.725,
+          w: 0.38,
+          h: 0.085,
+        },
+        {
+          id: "subtitle",
+          label: "Bottom Poetic Line",
+          placeholder: "hold on to the quiet light,\nand keep every frame worth remembering",
+          defaultText: "hold on to the quiet light,\nand keep every frame worth remembering",
+          multiline: true,
+          maxLength: 100,
+          x: 0.22,
+          y: 0.87,
+          w: 0.72,
+          h: 0.085,
+        },
+      ];
+    case "circle-dump": {
+      const grid = getCircleDumpGrid(aspect);
+      return [
+        {
+          id: "title",
+          label: "Month Dump Title",
+          placeholder: "june dump",
+          defaultText: "june dump",
+          maxLength: 28,
+          x: 0.2,
+          y: Math.max(0.12, grid.startY - grid.stepY * 1.65),
+          w: 0.6,
+          h: 0.065,
+        },
+        {
+          id: "subtitle",
+          label: "Optional Footer Note",
+          placeholder: "Optional caption",
+          maxLength: 48,
+          x: 0.16,
+          y: 0.88,
+          w: 0.68,
+          h: 0.07,
+        },
+      ];
+    }
+    case "archive-365":
+      return [
+        {
+          id: "kicker",
+          label: "Header Kicker",
+          placeholder: "Dokumentasi",
+          defaultText: "Dokumentasi",
+          maxLength: 28,
+          x: 0.08,
+          y: 0.085,
+          w: 0.42,
+          h: 0.036,
+        },
+        {
+          id: "pills",
+          label: "Header Pills (3, | separated)",
+          placeholder: "Galeri | Album | Camera",
+          defaultText: "Galeri | Album | Camera",
+          maxLength: 48,
+          x: 0.08,
+          y: 0.122,
+          w: 0.56,
+          h: 0.04,
+        },
+        {
+          id: "countNum",
+          label: "Item Count",
+          placeholder: "3504",
+          defaultText: "3504",
+          maxLength: 12,
+          x: 0.74,
+          y: 0.092,
+          w: 0.2,
+          h: 0.045,
+        },
+        {
+          id: "countLabel",
+          label: "Count Unit",
+          placeholder: "Item",
+          defaultText: "Item",
+          maxLength: 16,
+          x: 0.74,
+          y: 0.136,
+          w: 0.2,
+          h: 0.028,
+        },
+        {
+          id: "badge",
+          label: "Footer Badge",
+          placeholder: "Archives",
+          defaultText: "Archives",
+          maxLength: 22,
+          x: 0.08,
+          y: 0.768,
+          w: 0.26,
+          h: 0.034,
+        },
+        {
+          id: "title",
+          label: "Headline",
+          placeholder: "Memory",
+          defaultText: "Memory",
+          maxLength: 22,
+          x: 0.08,
+          y: 0.804,
+          w: 0.44,
+          h: 0.068,
+        },
+        {
+          id: "dateRange",
+          label: "Date Range",
+          placeholder: "January - December 2026",
+          defaultText: "January - December 2026",
+          maxLength: 36,
+          x: 0.08,
+          y: 0.872,
+          w: 0.42,
+          h: 0.032,
+        },
+        {
+          id: "dayCount",
+          label: "Day Ratio",
+          placeholder: "01/365",
+          defaultText: "01/365",
+          maxLength: 16,
+          x: 0.68,
+          y: 0.774,
+          w: 0.24,
+          h: 0.034,
+        },
+        {
+          id: "quote",
+          label: "Right Quote",
+          placeholder: "A photograph holds more than light and color...",
+          defaultText: "“A photograph holds more than light and color—it keeps the stillness of a moment alive.”",
+          multiline: true,
+          maxLength: 140,
+          x: 0.52,
+          y: 0.81,
+          w: 0.4,
+          h: 0.088,
+        },
+        {
+          id: "subtitle",
+          label: "Story Credit",
+          placeholder: "STORY BY TROUVAILLE",
+          defaultText: "STORY BY TROUVAILLE",
+          maxLength: 42,
+          x: 0.24,
+          y: 0.922,
+          w: 0.52,
+          h: 0.04,
+        },
+      ];
+    case "taped-polaroid": {
+      const card = getTapedPolaroidCard(aspect);
+      return [
+        {
+          id: "topLeft",
+          label: "Top Left Tag",
+          placeholder: "@TROUVAILLE.STUDIO",
+          defaultText: "@TROUVAILLE.STUDIO",
+          maxLength: 32,
+          x: 0.06,
+          y: 0.055,
+          w: 0.44,
+          h: 0.05,
+        },
+        {
+          id: "topRight",
+          label: "Top Right Date",
+          placeholder: "SUMMER 2026",
+          defaultText: "SUMMER 2026",
+          maxLength: 28,
+          x: 0.56,
+          y: 0.055,
+          w: 0.38,
+          h: 0.05,
+        },
+        {
+          id: "title",
+          label: "Handwritten Note",
+          placeholder: "Write a quiet note…",
+          defaultText: "Rest is vital for creativity — when you slow down and notice the light, every frame speaks.",
+          multiline: true,
+          maxLength: 160,
+          x: card.x + card.w * 0.07,
+          y: card.y + card.h * 0.61,
+          w: card.w * 0.86,
+          h: card.h * 0.24,
+        },
+        {
+          id: "subtitle",
+          label: "Signature",
+          placeholder: "xx, Clara",
+          defaultText: "xx, Clara",
+          maxLength: 36,
+          x: card.x + card.w * 0.36,
+          y: card.y + card.h * 0.85,
+          w: card.w * 0.56,
+          h: card.h * 0.1,
+        },
+        {
+          id: "botLeft",
+          label: "Bottom Left Link",
+          placeholder: "TROUVAILLE.APP",
+          defaultText: "TROUVAILLE.APP",
+          maxLength: 32,
+          x: 0.06,
+          y: 0.89,
+          w: 0.4,
+          h: 0.05,
+        },
+        {
+          id: "botRight",
+          label: "Bottom Right Note",
+          placeholder: "FROM THE STUDIO JOURNAL",
+          defaultText: "FROM THE STUDIO JOURNAL",
+          maxLength: 38,
+          x: 0.48,
+          y: 0.89,
+          w: 0.46,
+          h: 0.05,
+        },
+      ];
+    }
+    case "vinyl-sleeve": {
+      const sleeve = getVinylSleeveCard(aspect);
+      const splitY = sleeve.y + sleeve.h * sleeve.splitFrac;
+      return [
+        {
+          id: "title",
+          label: "Album Title",
+          placeholder: "THE QUIET SIDE",
+          defaultText: "THE QUIET SIDE",
+          maxLength: 34,
+          x: sleeve.x + sleeve.w * 0.02,
+          y: splitY + sleeve.h * 0.015,
+          w: sleeve.w * 0.62,
+          h: sleeve.h * 0.08,
+        },
+        {
+          id: "subtitle",
+          label: "Colophon Note",
+          placeholder: "℗ 2026 ATELIER ARCHIVE...",
+          defaultText: "℗ 2026 ATELIER ARCHIVE. ALL RIGHTS RESERVED.\nRECORDED ON 35MM ANALOG FILM. EDITION NO. 01.",
+          multiline: true,
+          maxLength: 140,
+          x: sleeve.x + sleeve.w * 0.26,
+          y: sleeve.y + sleeve.h * 0.86,
+          w: sleeve.w * 0.44,
+          h: sleeve.h * 0.09,
+        },
+        {
+          id: "catalog",
+          label: "Catalog Code",
+          placeholder: "TRV 026-2  UN 400",
+          defaultText: "TRV 026-2  UN 400  ATELIER",
+          maxLength: 36,
+          x: sleeve.x + sleeve.w * 0.26,
+          y: sleeve.y + sleeve.h * 0.945,
+          w: sleeve.w * 0.44,
+          h: sleeve.h * 0.05,
+        },
+      ];
+    }
     default:
       return [{
         id: "title",
@@ -4692,6 +5623,63 @@ const presetSamples: Partial<Record<CameraFramePreset, readonly (typeof STUDIO_R
     STUDIO_ROLL_PHOTOS[3],
     STUDIO_ROLL_PHOTOS[11],
   ],
+  "folded-litho": [STUDIO_ROLL_PHOTOS[9]],
+  "weekly-reel": [
+    STUDIO_ROLL_PHOTOS[5],
+    STUDIO_ROLL_PHOTOS[6],
+    STUDIO_ROLL_PHOTOS[7],
+    STUDIO_ROLL_PHOTOS[1],
+    STUDIO_ROLL_PHOTOS[2],
+    STUDIO_ROLL_PHOTOS[11],
+    STUDIO_ROLL_PHOTOS[10],
+    STUDIO_ROLL_PHOTOS[8],
+  ],
+  "horizon-triptych": [
+    STUDIO_ROLL_PHOTOS[4],
+    STUDIO_ROLL_PHOTOS[11],
+    STUDIO_ROLL_PHOTOS[9],
+    STUDIO_ROLL_PHOTOS[0],
+  ],
+  "twin-instant": [STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[9]],
+  "scrapbook-dump": [
+    STUDIO_ROLL_PHOTOS[7],
+    STUDIO_ROLL_PHOTOS[4],
+    STUDIO_ROLL_PHOTOS[5],
+    STUDIO_ROLL_PHOTOS[1],
+    STUDIO_ROLL_PHOTOS[10],
+    STUDIO_ROLL_PHOTOS[6],
+    STUDIO_ROLL_PHOTOS[8],
+  ],
+  "circle-dump": [
+    STUDIO_ROLL_PHOTOS[5],
+    STUDIO_ROLL_PHOTOS[6],
+    STUDIO_ROLL_PHOTOS[8],
+    STUDIO_ROLL_PHOTOS[10],
+    STUDIO_ROLL_PHOTOS[1],
+    STUDIO_ROLL_PHOTOS[2],
+    STUDIO_ROLL_PHOTOS[4],
+    STUDIO_ROLL_PHOTOS[7],
+    STUDIO_ROLL_PHOTOS[9],
+    STUDIO_ROLL_PHOTOS[11],
+    STUDIO_ROLL_PHOTOS[0],
+    STUDIO_ROLL_PHOTOS[3],
+    STUDIO_ROLL_PHOTOS[6],
+  ],
+  "archive-365": [
+    STUDIO_ROLL_PHOTOS[10],
+    STUDIO_ROLL_PHOTOS[5],
+    STUDIO_ROLL_PHOTOS[3],
+    STUDIO_ROLL_PHOTOS[11],
+    STUDIO_ROLL_PHOTOS[0],
+    STUDIO_ROLL_PHOTOS[9],
+    STUDIO_ROLL_PHOTOS[7],
+    STUDIO_ROLL_PHOTOS[4],
+    STUDIO_ROLL_PHOTOS[6],
+    STUDIO_ROLL_PHOTOS[1],
+    STUDIO_ROLL_PHOTOS[8],
+  ],
+  "taped-polaroid": [STUDIO_ROLL_PHOTOS[8], STUDIO_ROLL_PHOTOS[6]],
+  "vinyl-sleeve": [STUDIO_ROLL_PHOTOS[8], STUDIO_ROLL_PHOTOS[9]],
 };
 const samplePath = (file: string) => `/studio-roll/${file}.jpg`;
 

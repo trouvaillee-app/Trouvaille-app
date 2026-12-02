@@ -60,7 +60,11 @@ import {
 import { createDefaultRecipe, getFilmStock, getStocksForTab, type FilmDrawerTab } from "@/lib/filmStocks";
 import { FILM_MOODS } from "@/lib/filmMoods";
 import { FILM_TONES } from "@/lib/filmTones";
-import { renderComposedPieceToDataUrl, type ComposeRenderOptions } from "@/lib/posterComposer";
+import {
+  renderComposedPieceToCanvas,
+  renderComposedPieceToDataUrl,
+  type ComposeRenderOptions,
+} from "@/lib/posterComposer";
 import {
   buildAudioPlan,
   collectUniqueVideos,
@@ -184,6 +188,12 @@ function clamp(value: number, min: number, max: number) {
   return Math.max(min, Math.min(max, value));
 }
 
+function photoSourceSignature(src?: string): string {
+  if (!src) return "";
+  if (src.length <= 96) return src;
+  return `${src.slice(0, 48)}:${src.length}:${src.slice(-24)}`;
+}
+
 function getLayoutLimits(layout: ComposeLayout) {
   const preset = getCameraFramePreset(layout);
   const bounds = getPresetPhotoBounds(layout);
@@ -286,6 +296,10 @@ export function ComposeScreen({
   const fileInput = useRef<HTMLInputElement>(null);
   const videoFileInput = useRef<HTMLInputElement>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewImageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const staticRenderGenRef = useRef(0);
+  const staticRenderChainRef = useRef<Promise<void>>(Promise.resolve());
   const sessionRef = useRef<ComposeVideoSession | null>(null);
   const offsetsRef = useRef<Record<string, PhotoCropOffset> | undefined>(draft.photoOffsets);
   const exportAbortRef = useRef<AbortController | null>(null);
@@ -311,6 +325,13 @@ export function ComposeScreen({
     window.clearTimeout(textHintTimer.current);
     for (const id of scrollResetTimersRef.current) window.clearTimeout(id);
     exportAbortRef.current?.abort();
+    staticRenderGenRef.current += 1;
+    if (previewCanvasRef.current) {
+      previewCanvasRef.current.width = 0;
+      previewCanvasRef.current.height = 0;
+      previewCanvasRef.current = null;
+    }
+    previewImageCacheRef.current.clear();
   }, []);
 
   useEffect(() => {
@@ -322,7 +343,7 @@ export function ComposeScreen({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [categoryMenuOpen]);
 
-  const selectedLayout = getLayoutLimits(draft.layout);
+  const selectedLayout = useMemo(() => getLayoutLimits(draft.layout), [draft.layout]);
   const framePreset = getCameraFramePreset(draft.layout);
   const allowedAspects = useMemo(() => getAllowedAspects(draft.layout), [draft.layout]);
   const supportsPaper = !framePreset || Boolean(framePreset.supportsPaper);
@@ -421,23 +442,48 @@ export function ComposeScreen({
     }
   };
 
-  const renderKey = JSON.stringify([
-    draft.layout,
-    draft.aspect,
-    draft.titleFont,
-    activePaperTone,
-    showTitle,
-    showCredits,
-    authorHandle ?? "",
-    draft.stockOverride ?? "",
-    draft.moodOverride ?? "",
-    draft.toneOverride ?? "",
-    draft.photoOffsets ?? {},
-    effectiveTitle,
-    effectiveSubtitle,
-    effectiveTextFields,
-    usedPhotos.map((photo) => [photo.id, photo.recipe]),
-  ]);
+  const renderKey = useMemo(
+    () => JSON.stringify([
+      draft.layout,
+      draft.aspect,
+      draft.titleFont,
+      activePaperTone,
+      showTitle,
+      showCredits,
+      authorHandle ?? "",
+      draft.stockOverride ?? "",
+      draft.moodOverride ?? "",
+      draft.toneOverride ?? "",
+      draft.photoOffsets ?? {},
+      effectiveTitle,
+      effectiveSubtitle,
+      effectiveTextFields,
+      usedPhotos.map((photo) => [
+        photo.id,
+        photoSourceSignature(photo.originalDataUrl),
+        photoSourceSignature(photo.subjectMaskDataUrl),
+        photo.captureRotation ?? 0,
+        photo.recipe,
+      ]),
+    ]),
+    [
+      draft.layout,
+      draft.aspect,
+      draft.titleFont,
+      activePaperTone,
+      showTitle,
+      showCredits,
+      authorHandle,
+      draft.stockOverride,
+      draft.moodOverride,
+      draft.toneOverride,
+      draft.photoOffsets,
+      effectiveTitle,
+      effectiveSubtitle,
+      effectiveTextFields,
+      usedPhotos,
+    ],
+  );
 
   const uniqueVideos = useMemo(() => collectUniqueVideos(usedPhotos, Infinity), [usedPhotos]);
   const hasVideo = uniqueVideos.length > 0;
@@ -574,59 +620,6 @@ export function ComposeScreen({
     return () => window.clearTimeout(textHintTimer.current);
   }, [draft.layout, showTitle, textZones]);
 
-  // Static photo-only preview (0% idle CPU when no video is in the piece)
-  useEffect(() => {
-    if (waitingForPhotos || hasVideo) return;
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      try {
-        logos ??= Promise.all([loadLogo("/logo-dark.png"), loadLogo("/logo-light.png")]);
-        const [logoDark, logoLight] = await logos;
-        await ensureComposeFontsLoaded(draft.layout, draft.titleFont);
-        if (cancelled) return;
-        const url = await renderComposedPieceToDataUrl({
-          layout: draft.layout,
-          aspect: draft.aspect,
-          title: effectiveTitle,
-          subtitle: effectiveSubtitle,
-          textFields: showTitle ? effectiveTextFields : undefined,
-          showTitle,
-          authorHandle,
-          titleFont: draft.titleFont,
-          paperTone: activePaperTone,
-          showCredits,
-          photoOffsets: draft.photoOffsets,
-          highRes: highResExport,
-          photos: usedPhotos,
-          logoDark,
-          logoLight,
-        });
-        if (!url) throw new Error("Preview unavailable");
-        if (!cancelled) setPreview({ key: renderKey, url });
-      } catch {
-        if (!cancelled) setFailedKey(renderKey);
-      }
-    }, 75);
-    return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [
-    draft.layout,
-    draft.aspect,
-    draft.titleFont,
-    draft.photoOffsets,
-    activePaperTone,
-    showTitle,
-    showCredits,
-    authorHandle,
-    highResExport,
-    waitingForPhotos,
-    hasVideo,
-    renderKey,
-    effectiveTitle,
-    effectiveSubtitle,
-    effectiveTextFields,
-    usedPhotos,
-  ]);
-
   const buildRenderOptions = (
     logoDark: HTMLImageElement | null,
     logoLight: HTMLImageElement | null,
@@ -649,10 +642,62 @@ export function ComposeScreen({
     logoLight,
   });
 
-  // Live 540px mixed photo+video preview session (mounted ONLY when >=1 video is in draft)
   const latestRenderOptsRef = useRef(buildRenderOptions);
   latestRenderOptsRef.current = buildRenderOptions;
 
+  // Static photo-only preview (0% idle CPU when no video is in the piece; serialized on a single reusable canvas)
+  useEffect(() => {
+    if (waitingForPhotos || hasVideo) return;
+    const gen = ++staticRenderGenRef.current;
+    const activeKey = renderKey;
+    const delayMs = gestureRef.current?.moved ? 45 : 16;
+    const timer = window.setTimeout(() => {
+      if (staticRenderGenRef.current !== gen) return;
+      staticRenderChainRef.current = staticRenderChainRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (staticRenderGenRef.current !== gen) return;
+          try {
+            logos ??= Promise.all([loadLogo("/logo-dark.png"), loadLogo("/logo-light.png")]);
+            const [logoDark, logoLight] = await logos;
+            if (staticRenderGenRef.current !== gen) return;
+            const opts = latestRenderOptsRef.current(logoDark, logoLight);
+            await ensureComposeFontsLoaded(opts.layout, opts.titleFont);
+            if (staticRenderGenRef.current !== gen) return;
+            const cache = previewImageCacheRef.current;
+            while (cache.size > 48) {
+              const oldest = cache.keys().next().value;
+              if (!oldest) break;
+              cache.delete(oldest);
+            }
+            const canvas = (previewCanvasRef.current ??= document.createElement("canvas"));
+            const { width, height } = await renderComposedPieceToCanvas(
+              canvas,
+              { ...opts, highRes: false },
+              { scale: 1, imageCache: cache },
+            );
+            if (staticRenderGenRef.current !== gen) return;
+            if (!width || !height) throw new Error("Preview unavailable");
+            const url = canvas.toDataURL("image/jpeg", 0.9);
+            if (!url) throw new Error("Preview unavailable");
+            if (staticRenderGenRef.current === gen) {
+              setFailedKey((cur) => (cur === activeKey ? "" : cur));
+              setPreview({ key: activeKey, url });
+            }
+          } catch {
+            if (staticRenderGenRef.current === gen) setFailedKey(activeKey);
+          }
+        });
+    }, delayMs);
+    return () => {
+      window.clearTimeout(timer);
+      if (staticRenderGenRef.current === gen) {
+        staticRenderGenRef.current += 1;
+      }
+    };
+  }, [waitingForPhotos, hasVideo, renderKey]);
+
+  // Live 540px mixed photo+video preview session (mounted ONLY when >=1 video is in draft)
   useEffect(() => {
     if (!hasVideo || waitingForPhotos) {
       sessionRef.current?.dispose();
@@ -721,7 +766,8 @@ export function ComposeScreen({
     void (async () => {
       logos ??= Promise.all([loadLogo("/logo-dark.png"), loadLogo("/logo-light.png")]);
       const [logoDark, logoLight] = await logos;
-      await ensureComposeFontsLoaded(draft.layout, draft.titleFont);
+      const opts = latestRenderOptsRef.current(logoDark, logoLight, offsetsRef.current);
+      await ensureComposeFontsLoaded(opts.layout, opts.titleFont);
       if (cancelled || sessionRef.current !== session) return;
       session.updateOptions(
         latestRenderOptsRef.current(logoDark, logoLight, offsetsRef.current),
@@ -738,18 +784,7 @@ export function ComposeScreen({
   }, [
     hasVideo,
     waitingForPhotos,
-    draft.layout,
-    draft.aspect,
-    draft.titleFont,
-    activePaperTone,
-    showTitle,
-    showCredits,
-    authorHandle,
-    effectiveTitle,
-    effectiveSubtitle,
-    effectiveTextFields,
-    usedPhotos,
-    draft.photoOffsets,
+    renderKey,
     audioMode,
     draft.videoAudioSlot,
     durationMode,
@@ -968,31 +1003,39 @@ export function ComposeScreen({
     }
 
     if (!preview) return;
-    const piece: ComposedPosterItem = {
-      id: draft.id,
-      title: effectiveTitle,
-      subtitle: effectiveSubtitle,
-      textFields: showTitle && Object.keys(effectiveTextFields).length ? effectiveTextFields : undefined,
-      showTitle,
-      layout: draft.layout,
-      aspect: draft.aspect,
-      titleFont: draft.titleFont,
-      paperTone: activePaperTone,
-      showCredits,
-      stockOverride: draft.stockOverride,
-      moodOverride: draft.moodOverride,
-      toneOverride: draft.toneOverride,
-      photoOffsets: filteredOffsets,
-      photoIds: usedPhotos.map((photo) => photo.id),
-      stock: first.recipe.stock,
-      recipe: first.recipe,
-      parentRecipe: first.parentRecipe,
-      renderedDataUrl: preview.url,
-      createdAt: new Date().toISOString(),
-    };
     setSaving(true);
     setSaveError("");
     try {
+      logos ??= Promise.all([loadLogo("/logo-dark.png"), loadLogo("/logo-light.png")]);
+      const [logoDark, logoLight] = await logos;
+      await ensureComposeFontsLoaded(draft.layout, draft.titleFont);
+      const exportUrl =
+        (await renderComposedPieceToDataUrl({
+          ...buildRenderOptions(logoDark, logoLight, filteredOffsets),
+          highRes: highResExport,
+        })) || preview.url;
+      const piece: ComposedPosterItem = {
+        id: draft.id,
+        title: effectiveTitle,
+        subtitle: effectiveSubtitle,
+        textFields: showTitle && Object.keys(effectiveTextFields).length ? effectiveTextFields : undefined,
+        showTitle,
+        layout: draft.layout,
+        aspect: draft.aspect,
+        titleFont: draft.titleFont,
+        paperTone: activePaperTone,
+        showCredits,
+        stockOverride: draft.stockOverride,
+        moodOverride: draft.moodOverride,
+        toneOverride: draft.toneOverride,
+        photoOffsets: filteredOffsets,
+        photoIds: usedPhotos.map((photo) => photo.id),
+        stock: first.recipe.stock,
+        recipe: first.recipe,
+        parentRecipe: first.parentRecipe,
+        renderedDataUrl: exportUrl,
+        createdAt: new Date().toISOString(),
+      };
       await onSavePiece(piece);
       if (share) {
         onContinueToShare(piece);
@@ -1000,7 +1043,7 @@ export function ComposeScreen({
       }
       const ext = exportFormat === "png" ? "png" : exportFormat === "heic" ? "heic" : "jpg";
       const fileName = `${slug}-${draft.layout}.${ext}`;
-      const result = await saveImageToGallery(preview.url, fileName, {
+      const result = await saveImageToGallery(exportUrl, fileName, {
         format: exportFormat,
         stockName: getFilmStock(first.recipe.stock).name,
       });
@@ -1365,7 +1408,13 @@ export function ComposeScreen({
                 };
                 return photo ? (
                   <div key={`${draft.layout}-wait-${i}`} className="compose-waiting-slot-photo" style={slotStyle}>
-                    <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={photo.recipe} className="h-full w-full object-cover" />
+                    <FilmCanvas
+                      sourceUrl={photo.originalDataUrl}
+                      recipe={photo.recipe}
+                      targetWidth={260}
+                      targetHeight={320}
+                      className="h-full w-full object-cover"
+                    />
                   </div>
                 ) : (
                   <button

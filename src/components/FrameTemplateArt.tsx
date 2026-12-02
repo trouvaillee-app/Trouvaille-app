@@ -8,9 +8,13 @@ import {
   getPinboardCardRects,
   getPolaroidStackFrontCard,
   getPosterRatio,
+  getScrapbookCards,
   getSonderCardRect,
   getSpecimenCardRect,
   getSwatchCardRect,
+  getTapedPolaroidCard,
+  getTwinInstantCards,
+  getVinylSleeveCard,
   isDarkPaper,
 } from "@/lib/framePresets";
 import type { PosterAspect, TemplatePaperTone } from "@/types";
@@ -43,6 +47,12 @@ function getBackdropStyle(preset: CameraFrameSpec, paperTone: TemplatePaperTone)
   if (preset.id === "cinephile" || preset.id === "cinema-rail" || preset.id === "cinema-poster" || preset.id === "cinema-review" || preset.id === "cinema-cutout") return "#0b0b0c";
   if (preset.id === "polaroid-pinboard") return "linear-gradient(160deg, #323e46 0%, #1d242a 60%, #101417 100%)";
   if (preset.id === "calendar-recap") return "linear-gradient(180deg, #3b3732 0%, #1f1d1b 100%)";
+  if (preset.id === "archive-365") return "radial-gradient(circle at 84% 12%, #a8a092 0%, #343630 52%, #171916 100%)";
+  if (preset.id === "vinyl-sleeve") {
+    return darkTone ? "radial-gradient(circle at 50% 42%, #3b3c3f, #222325 84%)" : getPaperHex(paperTone);
+  }
+  if (preset.id === "weekly-reel") return darkTone ? "#121213" : getPaperHex(paperTone);
+  if (preset.id === "twin-instant") return paperTone === "white" ? "#ffffff" : getPaperHex(paperTone);
   if (preset.id === "film-top-sprocket") return "#060607";
   if (preset.supportsPaper) {
     if (paperTone === "burgundy") return "radial-gradient(circle at 50% 40%, #5c1c24, #3b1015 86%)";
@@ -90,6 +100,10 @@ export function FrameTemplateArt({
   const filmDiaryCard = preset.id === "film-diary" ? getFilmDiaryCardRect(aspect) : undefined;
   const pinboardCards = preset.id === "polaroid-pinboard" ? getPinboardCardRects(aspect) : undefined;
   const sonderCard = preset.id === "sonder-collage" ? getSonderCardRect(aspect) : undefined;
+  const twinInstantCards = preset.id === "twin-instant" ? getTwinInstantCards(aspect) : undefined;
+  const scrapbookCards = preset.id === "scrapbook-dump" ? getScrapbookCards(aspect) : undefined;
+  const tapedCard = preset.id === "taped-polaroid" ? getTapedPolaroidCard(aspect) : undefined;
+  const vinylSleeve = preset.id === "vinyl-sleeve" ? getVinylSleeveCard(aspect) : undefined;
   const slot0 = slots[0];
   const isHorizontalFilmTrio = preset.id === "film-trio" && aspectRatio >= 0.95;
 
@@ -216,6 +230,70 @@ export function FrameTemplateArt({
           }}
         />
       ))}
+      {twinInstantCards && twinInstantCards.map((item, idx) => (
+        <span
+          key={`twin-${idx}`}
+          style={{
+            position: "absolute",
+            left: `${item.card.x * 100}%`,
+            top: `${item.card.y * 100}%`,
+            width: `${item.card.w * 100}%`,
+            height: `${item.card.h * 100}%`,
+            background: "#faf9f6",
+            boxShadow: darkPaper
+              ? "0 3px 10px rgba(0,0,0,0.45), inset 0 0 0 0.5px rgba(255,255,255,0.14)"
+              : "0 2px 6px rgba(20,18,14,0.16), inset 0 0 0 0.5px rgba(24,22,18,0.08)",
+            zIndex: idx === 1 ? 2 : 0,
+          }}
+        />
+      ))}
+      {scrapbookCards && scrapbookCards.map((c, idx) => (
+        <span
+          key={`scrap-${idx}`}
+          style={{
+            position: "absolute",
+            left: `${c.x * 100}%`,
+            top: `${c.y * 100}%`,
+            width: `${c.w * 100}%`,
+            height: `${c.h * 100}%`,
+            background: "#f9f8f4",
+            borderRadius: "1px",
+            boxShadow: idx === 4 ? "0 3px 9px rgba(0,0,0,0.46)" : "0 2px 6px rgba(0,0,0,0.34)",
+            transform: `rotate(${(c.angle * 180) / Math.PI}deg)`,
+            zIndex: idx === 4 ? 4 : 2,
+          }}
+        />
+      ))}
+      {tapedCard && (
+        <span
+          style={{
+            position: "absolute",
+            left: `${tapedCard.x * 100}%`,
+            top: `${tapedCard.y * 100}%`,
+            width: `${tapedCard.w * 100}%`,
+            height: `${tapedCard.h * 100}%`,
+            background: getInstantCardFill(paperTone),
+            borderRadius: "4px",
+            boxShadow: "0 3px 10px rgba(0,0,0,0.38)",
+            transform: `rotate(${(tapedCard.angle * 180) / Math.PI}deg)`,
+            zIndex: 2,
+          }}
+        />
+      )}
+      {vinylSleeve && (
+        <span
+          style={{
+            position: "absolute",
+            left: `${vinylSleeve.x * 100}%`,
+            top: `${vinylSleeve.y * 100}%`,
+            width: `${vinylSleeve.w * 100}%`,
+            height: `${vinylSleeve.h * 100}%`,
+            background: "#18181a",
+            boxShadow: "0 4px 12px rgba(0,0,0,0.48)",
+            zIndex: 0,
+          }}
+        />
+      )}
       {preset.id === "film-top-sprocket" && <span className="tpl-art-top-sprocket" />}
       {preset.id === "darkroom-carrier" && <span className="tpl-art-darkroom" />}
       {preset.id === "contact-6" && <span className="tpl-art-darkroom" style={{ inset: "11% 6.75% auto", height: "1px", border: 0, background: "rgba(38,33,27,0.16)" }} />}
@@ -226,8 +304,23 @@ export function FrameTemplateArt({
         if (!src) return null;
         const isStackFrontPhoto = preset.id === "polaroid-stack" && index === 1;
         const pinAngle = pinboardCards?.[index]?.angle;
+        const scrapAngle = scrapbookCards && index > 0 ? scrapbookCards[index - 1]?.angle : undefined;
+        const tapedAngle = tapedCard && index === 1 ? tapedCard.angle : undefined;
+        const rotAngle = pinAngle ?? scrapAngle ?? tapedAngle;
         const isReviewInset = preset.id === "cinema-review" && index > 0;
         const isTripInset = preset.id === "trip-overlay" && index > 0;
+        const isHorizonStrip = preset.id === "horizon-triptych" && index > 0;
+        const isCircleToken = slot.shape === "circle";
+        const isTwinLower = preset.id === "twin-instant" && index === 1;
+        const isScrapHero = preset.id === "scrapbook-dump" && index === 5;
+        const isScrapCard = preset.id === "scrapbook-dump" && index > 0;
+        const isTapedInset = preset.id === "taped-polaroid" && index === 1;
+        const isArchiveHero = preset.id === "archive-365" && index === 4;
+        const slotZ = isScrapHero
+          ? 5
+          : isStackFrontPhoto || isReviewInset || isTripInset || isHorizonStrip || isCircleToken || isTwinLower || isScrapCard || isTapedInset || isArchiveHero
+            ? 3
+            : 1;
         return (
           <img
             key={`${preset.id}-slot-${index}`}
@@ -240,15 +333,86 @@ export function FrameTemplateArt({
               top: `${slot.y * 100}%`,
               width: `${slot.w * 100}%`,
               height: `${slot.h * 100}%`,
-              borderRadius: slot.radius ? `${Math.max(1, Math.round(slot.radius * 100))}px` : undefined,
-              transform: pinAngle ? `rotate(${(pinAngle * 180) / Math.PI}deg)` : undefined,
-              border: isReviewInset || isTripInset ? "1px solid rgba(255,255,255,0.92)" : undefined,
-              boxShadow: isTripInset ? "0 1px 4px rgba(0,0,0,0.35)" : undefined,
-              zIndex: isStackFrontPhoto || isReviewInset || isTripInset ? 3 : 1,
+              borderRadius: isCircleToken
+                ? "50%"
+                : slot.radius
+                  ? `${Math.max(1, Math.round(slot.radius * 100))}px`
+                  : undefined,
+              transform: rotAngle ? `rotate(${(rotAngle * 180) / Math.PI}deg)` : undefined,
+              border: isReviewInset || isTripInset
+                ? "1px solid rgba(255,255,255,0.92)"
+                : isCircleToken
+                  ? "1px solid rgba(255,252,246,0.9)"
+                  : undefined,
+              boxShadow: isTripInset || isHorizonStrip || isCircleToken || isArchiveHero
+                ? "0 1px 4px rgba(0,0,0,0.38)"
+                : undefined,
+              zIndex: slotZ,
             }}
           />
         );
       })}
+      {preset.id === "folded-litho" && (
+        <>
+          <span style={{ position: "absolute", left: "52.5%", top: 0, width: "1px", height: "100%", background: "rgba(255,252,246,0.34)", zIndex: 3 }} />
+          <span style={{ position: "absolute", left: 0, top: "44.8%", width: "100%", height: "1px", background: "rgba(255,252,246,0.3)", zIndex: 3 }} />
+          <span style={{ position: "absolute", left: 0, top: "85.2%", width: "100%", height: "1px", background: "rgba(255,252,246,0.3)", zIndex: 3 }} />
+        </>
+      )}
+      {tapedCard && (
+        <>
+          <span
+            style={{
+              position: "absolute",
+              left: `${(tapedCard.x - 0.04) * 100}%`,
+              top: `${(tapedCard.y + 0.01) * 100}%`,
+              width: `${tapedCard.w * 0.34 * 100}%`,
+              height: `${tapedCard.h * 0.07 * 100}%`,
+              background: "rgba(244, 240, 232, 0.62)",
+              transform: "rotate(-40deg)",
+              zIndex: 4,
+            }}
+          />
+          <span
+            style={{
+              position: "absolute",
+              left: `${(tapedCard.x + tapedCard.w * 0.72) * 100}%`,
+              top: `${(tapedCard.y + tapedCard.h * 0.91) * 100}%`,
+              width: `${tapedCard.w * 0.34 * 100}%`,
+              height: `${tapedCard.h * 0.07 * 100}%`,
+              background: "rgba(244, 240, 232, 0.62)",
+              transform: "rotate(-36deg)",
+              zIndex: 4,
+            }}
+          />
+        </>
+      )}
+      {vinylSleeve && (
+        <>
+          <span
+            style={{
+              position: "absolute",
+              left: `${vinylSleeve.x * 100}%`,
+              top: `${(vinylSleeve.y + vinylSleeve.h * vinylSleeve.splitFrac) * 100}%`,
+              width: `${vinylSleeve.w * 100}%`,
+              height: "1px",
+              background: "rgba(0,0,0,0.42)",
+              zIndex: 3,
+            }}
+          />
+          <span
+            style={{
+              position: "absolute",
+              left: `${(vinylSleeve.x + vinylSleeve.w * 0.73) * 100}%`,
+              top: `${(vinylSleeve.y + vinylSleeve.h * 0.82) * 100}%`,
+              width: `${vinylSleeve.w * 0.235 * 100}%`,
+              height: `${vinylSleeve.h * 0.145 * 100}%`,
+              background: "#f6f5f1",
+              zIndex: 3,
+            }}
+          />
+        </>
+      )}
       {preset.id === "moodboard-4" && (
         <span
           style={{

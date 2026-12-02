@@ -402,8 +402,17 @@ export class ComposeVideoSession {
     config?: Partial<Pick<ComposeVideoSessionConfig, "fps" | "audioMode" | "audioSlotIndex" | "durationMode">>,
   ): void {
     if (this.disposed) return;
+    const layoutChanged =
+      options.layout !== this.options.layout || options.aspect !== this.options.aspect;
     this.options = options;
     this.env.photoOffsets = options.photoOffsets;
+    if (layoutChanged && this.env.slotCanvasPool) {
+      for (const canvas of this.env.slotCanvasPool.values()) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      this.env.slotCanvasPool.clear();
+    }
     if (config?.fps) this.fps = config.fps;
     if (config?.audioMode !== undefined) this.audioMode = config.audioMode;
     if (config && "audioSlotIndex" in config) this.audioSlotIndex = config.audioSlotIndex;
@@ -415,11 +424,17 @@ export class ComposeVideoSession {
       this.currentTime = 0;
     }
 
-    this.decodersSyncPromise = this.syncDecoders(options.photos).then(() => {
-      if (this.disposed) return;
-      this.applyAudioPlan();
-      void this.renderTickNow();
-    });
+    this.decodersSyncPromise = this.decodersSyncPromise
+      .catch(() => undefined)
+      .then(() => {
+        if (this.disposed) return;
+        return this.syncDecoders(this.options.photos);
+      })
+      .then(() => {
+        if (this.disposed) return;
+        this.applyAudioPlan();
+        void this.renderTickNow();
+      });
   }
 
   /** Direct zero-React-lag offset update for slot pan/zoom dragging. */
@@ -577,6 +592,8 @@ export class ComposeVideoSession {
       document.removeEventListener("visibilitychange", this.visibilityHandler);
     }
     for (const entry of this.decoders.values()) {
+      entry.gradedCanvas.width = 0;
+      entry.gradedCanvas.height = 0;
       disposeVideoElement(entry.video, entry.revoke);
     }
     this.decoders.clear();
@@ -585,7 +602,13 @@ export class ComposeVideoSession {
     const waiters = this.pendingResolvers.splice(0, this.pendingResolvers.length);
     for (const resolve of waiters) resolve();
     this.env.gradedVideoFrames?.clear();
-    this.env.slotCanvasPool?.clear();
+    if (this.env.slotCanvasPool) {
+      for (const canvas of this.env.slotCanvasPool.values()) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      this.env.slotCanvasPool.clear();
+    }
     this.env.paletteCache?.clear();
     this.env.swatchesCache?.clear();
     this.env.imageCache?.clear();

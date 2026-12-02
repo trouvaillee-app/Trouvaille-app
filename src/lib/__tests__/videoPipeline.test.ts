@@ -260,8 +260,8 @@ describe("composeVideoEngine pure pipeline rules", () => {
 });
 
 describe("posterComposer video alignment, paletteCache stability & mixed rendering", () => {
-  it("enforces even-pixel H.264 dimensions across ALL 61 active presets and all allowed aspects", () => {
-    expect(CAMERA_FRAME_PRESETS).toHaveLength(61);
+  it("enforces even-pixel H.264 dimensions across ALL 70 active presets and all allowed aspects", () => {
+    expect(CAMERA_FRAME_PRESETS).toHaveLength(70);
     expect(alignEvenDimension(675)).toBe(676);
     expect(alignEvenDimension(540)).toBe(540);
     expect(alignEvenDimension(1)).toBe(2);

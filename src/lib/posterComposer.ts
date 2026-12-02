@@ -13,8 +13,10 @@ import { getFilmStock } from "./filmStocks";
 import { getRecipeLookName } from "./cameraLooks";
 import {
   CALENDAR_RECAP_CURATED_CELLS,
+  getArchive365Slots,
   getCalendarRecapGrid,
   getCameraFramePreset,
+  getCircleDumpGrid,
   getComposedSlotRects,
   getContactSheetLayout,
   getFilmDiaryCardRect,
@@ -25,9 +27,13 @@ import {
   getPolaroidStackFrontCard,
   getPosterRatio,
   getPresetPhotoBounds,
+  getScrapbookCards,
   getSonderCardRect,
   getSpecimenCardRect,
   getSwatchCardRect,
+  getTapedPolaroidCard,
+  getTwinInstantCards,
+  getVinylSleeveCard,
   isDarkPaper,
   parseCalendarRecapMonth,
 } from "./framePresets";
@@ -40,8 +46,17 @@ function loadImage(src: string, cache?: Map<string, HTMLImageElement>): Promise<
   }
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
+    if (/^(?:https?:|trouvaille-cam:)/i.test(src)) {
+      img.crossOrigin = "anonymous";
+    }
+    img.onload = async () => {
+      if (typeof img.decode === "function") {
+        await img.decode().catch(() => undefined);
+      }
+      if (img.naturalWidth === 0) {
+        reject(new Error("Decoded image has zero width"));
+        return;
+      }
       cache?.set(src, img);
       resolve(img);
     };
@@ -370,9 +385,11 @@ async function renderDevelopedTile(
   const preRotated = env.preRotatedSources?.get(photo.id);
   const preRotatedMask = env.preRotatedMasks?.get(photo.id);
   const rotTag = preRotated ? `rot:${preRotated.width}x${preRotated.height}` : "rot0";
-  const cacheKey = `${photo.id}|${rotTag}|${photo.subjectMaskDataUrl ? "m1" : "m0"}|${targetW}x${targetH}|${JSON.stringify(offset ?? null)}|${JSON.stringify(photo.recipe)}`;
+  const srcRaw = photo.originalDataUrl ?? "";
+  const srcSig = `${srcRaw.length}:${srcRaw.slice(0, 24)}:${srcRaw.slice(-24)}`;
+  const cacheKey = `${photo.id}|${srcSig}|${rotTag}|${photo.subjectMaskDataUrl ? "m1" : "m0"}|${targetW}x${targetH}|${JSON.stringify(offset ?? null)}|${JSON.stringify(photo.recipe)}`;
   const hit = tileCache.get(cacheKey);
-  if (hit) {
+  if (hit && hit.width === targetW && hit.height === targetH) {
     tileCache.delete(cacheKey);
     tileCache.set(cacheKey, hit);
     return hit;
@@ -439,10 +456,20 @@ async function renderDevelopedTile(
     dateText: formatFilmDateStamp(photo.createdAt, photo.recipe.dateStyle),
     subjectMask: maskSource,
   });
-  tileCache.set(cacheKey, canvas);
-  if (tileCache.size > TILE_CACHE_MAX) {
-    const oldest = tileCache.keys().next().value;
-    if (oldest) tileCache.delete(oldest);
+  const sourceReady = !(img instanceof HTMLImageElement && img.naturalWidth === 0);
+  if (sourceReady && canvas.width > 0 && canvas.height > 0) {
+    tileCache.set(cacheKey, canvas);
+    if (tileCache.size > TILE_CACHE_MAX) {
+      const oldest = tileCache.keys().next().value;
+      if (oldest) {
+        const evicted = tileCache.get(oldest);
+        if (evicted) {
+          evicted.width = 0;
+          evicted.height = 0;
+        }
+        tileCache.delete(oldest);
+      }
+    }
   }
   return canvas;
 }
@@ -631,6 +658,481 @@ function drawCompactBarcode(
     const bw = pattern[i] * unitW;
     if (i % 2 === 0) ctx.fillRect(bx, y, Math.max(1, bw), h);
     bx += bw;
+  }
+}
+
+/**
+ * Vintage folded-lithograph paper texture & multi-axis fold creases with scuffed ridge wear
+ * and pinched fold intersections.
+ */
+function drawPaperFoldCreases(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  vFracs: readonly number[],
+  hFracs: readonly number[],
+  linenAlpha = 0.08,
+) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+
+  // Subtle vertical linen weave fibers across the lithograph print
+  let seed = 41923;
+  const rng = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 160; i++) {
+    const lx = x + rng() * w;
+    ctx.strokeStyle = i % 2 === 0
+      ? `rgba(255, 252, 245, ${linenAlpha * (0.45 + rng() * 0.7)})`
+      : `rgba(20, 22, 26, ${linenAlpha * 0.45 * rng()})`;
+    ctx.beginPath();
+    ctx.moveTo(lx, y);
+    ctx.lineTo(lx + (rng() - 0.5) * 4, y + h);
+    ctx.stroke();
+  }
+
+  // Subtle directional panel shading across folded quadrants
+  const xs = [x, ...vFracs.map((f) => x + w * f), x + w];
+  const ys = [y, ...hFracs.map((f) => y + h * f), y + h];
+  for (let r = 0; r < ys.length - 1; r++) {
+    for (let c = 0; c < xs.length - 1; c++) {
+      const px0 = xs[c];
+      const py0 = ys[r];
+      const pw = xs[c + 1] - px0;
+      const ph = ys[r + 1] - py0;
+      const g = ctx.createLinearGradient(px0, py0, px0 + pw, py0 + ph);
+      if ((r + c) % 2 === 0) {
+        g.addColorStop(0, "rgba(255, 252, 246, 0.055)");
+        g.addColorStop(1, "rgba(12, 16, 22, 0.045)");
+      } else {
+        g.addColorStop(0, "rgba(12, 16, 22, 0.04)");
+        g.addColorStop(1, "rgba(255, 252, 246, 0.045)");
+      }
+      ctx.fillStyle = g;
+      ctx.fillRect(px0, py0, pw + 1, ph + 1);
+    }
+  }
+
+  // Vertical creases (soft valley shadow + scuffed pale paper ridge)
+  for (const vf of vFracs) {
+    const vx = Math.round(x + w * vf);
+    const sh = ctx.createLinearGradient(vx - 18, 0, vx + 18, 0);
+    sh.addColorStop(0, "rgba(10, 14, 20, 0)");
+    sh.addColorStop(0.38, "rgba(10, 14, 20, 0.16)");
+    sh.addColorStop(0.5, "rgba(248, 245, 238, 0.58)");
+    sh.addColorStop(0.57, "rgba(248, 245, 238, 0.24)");
+    sh.addColorStop(1, "rgba(248, 245, 238, 0)");
+    ctx.fillStyle = sh;
+    ctx.fillRect(vx - 18, y, 36, h);
+
+    // Organic worn ink-break scuff ticks along the fold ridge
+    ctx.strokeStyle = "rgba(250, 247, 240, 0.52)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(vx, y);
+    for (let sy = y; sy <= y + h; sy += 24) {
+      ctx.lineTo(vx + (rng() - 0.5) * 2.2, sy);
+    }
+    ctx.stroke();
+  }
+
+  // Horizontal creases
+  for (const hf of hFracs) {
+    const hy = Math.round(y + h * hf);
+    const sh = ctx.createLinearGradient(0, hy - 14, 0, hy + 16);
+    sh.addColorStop(0, "rgba(10, 14, 20, 0)");
+    sh.addColorStop(0.4, "rgba(10, 14, 20, 0.16)");
+    sh.addColorStop(0.52, "rgba(248, 245, 238, 0.54)");
+    sh.addColorStop(0.62, "rgba(248, 245, 238, 0.2)");
+    sh.addColorStop(1, "rgba(248, 245, 238, 0)");
+    ctx.fillStyle = sh;
+    ctx.fillRect(x, hy - 14, w, 30);
+
+    ctx.strokeStyle = "rgba(250, 247, 240, 0.46)";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(x, hy);
+    for (let sx = x; sx <= x + w; sx += 24) {
+      ctx.lineTo(sx, hy + (rng() - 0.5) * 2.0);
+    }
+    ctx.stroke();
+  }
+
+  // Scuffed star-pinched fold intersections
+  for (const vf of vFracs) {
+    for (const hf of hFracs) {
+      const ix = Math.round(x + w * vf);
+      const iy = Math.round(y + h * hf);
+      const pinch = ctx.createRadialGradient(ix, iy, 1, ix, iy, 22);
+      pinch.addColorStop(0, "rgba(255, 253, 248, 0.68)");
+      pinch.addColorStop(0.35, "rgba(245, 241, 234, 0.24)");
+      pinch.addColorStop(1, "rgba(245, 241, 234, 0)");
+      ctx.fillStyle = pinch;
+      ctx.beginPath();
+      ctx.arc(ix, iy, 22, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  paintPaperMicroTexture(ctx, x + w, y + h, false, false);
+  ctx.restore();
+}
+
+/**
+ * Translucent rice-paper washi masking tape with seeded torn deckled ends and subtle fibers.
+ */
+function drawWashiTape(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  w: number,
+  h: number,
+  angleRad: number,
+  seedInit = 7331,
+) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angleRad);
+
+  let seed = seedInit;
+  const rng = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  const traceTornTape = () => {
+    const hw = w / 2;
+    const hh = h / 2;
+    const steps = 9;
+    ctx.beginPath();
+    ctx.moveTo(-hw + (rng() - 0.5) * 6, -hh);
+    ctx.lineTo(hw + (rng() - 0.5) * 6, -hh);
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      ctx.lineTo(hw + (rng() - 0.5) * 9, -hh + t * h);
+    }
+    ctx.lineTo(hw + (rng() - 0.5) * 6, hh);
+    ctx.lineTo(-hw + (rng() - 0.5) * 6, hh);
+    for (let i = steps - 1; i >= 1; i--) {
+      const t = i / steps;
+      ctx.lineTo(-hw + (rng() - 0.5) * 9, -hh + t * h);
+    }
+    ctx.closePath();
+  };
+
+  // Subtle shadow beneath translucent tape
+  ctx.save();
+  ctx.shadowColor = "rgba(0, 0, 0, 0.26)";
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 3;
+  ctx.fillStyle = "rgba(244, 240, 232, 0.56)";
+  traceTornTape();
+  ctx.fill();
+  ctx.restore();
+
+  // Clip fibrous rice-paper micro-texture inside the tape silhouette
+  ctx.save();
+  traceTornTape();
+  ctx.clip();
+  const grad = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2);
+  grad.addColorStop(0, "rgba(255, 253, 249, 0.34)");
+  grad.addColorStop(0.5, "rgba(238, 233, 222, 0.14)");
+  grad.addColorStop(1, "rgba(255, 252, 246, 0.28)");
+  ctx.fillStyle = grad;
+  ctx.fillRect(-w / 2 - 10, -h / 2 - 4, w + 20, h + 8);
+
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 36; i++) {
+    const fx = (rng() - 0.5) * w;
+    const fy = (rng() - 0.5) * h;
+    const flen = 8 + rng() * 18;
+    const fa = (rng() - 0.5) * 0.6;
+    ctx.strokeStyle = i % 2 === 0 ? "rgba(255, 255, 255, 0.28)" : "rgba(180, 172, 158, 0.18)";
+    ctx.beginPath();
+    ctx.moveTo(fx, fy);
+    ctx.lineTo(fx + Math.cos(fa) * flen, fy + Math.sin(fa) * flen);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Faint edge catchlight
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.24)";
+  ctx.lineWidth = 1;
+  traceTornTape();
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Miniature matte-black foldback binder clip with wire handles (scrapbook-dump accent).
+ */
+function drawMiniBulldogClip(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  topY: number,
+  width: number,
+) {
+  const bodyH = Math.round(width * 0.54);
+  const wireH = Math.round(width * 0.62);
+  ctx.save();
+  ctx.translate(cx, topY);
+
+  // Back & front brushed silver wire handles
+  ctx.save();
+  ctx.strokeStyle = "#cfd4dc";
+  ctx.lineWidth = Math.max(2.6, width * 0.055);
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.shadowColor = "rgba(0,0,0,0.34)";
+  ctx.shadowBlur = 6;
+  ctx.shadowOffsetY = 3;
+  ctx.beginPath();
+  ctx.moveTo(-width * 0.24, 2);
+  ctx.lineTo(-width * 0.34, -wireH * 0.72);
+  ctx.arc(0, -wireH * 0.72, width * 0.34, Math.PI, 0, false);
+  ctx.lineTo(width * 0.24, 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Matte-black triangular foldback body with metallic specular lip
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.42)";
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 5;
+  const bodyGrad = ctx.createLinearGradient(-width / 2, 0, width / 2, bodyH);
+  bodyGrad.addColorStop(0, "#2f3136");
+  bodyGrad.addColorStop(0.5, "#191a1d");
+  bodyGrad.addColorStop(1, "#0d0e10");
+  ctx.fillStyle = bodyGrad;
+  ctx.beginPath();
+  ctx.roundRect(-width / 2, -2, width, bodyH, 4);
+  ctx.fill();
+  ctx.restore();
+
+  // Subtle metallic highlight across bottom clamp lip
+  ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+  ctx.fillRect(-width / 2 + 4, bodyH - 6, width - 8, 2);
+  ctx.restore();
+}
+
+/**
+ * Circular clipped photo token with soft ambient shadow and crisp hairline ring.
+ */
+function drawCirclePhotoToken(
+  ctx: CanvasRenderingContext2D,
+  tile: HTMLCanvasElement,
+  cx: number,
+  cy: number,
+  radius: number,
+  ringColor = "rgba(255, 252, 246, 0.88)",
+  ringWidth = 1.6,
+) {
+  ctx.save();
+  ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetY = 4;
+  ctx.fillStyle = "#141312";
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.drawImage(tile, cx - radius, cy - radius, radius * 2, radius * 2);
+  ctx.restore();
+
+  if (ringWidth > 0) {
+    ctx.save();
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = ringWidth;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius - ringWidth * 0.4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/**
+ * Original perforated vintage postage stamp accent (zero third-party trademarks).
+ */
+function drawVintagePostageStamp(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  w: number,
+  h: number,
+  angle: number,
+) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.34)";
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 4;
+  ctx.fillStyle = "#f4f1e8";
+  ctx.fillRect(-w / 2, -h / 2, w, h);
+  ctx.restore();
+
+  // Inner indigo-slate mountain illustration
+  const pad = Math.round(w * 0.1);
+  const iw = w - pad * 2;
+  const ih = h - pad * 2;
+  const skyGrad = ctx.createLinearGradient(0, -ih / 2, 0, ih / 2);
+  skyGrad.addColorStop(0, "#cfd7e6");
+  skyGrad.addColorStop(0.55, "#7e8fb5");
+  skyGrad.addColorStop(1, "#35446b");
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(-iw / 2, -ih / 2, iw, ih);
+
+  // Stylized mountain silhouette
+  ctx.fillStyle = "#263356";
+  ctx.beginPath();
+  ctx.moveTo(-iw / 2, ih / 2);
+  ctx.lineTo(-iw * 0.14, -ih * 0.08);
+  ctx.lineTo(iw * 0.16, ih * 0.14);
+  ctx.lineTo(iw * 0.36, -ih * 0.02);
+  ctx.lineTo(iw / 2, ih / 2);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = "rgba(255, 252, 246, 0.92)";
+  ctx.font = `700 ${Math.max(12, Math.round(w * 0.18))}px ui-monospace, Menlo, monospace`;
+  ctx.textAlign = "right";
+  ctx.fillText("20", iw / 2 - 4, ih / 2 - 6);
+  ctx.textAlign = "left";
+  ctx.font = `600 ${Math.max(8, Math.round(w * 0.095))}px ui-monospace, Menlo, monospace`;
+  ctx.fillText("POST", -iw / 2 + 4, -ih / 2 + Math.round(w * 0.14));
+
+  // Subtle dashed perforation dots along the 4 edges
+  ctx.strokeStyle = "rgba(30, 28, 24, 0.24)";
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([2, 4]);
+  ctx.strokeRect(-w / 2 + 1, -h / 2 + 1, w - 2, h - 2);
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+
+/**
+ * Original minimalist studio darkroom receipt slip (zero third-party trademarks).
+ */
+function drawMiniStudioReceipt(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  angle: number,
+) {
+  ctx.save();
+  ctx.translate(x + w / 2, y + h / 2);
+  ctx.rotate(angle);
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.32)";
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetY = 5;
+  ctx.fillStyle = "#f7f5f0";
+  ctx.fillRect(-w / 2, -h / 2, w, h);
+  ctx.restore();
+
+  const pad = Math.round(w * 0.11);
+  ctx.fillStyle = "#1c1b19";
+  ctx.textAlign = "center";
+  ctx.font = `700 ${Math.max(11, Math.round(w * 0.12))}px ui-monospace, Menlo, monospace`;
+  ctx.fillText("ATELIER LAB", 0, -h / 2 + pad + 12, w - pad * 2);
+
+  ctx.fillStyle = "rgba(28, 27, 25, 0.22)";
+  ctx.fillRect(-w / 2 + pad, -h / 2 + pad + 20, w - pad * 2, 1);
+
+  ctx.fillStyle = "rgba(28, 27, 25, 0.72)";
+  ctx.textAlign = "left";
+  ctx.font = `500 ${Math.max(8, Math.round(w * 0.082))}px ui-monospace, Menlo, monospace`;
+  const lines = ["35MM DEV     01", "SCAN 16B     OK", "ROLL NO.     24"];
+  lines.forEach((line, idx) => {
+    ctx.fillText(line, -w / 2 + pad, -h / 2 + pad + 38 + idx * 16, w - pad * 2);
+  });
+
+  drawCompactBarcode(ctx, -w / 2 + pad, h / 2 - pad - 24, w - pad * 2, 22, "#1c1b19");
+  ctx.restore();
+}
+
+/**
+ * Crisp white-backed album sleeve barcode with monospaced catalog digits.
+ */
+function drawVinylBarcodeBox(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  digits = "049047 026018",
+) {
+  ctx.save();
+  ctx.fillStyle = "#f6f5f1";
+  ctx.fillRect(x, y, w, h);
+  const padX = Math.round(w * 0.08);
+  const padTop = Math.round(h * 0.1);
+  const barH = Math.round(h * 0.68);
+  drawCompactBarcode(ctx, x + padX, y + padTop, w - padX * 2, barH, "#121213");
+  ctx.fillStyle = "#121213";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.font = `500 ${Math.max(10, Math.round(h * 0.17))}px ui-monospace, "SF Mono", Menlo, monospace`;
+  ctx.fillText(digits, x + w / 2, y + h - Math.max(3, Math.round(h * 0.05)), w - padX);
+  ctx.restore();
+}
+
+/**
+ * Estimates normalized [0..1] luminance in a sub-rectangle of a tile (safe fallback in jsdom).
+ */
+function sampleRegionLuminance(
+  tile: HTMLCanvasElement,
+  rx: number,
+  ry: number,
+  rw: number,
+  rh: number,
+): number {
+  try {
+    const probe = document.createElement("canvas");
+    probe.width = 12;
+    probe.height = 12;
+    const pctx = probe.getContext("2d");
+    if (!pctx) return 0.5;
+    pctx.drawImage(
+      tile,
+      Math.max(0, Math.floor(tile.width * rx)),
+      Math.max(0, Math.floor(tile.height * ry)),
+      Math.max(1, Math.floor(tile.width * rw)),
+      Math.max(1, Math.floor(tile.height * rh)),
+      0,
+      0,
+      12,
+      12,
+    );
+    const data = pctx.getImageData(0, 0, 12, 12).data;
+    let sum = 0;
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] === 0) continue;
+      sum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
+      count += 1;
+    }
+    probe.width = 0;
+    probe.height = 0;
+    return count > 0 ? sum / count : 0.5;
+  } catch {
+    return 0.5;
   }
 }
 
@@ -8445,6 +8947,1144 @@ async function drawFramePreset(
     return;
   }
 
+  if (preset.id === "folded-litho") {
+    // Full-bleed lithograph exhibition poster with worn multi-axis paper fold creases,
+    // centered handwritten signature, crimson gallery kicker, and crisp exhibition colophon.
+    const bgTile = await renderDevelopedTile(photos[0], W, H, env);
+    ctx.drawImage(bgTile, 0, 0, W, H);
+    drawPaperFoldCreases(ctx, 0, 0, W, H, [0.525], [0.448, 0.852], 0.042);
+
+    // Subtle bottom legibility gradient so crimson & white typography stay sharp on bright scenes
+    const botScrim = ctx.createLinearGradient(0, H * 0.62, 0, H);
+    botScrim.addColorStop(0, "rgba(10, 14, 20, 0)");
+    botScrim.addColorStop(0.55, "rgba(10, 14, 20, 0.24)");
+    botScrim.addColorStop(1, "rgba(10, 14, 20, 0.56)");
+    ctx.fillStyle = botScrim;
+    ctx.fillRect(0, H * 0.62, W, H * 0.38);
+
+    const sigTitle = getFieldText(options, "title");
+    if (sigTitle) {
+      const sigLines = sigTitle.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 2);
+      if (sigLines.length) {
+        const sigSize = Math.round(W * 0.138);
+        ctx.save();
+        ctx.translate(W * 0.5, H * 0.525);
+        ctx.rotate(-0.045);
+        ctx.fillStyle = "#faf8f3";
+        ctx.shadowColor = "rgba(8, 12, 18, 0.52)";
+        ctx.shadowBlur = 16;
+        ctx.shadowOffsetY = 3;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = options.titleFont === "handwritten" || options.titleFont === "instrument-italic"
+          ? `400 ${sigSize}px "Caveat", "Bradley Hand", "Noteworthy", cursive`
+          : getTitleFontCss(options.titleFont, Math.round(sigSize * 0.82));
+        if (sigLines.length === 1) {
+          ctx.fillText(sigLines[0], 0, 0, W * 0.78);
+        } else {
+          ctx.fillText(sigLines[0], -W * 0.03, -sigSize * 0.36, W * 0.74);
+          ctx.fillText(sigLines[1], W * 0.045, sigSize * 0.42, W * 0.74);
+        }
+        ctx.restore();
+      }
+    }
+
+    const kicker = getFieldText(options, "kicker");
+    const subhead = getFieldText(options, "subhead");
+    const leftDesc = getFieldText(options, "subtitle");
+    const rightCredits = getFieldText(options, "credits");
+    const leftX = Math.round(W * 0.042);
+
+    if (kicker) {
+      const kSize = Math.round(W * 0.036);
+      ctx.save();
+      ctx.fillStyle = "#c92b30";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.38)";
+      ctx.shadowBlur = 8;
+      ctx.font = `700 ${kSize}px "New York", Georgia, serif`;
+      ctx.textBaseline = "alphabetic";
+      drawWrappedText(ctx, kicker.toUpperCase(), leftX, Math.round(H * 0.785), W * 0.46, Math.round(kSize * 1.2), 2, "left");
+      ctx.restore();
+    }
+
+    if (subhead) {
+      const sSize = Math.round(W * 0.031);
+      ctx.save();
+      ctx.fillStyle = "#f9f7f2";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.45)";
+      ctx.shadowBlur = 8;
+      ctx.font = `600 ${sSize}px "New York", Georgia, serif`;
+      ctx.textBaseline = "alphabetic";
+      drawTrackedText(ctx, subhead.toUpperCase(), leftX, Math.round(H * 0.892), Math.max(1, sSize * 0.06), "left", W * 0.48);
+      ctx.restore();
+    }
+
+    if (leftDesc) {
+      const dSize = Math.round(W * 0.022);
+      ctx.save();
+      ctx.fillStyle = "rgba(250, 248, 243, 0.9)";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
+      ctx.shadowBlur = 6;
+      ctx.font = `500 ${dSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+      ctx.textBaseline = "alphabetic";
+      drawWrappedText(ctx, leftDesc.toUpperCase(), leftX, Math.round(H * 0.928), W * 0.46, Math.round(dSize * 1.32), 2, "left");
+      ctx.restore();
+    }
+
+    if (rightCredits) {
+      const cSize = Math.round(W * 0.021);
+      ctx.save();
+      ctx.fillStyle = "rgba(250, 248, 243, 0.9)";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.45)";
+      ctx.shadowBlur = 6;
+      ctx.font = `600 ${cSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+      ctx.textBaseline = "alphabetic";
+      drawWrappedText(ctx, rightCredits.toUpperCase(), Math.round(W * 0.958), Math.round(H * 0.908), W * 0.4, Math.round(cSize * 1.32), 3, "right");
+      ctx.restore();
+    }
+    return;
+  }
+
+  if (preset.id === "weekly-reel") {
+    // Editorial 6-day vertical rotated index header with square thumbs above 2 stacked widescreen hero frames.
+    const hero0 = activeSlots[6];
+    const headerH = Math.round(H * (hero0 ? hero0.y : 0.322));
+    const headerBg = darkPaper ? (pureBlack ? "#09090a" : "#121213") : getPaperColor(resolvedTone);
+    const primaryInk = darkPaper ? "#f2f1ed" : "#181715";
+    const secondaryInk = darkPaper ? "rgba(242, 241, 237, 0.56)" : "rgba(24, 23, 21, 0.54)";
+
+    ctx.fillStyle = headerBg;
+    ctx.fillRect(0, 0, W, H);
+    paintPaperMicroTexture(ctx, W, headerH, darkPaper, pureBlack);
+
+    const rawDays = getFieldText(options, "days");
+    const dayLabels = rawDays ? rawDays.split("|").map((s) => s.trim()) : [];
+    const authorLabel = getFieldText(options, "subtitle");
+
+    // 6 header square thumbnails + rotated -90° day & author index labels
+    const labelSize = Math.max(16, Math.round(W * 0.0285));
+    for (let i = 0; i < 6; i++) {
+      const slot = activeSlots[i];
+      if (!slot) continue;
+      const sx = Math.round(W * slot.x);
+      const sy = Math.round(H * slot.y);
+      const sw = Math.round(W * slot.w);
+      const sh = Math.round(H * slot.h);
+      const tile = await renderDevelopedTile(photos[i % photos.length], sw, sh, env);
+      ctx.drawImage(tile, sx, sy, sw, sh);
+
+      const dayText = dayLabels[i] ?? "";
+      const maxLabelLen = Math.max(40, sy - Math.round(H * 0.028));
+      const baseY = sy - Math.round(H * 0.012);
+
+      if (dayText) {
+        ctx.save();
+        ctx.translate(sx + Math.round(sw * 0.44), baseY);
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillStyle = primaryInk;
+        ctx.font = `500 ${labelSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(dayText, 0, 0, maxLabelLen);
+        ctx.restore();
+      }
+      if (authorLabel) {
+        ctx.save();
+        ctx.translate(sx + Math.round(sw * 0.72), baseY);
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillStyle = secondaryInk;
+        ctx.font = `400 ${Math.round(labelSize * 0.92)}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(authorLabel, 0, 0, maxLabelLen);
+        ctx.restore();
+      }
+    }
+
+    // 2 full-width stacked hero frames below the header bar
+    for (let idx = 6; idx < 8; idx++) {
+      const slot = activeSlots[idx];
+      if (!slot) continue;
+      const sx = Math.round(W * slot.x);
+      const sy = Math.round(H * slot.y);
+      const sw = Math.min(W - sx, Math.round(W * slot.w));
+      const sh = Math.min(H - sy, Math.round(H * slot.h) + (idx === 7 ? 2 : 0));
+      const tile = await renderDevelopedTile(photos[idx % photos.length], sw, sh, env);
+      ctx.drawImage(tile, sx, sy, sw, sh);
+    }
+
+    const botNote = getFieldText(options, "title");
+    if (botNote) {
+      ctx.save();
+      ctx.fillStyle = "#ffffff";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.58)";
+      ctx.shadowBlur = 10;
+      ctx.textAlign = "center";
+      ctx.font = getTitleFontCss(options.titleFont, Math.round(W * 0.032));
+      ctx.fillText(botNote, W / 2, H - Math.round(H * 0.026), W * 0.84);
+      ctx.restore();
+    }
+    return;
+  }
+
+  if (preset.id === "horizon-triptych") {
+    // Full-bleed atmospheric backdrop with luxury book-cover serif masthead and 3 centered horizontal strips.
+    const bgTile = await renderDevelopedTile(photos[0], W, H, env);
+    ctx.drawImage(bgTile, 0, 0, W, H);
+
+    // Delicate top sky scrim for effortless white book-cover typography contrast
+    const topScrim = ctx.createLinearGradient(0, 0, 0, H * 0.44);
+    topScrim.addColorStop(0, "rgba(12, 16, 22, 0.34)");
+    topScrim.addColorStop(0.7, "rgba(12, 16, 22, 0.14)");
+    topScrim.addColorStop(1, "rgba(12, 16, 22, 0)");
+    ctx.fillStyle = topScrim;
+    ctx.fillRect(0, 0, W, H * 0.44);
+
+    const kicker = getFieldText(options, "kicker");
+    const titleText = getFieldText(options, "title");
+    const subText = getFieldText(options, "subtitle");
+
+    if (kicker) {
+      const kSize = Math.round(W * 0.023);
+      ctx.save();
+      ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.34)";
+      ctx.shadowBlur = 8;
+      ctx.font = `500 ${kSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+      drawTrackedText(ctx, kicker.toUpperCase(), W / 2, Math.round(H * 0.112), Math.round(kSize * 0.42), "center", W * 0.8);
+      ctx.restore();
+    }
+
+    if (titleText) {
+      const tSize = Math.round(W * 0.072);
+      const titleY = Math.round(H * 0.242);
+      const serifFont = (sz: number) =>
+        options.titleFont === "condensed" || options.titleFont === "handwritten" || options.titleFont === "mono"
+          ? getTitleFontCss(options.titleFont, sz)
+          : `400 ${sz}px "New York", "Instrument Serif", Georgia, serif`;
+      ctx.save();
+      ctx.fillStyle = "#ffffff";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.36)";
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetY = 2;
+      const upper = titleText.toUpperCase();
+      const pairMatch = upper.match(/^(.+?)\s+(AND|&)\s+(.+)$/);
+      if (pairMatch) {
+        const [, leftWord, conj, rightWord] = pairMatch;
+        const smallSize = Math.round(tSize * 0.42);
+        const trackMain = Math.round(tSize * 0.08);
+        const trackConj = Math.round(smallSize * 0.12);
+        const measureTracked = (txt: string, font: string, trk: number) => {
+          ctx.font = font;
+          const chs = Array.from(txt);
+          return chs.reduce((acc, c) => acc + ctx.measureText(c).width, 0) + trk * Math.max(0, chs.length - 1);
+        };
+        const mainFont = serifFont(tSize);
+        const conjFont = serifFont(smallSize);
+        const wLeft = measureTracked(leftWord, mainFont, trackMain);
+        const wConj = measureTracked(conj, conjFont, trackConj);
+        const wRight = measureTracked(rightWord, mainFont, trackMain);
+        const gap = Math.round(tSize * 0.36);
+        const total = wLeft + gap + wConj + gap + wRight;
+        const fitScale = total > W * 0.86 ? (W * 0.86) / total : 1;
+        ctx.translate(W / 2, titleY);
+        ctx.scale(fitScale, fitScale);
+        const startX = -total / 2;
+        ctx.font = mainFont;
+        drawTrackedText(ctx, leftWord, startX, 0, trackMain, "left");
+        ctx.font = conjFont;
+        drawTrackedText(ctx, conj, startX + wLeft + gap, -Math.round(tSize * 0.2), trackConj, "left");
+        ctx.font = mainFont;
+        drawTrackedText(ctx, rightWord, startX + wLeft + gap + wConj + gap, 0, trackMain, "left");
+      } else {
+        ctx.font = serifFont(tSize);
+        drawTrackedText(ctx, upper, W / 2, titleY, Math.round(tSize * 0.09), "center", W * 0.86);
+      }
+      ctx.restore();
+    }
+
+    if (subText) {
+      const sSize = Math.round(W * 0.02);
+      ctx.save();
+      ctx.fillStyle = "rgba(255, 255, 255, 0.88)";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.34)";
+      ctx.shadowBlur = 8;
+      ctx.font = `500 ${sSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+      drawTrackedText(ctx, subText.toUpperCase(), W / 2, Math.round(H * 0.346), Math.round(sSize * 0.34), "center", W * 0.78);
+      ctx.restore();
+    }
+
+    // 3 stacked horizontal walking/horizon inset strips with serene floating lift shadows
+    for (let i = 1; i <= 3; i++) {
+      const slot = activeSlots[i];
+      if (!slot) continue;
+      const sx = Math.round(W * slot.x);
+      const sy = Math.round(H * slot.y);
+      const sw = Math.round(W * slot.w);
+      const sh = Math.round(H * slot.h);
+      const tile = await renderDevelopedTile(photos[i % photos.length], sw, sh, env);
+      ctx.save();
+      ctx.shadowColor = "rgba(0, 0, 0, 0.34)";
+      ctx.shadowBlur = 22;
+      ctx.shadowOffsetY = 8;
+      ctx.fillStyle = "#161618";
+      ctx.fillRect(sx, sy, sw, sh);
+      ctx.restore();
+      ctx.drawImage(tile, sx, sy, sw, sh);
+      ctx.save();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sh - 1);
+      ctx.restore();
+    }
+    return;
+  }
+
+  if (preset.id === "twin-instant") {
+    // Minimalist gallery twin overlapping square instant prints centered on clean archival paper.
+    ctx.fillStyle = resolvedTone === "white" ? "#ffffff" : getPaperColor(resolvedTone);
+    ctx.fillRect(0, 0, W, H);
+    if (resolvedTone !== "white") {
+      paintPaperMicroTexture(ctx, W, H, darkPaper, pureBlack);
+    }
+
+    const cards = getTwinInstantCards(options.aspect);
+    const cardFill = resolvedTone === "white" ? "#f9f8f5" : "#fbfaf7";
+    const drawGalleryInstant = async (
+      item: (typeof cards)[number],
+      photo: RollPhotoItem,
+      isLower: boolean,
+    ) => {
+      const cx = Math.round(W * item.card.x);
+      const cy = Math.round(H * item.card.y);
+      const cw = Math.round(W * item.card.w);
+      const ch = Math.round(H * item.card.h);
+      const px = Math.round(W * item.photo.x);
+      const py = Math.round(H * item.photo.y);
+      const pw = Math.round(W * item.photo.w);
+      const ph = Math.round(H * item.photo.h);
+      const r = Math.max(2, Math.round(W * 0.0025));
+
+      // Delicate gallery shadow (tighter on bright white paper, richer on dark paper)
+      ctx.save();
+      ctx.shadowColor = darkPaper ? "rgba(0,0,0,0.48)" : "rgba(24,22,18,0.16)";
+      ctx.shadowBlur = darkPaper ? 36 : isLower ? 24 : 20;
+      ctx.shadowOffsetY = darkPaper ? 14 : isLower ? 10 : 6;
+      ctx.fillStyle = cardFill;
+      ctx.beginPath();
+      ctx.roundRect(cx, cy, cw, ch, r);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(cx, cy, cw, ch, r);
+      ctx.clip();
+      const grad = ctx.createLinearGradient(cx, cy, cx + cw, cy + ch);
+      grad.addColorStop(0, "rgba(255,255,255,0.45)");
+      grad.addColorStop(1, "rgba(32,28,22,0.04)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(cx, cy, cw, ch);
+      paintPaperMicroTexture(ctx, W, H, false, false);
+      ctx.restore();
+
+      ctx.save();
+      ctx.strokeStyle = darkPaper ? "rgba(255,255,255,0.14)" : "rgba(26,24,20,0.08)";
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.roundRect(cx + 0.5, cy + 0.5, cw - 1, ch - 1, r);
+      ctx.stroke();
+      ctx.restore();
+
+      const tile = await renderDevelopedTile(photo, pw, ph, env);
+      drawInstantEmulsionWindow(ctx, tile, px, py, pw, ph, 2, false);
+    };
+
+    await drawGalleryInstant(cards[0], photos[0], false);
+    await drawGalleryInstant(cards[1], photos[1] ?? photos[0], true);
+
+    const chinNote = getFieldText(options, "title");
+    if (chinNote) {
+      const bot = cards[1];
+      const chinTop = H * (bot.photo.y + bot.photo.h);
+      const chinBot = H * (bot.card.y + bot.card.h);
+      const chinMidY = chinTop + (chinBot - chinTop) * 0.56;
+      ctx.save();
+      ctx.fillStyle = "#2b2824";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = getTitleFontCss(options.titleFont, Math.round(W * 0.036));
+      ctx.fillText(chinNote, W * (bot.card.x + bot.card.w / 2), chinMidY, W * bot.card.w * 0.84);
+      ctx.restore();
+    }
+    return;
+  }
+
+  if (preset.id === "scrapbook-dump") {
+    // Tactile 6-Polaroid editorial scrapbook dump over moody full-bleed backdrop with clip, stamp, receipt & cutouts.
+    const bgTile = await renderDevelopedTile(photos[0], W, H, env);
+    ctx.drawImage(bgTile, 0, 0, W, H);
+    const scrim = ctx.createLinearGradient(0, 0, 0, H);
+    scrim.addColorStop(0, "rgba(14, 14, 15, 0.36)");
+    scrim.addColorStop(0.5, "rgba(14, 14, 15, 0.24)");
+    scrim.addColorStop(1, "rgba(12, 12, 14, 0.44)");
+    ctx.fillStyle = scrim;
+    ctx.fillRect(0, 0, W, H);
+
+    const kicker = getFieldText(options, "kicker");
+    const titleText = getFieldText(options, "title");
+    const badgeText = getFieldText(options, "badge");
+    const sigText = getFieldText(options, "signature");
+    const noteText = getFieldText(options, "note");
+    const botText = getFieldText(options, "subtitle");
+
+    const cards = getScrapbookCards(options.aspect);
+    const drawOrder = [0, 1, 2, 3, 5, 4];
+
+    for (const idx of drawOrder) {
+      const c = cards[idx];
+      if (!c) continue;
+      const cw = Math.round(W * c.w);
+      const ch = Math.round(H * c.h);
+      const cx = Math.round(W * (c.x + c.w / 2));
+      const cy = Math.round(H * (c.y + c.h / 2));
+      const padX = Math.round(cw * 0.068);
+      const padTop = Math.round(ch * 0.06);
+      const pw = cw - padX * 2;
+      const ph = Math.round(ch * 0.71);
+      const tile = await renderDevelopedTile(photos[(idx + 1) % photos.length], pw, ph, env);
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(c.angle);
+
+      // Card body shadow + paper stock
+      ctx.save();
+      ctx.shadowColor = idx === 4 ? "rgba(0,0,0,0.48)" : "rgba(0,0,0,0.38)";
+      ctx.shadowBlur = idx === 4 ? 32 : 22;
+      ctx.shadowOffsetY = idx === 4 ? 12 : 8;
+      ctx.fillStyle = "#f9f8f4";
+      ctx.beginPath();
+      ctx.roundRect(-cw / 2, -ch / 2, cw, ch, 4);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.strokeStyle = "rgba(24, 22, 18, 0.1)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(-cw / 2 + 0.5, -ch / 2 + 0.5, cw - 1, ch - 1);
+
+      drawInstantEmulsionWindow(ctx, tile, -cw / 2 + padX, -ch / 2 + padTop, pw, ph, 2, false);
+
+      // Analog frame code in Polaroid chin
+      const chinY = -ch / 2 + padTop + ph + Math.round((ch - padTop - ph) * 0.58);
+      ctx.fillStyle = "rgba(32, 30, 26, 0.52)";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.font = `600 ${Math.max(10, Math.round(cw * 0.04))}px ui-monospace, "SF Mono", Menlo, monospace`;
+      ctx.fillText(`NO. ${c.frameNum}`, -cw / 2 + padX, chinY, pw * 0.45);
+
+      if (sigText && (idx === 4 || idx === 5)) {
+        ctx.fillStyle = "#282522";
+        ctx.textAlign = "right";
+        ctx.font = `500 ${Math.max(14, Math.round(cw * 0.088))}px "Caveat", "Bradley Hand", cursive`;
+        ctx.fillText(sigText, cw / 2 - padX, chinY, pw * 0.62);
+      }
+
+      // Matte-black binder clip gripping top edge of Card 0
+      if (idx === 0) {
+        drawMiniBulldogClip(ctx, 0, -ch / 2 - 4, Math.round(cw * 0.22));
+      }
+      ctx.restore();
+
+      // Perforated vintage stamp tucked cleanly at lower-right corner of Card 0
+      if (idx === 0) {
+        drawVintagePostageStamp(
+          ctx,
+          Math.round(W * (c.x + c.w * 0.92)),
+          Math.round(H * (c.y + c.h * 0.82)),
+          Math.round(W * 0.125),
+          Math.round(W * 0.15),
+          0.14,
+        );
+      }
+    }
+
+    // Minimalist darkroom receipt slip tucked at lower-left
+    drawMiniStudioReceipt(
+      ctx,
+      Math.round(W * 0.045),
+      Math.round(H * 0.635),
+      Math.round(W * 0.23),
+      Math.round(H * 0.115),
+      -0.08,
+    );
+
+    // Top-left header drawn cleanly above cards so text is never clipped by Card 0's corner
+    if (kicker) {
+      ctx.save();
+      ctx.fillStyle = "rgba(255, 253, 248, 0.92)";
+      ctx.shadowColor = "rgba(0,0,0,0.52)";
+      ctx.shadowBlur = 8;
+      ctx.textAlign = "left";
+      ctx.font = `500 ${Math.round(W * 0.027)}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+      ctx.fillText(kicker, Math.round(W * 0.088), Math.round(H * 0.068), W * 0.4);
+      ctx.restore();
+    }
+
+    if (titleText) {
+      ctx.save();
+      ctx.fillStyle = "#ffffff";
+      ctx.shadowColor = "rgba(0,0,0,0.56)";
+      ctx.shadowBlur = 14;
+      ctx.textAlign = "left";
+      ctx.font = `700 ${Math.round(W * 0.062)}px -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif`;
+      ctx.fillText(titleText, Math.round(W * 0.084), Math.round(H * 0.114), W * 0.42);
+      ctx.restore();
+    }
+
+    // Die-cut cream-white sticker pill badge
+    if (badgeText) {
+      const bLines = badgeText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 2);
+      if (bLines.length) {
+        const bx = Math.round(W * 0.455);
+        const by = Math.round(H * 0.175);
+        const bw = Math.round(W * 0.25);
+        const bh = Math.round(H * (bLines.length > 1 ? 0.068 : 0.046));
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.rotate(-0.085);
+        ctx.save();
+        ctx.shadowColor = "rgba(0,0,0,0.38)";
+        ctx.shadowBlur = 14;
+        ctx.shadowOffsetY = 5;
+        ctx.fillStyle = "#fbf9f2";
+        ctx.beginPath();
+        ctx.roundRect(-bw / 2, -bh / 2, bw, bh, Math.round(bh * 0.48));
+        ctx.fill();
+        ctx.restore();
+
+        ctx.strokeStyle = "rgba(24, 22, 18, 0.16)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(-bw / 2 + 2, -bh / 2 + 2, bw - 4, bh - 4, Math.round(bh * 0.44));
+        ctx.stroke();
+
+        const bSize = Math.round(W * 0.036);
+        ctx.fillStyle = "#1d1b19";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = `700 ${bSize}px "New York", Georgia, serif`;
+        if (bLines.length === 1) {
+          ctx.fillText(bLines[0], 0, 1, bw * 0.84);
+        } else {
+          ctx.fillText(bLines[0], 0, -bSize * 0.52, bw * 0.84);
+          ctx.fillText(bLines[1], 0, bSize * 0.54, bw * 0.84);
+        }
+        ctx.restore();
+      }
+    }
+
+    // White cutout paper quote strips tucked lower-left
+    if (noteText) {
+      const nSize = Math.max(14, Math.round(W * 0.023));
+      ctx.save();
+      ctx.font = `500 ${nSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+      const nLines = wrapTextLines(ctx, noteText, W * 0.36, 3);
+      const startX = Math.round(W * 0.055);
+      const startY = Math.round(H * 0.745);
+      const stripH = Math.round(nSize * 1.55);
+      nLines.forEach((line, idx) => {
+        const tw = Math.min(W * 0.38, ctx.measureText(line).width + 20);
+        const sy = startY + idx * (stripH + 5);
+        ctx.save();
+        ctx.translate(startX + tw / 2, sy + stripH / 2);
+        ctx.rotate(idx % 2 === 0 ? -0.028 : 0.018);
+        ctx.save();
+        ctx.shadowColor = "rgba(0,0,0,0.32)";
+        ctx.shadowBlur = 10;
+        ctx.shadowOffsetY = 3;
+        ctx.fillStyle = "#f9f7f1";
+        ctx.fillRect(-tw / 2, -stripH / 2, tw, stripH);
+        ctx.restore();
+        ctx.fillStyle = "#1c1b19";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(line, 0, 1, tw - 14);
+        ctx.restore();
+      });
+      ctx.restore();
+    }
+
+    // Luminous airy closing line at bottom
+    if (botText) {
+      const bSize = Math.round(W * 0.036);
+      ctx.save();
+      ctx.fillStyle = "#faf8f3";
+      ctx.shadowColor = "rgba(0,0,0,0.58)";
+      ctx.shadowBlur = 12;
+      ctx.font = `italic 400 ${bSize}px "Instrument Serif", "New York", Georgia, serif`;
+      drawWrappedText(ctx, botText, Math.round(W * 0.56), Math.round(H * 0.905), W * 0.74, Math.round(bSize * 1.24), 2, "center");
+      ctx.restore();
+    }
+    return;
+  }
+
+  if (preset.id === "circle-dump") {
+    // Full-bleed atmospheric backdrop with floating centered italic month title, Sun..Sat headers, and circular tokens.
+    const bgTile = await renderDevelopedTile(photos[0], W, H, env);
+    ctx.drawImage(bgTile, 0, 0, W, H);
+
+    // Soft readability veil centered behind the calendar grid
+    const veil = ctx.createRadialGradient(W * 0.5, H * 0.54, W * 0.06, W * 0.5, H * 0.54, Math.max(W, H) * 0.68);
+    veil.addColorStop(0, "rgba(12, 12, 14, 0.24)");
+    veil.addColorStop(1, "rgba(12, 12, 14, 0.08)");
+    ctx.fillStyle = veil;
+    ctx.fillRect(0, 0, W, H);
+
+    const grid = getCircleDumpGrid(options.aspect);
+    const titleText = getFieldText(options, "title");
+    if (titleText) {
+      const tSize = Math.round(W * 0.066);
+      ctx.save();
+      ctx.fillStyle = "#ffffff";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.45)";
+      ctx.shadowBlur = 14;
+      ctx.shadowOffsetY = 2;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "alphabetic";
+      ctx.font = options.titleFont === "instrument-italic"
+        ? `italic 400 ${tSize}px "Instrument Serif", "New York", Georgia, serif`
+        : getTitleFontCss(options.titleFont, tSize);
+      ctx.fillText(titleText, W / 2, Math.round(H * Math.max(0.16, grid.startY - grid.stepY * 0.88)), W * 0.78);
+      ctx.restore();
+    }
+
+    // 7 lowercase weekday headers aligned above each calendar column
+    const weekdays = ["sun", "mon", "tues", "wed", "thurs", "fri", "sat"];
+    const wdSize = Math.max(14, Math.round(W * 0.025));
+    const wdY = Math.round(H * (grid.startY - grid.stepY * 0.24));
+    ctx.save();
+    ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
+    ctx.shadowColor = "rgba(0, 0, 0, 0.48)";
+    ctx.shadowBlur = 8;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    ctx.font = `500 ${wdSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+    weekdays.forEach((day, col) => {
+      const colX = Math.round(W * (grid.startX + (col + 0.5) * grid.stepX));
+      ctx.fillText(day, colX, wdY, W * grid.stepX * 0.92);
+    });
+    ctx.restore();
+
+    // Circular clipped photo tokens (activeSlots[1..N])
+    const ringW = Math.max(1.6, W * 0.002);
+    for (let i = 1; i < activeSlots.length; i++) {
+      const slot = activeSlots[i];
+      const cx = Math.round(W * (slot.x + slot.w / 2));
+      const cy = Math.round(H * (slot.y + slot.h / 2));
+      const radius = Math.max(8, Math.round(Math.min(W * slot.w, H * slot.h) / 2));
+      const diam = radius * 2;
+      const tile = await renderDevelopedTile(photos[i % photos.length], diam, diam, env);
+      drawCirclePhotoToken(ctx, tile, cx, cy, radius, "rgba(255, 252, 246, 0.9)", ringW);
+    }
+
+    const subText = getFieldText(options, "subtitle");
+    if (subText) {
+      ctx.save();
+      ctx.fillStyle = "rgba(255, 252, 246, 0.88)";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.45)";
+      ctx.shadowBlur = 8;
+      ctx.textAlign = "center";
+      ctx.font = `400 ${Math.round(W * 0.026)}px "New York", Georgia, serif`;
+      ctx.fillText(subText, W / 2, Math.round(H * 0.922), W * 0.78);
+      ctx.restore();
+    }
+    return;
+  }
+
+  if (preset.id === "archive-365") {
+    // 11-photo asymmetric year-in-review archival mosaic on harmonized stone-charcoal radial gradient.
+    const slots = getArchive365Slots(options.aspect);
+    const heroSlot = slots[4] ?? slots[0];
+    const heroTile = await renderDevelopedTile(
+      photos[4 % photos.length],
+      Math.round(W * heroSlot.w),
+      Math.round(H * heroSlot.h),
+      env,
+    );
+    const palette = getCachedPhotoPalette(photos[4 % photos.length], heroTile, env);
+    const blend = (a: number, b: number, t: number) => Math.round(a * (1 - t) + b * t);
+    const glowR = blend(164, palette.topRgb[0], 0.28);
+    const glowG = blend(156, palette.topRgb[1], 0.28);
+    const glowB = blend(142, palette.topRgb[2], 0.28);
+
+    const baseGrad = ctx.createLinearGradient(0, H, W, 0);
+    baseGrad.addColorStop(0, "#171916");
+    baseGrad.addColorStop(0.55, "#2f312c");
+    baseGrad.addColorStop(1, `rgb(${glowR}, ${glowG}, ${glowB})`);
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    const topGlow = ctx.createRadialGradient(W * 0.84, H * 0.12, W * 0.04, W * 0.84, H * 0.12, W * 0.72);
+    topGlow.addColorStop(0, `rgba(${Math.min(230, glowR + 40)}, ${Math.min(225, glowG + 38)}, ${Math.min(214, glowB + 32)}, 0.42)`);
+    topGlow.addColorStop(1, "rgba(24, 26, 22, 0)");
+    ctx.fillStyle = topGlow;
+    ctx.fillRect(0, 0, W, H);
+    paintPaperMicroTexture(ctx, W, H, true, false);
+
+    // Subtle dotted halftone corner highlight in upper-right
+    ctx.save();
+    const dotStep = Math.max(10, Math.round(W * 0.015));
+    for (let dy = Math.round(H * 0.02); dy < Math.round(H * 0.24); dy += dotStep) {
+      for (let dx = Math.round(W * 0.66); dx < W - 12; dx += dotStep) {
+        const dist = Math.hypot((dx - W * 0.92) / (W * 0.34), (dy - H * 0.06) / (H * 0.22));
+        if (dist > 1) continue;
+        ctx.fillStyle = `rgba(255, 252, 245, ${(1 - dist) * 0.14})`;
+        ctx.beginPath();
+        ctx.arc(dx, dy, Math.max(1.2, (1 - dist) * 2.4), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    const marginX = Math.round(W * 0.08);
+    const rightX = Math.round(W * 0.92);
+    const kicker = getFieldText(options, "kicker");
+    const pillsRaw = getFieldText(options, "pills");
+    const countNum = getFieldText(options, "countNum");
+    const countLabel = getFieldText(options, "countLabel");
+
+    // Top-left header kicker + hairline + 3 pill tags
+    if (kicker) {
+      ctx.save();
+      ctx.fillStyle = "#f4f2ec";
+      ctx.textAlign = "left";
+      ctx.font = `500 ${Math.round(W * 0.027)}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+      ctx.fillText(kicker, marginX, Math.round(H * 0.106), W * 0.52);
+      ctx.restore();
+    }
+    ctx.fillStyle = "rgba(255, 255, 255, 0.38)";
+    ctx.fillRect(marginX, Math.round(H * 0.115), Math.round(W * 0.56), 1.5);
+
+    if (pillsRaw) {
+      const pills = pillsRaw.split("|").map((s) => s.trim()).filter(Boolean).slice(0, 3);
+      const pillFont = Math.max(13, Math.round(W * 0.021));
+      const pillH = Math.round(H * 0.025);
+      const pillY = Math.round(H * 0.128);
+      let px = marginX;
+      ctx.save();
+      ctx.font = `500 ${pillFont}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "center";
+      for (const pill of pills) {
+        const pw = Math.min(W * 0.22, Math.round(ctx.measureText(pill).width + W * 0.044));
+        ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.44)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(px, pillY, pw, pillH, pillH / 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#f4f2ec";
+        ctx.fillText(pill, px + pw / 2, pillY + pillH / 2 + 1, pw - 12);
+        px += pw + Math.round(W * 0.016);
+      }
+      ctx.restore();
+    }
+
+    // Top-right numeric item counter + golden yellow unit
+    if (countNum) {
+      ctx.save();
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "right";
+      ctx.font = `700 ${Math.round(W * 0.052)}px -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif`;
+      ctx.fillText(countNum, rightX, Math.round(H * 0.128), W * 0.26);
+      ctx.restore();
+    }
+    if (countLabel) {
+      ctx.save();
+      ctx.fillStyle = "#f2cf43";
+      ctx.textAlign = "right";
+      ctx.font = `600 ${Math.round(W * 0.022)}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+      ctx.fillText(countLabel, rightX, Math.round(H * 0.152), W * 0.24);
+      ctx.restore();
+    }
+
+    // 11-slot archival mosaic (draw slot 4 central hero last with deeper lift)
+    const mosaicOrder = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 4];
+    for (const idx of mosaicOrder) {
+      const slot = slots[idx];
+      if (!slot) continue;
+      const sx = Math.round(W * slot.x);
+      const sy = Math.round(H * slot.y);
+      const sw = Math.round(W * slot.w);
+      const sh = Math.round(H * slot.h);
+      const tile = idx === 4 ? heroTile : await renderDevelopedTile(photos[idx % photos.length], sw, sh, env);
+      ctx.save();
+      ctx.shadowColor = idx === 4 ? "rgba(0,0,0,0.46)" : "rgba(0,0,0,0.3)";
+      ctx.shadowBlur = idx === 4 ? 24 : 12;
+      ctx.shadowOffsetY = idx === 4 ? 8 : 4;
+      ctx.fillStyle = "#101110";
+      ctx.fillRect(sx, sy, sw, sh);
+      ctx.restore();
+      ctx.drawImage(tile, sx, sy, sw, sh);
+      ctx.save();
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sh - 1);
+      ctx.restore();
+    }
+
+    // Editorial footer: Archives badge + bold italic Memory. + dateRange (left), 01/365 + quote (right), story credit (center)
+    const badge = getFieldText(options, "badge");
+    const headline = getFieldText(options, "title");
+    const dateRange = getFieldText(options, "dateRange");
+    const dayCount = getFieldText(options, "dayCount");
+    const quote = getFieldText(options, "quote");
+    const credit = getFieldText(options, "subtitle");
+
+    if (badge) {
+      const bFont = Math.round(W * 0.024);
+      ctx.save();
+      ctx.font = `700 ${bFont}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+      const bw = Math.min(W * 0.28, Math.round(ctx.measureText(badge).width + W * 0.04));
+      const bh = Math.round(H * 0.025);
+      const by = Math.round(H * 0.772);
+      ctx.fillStyle = "#f7f5f0";
+      ctx.fillRect(marginX, by, bw, bh);
+      ctx.fillStyle = "#1a1b19";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(badge, marginX + bw / 2, by + bh / 2 + 1, bw - 10);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.42)";
+      ctx.fillRect(marginX + bw + 12, by + Math.round(bh / 2), Math.max(24, Math.round(W * 0.16)), 1.5);
+      ctx.restore();
+    }
+
+    if (headline) {
+      const hSize = Math.round(W * 0.088);
+      const hy = Math.round(H * 0.858);
+      ctx.save();
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      ctx.font = options.titleFont === "instrument-italic"
+        ? `italic 700 ${hSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", Georgia, serif`
+        : getTitleFontCss(options.titleFont, hSize);
+      const cleanHead = headline.replace(/\.+$/, "");
+      ctx.fillText(cleanHead, marginX, hy, W * 0.44);
+      const hw = Math.min(W * 0.44, ctx.measureText(cleanHead).width);
+      ctx.fillStyle = "#f2cf43";
+      ctx.beginPath();
+      ctx.arc(marginX + hw + Math.round(hSize * 0.14), hy - Math.round(hSize * 0.09), Math.max(4, Math.round(hSize * 0.085)), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (dateRange) {
+      ctx.save();
+      ctx.fillStyle = "rgba(244, 242, 236, 0.82)";
+      ctx.textAlign = "left";
+      ctx.font = `500 ${Math.round(W * 0.022)}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+      ctx.fillText(dateRange, marginX, Math.round(H * 0.888), W * 0.42);
+      ctx.restore();
+    }
+
+    if (dayCount) {
+      const dSize = Math.round(W * 0.032);
+      const dy = Math.round(H * 0.796);
+      ctx.save();
+      ctx.textBaseline = "alphabetic";
+      const slashIdx = dayCount.indexOf("/");
+      if (slashIdx > 0) {
+        const leftPart = dayCount.slice(0, slashIdx);
+        const rightPart = dayCount.slice(slashIdx);
+        ctx.font = `400 ${dSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif`;
+        const rightW = ctx.measureText(rightPart).width;
+        ctx.fillStyle = "rgba(244, 242, 236, 0.62)";
+        ctx.textAlign = "right";
+        ctx.fillText(rightPart, rightX, dy);
+        ctx.font = `700 ${dSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif`;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(leftPart, rightX - rightW, dy);
+      } else {
+        ctx.fillStyle = "#ffffff";
+        ctx.textAlign = "right";
+        ctx.font = `700 ${dSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif`;
+        ctx.fillText(dayCount, rightX, dy, W * 0.28);
+      }
+      ctx.restore();
+    }
+
+    if (quote) {
+      const qSize = Math.max(14, Math.round(W * 0.02));
+      ctx.save();
+      ctx.fillStyle = "rgba(244, 242, 236, 0.78)";
+      ctx.font = `italic 400 ${qSize}px "New York", Georgia, serif`;
+      drawWrappedText(ctx, quote, rightX, Math.round(H * 0.828), W * 0.4, Math.round(qSize * 1.4), 4, "right");
+      ctx.restore();
+    }
+
+    if (credit) {
+      const cSize = Math.max(12, Math.round(W * 0.019));
+      ctx.save();
+      ctx.fillStyle = "rgba(244, 242, 236, 0.72)";
+      ctx.font = `600 ${cSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+      drawTrackedText(ctx, credit.toUpperCase(), W / 2, Math.round(H * 0.952), Math.round(cSize * 0.28), "center", W * 0.82);
+      ctx.restore();
+    }
+    return;
+  }
+
+  if (preset.id === "taped-polaroid") {
+    // Full-bleed floral/editorial backdrop framed by hairline bars with tilted Polaroid note taped at opposite corners.
+    const bgTile = await renderDevelopedTile(photos[0], W, H, env);
+    ctx.drawImage(bgTile, 0, 0, W, H);
+
+    // Subtle top & bottom gradient vignettes for crisp white hairline editorial framing
+    const topV = ctx.createLinearGradient(0, 0, 0, H * 0.16);
+    topV.addColorStop(0, "rgba(0, 0, 0, 0.36)");
+    topV.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = topV;
+    ctx.fillRect(0, 0, W, H * 0.16);
+
+    const botV = ctx.createLinearGradient(0, H * 0.84, 0, H);
+    botV.addColorStop(0, "rgba(0, 0, 0, 0)");
+    botV.addColorStop(1, "rgba(0, 0, 0, 0.38)");
+    ctx.fillStyle = botV;
+    ctx.fillRect(0, H * 0.84, W, H * 0.16);
+
+    const drawHairlineBar = (leftStr: string, rightStr: string, y: number) => {
+      if (!leftStr && !rightStr) return;
+      const barPad = Math.round(W * 0.068);
+      const fontSize = Math.max(14, Math.round(W * 0.02));
+      ctx.save();
+      ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
+      ctx.shadowBlur = 8;
+      ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+      ctx.textBaseline = "middle";
+      const leftUp = leftStr.toUpperCase();
+      const rightUp = rightStr.toUpperCase();
+      const leftW = leftUp ? Math.min(W * 0.42, ctx.measureText(leftUp).width + leftUp.length * 1.6) : 0;
+      const rightW = rightUp ? Math.min(W * 0.44, ctx.measureText(rightUp).width + rightUp.length * 1.6) : 0;
+      if (leftUp) drawTrackedText(ctx, leftUp, barPad, y, 1.5, "left", W * 0.42);
+      if (rightUp) drawTrackedText(ctx, rightUp, W - barPad, y, 1.5, "right", W * 0.44);
+      const lineStart = barPad + leftW + (leftUp ? 18 : 0);
+      const lineEnd = W - barPad - rightW - (rightUp ? 18 : 0);
+      if (lineEnd - lineStart > 24) {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.78)";
+        ctx.fillRect(lineStart, y - 0.75, lineEnd - lineStart, 1.5);
+      }
+      ctx.restore();
+    };
+
+    drawHairlineBar(getFieldText(options, "topLeft"), getFieldText(options, "topRight"), Math.round(H * 0.076));
+    drawHairlineBar(getFieldText(options, "botLeft"), getFieldText(options, "botRight"), Math.round(H * 0.924));
+
+    // Tilted rounded Polaroid quote card + deckled rice-paper washi tape on opposite corners
+    const card = getTapedPolaroidCard(options.aspect);
+    const cw = Math.round(W * card.w);
+    const ch = Math.round(H * card.h);
+    const cx = Math.round(W * (card.x + card.w / 2));
+    const cy = Math.round(H * (card.y + card.h / 2));
+    const cardR = Math.max(10, Math.round(W * (card.radius ?? 0.024)));
+    const photoX = Math.round((card.photo.x - card.x) * W) - cw / 2;
+    const photoY = Math.round((card.photo.y - card.y) * H) - ch / 2;
+    const photoW = Math.round(W * card.photo.w);
+    const photoH = Math.round(H * card.photo.h);
+    const photoR = Math.max(6, Math.round(W * (card.photo.radius ?? 0.012)));
+
+    const insetTile = await renderDevelopedTile(photos[1] ?? photos[0], photoW, photoH, env);
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(card.angle);
+
+    drawInstantCardSurface(ctx, -cw / 2, -ch / 2, cw, ch, cardR, resolvedTone, W, H);
+    drawInstantEmulsionWindow(ctx, insetTile, photoX, photoY, photoW, photoH, photoR, darkPaper);
+
+    // Handwritten quote & signature inside the warm Polaroid chin
+    const noteQuote = getFieldText(options, "title");
+    const sigLine = getFieldText(options, "subtitle");
+    const inkColor = darkPaper ? "#f4efe6" : "#2e2b27";
+    const chinTop = photoY + photoH;
+    const chinH = ch / 2 - chinTop;
+
+    if (noteQuote) {
+      const qSize = Math.round(cw * 0.076);
+      ctx.save();
+      ctx.fillStyle = inkColor;
+      ctx.font = options.titleFont === "handwritten" || options.titleFont === "instrument-italic"
+        ? `400 ${qSize}px "Caveat", "Bradley Hand", "Noteworthy", cursive`
+        : getTitleFontCss(options.titleFont, Math.round(qSize * 0.72));
+      ctx.textBaseline = "alphabetic";
+      drawWrappedText(
+        ctx,
+        noteQuote,
+        0,
+        chinTop + Math.round(chinH * 0.28),
+        cw * 0.84,
+        Math.round(qSize * 1.06),
+        4,
+        "center",
+      );
+      ctx.restore();
+    }
+
+    if (sigLine) {
+      const sSize = Math.round(cw * 0.068);
+      ctx.save();
+      ctx.fillStyle = darkPaper ? "rgba(244, 239, 230, 0.82)" : "rgba(46, 43, 39, 0.82)";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "alphabetic";
+      ctx.font = `400 ${sSize}px "Caveat", "Bradley Hand", "Noteworthy", cursive`;
+      ctx.fillText(sigLine, cw / 2 - Math.round(cw * 0.175), ch / 2 - Math.round(chinH * 0.16), cw * 0.56);
+      ctx.restore();
+    }
+
+    // Two translucent rice-paper washi tape strips holding opposite corners
+    const tapeW = Math.round(cw * 0.34);
+    const tapeH = Math.round(cw * 0.092);
+    drawWashiTape(ctx, -cw * 0.43, -ch * 0.455, tapeW, tapeH, -0.68, 7331);
+    drawWashiTape(ctx, cw * 0.43, ch * 0.455, tapeW, tapeH, -0.62, 9157);
+    ctx.restore();
+    return;
+  }
+
+  if (preset.id === "vinyl-sleeve") {
+    // 12-inch matte studio vinyl album sleeve centered on soft charcoal backdrop with split diptych & barcode colophon.
+    if (neutralBlack) {
+      const bgGrad = ctx.createRadialGradient(W * 0.5, H * 0.42, W * 0.08, W * 0.5, H * 0.5, Math.max(W, H) * 0.78);
+      bgGrad.addColorStop(0, "#3b3c3f");
+      bgGrad.addColorStop(0.55, "#2d2e30");
+      bgGrad.addColorStop(1, "#222325");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, W, H);
+      paintPaperMicroTexture(ctx, W, H, true, false);
+    }
+
+    const sleeve = getVinylSleeveCard(options.aspect);
+    const sx = Math.round(W * sleeve.x);
+    const sy = Math.round(H * sleeve.y);
+    const sw = Math.round(W * sleeve.w);
+    const sh = Math.round(H * sleeve.h);
+    const topH = Math.round(sh * sleeve.splitFrac);
+    const botH = sh - topH;
+
+    // Two-layer gallery shadow beneath the square album sleeve
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.48)";
+    ctx.shadowBlur = 42;
+    ctx.shadowOffsetY = 18;
+    ctx.fillStyle = "#18181a";
+    ctx.fillRect(sx, sy, sw, sh);
+    ctx.restore();
+
+    ctx.save();
+    ctx.shadowColor = "rgba(0, 0, 0, 0.28)";
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 4;
+    ctx.fillStyle = "#18181a";
+    ctx.fillRect(sx, sy, sw, sh);
+    ctx.restore();
+
+    const topTile = await renderDevelopedTile(photos[0], sw, topH, env);
+    const botTile = await renderDevelopedTile(photos[1] ?? photos[0], sw, botH, env);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(sx, sy, sw, sh);
+    ctx.clip();
+
+    ctx.drawImage(topTile, sx, sy, sw, topH);
+    ctx.drawImage(botTile, sx, sy + topH, sw, botH);
+
+    // Subtle crisp split seam between upper & lower sleeve plates
+    ctx.fillStyle = "rgba(0, 0, 0, 0.34)";
+    ctx.fillRect(sx, sy + topH - 1, sw, 2);
+    ctx.fillStyle = "rgba(255, 252, 246, 0.16)";
+    ctx.fillRect(sx, sy + topH + 1, sw, 1);
+
+    // Subtle sleeve paper sheen along left spine edge
+    const spineSheen = ctx.createLinearGradient(sx, 0, sx + Math.round(sw * 0.04), 0);
+    spineSheen.addColorStop(0, "rgba(255, 255, 255, 0.12)");
+    spineSheen.addColorStop(0.5, "rgba(0, 0, 0, 0.08)");
+    spineSheen.addColorStop(1, "rgba(255, 255, 255, 0)");
+    ctx.fillStyle = spineSheen;
+    ctx.fillRect(sx, sy, Math.round(sw * 0.04), sh);
+
+    // Adaptive legibility ink sampled from bottom sleeve regions
+    const titleLuma = sampleRegionLuminance(botTile, 0.04, 0.04, 0.56, 0.18);
+    const colophonLuma = sampleRegionLuminance(botTile, 0.24, 0.72, 0.46, 0.24);
+    const titleInk = titleLuma > 0.55 ? "#1c1b19" : "#f5f2eb";
+    const titleShadow = titleLuma > 0.55 ? "rgba(255,255,255,0.22)" : "rgba(0,0,0,0.45)";
+    const metaInk = colophonLuma > 0.55 ? "rgba(24, 23, 21, 0.88)" : "rgba(248, 245, 238, 0.94)";
+    const metaShadow = colophonLuma > 0.55 ? "rgba(255,255,255,0.22)" : "rgba(0,0,0,0.78)";
+
+    const albumTitle = getFieldText(options, "title");
+    if (albumTitle) {
+      const tSize = Math.round(sw * 0.036);
+      ctx.save();
+      ctx.fillStyle = titleInk;
+      ctx.shadowColor = titleShadow;
+      ctx.shadowBlur = 6;
+      ctx.textBaseline = "alphabetic";
+      ctx.font = `400 ${tSize}px -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif`;
+      drawTrackedText(
+        ctx,
+        albumTitle.toUpperCase(),
+        sx + Math.round(sw * 0.034),
+        sy + topH + Math.round(sh * 0.056),
+        Math.round(tSize * 0.22),
+        "left",
+        sw * 0.66,
+      );
+      ctx.restore();
+    }
+
+    // Crisp white-backed retail sleeve barcode bottom-right
+    const barW = Math.round(sw * 0.235);
+    const barH = Math.round(sh * 0.145);
+    const barX = sx + sw - barW - Math.round(sw * 0.032);
+    const barY = sy + sh - barH - Math.round(sh * 0.032);
+    drawVinylBarcodeBox(ctx, barX, barY, barW, barH, "049047 026018");
+
+    // Minimalist colophon micro-text & edition catalog left of the barcode (zero third-party label trademarks)
+    const colophon = getFieldText(options, "subtitle");
+    const catalog = getFieldText(options, "catalog");
+    const metaRight = barX - Math.round(sw * 0.024);
+    const metaW = Math.round(sw * 0.44);
+    if (colophon) {
+      const cSize = Math.max(9, Math.round(sw * 0.0135));
+      ctx.save();
+      ctx.fillStyle = metaInk;
+      ctx.shadowColor = metaShadow;
+      ctx.shadowBlur = 4;
+      ctx.font = `500 ${cSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif`;
+      drawWrappedText(ctx, colophon.toUpperCase(), metaRight, barY + Math.round(barH * 0.34), metaW, Math.round(cSize * 1.38), 3, "right");
+      ctx.restore();
+    }
+    if (catalog) {
+      const catSize = Math.max(10, Math.round(sw * 0.0155));
+      ctx.save();
+      ctx.fillStyle = metaInk;
+      ctx.shadowColor = metaShadow;
+      ctx.shadowBlur = 4;
+      ctx.textAlign = "right";
+      ctx.font = `600 ${catSize}px ui-monospace, "SF Mono", Menlo, monospace`;
+      ctx.fillText(catalog.toUpperCase(), metaRight, barY + barH - Math.round(barH * 0.06), metaW);
+      ctx.restore();
+    }
+
+    // Crisp matte hairline edge around album sleeve
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.12)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sh - 1);
+    ctx.restore();
+    return;
+  }
+
   if (preset.id === "specimen") {
     const bg = getPaperColor(options.paperTone ?? "ivory");
     const isDark = isDarkPaper(options.paperTone ?? "ivory");
@@ -9188,7 +10828,12 @@ export async function renderComposedPieceToDataUrl(
   options: ComposeRenderOptions,
 ): Promise<string> {
   const canvas = document.createElement("canvas");
-  const { width, height } = await renderComposedPieceToCanvas(canvas, options);
-  if (!width || !height) return "";
-  return canvas.toDataURL("image/jpeg", options.highRes ? 0.97 : 0.94);
+  try {
+    const { width, height } = await renderComposedPieceToCanvas(canvas, options);
+    if (!width || !height) return "";
+    return canvas.toDataURL("image/jpeg", options.highRes ? 0.97 : 0.94);
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 }

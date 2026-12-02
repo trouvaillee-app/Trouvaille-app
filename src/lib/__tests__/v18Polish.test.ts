@@ -98,8 +98,8 @@ describe("v1.8 Polish: Poetic 1-Word Stocks, Dynamic Frame Slots & Real Template
     assertValidNormalizedRects(getComposedSlotRects("binder-9", "4:5", 9), 9);
   });
 
-  it("ships all 61 pre-baked real canvas JPEG previews in public/template-previews", () => {
-    expect(CAMERA_FRAME_PRESETS).toHaveLength(61);
+  it("ships all 70 pre-baked real canvas JPEG previews in public/template-previews", () => {
+    expect(CAMERA_FRAME_PRESETS).toHaveLength(70);
     const previewsDir = resolve(process.cwd(), "public/template-previews");
 
     for (const preset of CAMERA_FRAME_PRESETS) {

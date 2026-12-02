@@ -300,11 +300,20 @@ describe("Trouvaille Engine v3", () => {
       "grid-15",
       "trip-overlay",
       "sonder-collage",
+      "folded-litho",
+      "weekly-reel",
+      "horizon-triptych",
+      "twin-instant",
+      "scrapbook-dump",
+      "circle-dump",
+      "archive-365",
+      "taped-polaroid",
+      "vinyl-sleeve",
     ] as const;
     for (const id of heroFrames) {
       expect(CAMERA_FRAME_PRESETS.some((p) => p.id === id)).toBe(true);
     }
-    expect(CAMERA_FRAME_PRESETS).toHaveLength(61);
+    expect(CAMERA_FRAME_PRESETS).toHaveLength(70);
     for (const preset of CAMERA_FRAME_PRESETS) {
       expect(preset.slots).toHaveLength(preset.count);
       for (const slot of preset.slots) {

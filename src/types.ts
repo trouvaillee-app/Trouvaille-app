@@ -382,7 +382,16 @@ export type CameraFramePreset =
   | "masonry-9"
   | "grid-15"
   | "trip-overlay"
-  | "sonder-collage";
+  | "sonder-collage"
+  | "folded-litho"
+  | "weekly-reel"
+  | "horizon-triptych"
+  | "twin-instant"
+  | "scrapbook-dump"
+  | "circle-dump"
+  | "archive-365"
+  | "taped-polaroid"
+  | "vinyl-sleeve";
 
 export type TemplateCategory = "all" | "film" | "cinema" | "editorial" | "strip" | "archive";
 
