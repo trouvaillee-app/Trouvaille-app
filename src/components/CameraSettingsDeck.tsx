@@ -482,7 +482,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                 </button>
               ))}
             </div>
-            <div className="settings-prefs-grid">
+            <div className="settings-tile-grid">
               <button
                 type="button"
                 className="capture-tile capture-tile-wide"
@@ -648,7 +648,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                 </button>
               ))}
             </div>
-            <div className="settings-prefs-grid">
+            <div className="settings-tile-grid">
               <button
                 type="button"
                 className="capture-tile"

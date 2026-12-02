@@ -16,7 +16,7 @@ import { FILM_MOODS } from "@/lib/filmMoods";
 import { FILM_TONES } from "@/lib/filmTones";
 import { DEFAULT_OPTICS_INTENSITY, NEW_OPTICS_INTENSITY, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
 import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe, getRecipeLookName, selectOpticLayer, updateLookLayers, type CameraLook, type CameraLookLayer } from "@/lib/cameraLooks";
-import type { OpticsFrame } from "@/lib/filmOpticsRenderer";
+import { drawFilmOptics, hasRenderableOptics, type OpticsFrame } from "@/lib/filmOpticsRenderer";
 import { bakeNativePreviewLook, DATE_STAMP_COLORS, formatFilmDateStamp, loadSubjectMaskImage, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
 import { triggerHaptic, triggerMechanicalDetent, triggerSelectionHaptic, triggerShutterHaptic } from "@/lib/haptics";
 import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setNativeFocusPeaking, setNativeManualFocus, setNativeTorch, setNativeVideoEffects, startNativeVideoRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
@@ -187,6 +187,7 @@ export function CaptureScreen({
   const stageRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const viewfinder = useRef<HTMLCanvasElement>(null);
+  const nativeOpticsRef = useRef<HTMLCanvasElement>(null);
   const rawViewfinder = useRef<{ canvas: HTMLCanvasElement; frame: OpticsFrame }>(undefined);
   const importInput = useRef<HTMLInputElement>(null);
   const cubeInputRef = useRef<HTMLInputElement>(null);
@@ -386,12 +387,13 @@ export function CaptureScreen({
     };
   }, [stockId, usingNative, live, finishingWash, dateStamp, dateStyle, dateColor, datePosition, opticsSeed, lookVersion, lightOffset, grainOverride, fadeOverride, halationOverride, bloomOverride, tempOverride, tintOverride, contrastOverride, vignetteOverride, customLut]);
   const recipe = useMemo(() => buildRecipe(looks, opticsIntensity), [buildRecipe, looks, opticsIntensity]);
+  const hasActiveOptics = hasRenderableOptics(recipe.optics);
   const previewOptic = (id?: FilmOpticId) => buildRecipe(
     selectOpticLayer(looks, activeOpticCat, id, dualPreset),
-    recipe.optics ? opticsIntensity : NEW_OPTICS_INTENSITY,
+    recipe.optics && opticsIntensity > 0 ? opticsIntensity : NEW_OPTICS_INTENSITY,
   );
   const selectOptic = (id?: FilmOpticId) => {
-    if (id && !recipe.optics) setOpticsIntensity(NEW_OPTICS_INTENSITY);
+    if (id && (!recipe.optics || opticsIntensity === 0)) setOpticsIntensity(NEW_OPTICS_INTENSITY);
     onChangeLooks(selectOpticLayer(looks, activeOpticCat, id, dualPreset));
     void triggerSelectionHaptic();
   };
@@ -1121,19 +1123,26 @@ export function CaptureScreen({
       const baked = bakeNativePreviewLook(recipe);
       const linear = recipe.base === "original" && !recipe.mood && !recipe.tone && !recipe.customLutData;
       const activeStock = getFilmStock(recipe.stock);
-      const halation = typeof recipe.halation === "number" ? recipe.halation / 100 : linear ? 0 : activeStock.halation;
-      const bloom = typeof recipe.bloom === "number" ? recipe.bloom / 100 : linear ? 0 : (activeStock.bloom ?? 0.14);
+      const opticStrength = Math.max(0, Math.min(1, (recipe.opticsIntensity ?? DEFAULT_OPTICS_INTENSITY) / 100));
+      const flareId = recipe.optics?.flare;
+      const lensId = recipe.optics?.lens;
+      const baseHalation = typeof recipe.halation === "number" ? recipe.halation / 100 : linear ? 0 : activeStock.halation;
+      const baseBloom = typeof recipe.bloom === "number" ? recipe.bloom / 100 : linear ? 0 : (activeStock.bloom ?? 0.14);
+      const halation = Math.min(1, baseHalation + (flareId === "highlight-halo" ? opticStrength * 0.65 : 0));
+      const bloom = Math.min(1, baseBloom + (flareId === "diffusion" ? opticStrength * 0.48 : flareId === "soft-mist" ? opticStrength * 0.65 : 0));
+      const vignette = Math.min(1, baked.vignette + (lensId === "holga" ? opticStrength * 0.36 : 0));
+      const preGrainSoften = Math.min(1, (linear ? 0 : 0.45) + (lensId === "holga" ? opticStrength * 0.55 : 0));
       const grain = Math.max(0, Math.min(1, recipe.grain / 100));
-      const lookKey = `${baked.key}|h${halation.toFixed(2)}|b${bloom.toFixed(2)}|g${grain.toFixed(2)}`;
+      const lookKey = `${baked.key}|h${halation.toFixed(2)}|b${bloom.toFixed(2)}|g${grain.toFixed(2)}|v${vignette.toFixed(2)}|s${preGrainSoften.toFixed(2)}`;
       if (lookKey === lastNativeLookKeyRef.current) return;
       lastNativeLookKeyRef.current = lookKey;
       void TrouvailleCamera.setNativePreviewLook({
         cubeBase64: baked.cubeBase64,
-        vignette: baked.vignette,
+        vignette,
         halation,
         bloom,
         grain,
-        preGrainSoften: linear ? 0 : 0.45,
+        preGrainSoften,
       }).catch(() => undefined);
     }, 80);
     return () => {
@@ -1146,15 +1155,21 @@ export function CaptureScreen({
     if (!usingNative || !live) return;
     const linear = recipe.base === "original" && !recipe.mood && !recipe.tone && !recipe.customLutData;
     const activeStock = getFilmStock(recipe.stock);
+    const opticStrength = Math.max(0, Math.min(1, (recipe.opticsIntensity ?? DEFAULT_OPTICS_INTENSITY) / 100));
+    const flareId = recipe.optics?.flare;
+    const lensId = recipe.optics?.lens;
+    const baseHalation = typeof recipe.halation === "number" ? recipe.halation / 100 : linear ? 0 : activeStock.halation;
+    const baseBloom = typeof recipe.bloom === "number" ? recipe.bloom / 100 : linear ? 0 : (activeStock.bloom ?? 0.14);
     const halation = (videoMode || nativePreviewActive)
-      ? (typeof recipe.halation === "number" ? recipe.halation / 100 : linear ? 0 : activeStock.halation)
+      ? Math.min(1, baseHalation + (flareId === "highlight-halo" ? opticStrength * 0.65 : 0))
       : 0;
     const bloom = (videoMode || nativePreviewActive)
-      ? (typeof recipe.bloom === "number" ? recipe.bloom / 100 : linear ? 0 : (activeStock.bloom ?? 0.14))
+      ? Math.min(1, baseBloom + (flareId === "diffusion" ? opticStrength * 0.48 : flareId === "soft-mist" ? opticStrength * 0.65 : 0))
       : 0;
     const grain = (videoMode || nativePreviewActive)
       ? Math.max(0, Math.min(1, recipe.grain / 100))
       : 0;
+    const preGrainSoften = Math.min(1, (linear ? 0 : 0.45) + (lensId === "holga" ? opticStrength * 0.55 : 0));
     void setNativeVideoEffects({
       halation,
       bloom,
@@ -1162,10 +1177,56 @@ export function CaptureScreen({
       gateWeave: videoMode ? videoGateWeave : false,
       shutterFlicker: videoMode ? videoShutterFlicker : false,
       focusPeaking,
-      preGrainSoften: linear ? 0 : 0.45,
+      preGrainSoften,
       ccdMode: recipe.stock === "ccd-200",
     }).catch(() => undefined);
-  }, [usingNative, live, videoMode, nativePreviewActive, recipe.base, recipe.mood, recipe.tone, recipe.customLutData, recipe.stock, recipe.halation, recipe.bloom, recipe.grain, videoGateWeave, videoShutterFlicker, focusPeaking]);
+  }, [usingNative, live, videoMode, nativePreviewActive, recipe.base, recipe.mood, recipe.tone, recipe.customLutData, recipe.stock, recipe.halation, recipe.bloom, recipe.grain, recipe.optics?.flare, recipe.optics?.lens, recipe.opticsIntensity, videoGateWeave, videoShutterFlicker, focusPeaking]);
+
+  useEffect(() => {
+    const canvas = nativeOpticsRef.current;
+    if (!canvas || !nativePreviewActive || !hasActiveOptics || !recipe.optics) return;
+
+    const paint = () => {
+      const rect = canvas.getBoundingClientRect();
+      const cssW = rect.width > 0 ? rect.width : 360;
+      const cssH = rect.height > 0 ? rect.height : Math.max(1, Math.round(360 / Math.max(0.3, captureRatio)));
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const scale = Math.min(dpr, 640 / Math.max(1, cssW, cssH));
+      const w = Math.max(1, Math.round(cssW * scale));
+      const h = Math.max(1, Math.round(cssH * scale));
+      if (canvas.width !== w) canvas.width = w;
+      if (canvas.height !== h) canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.clearRect(0, 0, w, h);
+      drawFilmOptics(
+        ctx,
+        { x: 0, y: 0, width: w, height: h },
+        recipe.optics!,
+        recipe.opticsIntensity ?? DEFAULT_OPTICS_INTENSITY,
+        undefined,
+        recipe.opticsSeed ?? 1,
+      );
+    };
+
+    paint();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(paint);
+    ro.observe(canvas);
+    return () => {
+      ro.disconnect();
+    };
+  }, [
+    nativePreviewActive,
+    hasActiveOptics,
+    recipe.optics,
+    recipe.opticsIntensity,
+    recipe.opticsSeed,
+    captureRatio,
+    preset?.id,
+    activeSlotIndex,
+    fullFrame,
+  ]);
 
   useEffect(() => {
     if (!usingNative || !live) return;
@@ -2246,6 +2307,21 @@ export function CaptureScreen({
                   height: `${activeSlot.h * 100}%`,
                 } : undefined}
               >
+                {nativePreviewActive && hasActiveOptics && (
+                  <canvas
+                    ref={nativeOpticsRef}
+                    data-testid="native-optics-overlay"
+                    aria-hidden="true"
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      width: "100%",
+                      height: "100%",
+                      borderRadius: preset ? undefined : fullFrame ? 0 : 22,
+                      pointerEvents: "none",
+                    }}
+                  />
+                )}
                 {finderStyle === "rangefinder" && (
                   <div className="capture-rangefinder-frame" aria-hidden="true">
                     <span className="capture-rf-corner tl" />

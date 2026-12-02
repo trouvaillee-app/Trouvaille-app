@@ -3922,7 +3922,25 @@ button.settings-pref-row:active {
   border-color: rgba(255, 255, 255, 0.32);
   color: #ffffff;
 }
+.settings-tile-grid,
+.settings-prefs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  gap: 7px;
+  padding-top: 2px;
+}
 .settings-deck .capture-tile {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  box-sizing: border-box;
+  gap: 6px;
+  padding: 10px 10px;
+  font-size: 12.5px;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.045) 100%);
   border: 1px solid rgba(255, 255, 255, 0.14);
   -webkit-backdrop-filter: blur(18px) saturate(170%);
@@ -3931,6 +3949,13 @@ button.settings-pref-row:active {
     inset 0 1px 0.5px rgba(255, 255, 255, 0.20),
     0 3px 10px rgba(0, 0, 0, 0.22);
   color: rgba(255, 253, 248, 0.78);
+}
+.settings-deck .capture-tile svg,
+.settings-deck .capture-tile small {
+  flex-shrink: 0;
+}
+.settings-deck .capture-tile small {
+  white-space: nowrap;
 }
 .settings-deck .capture-tile:hover {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.08) 100%);

@@ -175,5 +175,58 @@ describe("CameraSettingsDeck", () => {
 
     clickButton(host, /Gate Weave/i);
     expect(onToggleVideoGateWeave).toHaveBeenCalledWith(true);
+
+    expect(host.querySelector(".settings-tile-grid")).not.toBeNull();
+  });
+
+  it("renders Guides tab in a 2-column tile grid with all 6 working toggles", () => {
+    const onChangeGuide = vi.fn();
+    const onToggleLevel = vi.fn();
+    const onToggleFocalTag = vi.fn();
+    const onToggleHistogram = vi.fn();
+    const onToggleZebra = vi.fn();
+    const onToggleFocusPeaking = vi.fn();
+    const onChangeFinderStyle = vi.fn();
+
+    const host = renderDeck({
+      onChangeGuide,
+      onToggleLevel,
+      onToggleFocalTag,
+      onToggleHistogram,
+      onToggleZebra,
+      onToggleFocusPeaking,
+      onChangeFinderStyle,
+      finderStyle: "glass",
+      histogramEnabled: false,
+      zebraEnabled: false,
+      focusPeaking: false,
+    });
+
+    clickButton(host, "Guides");
+
+    const tileGrid = host.querySelector(".settings-tile-grid");
+    expect(tileGrid).not.toBeNull();
+    expect(tileGrid!.querySelectorAll("button.capture-tile")).toHaveLength(6);
+
+    clickButton(host, /3×3/);
+    expect(onChangeGuide).toHaveBeenCalledWith("grid");
+
+    clickButton(tileGrid as HTMLElement, /Level/i);
+    expect(onToggleLevel).toHaveBeenCalledTimes(1);
+
+    clickButton(tileGrid as HTMLElement, /Focal \(mm\)/i);
+    expect(onToggleFocalTag).toHaveBeenCalledWith(false);
+
+    clickButton(tileGrid as HTMLElement, /Histogram/i);
+    expect(onToggleHistogram).toHaveBeenCalledTimes(1);
+
+    clickButton(tileGrid as HTMLElement, /Zebras/i);
+    expect(onToggleZebra).toHaveBeenCalledTimes(1);
+
+    clickButton(tileGrid as HTMLElement, /Focus Peak/i);
+    expect(onToggleFocusPeaking).toHaveBeenCalledWith(true);
+
+    clickButton(tileGrid as HTMLElement, /Finder/i);
+    expect(onChangeFinderStyle).toHaveBeenCalledWith("rangefinder");
   });
 });

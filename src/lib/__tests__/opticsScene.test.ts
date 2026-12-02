@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createLayeredLookRecipe, selectOpticLayer, type CameraLookLayer } from "@/lib/cameraLooks";
 import { FILM_OPTIC_GROUPS, parseFilmOptics } from "@/lib/filmOptics";
+import { drawFilmOptics, hasRenderableOptics } from "@/lib/filmOpticsRenderer";
 import { analyzeOpticLight, blurLightMask } from "@/lib/opticsScene";
 
 const width = 48;
@@ -56,5 +58,141 @@ describe("adaptive optics", () => {
       .toEqual({ leak: "leader-flash", flare: "soft-mist" });
     expect(parseFilmOptics({ leak: "gate-fog", flare: "tungsten-trail" }))
       .toEqual({ leak: "gate-fog", flare: "tungsten-trail" });
+  });
+
+  it("renders non-zero visible overlay output for all 19 active Leaks, Flare, and Lens presets without a live source frame", () => {
+    interface TrackedSurface {
+      drawOps: number;
+      nonZeroImagePixels: number;
+      maxAlphaUsed: number;
+      ctx: CanvasRenderingContext2D;
+    }
+
+    const surfaces = new WeakMap<HTMLCanvasElement, TrackedSurface>();
+    const makeTracked = (canvas: HTMLCanvasElement): TrackedSurface => {
+      const state: TrackedSurface = {
+        drawOps: 0,
+        nonZeroImagePixels: 0,
+        maxAlphaUsed: 0,
+        ctx: null as unknown as CanvasRenderingContext2D,
+      };
+      let globalAlpha = 1;
+      const alphaStack: number[] = [];
+      const mockGrad = { addColorStop: vi.fn() };
+      const ctx = {
+        canvas,
+        get globalAlpha() { return globalAlpha; },
+        set globalAlpha(v: number) { globalAlpha = v; },
+        globalCompositeOperation: "source-over",
+        fillStyle: "#000",
+        strokeStyle: "#000",
+        lineWidth: 1,
+        lineCap: "butt",
+        save() { alphaStack.push(globalAlpha); },
+        restore() { globalAlpha = alphaStack.pop() ?? 1; },
+        translate() {},
+        rotate() {},
+        scale() {},
+        beginPath() {},
+        rect() {},
+        clip() {},
+        ellipse() {},
+        moveTo() {},
+        lineTo() {},
+        quadraticCurveTo() {},
+        roundRect() {},
+        clearRect() {},
+        createRadialGradient: () => mockGrad,
+        createLinearGradient: () => mockGrad,
+        createImageData: (w: number, h: number) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }),
+        putImageData(img: ImageData) {
+          for (let i = 3; i < img.data.length; i += 4) {
+            if (img.data[i] > 2) state.nonZeroImagePixels++;
+          }
+          state.drawOps++;
+          state.maxAlphaUsed = Math.max(state.maxAlphaUsed, globalAlpha);
+        },
+        fillRect() {
+          state.drawOps++;
+          state.maxAlphaUsed = Math.max(state.maxAlphaUsed, globalAlpha);
+        },
+        fill() {
+          state.drawOps++;
+          state.maxAlphaUsed = Math.max(state.maxAlphaUsed, globalAlpha);
+        },
+        stroke() {
+          state.drawOps++;
+          state.maxAlphaUsed = Math.max(state.maxAlphaUsed, globalAlpha);
+        },
+        drawImage(src: HTMLCanvasElement) {
+          const srcState = surfaces.get(src);
+          if (srcState) {
+            state.nonZeroImagePixels += srcState.nonZeroImagePixels;
+            state.drawOps += Math.max(1, srcState.drawOps);
+          } else {
+            state.drawOps++;
+          }
+          state.maxAlphaUsed = Math.max(state.maxAlphaUsed, globalAlpha);
+        },
+      } as unknown as CanvasRenderingContext2D;
+      state.ctx = ctx;
+      return state;
+    };
+
+    const getCtxSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+      this: HTMLCanvasElement,
+      type: string,
+    ) {
+      if (type !== "2d") return null;
+      let tracked = surfaces.get(this);
+      if (!tracked) {
+        tracked = makeTracked(this);
+        surfaces.set(this, tracked);
+      }
+      return tracked.ctx;
+    } as typeof HTMLCanvasElement.prototype.getContext);
+
+    try {
+      for (const group of FILM_OPTIC_GROUPS) {
+        for (const opt of group.options) {
+          // Verify selectable in both single-preset and dual-preset modes and preserved in recipe
+          const singleLayers = selectOpticLayer([{ kind: "stock" }], group.id, opt.id, false);
+          expect(singleLayers).toEqual([{ kind: "optic", category: group.id, id: opt.id }]);
+          const singleRecipe = createLayeredLookRecipe("aster-400", singleLayers, true, 80);
+          expect(singleRecipe.optics).toEqual({ [group.id]: opt.id });
+          expect(singleRecipe.opticsIntensity).toBe(80);
+          expect(hasRenderableOptics(singleRecipe.optics)).toBe(true);
+
+          const dualLayers: CameraLookLayer[] = selectOpticLayer([{ kind: "stock" }], group.id, opt.id, true);
+          expect(dualLayers).toHaveLength(2);
+          const dualRecipe = createLayeredLookRecipe("aster-400", dualLayers, true, 90);
+          expect(dualRecipe.optics).toEqual({ [group.id]: opt.id });
+
+          // Verify transparent live overlay (source = undefined) draws visible non-zero optics
+          const canvas = document.createElement("canvas");
+          canvas.width = 240;
+          canvas.height = 320;
+          const ctx = canvas.getContext("2d")!;
+          const target = surfaces.get(canvas)!;
+
+          drawFilmOptics(ctx, { x: 0, y: 0, width: 240, height: 320 }, singleRecipe.optics!, 85, undefined, 42);
+          expect(target.drawOps, `${group.id}:${opt.id} should emit draw calls`).toBeGreaterThan(0);
+          expect(target.maxAlphaUsed, `${group.id}:${opt.id} should draw with positive alpha`).toBeGreaterThan(0.5);
+          if (group.id === "leak") {
+            expect(target.nonZeroImagePixels, `${group.id}:${opt.id} should generate non-zero leak pixels`).toBeGreaterThan(500);
+          }
+
+          // Intensity 0 emits zero draw operations
+          const zeroCanvas = document.createElement("canvas");
+          zeroCanvas.width = 240;
+          zeroCanvas.height = 320;
+          const zeroCtx = zeroCanvas.getContext("2d")!;
+          drawFilmOptics(zeroCtx, { x: 0, y: 0, width: 240, height: 320 }, singleRecipe.optics!, 0, undefined, 42);
+          expect(surfaces.get(zeroCanvas)!.drawOps).toBe(0);
+        }
+      }
+    } finally {
+      getCtxSpy.mockRestore();
+    }
   });
 });

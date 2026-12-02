@@ -518,6 +518,10 @@ function getOpticLayer(document: Document, category: FilmOpticCategory, preset: 
   return layer;
 }
 
+export function hasRenderableOptics(optics?: FilmOptics): boolean {
+  return Boolean(optics?.leak || optics?.flare || optics?.lens || optics?.patina);
+}
+
 export function drawFilmOptics(
   ctx: CanvasRenderingContext2D,
   frame: OpticsFrame,
@@ -533,6 +537,8 @@ export function drawFilmOptics(
   ctx.save();
   ctx.globalAlpha = alpha;
   for (const { id, options } of LEGACY_FILM_OPTIC_GROUPS) {
+    // Active & legacy lens presets render through drawAdaptiveOptics (never paintPatina)
+    if (id === "lens") continue;
     const preset = options.find((option) => option.id === optics[id]);
     if (!preset) continue;
     const layer = getOpticLayer(ctx.canvas.ownerDocument, id, preset.id, frame);
