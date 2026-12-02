@@ -140,10 +140,10 @@ describe("CameraSettingsDeck", () => {
     clickButton(host, /Purist 24-Roll/i);
     expect(onTogglePuristRollMode).toHaveBeenCalledWith(true);
 
-    clickButton(host, /Auto-Save/i);
+    clickButton(host, /Auto-Save Photos/i);
     expect(onToggleAutoSaveToPhotos).toHaveBeenCalledWith(true);
 
-    clickButton(host, /Export Format/i);
+    clickButton(host, /Export Format JPEG/i);
     expect(onChangeExportFormat).toHaveBeenCalledWith("jpeg");
 
     clickButton(host, /Capture Pipeline/i);

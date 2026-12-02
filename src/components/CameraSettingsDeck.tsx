@@ -406,13 +406,6 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     { id: "prefs", label: "Prefs", Icon: Settings2, dot: mirrorCamera || doubleExposure || preserveCameraSettings || puristRollMode || autoSaveToPhotos },
   ];
 
-  const cycleExportFormat = () => {
-    const order: ExportFormat[] = ["heic", "jpeg", "png"];
-    const next = order[(order.indexOf(exportFormat) + 1) % order.length];
-    onChangeExportFormat?.(next);
-    void triggerSelectionHaptic();
-  };
-
   const cycleCaptureProfile = () => {
     const available: CaptureProfileMode[] = ["natural"];
     if (bayerRawAvailable || rawAvailable) available.unshift("superraw");
@@ -859,191 +852,301 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
         )}
 
         {mode === "prefs" && (
-          <>
-            <div className="settings-prefs-grid">
-              <button
-                type="button"
-                className="capture-tile"
-                aria-pressed={mirrorCamera}
-                onClick={() => {
-                  onToggleMirror(!mirrorCamera);
-                  void triggerSelectionHaptic();
-                }}
-              >
-                <FlipHorizontal2 size={15} strokeWidth={1.65} aria-hidden="true" />
-                <span>Mirror Front</span>
-                <small>{mirrorCamera ? "On" : "Off"}</small>
-              </button>
-              <button
-                type="button"
-                className="capture-tile"
-                aria-pressed={doubleExposure}
-                onClick={() => {
-                  onToggleDoubleExposure(!doubleExposure);
-                  void triggerSelectionHaptic();
-                }}
-              >
-                <Layers2 size={15} strokeWidth={1.65} aria-hidden="true" />
-                <span>Double Exp.</span>
-                <small>{doubleExposure ? "On" : "Off"}</small>
-              </button>
-              {doubleExposure && (
-                <button
-                  type="button"
-                  className="capture-tile capture-tile-wide"
-                  onClick={() => {
-                    onCycleDoubleBlend();
-                    void triggerSelectionHaptic();
-                  }}
-                >
-                  <Sparkles size={15} strokeWidth={1.65} aria-hidden="true" />
-                  <span>Double Exposure Blend</span>
-                  <small>{doubleBlend === "soft-light" ? "Soft Light" : doubleBlend === "lighten" ? "Lighten" : "Screen"}</small>
-                </button>
-              )}
-              <button
-                type="button"
-                className="capture-tile"
-                aria-pressed={soundEnabled}
-                onClick={() => {
-                  onToggleSound(!soundEnabled);
-                  void triggerSelectionHaptic();
-                }}
-              >
-                {soundEnabled ? <Volume2 size={15} strokeWidth={1.65} aria-hidden="true" /> : <VolumeX size={15} strokeWidth={1.65} aria-hidden="true" />}
-                <span>Shutter Sound</span>
-                <small>{soundEnabled ? "On" : "Off"}</small>
-              </button>
-              <button
-                type="button"
-                className="capture-tile"
-                aria-pressed={hapticsEnabled}
-                onClick={() => {
-                  onToggleHaptics(!hapticsEnabled);
-                  void triggerSelectionHaptic();
-                }}
-              >
-                <Vibrate size={15} strokeWidth={1.65} aria-hidden="true" />
-                <span>Haptics</span>
-                <small>{hapticsEnabled ? "On" : "Off"}</small>
-              </button>
-              <button
-                type="button"
-                className="capture-tile"
-                aria-pressed={highResExport}
-                onClick={() => {
-                  onToggleHighResExport(!highResExport);
-                  void triggerSelectionHaptic();
-                }}
-              >
-                <Sparkles size={15} strokeWidth={1.65} aria-hidden="true" />
-                <span>High-Res {!hasPro && <em className="capture-moat-badge">PRO</em>}</span>
-                <small>{highResExport ? "On" : "Std"}</small>
-              </button>
-              {onTogglePuristRollMode && (
-                <button
-                  type="button"
-                  className="capture-tile"
-                  aria-pressed={puristRollMode}
-                  onClick={() => {
-                    onTogglePuristRollMode(!puristRollMode);
-                    void triggerSelectionHaptic();
-                  }}
-                >
-                  <Film size={15} strokeWidth={1.65} aria-hidden="true" />
-                  <span>Purist 24-Roll</span>
-                  <small>{puristRollMode ? "On" : "Off"}</small>
-                </button>
-              )}
-              {onToggleAutoSaveToPhotos && (
-                <button
-                  type="button"
-                  className="capture-tile"
-                  aria-pressed={autoSaveToPhotos}
-                  onClick={() => {
-                    onToggleAutoSaveToPhotos(!autoSaveToPhotos);
-                    void triggerSelectionHaptic();
-                  }}
-                >
-                  <Download size={15} strokeWidth={1.65} aria-hidden="true" />
-                  <span>Auto-Save</span>
-                  <small>{autoSaveToPhotos ? "Photos" : "Roll"}</small>
-                </button>
-              )}
-              {onChangeExportFormat && (
-                <button
-                  type="button"
-                  className="capture-tile"
-                  onClick={cycleExportFormat}
-                >
-                  <Sparkles size={15} strokeWidth={1.65} aria-hidden="true" />
-                  <span>Export Format</span>
-                  <small>{exportFormat.toUpperCase()}</small>
-                </button>
-              )}
-              <button
-                type="button"
-                className="capture-tile"
-                aria-pressed={preserveCameraSettings}
-                onClick={() => {
-                  onTogglePreserveCameraSettings(!preserveCameraSettings);
-                  void triggerSelectionHaptic();
-                }}
-              >
-                <BookmarkPlus size={15} strokeWidth={1.65} aria-hidden="true" />
-                <span>Preserve</span>
-                <small>{preserveCameraSettings ? "On" : "Off"}</small>
-              </button>
-              {usingNativeIos && onToggleCaptureProfile && (
-                <button
-                  type="button"
-                  className="capture-tile capture-tile-wide"
-                  aria-pressed={captureProfile === "superraw" || captureProfile === "raw" || captureProfile === "proraw"}
-                  onClick={cycleCaptureProfile}
-                >
-                  <Scan size={15} strokeWidth={1.65} aria-hidden="true" />
-                  <span>Capture Pipeline</span>
-                  <small>{captureProfileLabel}</small>
-                </button>
-              )}
-              {usingNativeIos && onToggleNativePreview && (
-                <button
-                  type="button"
-                  className="capture-tile capture-tile-wide"
-                  aria-pressed={nativePreview}
-                  onClick={() => {
-                    onToggleNativePreview(!nativePreview);
-                    void triggerSelectionHaptic();
-                  }}
-                >
-                  <Aperture size={15} strokeWidth={1.65} aria-hidden="true" />
-                  <span>Metal Viewfinder</span>
-                  <small>{nativePreview ? "60fps Metal" : "Canvas"}</small>
-                </button>
-              )}
-            </div>
+          <div className="settings-prefs-stack">
             <div className="settings-quick-row" role="group" aria-label="Quick actions">
               <button type="button" onClick={onSaveLook}>
-                <BookmarkPlus size={15} strokeWidth={1.7} aria-hidden="true" />
+                <BookmarkPlus size={14} strokeWidth={1.7} aria-hidden="true" />
                 <span>Save Look</span>
               </button>
               <button type="button" onClick={onImportPhoto}>
-                <ImagePlus size={15} strokeWidth={1.7} aria-hidden="true" />
+                <ImagePlus size={14} strokeWidth={1.7} aria-hidden="true" />
                 <span>Import</span>
               </button>
               {live ? (
                 <button type="button" onClick={onOpenTemplates}>
-                  <LayoutTemplate size={15} strokeWidth={1.7} aria-hidden="true" />
+                  <LayoutTemplate size={14} strokeWidth={1.7} aria-hidden="true" />
                   <span>Templates</span>
                 </button>
               ) : (
                 <button type="button" onClick={onTryStudio}>
-                  <SlidersHorizontal size={15} strokeWidth={1.7} aria-hidden="true" />
+                  <SlidersHorizontal size={14} strokeWidth={1.7} aria-hidden="true" />
                   <span>Develop</span>
                 </button>
               )}
             </div>
-          </>
+
+            <div className="settings-prefs-section">
+              <p className="settings-prefs-label">Capture</p>
+              <div className="settings-prefs-card">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={mirrorCamera}
+                  className="settings-pref-row"
+                  onClick={() => {
+                    onToggleMirror(!mirrorCamera);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <span className="settings-pref-left">
+                    <span className="settings-pref-icon"><FlipHorizontal2 size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                    <span className="settings-pref-title">Mirror Front</span>
+                  </span>
+                  <span className="settings-pref-switch" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={doubleExposure}
+                  className="settings-pref-row"
+                  onClick={() => {
+                    onToggleDoubleExposure(!doubleExposure);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <span className="settings-pref-left">
+                    <span className="settings-pref-icon"><Layers2 size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                    <span className="settings-pref-title">Double Exposure</span>
+                  </span>
+                  <span className="settings-pref-switch" aria-hidden="true" />
+                </button>
+
+                {doubleExposure && (
+                  <button
+                    type="button"
+                    className="settings-pref-row"
+                    onClick={() => {
+                      onCycleDoubleBlend();
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <span className="settings-pref-left">
+                      <span className="settings-pref-icon"><Sparkles size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                      <span className="settings-pref-title">Blend Mode</span>
+                    </span>
+                    <span className="settings-pref-pill" data-active="">
+                      {doubleBlend === "soft-light" ? "Soft Light" : doubleBlend === "lighten" ? "Lighten" : "Screen"}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={soundEnabled}
+                  className="settings-pref-row"
+                  onClick={() => {
+                    onToggleSound(!soundEnabled);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <span className="settings-pref-left">
+                    <span className="settings-pref-icon">
+                      {soundEnabled ? <Volume2 size={14} strokeWidth={1.75} aria-hidden="true" /> : <VolumeX size={14} strokeWidth={1.75} aria-hidden="true" />}
+                    </span>
+                    <span className="settings-pref-title">Shutter Sound</span>
+                  </span>
+                  <span className="settings-pref-switch" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={hapticsEnabled}
+                  className="settings-pref-row"
+                  onClick={() => {
+                    onToggleHaptics(!hapticsEnabled);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <span className="settings-pref-left">
+                    <span className="settings-pref-icon"><Vibrate size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                    <span className="settings-pref-title">Haptics</span>
+                  </span>
+                  <span className="settings-pref-switch" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={preserveCameraSettings}
+                  className="settings-pref-row"
+                  onClick={() => {
+                    onTogglePreserveCameraSettings(!preserveCameraSettings);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <span className="settings-pref-left">
+                    <span className="settings-pref-icon"><BookmarkPlus size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                    <span className="settings-pref-title">Preserve Settings</span>
+                  </span>
+                  <span className="settings-pref-switch" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <div className="settings-prefs-section">
+              <p className="settings-prefs-label">Roll &amp; Output</p>
+              <div className="settings-prefs-card">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={highResExport}
+                  className="settings-pref-row"
+                  onClick={() => {
+                    onToggleHighResExport(!highResExport);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <span className="settings-pref-left">
+                    <span className="settings-pref-icon"><Sparkles size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                    <span className="settings-pref-title">
+                      High-Res {!hasPro && <em className="capture-moat-badge">PRO</em>}
+                    </span>
+                  </span>
+                  <span className="settings-pref-right">
+                    <span className="settings-pref-value" data-active={highResExport || undefined}>{highResExport ? "Full" : "Std"}</span>
+                    <span className="settings-pref-switch" aria-hidden="true" />
+                  </span>
+                </button>
+
+                {onChangeExportFormat && (
+                  <div className="settings-pref-row">
+                    <span className="settings-pref-left">
+                      <span className="settings-pref-icon"><Sparkles size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                      <span className="settings-pref-title">Export Format</span>
+                    </span>
+                    <div className="settings-pref-segment" role="group" aria-label="Export Format">
+                      {(["heic", "jpeg", "png"] as const).map((fmt) => (
+                        <button
+                          key={fmt}
+                          type="button"
+                          aria-pressed={exportFormat === fmt}
+                          aria-label={`Export Format ${fmt.toUpperCase()}`}
+                          onClick={() => {
+                            if (exportFormat !== fmt) {
+                              onChangeExportFormat(fmt);
+                              void triggerSelectionHaptic();
+                            }
+                          }}
+                        >
+                          {fmt === "jpeg" ? "JPG" : fmt.toUpperCase()}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {onToggleAutoSaveToPhotos && (
+                  <div className="settings-pref-row">
+                    <span className="settings-pref-left">
+                      <span className="settings-pref-icon"><Download size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                      <span className="settings-pref-title">Auto-Save</span>
+                    </span>
+                    <div className="settings-pref-segment" role="group" aria-label="Auto-Save destination">
+                      <button
+                        type="button"
+                        aria-pressed={!autoSaveToPhotos}
+                        aria-label="Auto-Save Roll"
+                        onClick={() => {
+                          if (autoSaveToPhotos) {
+                            onToggleAutoSaveToPhotos(false);
+                            void triggerSelectionHaptic();
+                          }
+                        }}
+                      >
+                        Roll
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={autoSaveToPhotos}
+                        aria-label="Auto-Save Photos"
+                        onClick={() => {
+                          if (!autoSaveToPhotos) {
+                            onToggleAutoSaveToPhotos(true);
+                            void triggerSelectionHaptic();
+                          }
+                        }}
+                      >
+                        Photos
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {onTogglePuristRollMode && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={puristRollMode}
+                    className="settings-pref-row"
+                    onClick={() => {
+                      onTogglePuristRollMode(!puristRollMode);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <span className="settings-pref-left">
+                      <span className="settings-pref-icon"><Film size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                      <span className="settings-pref-title">Purist 24-Roll</span>
+                    </span>
+                    <span className="settings-pref-switch" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {usingNativeIos && (onToggleCaptureProfile || onToggleNativePreview) && (
+              <div className="settings-prefs-section">
+                <p className="settings-prefs-label">Engine</p>
+                <div className="settings-prefs-card">
+                  {onToggleCaptureProfile && (
+                    <button
+                      type="button"
+                      className="settings-pref-row"
+                      aria-pressed={captureProfile === "superraw" || captureProfile === "raw" || captureProfile === "proraw"}
+                      onClick={cycleCaptureProfile}
+                    >
+                      <span className="settings-pref-left">
+                        <span className="settings-pref-icon"><Scan size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                        <span className="settings-pref-title">Capture Pipeline</span>
+                      </span>
+                      <span
+                        className="settings-pref-pill"
+                        data-active={captureProfile === "superraw" || captureProfile === "raw" || captureProfile === "proraw" || undefined}
+                      >
+                        {captureProfileLabel}
+                      </span>
+                    </button>
+                  )}
+
+                  {onToggleNativePreview && (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={nativePreview}
+                      className="settings-pref-row"
+                      onClick={() => {
+                        onToggleNativePreview(!nativePreview);
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      <span className="settings-pref-left">
+                        <span className="settings-pref-icon"><Aperture size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                        <span className="settings-pref-title">Metal Viewfinder</span>
+                      </span>
+                      <span className="settings-pref-right">
+                        <span className="settings-pref-value" data-active={nativePreview || undefined}>
+                          {nativePreview ? "60fps" : "Canvas"}
+                        </span>
+                        <span className="settings-pref-switch" aria-hidden="true" />
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         )}
       </div>
 
