@@ -3,10 +3,11 @@ import { Purchases, type CustomerInfo, type PurchasesPackage } from "@revenuecat
 import { getSupabaseClient } from "./supabase";
 
 export const PRO_ENTITLEMENT = "trouvaille_pro";
+export const ANONYMOUS_BILLING_OWNER = "__anonymous__";
 export const MANAGE_APP_STORE_SUBSCRIPTIONS_URL = "https://apps.apple.com/account/subscriptions";
 export const PRO_PLANS = [
-  { id: "trouvaille_pro_monthly", label: "Monthly", term: "Renews monthly" },
   { id: "trouvaille_pro_yearly", label: "Yearly", term: "Renews yearly" },
+  { id: "trouvaille_pro_monthly", label: "Monthly", term: "Renews monthly" },
   { id: "trouvaille_pro_lifetime", label: "Lifetime", term: "One-time purchase" },
 ] as const;
 
@@ -16,6 +17,67 @@ export const isStoreConfigured = Capacitor.getPlatform() === "ios" && Boolean(ap
 export function hasProEntitlement(info: CustomerInfo): boolean {
   const pro = info.entitlements.active[PRO_ENTITLEMENT];
   return Boolean(pro?.isActive && PRO_PLANS.some((plan) => plan.id === pro.productIdentifier));
+}
+
+function parseIntroPeriod(period?: string): { unit: string; count: number } | null {
+  if (typeof period !== "string") return null;
+  const match = /^P(\d+)([DWMY])$/i.exec(period.trim());
+  if (!match) return null;
+  const count = Number(match[1]);
+  if (!Number.isFinite(count) || count <= 0) return null;
+  const unitMap: Record<string, string> = { D: "DAY", W: "WEEK", M: "MONTH", Y: "YEAR" };
+  return { unit: unitMap[match[2].toUpperCase()], count };
+}
+
+export function formatIntroOffer(item?: PurchasesPackage): { badge: string; detail: string } | null {
+  const intro = item?.product?.introPrice;
+  if (!intro || intro.price !== 0) return null;
+
+  let unit = typeof intro.periodUnit === "string" && intro.periodUnit.trim()
+    ? intro.periodUnit.trim().toUpperCase()
+    : "";
+  let count = typeof intro.periodNumberOfUnits === "number" && Number.isFinite(intro.periodNumberOfUnits) && intro.periodNumberOfUnits > 0
+    ? intro.periodNumberOfUnits
+    : 0;
+
+  if (!unit || !count) {
+    const parsed = parseIntroPeriod(intro.period);
+    if (!parsed) return null;
+    unit = parsed.unit;
+    count = parsed.count;
+  }
+
+  const cycles = typeof intro.cycles === "number" && Number.isFinite(intro.cycles) && intro.cycles > 1
+    ? intro.cycles
+    : 1;
+  const total = count * cycles;
+
+  if ((unit === "DAY" && total === 7) || (unit === "WEEK" && total === 1)) {
+    return { badge: "7 DAYS FREE", detail: "7-day free trial" };
+  }
+
+  const plural = total > 1 ? "s" : "";
+  return {
+    badge: `${total} ${unit}${total > 1 ? "S" : ""} FREE`,
+    detail: `${total} ${unit.toLowerCase()}${plural} free trial`,
+  };
+}
+
+export function formatMonthlyEquivalent(item?: PurchasesPackage): string | null {
+  if (!item || item.product?.identifier !== "trouvaille_pro_yearly") return null;
+  const price = item.product.price;
+  const currency = item.product.currencyCode?.trim().toUpperCase();
+  if (typeof price !== "number" || !Number.isFinite(price) || price <= 0 || !currency) return null;
+  try {
+    const formatted = new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency,
+      maximumFractionDigits: currency === "IDR" || currency === "JPY" ? 0 : 2,
+    }).format(price / 12);
+    return `${formatted}/mo`;
+  } catch {
+    return null;
+  }
 }
 
 const PRO_OFFLINE_GRACE_KEY = "trouvaille_pro_offline_grace_v1";
@@ -31,6 +93,14 @@ type OwnerVerificationMode = "online" | "offline-grace";
 
 let configured = false;
 let queue = Promise.resolve<unknown>(undefined);
+
+function graceKeyFor(ownerId: string | null): string {
+  return ownerId ?? ANONYMOUS_BILLING_OWNER;
+}
+
+function isAnonymousRevenueCatId(appUserID: string): boolean {
+  return appUserID.startsWith("$RCAnonymousID:");
+}
 
 function readProGraceMap(): ProGraceMap {
   try {
@@ -81,34 +151,34 @@ function extractExpirationMillis(info: CustomerInfo): number | null {
   return null;
 }
 
-function clearProGrace(ownerId: string): void {
+function clearProGrace(ownerKey: string): void {
   const map = readProGraceMap();
-  if (!(ownerId in map)) return;
-  delete map[ownerId];
+  if (!(ownerKey in map)) return;
+  delete map[ownerKey];
   writeProGraceMap(map);
 }
 
-function recordProGrace(ownerId: string, active: boolean, info: CustomerInfo): void {
+function recordProGrace(ownerKey: string, active: boolean, info: CustomerInfo): void {
   if (!active) {
-    clearProGrace(ownerId);
+    clearProGrace(ownerKey);
     return;
   }
   const map = readProGraceMap();
-  map[ownerId] = {
+  map[ownerKey] = {
     verifiedAt: Date.now(),
     expiresAt: extractExpirationMillis(info),
   };
   writeProGraceMap(map);
 }
 
-function hasValidProGrace(ownerId: string, now = Date.now()): boolean {
+function hasValidProGrace(ownerKey: string, now = Date.now()): boolean {
   const map = readProGraceMap();
-  const entry = map[ownerId];
+  const entry = map[ownerKey];
   if (!entry) return false;
   const expiredGraceWindow = now - entry.verifiedAt > PRO_OFFLINE_GRACE_MS;
   const expiredSubscription = entry.expiresAt !== null && now >= entry.expiresAt;
   if (expiredGraceWindow || expiredSubscription) {
-    delete map[ownerId];
+    delete map[ownerKey];
     writeProGraceMap(map);
     return false;
   }
@@ -133,7 +203,9 @@ function isDefinitiveAuthError(error: unknown): boolean {
   return typeof candidate.status === "number" && candidate.status >= 400 && candidate.status < 500;
 }
 
-async function verifyOwner(ownerId: string, allowOfflineGrace = false): Promise<OwnerVerificationMode> {
+async function verifyOwner(ownerId: string | null, allowOfflineGrace = false): Promise<OwnerVerificationMode> {
+  if (ownerId === null) return "online";
+
   const client = getSupabaseClient();
   if (!client) throw new Error("Sign in to your Trouvaille account again.");
 
@@ -172,7 +244,19 @@ function enqueue<T>(work: () => Promise<T>): Promise<T> {
   return task;
 }
 
-async function ensureRevenueCatUser(ownerId: string): Promise<void> {
+async function ensureRevenueCatUser(ownerId: string | null): Promise<void> {
+  if (ownerId === null) {
+    if (!configured) {
+      await Purchases.configure({ apiKey: apiKey! });
+      configured = true;
+    }
+    const { appUserID } = await Purchases.getAppUserID();
+    if (!isAnonymousRevenueCatId(appUserID)) {
+      await Purchases.logOut().catch(() => undefined);
+    }
+    return;
+  }
+
   if (!configured) {
     await Purchases.configure({ apiKey: apiKey!, appUserID: ownerId });
     configured = true;
@@ -182,8 +266,17 @@ async function ensureRevenueCatUser(ownerId: string): Promise<void> {
   }
 }
 
+async function assertRevenueCatUser(ownerId: string | null): Promise<void> {
+  const { appUserID } = await Purchases.getAppUserID();
+  if (ownerId === null) {
+    if (!isAnonymousRevenueCatId(appUserID)) throw new Error("The store account changed.");
+    return;
+  }
+  if (appUserID !== ownerId) throw new Error("The store account changed.");
+}
+
 // RevenueCat has a single native identity. Serialize account switches and purchase operations.
-function forAccount<T>(ownerId: string, operation: () => Promise<T>): Promise<T> {
+function forAccount<T>(ownerId: string | null, operation: () => Promise<T>): Promise<T> {
   return enqueue(async () => {
     if (!isStoreConfigured || !apiKey) throw new Error("App Store purchases are unavailable in this build.");
     await verifyOwner(ownerId, false);
@@ -191,12 +284,13 @@ function forAccount<T>(ownerId: string, operation: () => Promise<T>): Promise<T>
     await verifyOwner(ownerId, false);
     const result = await operation();
     await verifyOwner(ownerId, false);
-    if ((await Purchases.getAppUserID()).appUserID !== ownerId) throw new Error("The store account changed.");
+    await assertRevenueCatUser(ownerId);
     return result;
   });
 }
 
-export async function getProStatus(ownerId: string): Promise<boolean> {
+export async function getProStatus(ownerId: string | null): Promise<boolean> {
+  const graceKey = graceKeyFor(ownerId);
   return enqueue(async () => {
     if (!isStoreConfigured || !apiKey) throw new Error("App Store purchases are unavailable in this build.");
     const mode = await verifyOwner(ownerId, true);
@@ -206,22 +300,22 @@ export async function getProStatus(ownerId: string): Promise<boolean> {
       customerInfo = (await Purchases.getCustomerInfo()).customerInfo;
     } catch (error) {
       await verifyOwner(ownerId, true);
-      if (hasValidProGrace(ownerId)) return true;
+      if (hasValidProGrace(graceKey)) return true;
       throw error;
     }
     const postMode = await verifyOwner(ownerId, true);
-    if ((await Purchases.getAppUserID()).appUserID !== ownerId) throw new Error("The store account changed.");
+    await assertRevenueCatUser(ownerId);
     const active = hasProEntitlement(customerInfo);
     if (mode === "online" && postMode === "online") {
-      recordProGrace(ownerId, active, customerInfo);
+      recordProGrace(graceKey, active, customerInfo);
     } else if (!active) {
-      clearProGrace(ownerId);
+      clearProGrace(graceKey);
     }
     return active;
   });
 }
 
-export async function getProPackages(ownerId: string) {
+export async function getProPackages(ownerId: string | null): Promise<PurchasesPackage[]> {
   return forAccount(ownerId, async () => {
     const offerings = await Purchases.getOfferings();
     return (offerings.current?.availablePackages ?? []).filter((item) =>
@@ -230,17 +324,17 @@ export async function getProPackages(ownerId: string) {
   });
 }
 
-export async function purchasePro(ownerId: string, item: PurchasesPackage) {
+export async function purchasePro(ownerId: string | null, item: PurchasesPackage): Promise<boolean> {
   if (!PRO_PLANS.some((plan) => plan.id === item.product.identifier)) throw new Error("This product is unavailable.");
   const { customerInfo } = await forAccount(ownerId, () => Purchases.purchasePackage({ aPackage: item }));
   const active = hasProEntitlement(customerInfo);
-  recordProGrace(ownerId, active, customerInfo);
+  recordProGrace(graceKeyFor(ownerId), active, customerInfo);
   return active;
 }
 
-export async function restorePro(ownerId: string) {
+export async function restorePro(ownerId: string | null): Promise<boolean> {
   const { customerInfo } = await forAccount(ownerId, () => Purchases.restorePurchases());
   const active = hasProEntitlement(customerInfo);
-  recordProGrace(ownerId, active, customerInfo);
+  recordProGrace(graceKeyFor(ownerId), active, customerInfo);
   return active;
 }

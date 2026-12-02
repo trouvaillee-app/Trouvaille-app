@@ -16,7 +16,8 @@ import {
   updateLookLayers,
   type CameraLook,
 } from "@/lib/cameraLooks";
-import { bakeNativePreviewLook, formatFilmDateStamp, getEffectiveCropDimensions, isFullCropRect, loadSubjectMaskImage, renderFilmFrameToCanvas, renderPhotoForExport, STANDARD_PHOTO_EXPORT_EDGE } from "@/lib/filmEngine";
+import { bakeNativePreviewLook, formatFilmDateStamp, getEffectiveCropDimensions, isFullCropRect, loadSubjectMaskImage, renderFilmFrameToCanvas, renderPhotoForExport } from "@/lib/filmEngine";
+import { FREE_PHOTO_MAX_EDGE, findProGateInLookState, isProStock, isProWash, type ProPaywallContext } from "@/lib/proCatalog";
 import { saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
 import { captureAudioStreamFromVideo, getSupportedVideoMimeTypes, VIDEO_RECORDING_BITRATE_BPS } from "@/lib/cameraRecording";
 import { compositeVideoFrame, formatVideoDuration, videoRaster } from "@/lib/videoExposure";
@@ -76,6 +77,7 @@ const MAX_HISTORY = 25;
 export function DevelopScreen({
   photo,
   dualPreset = false,
+  hasPro: hasProProp,
   canExportFullResolution,
   exportFormat = "heic",
   savedLooks = [],
@@ -90,11 +92,12 @@ export function DevelopScreen({
 }: {
   photo: RollPhotoItem;
   dualPreset?: boolean;
+  hasPro?: boolean;
   canExportFullResolution: boolean;
   exportFormat?: ExportFormat;
   savedLooks?: SavedLookPreset[];
   onSaveLook?: (name: string, recipe: RecipeValues) => void;
-  onOpenPro: () => void;
+  onOpenPro: (context?: ProPaywallContext) => void;
   onCopyRecipe?: (recipe: RecipeValues) => void;
   onUpdateRecipe: (recipe: RecipeValues) => void;
   onUpdateVideoMeta?: (patch: Partial<VideoMediaMeta>) => void;
@@ -225,8 +228,56 @@ export function DevelopScreen({
     void triggerSelectionHaptic();
   };
 
+  const hasPro = hasProProp ?? canExportFullResolution;
+  const getRecipeProGate = (): ProPaywallContext | null => {
+    if (hasPro) return null;
+    if (photo.recipe.customLutData) {
+      return { source: "lut", itemName: photo.recipe.customLutName ?? "Custom .cube LUT" };
+    }
+    const washKey = photo.recipe.mood
+      ? `mood:${photo.recipe.mood}`
+      : photo.recipe.tone
+        ? `tone:${photo.recipe.tone}`
+        : undefined;
+    return findProGateInLookState({
+      stockId: photo.recipe.base === "original" ? undefined : photo.recipe.stock,
+      finishingWashKey: washKey,
+      optics: photo.recipe.optics,
+    });
+  };
+
+  const renderDevelopPhotoForExport = async (quality: "standard" | "high") => {
+    if (quality === "high") {
+      return renderPhotoForExport({ ...photo, createdAt: effectiveStampDate }, "high");
+    }
+    const image = new Image();
+    image.src = photo.originalDataUrl;
+    const [, subjectMask] = await Promise.all([
+      image.decode(),
+      loadSubjectMaskImage(photo.subjectMaskDataUrl),
+    ]);
+    const canvas = document.createElement("canvas");
+    renderFilmFrameToCanvas(canvas, image, photo.recipe, {
+      originalResolution: true,
+      maxEdge: FREE_PHOTO_MAX_EDGE,
+      dateText: formatFilmDateStamp(effectiveStampDate, photo.recipe.dateStyle),
+      subjectMask,
+    });
+    const jpeg = canvas.toDataURL("image/jpeg", 0.95);
+    if (!jpeg.startsWith("data:image/jpeg;base64,")) {
+      throw new Error("This image is too large to export on this device.");
+    }
+    return jpeg;
+  };
+
   const exportGradedVideo = async (mode: "save" | "share") => {
     if (!isVideo || savingDirect || exporting) return;
+    const gate = getRecipeProGate();
+    if (gate) {
+      setExportOpen(false);
+      onOpenPro(gate);
+      return;
+    }
     setExportOpen(false);
     setExportError("");
     if (mode === "save") setSavingDirect(true);
@@ -554,11 +605,16 @@ export function DevelopScreen({
       return;
     }
     if (savingDirect || exporting) return;
+    const gate = getRecipeProGate();
+    if (gate) {
+      onOpenPro(gate);
+      return;
+    }
     setSavingDirect(true);
     setExportError("");
     try {
       const quality = canExportFullResolution ? "high" : "standard";
-      const jpeg = await renderPhotoForExport({ ...photo, createdAt: effectiveStampDate }, quality);
+      const jpeg = await renderDevelopPhotoForExport(quality);
       const ext = exportFormat === "png" ? "png" : exportFormat === "heic" ? "heic" : "jpg";
       const result = await saveImageToGallery(jpeg, `trouvaille-photo.${ext}`, {
         format: exportFormat,
@@ -581,11 +637,19 @@ export function DevelopScreen({
   const exportPhoto = async (quality: "standard" | "high") => {
     if (exporting) return;
     setExportOpen(false);
-    if (quality === "high" && !canExportFullResolution) { onOpenPro(); return; }
+    if (quality === "high" && !canExportFullResolution) {
+      onOpenPro({ source: "highres", itemName: "Full Resolution Export" });
+      return;
+    }
+    const gate = getRecipeProGate();
+    if (gate) {
+      onOpenPro(gate);
+      return;
+    }
     setExporting(true);
     setExportError("");
     try {
-      const jpeg = await renderPhotoForExport({ ...photo, createdAt: effectiveStampDate }, quality);
+      const jpeg = await renderDevelopPhotoForExport(quality);
       if (Capacitor.isNativePlatform()) {
         const path = "trouvaille-develop/" + crypto.randomUUID() + ".jpg";
         const { uri } = await Filesystem.writeFile({ path, data: jpeg.split(",")[1], directory: Directory.Cache, recursive: true });
@@ -1696,6 +1760,9 @@ export function DevelopScreen({
                     >
                       <span className="capture-film-thumbnail">
                         <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={previewRecipe} targetWidth={126} targetHeight={160} />
+                        {!hasPro && isProStock(film.id) && (
+                          <em className="pro-chip-badge is-thumb" aria-hidden="true">PRO</em>
+                        )}
                         {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
                       </span>
                       <span>{film.name}</span>
@@ -1737,7 +1804,10 @@ export function DevelopScreen({
                             : { kind: "tone", id: wash.id as FilmToneId },
                         )}
                       >
-                        {wash.name}
+                        <span>{wash.name}</span>
+                        {!hasPro && isProWash(wash.key) && (
+                          <em className="pro-chip-badge is-inline" aria-hidden="true">PRO</em>
+                        )}
                       </button>
                     );
                   })}
@@ -1758,6 +1828,7 @@ export function DevelopScreen({
                 </div>
               </div>
               <OpticPresetPicker category={opticCategory} source={photo.originalDataUrl}
+                hasPro={hasPro}
                 selected={recipe.optics?.[opticCategory]}
                 strength={recipe.optics?.[opticCategory] ? opticsIntensity : undefined}
                 onStrengthChange={(value) => { setOriginal(false); commitRecipe({ ...recipe, opticsIntensity: value }, true); }}
@@ -1784,9 +1855,19 @@ export function DevelopScreen({
                   if (file) void handleImportCube(file);
                 }}
               />
-              <button type="button" onClick={() => cubeInputRef.current?.click()}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!hasPro) {
+                    onOpenPro({ source: "lut", itemName: "Custom .cube LUT" });
+                    return;
+                  }
+                  cubeInputRef.current?.click();
+                }}
+              >
                 <span className="capture-film-thumbnail grid place-content-center">
                   <Upload size={18} aria-hidden="true" />
+                  {!hasPro && <em className="pro-chip-badge is-thumb" aria-hidden="true">PRO</em>}
                 </span>
                 <span>Import .cube</span>
               </button>
@@ -1864,7 +1945,7 @@ export function DevelopScreen({
                   <Download size={16} aria-hidden="true" /> Save to Photos
                 </button>
                 <button type="button" className="control-quiet w-full" onClick={() => void exportPhoto("standard")}>
-                  Share Standard · up to {STANDARD_PHOTO_EXPORT_EDGE} px
+                  Share Standard · up to {FREE_PHOTO_MAX_EDGE} px
                 </button>
                 <button type="button" className="control-quiet w-full" onClick={() => void exportPhoto("high")}>
                   Share Full Resolution{canExportFullResolution ? "" : " · Pro"}

@@ -6,7 +6,7 @@
 
 Trouvaille membawa alur kamera, darkroom, dan cetak foto ke satu aplikasi. Pengguna bisa mengambil atau mengimpor foto, memilih karakter film, menyempurnakan hasil di Develop, lalu menyimpan JPEG atau membuat komposisi. Arah visualnya editorial 35 mm dengan warna kulit yang natural, kontras lembut, grain yang mereda di highlight, dan cahaya yang terasa berasal dari pemandangan. Kontrol memakai Liquid Glass dengan aksen netral dan memberi ruang utama pada foto.
 
-Aplikasi memakai React, TypeScript, Vite, dan Capacitor untuk iOS. Perenderan foto berjalan di perangkat melalui WebGL dengan jalur cadangan Canvas 2D. Capture, Roll, Develop, Compose, dan ekspor lokal tersedia tanpa akun. Supabase menyediakan autentikasi dan fitur resep bersama. RevenueCat menangani akses ke fitur Pro melalui pembelian iOS.
+Aplikasi memakai React, TypeScript, Vite, dan Capacitor untuk iOS. Perenderan foto berjalan di perangkat melalui WebGL dengan jalur cadangan Canvas 2D serta pipeline Metal native di iOS. Capture, Roll, Develop, Compose, ekspor lokal, maupun melihat harga, membeli, dan memulihkan Trouvaille Pro tersedia tanpa perlu login akun. Supabase bersifat opsional untuk autentikasi profil dan konfigurasi publik ringan. RevenueCat menangani pembelian dan pemulihan Trouvaille Pro secara anonim (StoreKit) maupun terhubung ke akun bila pengguna memilih masuk.
 
 ## Alur produk
 
@@ -18,7 +18,7 @@ Aplikasi memakai React, TypeScript, Vite, dan Capacitor untuk iOS. Perenderan fo
 | Compose | Susun foto dengan template yang dapat disesuaikan. Half Frame memasangkan dua foto vertikal dalam output 3:2. Square Print memakai margin rata. Instant Paper memakai kanvas 4:5 dengan ruang bawah untuk caption opsional. |
 | Share dan Profile | Bagikan JPEG, kelola akun dan akses Pro, serta publikasikan resep yang dapat dicoba ulang jika layanan resep dikonfigurasi. |
 
-Satu preset adalah pilihan awal. Dual Preset dan ekspor resolusi penuh adalah fitur Pro. Ekspor JPEG standar di Develop membatasi sisi terpanjang hingga 1.920 piksel. Ketersediaan panjang fokus, flash, dan fokus perangkat mengikuti kemampuan yang dilaporkan kamera. Jika lensa ultrawide tidak tersedia, viewfinder menunjukkan perilaku alternatif dengan label yang sesuai.
+Tier gratis mencakup 7 film stock terkurasi, Smart Light, 2 finishing wash, 5 optik GPU (1 stock + 1 wash + 1 optik secara ortogonal), 18 frame Compose, 3 preset video, hingga 3 saved look, ekspor foto 2.048 piksel, serta live preview penuh untuk seluruh katalog Pro. Trouvaille Pro (Monthly, Yearly dengan uji coba gratis bila memenuhi syarat App Store, atau Lifetime sekali beli—tanpa wajib akun) membuka seluruh 19 film stock terkurasi, seluruh finishing wash, 14 optik GPU beserta penumpukan multi-lapisan, 70 frame editorial Compose, preset Cinema Video (Super-8, 16mm, Hi8, Cinema 200T), tangkapan Bayer SuperRAW/ProRAW, impor `.cube` LUT kustom, saved look tanpa batas, dan ekspor resolusi penuh. Ketersediaan panjang fokus, flash, dan fokus perangkat mengikuti kemampuan yang dilaporkan kamera. Jika lensa ultrawide tidak tersedia, viewfinder menunjukkan perilaku alternatif dengan label yang sesuai.
 
 ## Cara gambar dirender
 
@@ -48,7 +48,7 @@ Tabel DAEDAL berasal dari paket Film & Mono dan Travel & Documentary dengan dedi
 | Kamera dan framing | [CaptureScreen.tsx](src/components/CaptureScreen.tsx), [captureFraming.ts](src/lib/captureFraming.ts) |
 | Resep, warna, dan optik | [filmEngine.ts](src/lib/filmEngine.ts), [printLut.ts](src/lib/printLut.ts), [printFinish.ts](src/lib/printFinish.ts), [adaptiveOpticsRenderer.ts](src/lib/adaptiveOpticsRenderer.ts) |
 | Katalog frame dan ekspor komposisi | [framePresets.ts](src/lib/framePresets.ts), [posterComposer.ts](src/lib/posterComposer.ts) |
-| Data cloud dan akses Pro | [supabase.ts](src/lib/supabase.ts), [proBilling.ts](src/lib/proBilling.ts), [migrasi](supabase/migrations/) |
+| Data cloud dan akses Pro | [supabase.ts](src/lib/supabase.ts), [proCatalog.ts](src/lib/proCatalog.ts), [proBilling.ts](src/lib/proBilling.ts), [migrasi](supabase/migrations/) |
 | Source native dan pipeline IPA | [ios/](ios/), [workflow](.github/workflows/deploy-appstore.yml) |
 
 Dari folder `Trouvaille-app/`, jalankan perintah berikut. Versi Node yang dipakai pipeline tercantum di workflow. Studio sample dapat dipakai untuk mengecek renderer tanpa perangkat kamera atau kredensial.

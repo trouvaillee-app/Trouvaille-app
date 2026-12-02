@@ -59,6 +59,7 @@ import {
 } from "@/lib/framePresets";
 import { createDefaultRecipe, FILM_DRAWER_TABS, getFilmStock, getStocksForTab, type FilmDrawerTab } from "@/lib/filmStocks";
 import { ACTIVE_FINISHING_WASHES } from "@/lib/filmMoods";
+import { findProGateInLookState, isProFrame, isProStock, isProWash, type ProPaywallContext } from "@/lib/proCatalog";
 import {
   renderComposedPieceToCanvas,
   renderComposedPieceToDataUrl,
@@ -219,9 +220,11 @@ export function ComposeScreen({
   photos,
   savedPreview,
   rollPhotos,
+  hasPro: hasProProp,
   highResExport = false,
   exportFormat = "heic",
   authorHandle,
+  onOpenPro,
   onDraftChange,
   onAddPhoto,
   onReplacePhoto,
@@ -235,9 +238,11 @@ export function ComposeScreen({
   onContinueToShare,
 }: {
   draft: ComposeDraft;
+  hasPro?: boolean;
   highResExport?: boolean;
   exportFormat?: ExportFormat;
   authorHandle?: string;
+  onOpenPro?: (context?: ProPaywallContext) => void;
   photos: RollPhotoItem[];
   savedPreview?: string;
   rollPhotos: RollPhotoItem[];
@@ -253,6 +258,7 @@ export function ComposeScreen({
   onSavePiece: (piece: ComposedPosterItem) => Promise<void>;
   onContinueToShare: (piece: ComposedPosterItem) => void;
 }) {
+  const hasPro = hasProProp ?? highResExport;
   const missingCount = draft.photoIds.length - photos.length;
   const [sheet, setSheet] = useState<ComposeSheet | undefined>(missingCount ? "photos" : undefined);
   const [lookTab, setLookTab] = useState<FilmDrawerTab>(() => (
@@ -896,6 +902,26 @@ export function ComposeScreen({
   const save = async (share: boolean) => {
     const first = usedPhotos[0];
     if (!ready || !first || saving) return;
+
+    if (!hasPro) {
+      if (isProFrame(draft.layout)) {
+        onOpenPro?.({ source: "frame", itemName: framePreset?.name ?? draft.layout });
+        return;
+      }
+      const washKey = draft.moodOverride
+        ? `mood:${draft.moodOverride}`
+        : draft.toneOverride
+          ? `tone:${draft.toneOverride}`
+          : undefined;
+      const lookGate = findProGateInLookState({
+        stockId: draft.stockOverride,
+        finishingWashKey: washKey,
+      });
+      if (lookGate) {
+        onOpenPro?.(lookGate);
+        return;
+      }
+    }
 
     const filteredOffsets = draft.photoOffsets && Object.fromEntries(
       Object.entries(draft.photoOffsets).filter(([id]) => usedPhotos.some((photo) => photo.id === id)),
@@ -1875,6 +1901,9 @@ export function ComposeScreen({
                           aspect={active ? draft.aspect : preset.aspect}
                           className="compose-template-thumb-art"
                         />
+                        {!hasPro && isProFrame(preset.id) && (
+                          <em className="pro-chip-badge is-thumb" aria-hidden="true">PRO</em>
+                        )}
                       </span>
                       <span className="compose-template-thumb-name">{preset.name}</span>
                     </button>
@@ -2289,7 +2318,10 @@ export function ComposeScreen({
                 aria-pressed={draft.stockOverride === film.id}
                 onClick={() => { update({ stockOverride: film.id as FilmStockId }); void triggerSelectionHaptic(); }}
               >
-                {film.name} {film.iso}
+                <span>{film.name} {film.iso}</span>
+                {!hasPro && isProStock(film.id) && (
+                  <em className="pro-chip-badge is-inline" aria-hidden="true">PRO</em>
+                )}
               </button>
             ))}
           </div>
@@ -2333,7 +2365,10 @@ export function ComposeScreen({
                       void triggerSelectionHaptic();
                     }}
                   >
-                    {wash.name}
+                    <span>{wash.name}</span>
+                    {!hasPro && isProWash(wash.key) && (
+                      <em className="pro-chip-badge is-inline" aria-hidden="true">PRO</em>
+                    )}
                   </button>
                 );
               })}

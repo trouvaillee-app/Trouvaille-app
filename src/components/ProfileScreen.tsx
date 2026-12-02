@@ -38,6 +38,7 @@ import { getRecipeLookName } from "@/lib/cameraLooks";
 import { parseCubeLutFile, encodeLut33ToBase64 } from "@/lib/cubeLutParser";
 import { getFilmStock } from "@/lib/filmStocks";
 import { MANAGE_APP_STORE_SUBSCRIPTIONS_URL } from "@/lib/proBilling";
+import type { ProPaywallContext } from "@/lib/proCatalog";
 import { decodeRecipeCode, encodeRecipeCode } from "@/lib/recipeCard";
 import { deleteUserAccount, updateCreatorHandle } from "@/lib/supabase";
 import { triggerHaptic, triggerSelectionHaptic, triggerSuccessHaptic } from "@/lib/haptics";
@@ -76,7 +77,7 @@ interface ProfileScreenProps {
   onOpenRoll: () => void;
   onOpenGallery: () => void;
   hasPro: boolean;
-  onOpenPro: () => void;
+  onOpenPro: (context?: ProPaywallContext) => void;
   theme: ThemePreference;
   dark: boolean;
   supportUrl: string;
@@ -504,11 +505,16 @@ export function ProfileScreen({
                     className="profile-looks-import-btn"
                     onClick={() => {
                       setRecipeCodeError("");
+                      if (!hasPro) {
+                        onOpenPro({ source: "lut", itemName: "Custom .cube LUT" });
+                        return;
+                      }
                       cubeInputRef.current?.click();
                     }}
                   >
                     <Upload size={14} aria-hidden="true" />
                     <span>Import .cube</span>
+                    {!hasPro && <em className="pro-chip-badge is-inline" aria-hidden="true">PRO</em>}
                   </button>
                   <button
                     type="button"

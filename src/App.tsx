@@ -59,7 +59,8 @@ import {
 } from "@/lib/rollStorage";
 import { getSupabaseClient, signOutCreator } from "@/lib/supabase";
 import { AppleCredential } from "@/lib/appleCredential";
-import { getProStatus } from "@/lib/proBilling";
+import { ANONYMOUS_BILLING_OWNER, getProStatus } from "@/lib/proBilling";
+import { FREE_MAX_SAVED_LOOKS, type ProPaywallContext } from "@/lib/proCatalog";
 import { ProSheet } from "./components/ProSheet";
 import { RECIPE_SAMPLE_IMAGE, STUDIO_FRAME_TITLE } from "@/lib/samplePhotos";
 import { createFramePreviewPhotos, getCameraFramePreset, getDefaultTextFields, getPresetPhotoBounds } from "@/lib/framePresets";
@@ -163,8 +164,13 @@ export default function App() {
   );
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [proOpen, setProOpen] = useState(false);
+  const [proContext, setProContext] = useState<ProPaywallContext | null>(null);
   const [sessionOwnerId, setSessionOwnerId] = useState<string | null>(null);
-  const [proStatus, setProStatus] = useState<{ ownerId: string; active: boolean }>();
+  const [proStatus, setProStatus] = useState<{ ownerKey: string; active: boolean }>();
+  const openPro = useCallback((ctx?: ProPaywallContext) => {
+    setProContext(ctx ?? { source: "profile" });
+    setProOpen(true);
+  }, []);
   useEffect(() => {
     const client = getSupabaseClient();
     const listener = client?.auth.onAuthStateChange((_event, session) => setSessionOwnerId(session?.user.id ?? null));
@@ -294,7 +300,8 @@ export default function App() {
     state.theme === "dark" || (state.theme === "system" && systemIsDark);
   const ownerId = state.profile?.isSignedIn && state.profile.authProvider !== "local" && state.profile.id === sessionOwnerId
     ? sessionOwnerId : null;
-  const hasPro = Boolean(ownerId && proStatus?.ownerId === ownerId && proStatus.active);
+  const activeBillingKey = ownerId ?? ANONYMOUS_BILLING_OWNER;
+  const hasPro = Boolean(proStatus?.ownerKey === activeBillingKey && proStatus.active);
   const dualPreset = hasPro && Boolean(state.dualPreset);
   const exportQuality = hasPro && state.exportQuality === "high" ? "high" : "standard";
   const exportFormat = state.exportFormat ?? "heic";
@@ -305,16 +312,15 @@ export default function App() {
     ? import.meta.env.VITE_PRIVACY_POLICY_URL : `${website}/privacy`;
   useEffect(() => {
     setProStatus(undefined);
-    if (!ownerId) return;
     let live = true;
     const refresh = () => void getProStatus(ownerId).then((active) => {
-      if (live) setProStatus({ ownerId, active });
+      if (live) setProStatus({ ownerKey: activeBillingKey, active });
     }).catch(() => undefined);
     refresh();
     const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
     document.addEventListener("visibilitychange", onVisible);
     return () => { live = false; document.removeEventListener("visibilitychange", onVisible); };
-  }, [ownerId]);
+  }, [ownerId, activeBillingKey]);
   useEffect(() => {
     if (!dualPreset) setCaptureLooks((current) => current.length > 1 ? trimLookLayersToSingle(current) : current);
   }, [dualPreset]);
@@ -342,9 +348,21 @@ export default function App() {
   }, [hapticsEnabled]);
 
   const handleToggleDualPreset = (enabled: boolean) => {
-    if (enabled && !hasPro) { setProOpen(true); return; }
+    if (enabled && !hasPro) { openPro({ source: "dual" }); return; }
     void updateState((prev) => setDualPresetPreference(prev, enabled));
     if (!enabled) setCaptureLooks((current) => trimLookLayersToSingle(current));
+  };
+
+  const handleSaveLook = (
+    name: string,
+    recipe: RecipeValues,
+    customLut?: { data: string; name?: string },
+  ) => {
+    if (!hasPro && (latestState.current.savedLooks?.length ?? 0) >= FREE_MAX_SAVED_LOOKS) {
+      openPro({ source: "saved-looks" });
+      return;
+    }
+    void updateState((prev) => addSavedLook(prev, name, recipe, customLut), true);
   };
 
   const showUndoToast = (message: string, snapshot: AppStorageState) => {
@@ -906,6 +924,7 @@ export default function App() {
           dualPreset={dualPreset}
           hasPro={hasPro}
           onToggleDualPreset={handleToggleDualPreset}
+          onOpenPro={openPro}
           smartLightEnabled={smartLightEnabled}
           onToggleSmartLight={handleToggleSmartLight}
           soundEnabled={soundEnabled}
@@ -922,7 +941,7 @@ export default function App() {
           onChangeFinderStyle={(style) => void updateState((prev) => setFinderStylePreference(prev, style))}
           highResExport={exportQuality === "high"}
           onToggleHighResExport={(enabled) => {
-            if (enabled && !hasPro) { setProOpen(true); return; }
+            if (enabled && !hasPro) { openPro({ source: "highres" }); return; }
             void updateState((prev) => setExportQualityPreference(prev, enabled ? "high" : "standard"));
           }}
           exportFormat={exportFormat}
@@ -945,7 +964,7 @@ export default function App() {
           savedLooks={state.savedLooks ?? []}
           pinnedStocks={state.pinnedStocks ?? []}
           onTogglePinStock={(id) => void updateState((prev) => togglePinnedStock(prev, id))}
-          onSaveLook={(name, recipe) => void updateState((prev) => addSavedLook(prev, name, recipe))}
+          onSaveLook={(name, recipe) => handleSaveLook(name, recipe)}
           onDeleteSavedLook={(id) => void updateState((prev) => deleteSavedLook(prev, id))}
           onChangeFramePreset={(preset) => setFrameSession((current) => current.preset === preset
             ? current
@@ -1047,11 +1066,12 @@ export default function App() {
           <DevelopScreen
             photo={activePhoto}
             dualPreset={dualPreset}
+            hasPro={hasPro}
             canExportFullResolution={hasPro}
             exportFormat={exportFormat}
             savedLooks={state.savedLooks ?? []}
-            onSaveLook={(name, recipe) => void updateState((prev) => addSavedLook(prev, name, recipe), true)}
-            onOpenPro={() => setProOpen(true)}
+            onSaveLook={(name, recipe) => handleSaveLook(name, recipe)}
+            onOpenPro={openPro}
             onCopyRecipe={(rec) => {
               setCopiedRecipe(rec);
               setNotice("Look copied. Paste onto multiple photos in Roll.");
@@ -1087,9 +1107,11 @@ export default function App() {
           photos={composePhotos}
           savedPreview={composeFrom === "share" ? sharePiece?.renderedDataUrl : undefined}
           rollPhotos={state.photos}
+          hasPro={hasPro}
           highResExport={exportQuality === "high"}
           exportFormat={exportFormat}
           authorHandle={colophonEnabled ? state.profile?.handle : undefined}
+          onOpenPro={openPro}
           onDraftChange={(changes) => setDraft((current) => current && { ...current, ...changes })}
           onAddPhoto={addDraftPhoto}
           onReplacePhoto={replaceDraftPhoto}
@@ -1188,11 +1210,11 @@ export default function App() {
           onToggleHaptics={(val) => void updateState((prev) => setHapticsPreference(prev, val))}
           onTogglePreserveCameraSettings={(val) => void updateState((prev) => setPreserveCameraSettingsPreference(prev, val))}
           onToggleHighResExport={(enabled) => {
-            if (enabled && !hasPro) { setProOpen(true); return; }
+            if (enabled && !hasPro) { openPro({ source: "highres" }); return; }
             void updateState((prev) => setExportQualityPreference(prev, enabled ? "high" : "standard"));
           }}
           onToggleColophon={(val) => void updateState((prev) => setColophonPreference(prev, val))}
-          onImportLook={(name, recipe, customLut) => void updateState((prev) => addSavedLook(prev, name, recipe, customLut), true)}
+          onImportLook={handleSaveLook}
           onResumeParkedRoll={(stock) => {
             void updateState((prev) => confirmSwitchRollStock(prev, stock));
             handleSelectPrimaryTab("capture");
@@ -1201,7 +1223,7 @@ export default function App() {
           onOpenRoll={() => handleSelectPrimaryTab("roll")}
           onOpenGallery={() => handleSelectPrimaryTab("templates")}
           hasPro={hasPro}
-          onOpenPro={() => setProOpen(true)}
+          onOpenPro={openPro}
           theme={state.theme}
           onChangeTheme={(t) => void updateState((prev) => setThemePreference(prev, t))}
           onOpenAuth={() => setAuthModalOpen(true)}
@@ -1249,19 +1271,15 @@ export default function App() {
 
       {proOpen && (
         <ProSheet
-          key={ownerId ?? "guest"}
+          key={activeBillingKey}
           ownerId={ownerId}
           active={hasPro}
+          context={proContext}
           appearance={effectiveIsDark ? "dark" : "light"}
           privacyUrl={privacyUrl}
           onClose={() => setProOpen(false)}
-          onSignIn={() => {
-            setProOpen(false);
-            pendingAuthCallbackRef.current = () => setProOpen(true);
-            setAuthModalOpen(true);
-          }}
-          onStatus={(id, active) => {
-            if (latestState.current.profile?.id === id) setProStatus({ ownerId: id, active });
+          onStatus={(ownerKey, active) => {
+            if (ownerKey === activeBillingKey) setProStatus({ ownerKey, active });
           }}
         />
       )}
