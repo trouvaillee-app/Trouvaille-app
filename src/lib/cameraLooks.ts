@@ -28,8 +28,16 @@ export function isSameLookLayer(a: CameraLookLayer, b: CameraLookLayer): boolean
   return false;
 }
 
+export function isWashLayer(look: CameraLookLayer): look is Extract<CameraLookLayer, { kind: "mood" | "tone" }> {
+  return look.kind === "mood" || look.kind === "tone";
+}
+
 /**
- * Updates the active preset stack (1 preset when dualPreset is off, up to 2 presets when dualPreset is on).
+ * Updates the active preset stack.
+ * - Free (`dualPreset = false`): orthogonal `1 Film Stock + 1 Wash + 1 Optic`
+ *   so tapping Leaks/Flare/Lens or a Wash NEVER wipes the active Film Stock.
+ * - Pro (`dualPreset = true`): `1 Film Stock + Wash(es) + Multi-Optic stacking`
+ *   (Leaks + Flare + Lens simultaneously).
  */
 export function updateLookLayers(
   current: readonly CameraLookLayer[],
@@ -38,9 +46,25 @@ export function updateLookLayers(
   options?: { keepIfSameStock?: boolean },
 ): CameraLookLayer[] {
   if (next.kind === "original") return [];
-  if (!dualPreset) return [next];
 
   const existingIndex = current.findIndex((item) => isSameLookLayer(item, next));
+
+  if (!dualPreset) {
+    if (next.kind === "stock") {
+      if (existingIndex !== -1) return [...current];
+      return [next, ...current.filter((item) => item.kind !== "stock")];
+    }
+    if (next.kind === "optic") {
+      if (existingIndex !== -1) return [...current];
+      return [...current.filter((item) => item.kind !== "optic"), next];
+    }
+    // Wash layer (mood or tone): toggle off if tapped again, else replace any prior wash while keeping stock + optic
+    if (existingIndex !== -1) {
+      return current.filter((_, idx) => idx !== existingIndex);
+    }
+    return [...current.filter((item) => !isWashLayer(item)), next];
+  }
+
   if (existingIndex !== -1) {
     if (next.kind === "stock" && options?.keepIfSameStock) return [...current];
     return current.filter((_, idx) => idx !== existingIndex);
@@ -48,15 +72,26 @@ export function updateLookLayers(
 
   const nextCategory = getLookCategoryKey(next);
   const withoutSameCategory = current.filter((item) => getLookCategoryKey(item) !== nextCategory);
-  if (withoutSameCategory.length >= 2) {
-    return [withoutSameCategory[withoutSameCategory.length - 1], next];
-  }
   return [...withoutSameCategory, next];
 }
 
+/**
+ * Trims a multi-layer Pro stack down to the Free orthogonal stack:
+ * up to 1 Film Stock + 1 Wash (latest) + 1 Optic (latest), preserving the stock.
+ */
 export function trimLookLayersToSingle(layers: readonly CameraLookLayer[]): CameraLookLayer[] {
-  if (layers.length <= 1) return [...layers];
-  return [layers[layers.length - 1]];
+  const stockLayer = layers.find((layer) => layer.kind === "stock");
+  let latestWash: CameraLookLayer | undefined;
+  let latestOptic: CameraLookLayer | undefined;
+  for (const layer of layers) {
+    if (isWashLayer(layer)) latestWash = layer;
+    else if (layer.kind === "optic") latestOptic = layer;
+  }
+  const result: CameraLookLayer[] = [];
+  if (stockLayer) result.push(stockLayer);
+  if (latestWash) result.push(latestWash);
+  if (latestOptic) result.push(latestOptic);
+  return result;
 }
 
 export function selectOpticLayer(

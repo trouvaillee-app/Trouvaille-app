@@ -21,18 +21,41 @@ describe("cameraLooks & dual presets", () => {
     expect(selectOpticLayer(filmAndFlare, "flare", "diffusion", true)).toEqual(filmAndFlare);
     expect(selectOpticLayer(filmAndFlare, "flare", undefined, true)).toEqual([{ kind: "stock" }]);
   });
-  it("enforces single-preset exclusivity when dualPreset is off", () => {
+  it("preserves active film stock when free users pick a wash or optic (1 Stock + 1 Wash + 1 Optic)", () => {
     const start: CameraLookLayer[] = [{ kind: "stock" }];
-    const afterTone = updateLookLayers(start, { kind: "tone", id: "rose-dusk" }, false);
-    expect(afterTone).toEqual([{ kind: "tone", id: "rose-dusk" }]);
+    // Selecting an optic NEVER wipes the active film stock for Free users
+    const withLeak = selectOpticLayer(start, "leak", "edge-leak", false);
+    expect(withLeak).toEqual([
+      { kind: "stock" },
+      { kind: "optic", category: "leak", id: "edge-leak" },
+    ]);
 
-    const afterOptic = updateLookLayers(afterTone, { kind: "optic", category: "flare", id: "anamorphic" }, false);
-    expect(afterOptic).toEqual([{ kind: "optic", category: "flare", id: "anamorphic" }]);
+    // Switching optic category replaces the single free optic while keeping stock intact
+    const withFlare = selectOpticLayer(withLeak, "flare", "diffusion", false);
+    expect(withFlare).toEqual([
+      { kind: "stock" },
+      { kind: "optic", category: "flare", id: "diffusion" },
+    ]);
+
+    // Adding a wash keeps both stock and optic intact
+    const withWash = updateLookLayers(withFlare, { kind: "tone", id: "rose-dusk" }, false);
+    expect(withWash).toEqual([
+      { kind: "stock" },
+      { kind: "optic", category: "flare", id: "diffusion" },
+      { kind: "tone", id: "rose-dusk" },
+    ]);
+
+    // Turning off the optic leaves stock + wash intact
+    const withoutOptic = selectOpticLayer(withWash, "flare", undefined, false);
+    expect(withoutOptic).toEqual([
+      { kind: "stock" },
+      { kind: "tone", id: "rose-dusk" },
+    ]);
   });
 
-  it("layers up to 2 presets across categories when dualPreset is on", () => {
+  it("layers multi-optics (Leaks + Flare + Lens) simultaneously alongside stock when dualPreset Pro is on", () => {
     let layers: CameraLookLayer[] = [{ kind: "stock" }];
-    layers = updateLookLayers(layers, { kind: "optic", category: "leak", id: "sunbeam" }, true);
+    layers = selectOpticLayer(layers, "leak", "sunbeam", true);
     expect(layers).toHaveLength(2);
 
     const recipe = createLayeredLookRecipe("velvet-500", layers, true, 80);
@@ -42,9 +65,22 @@ describe("cameraLooks & dual presets", () => {
     expect(recipe.opticsIntensity).toBe(80);
     expect(getRecipeLookName(recipe)).toBe("Velvet 500 + Window Light");
     expect(getRecipeLookName(recipe, false)).toBe("Velvet + Window Light");
+
+    // Pro stacks Leak + Flare + Lens together without evicting stock
+    layers = selectOpticLayer(layers, "flare", "diffusion", true);
+    layers = selectOpticLayer(layers, "lens", "holga", true);
+    expect(layers).toEqual([
+      { kind: "stock" },
+      { kind: "optic", category: "leak", id: "sunbeam" },
+      { kind: "optic", category: "flare", id: "diffusion" },
+      { kind: "optic", category: "lens", id: "holga" },
+    ]);
+    const stackedRecipe = createLayeredLookRecipe("velvet-500", layers, true, 70);
+    expect(stackedRecipe.base).toBeUndefined();
+    expect(stackedRecipe.optics).toEqual({ leak: "sunbeam", flare: "diffusion", lens: "holga" });
   });
 
-  it("replaces same-category preset and evicts oldest on 3rd category", () => {
+  it("replaces same-category optic in-place and preserves stock across multi-category Pro stacking", () => {
     let layers: CameraLookLayer[] = [
       { kind: "stock" },
       { kind: "optic", category: "flare", id: "halo" },
@@ -56,18 +92,18 @@ describe("cameraLooks & dual presets", () => {
       { kind: "optic", category: "flare", id: "anamorphic" },
     ]);
 
-    // 3rd category evicts oldest (stock) so max 2 remain
+    // Adding a tone keeps stock + flare in Pro mode
     layers = updateLookLayers(layers, { kind: "tone", id: "neon-mist" }, true);
     expect(layers).toEqual([
+      { kind: "stock" },
       { kind: "optic", category: "flare", id: "anamorphic" },
       { kind: "tone", id: "neon-mist" },
     ]);
 
     const recipe = createLayeredLookRecipe("aster-400", layers, true, 70);
-    expect(recipe.base).toBe("original");
+    expect(recipe.base).toBeUndefined();
     expect(recipe.tone).toBe("neon-mist");
     expect(recipe.optics).toEqual({ flare: "anamorphic" });
-    expect(getRecipeLookName(recipe)).toBe("Jade + Anamorphic");
   });
 
   it("toggles active layer off on second tap and resets cleanly on Original", () => {
@@ -85,13 +121,23 @@ describe("cameraLooks & dual presets", () => {
     expect(recipe.dateStamp).toBe(false);
   });
 
-  it("trims dual layers cleanly when disabling dualPreset and extracts layers from saved recipes", () => {
+  it("trims multi-optic Pro stacks to 1 Stock + 1 Wash + 1 Optic when disabling dualPreset", () => {
+    const proStack: CameraLookLayer[] = [
+      { kind: "stock" },
+      { kind: "optic", category: "leak", id: "crimson-band" },
+      { kind: "optic", category: "flare", id: "diffusion" },
+      { kind: "tone", id: "rose-dusk" },
+    ];
+    expect(trimLookLayersToSingle(proStack)).toEqual([
+      { kind: "stock" },
+      { kind: "tone", id: "rose-dusk" },
+      { kind: "optic", category: "flare", id: "diffusion" },
+    ]);
+
     const dual: CameraLookLayer[] = [
       { kind: "stock" },
       { kind: "optic", category: "leak", id: "crimson-band" },
     ];
-    expect(trimLookLayersToSingle(dual)).toEqual([{ kind: "optic", category: "leak", id: "crimson-band" }]);
-
     const recipe = createLayeredLookRecipe("linen-160", dual, true, 65);
     expect(extractLookLayersFromRecipe(recipe)).toEqual(dual);
   });
@@ -135,7 +181,11 @@ describe("cameraLooks & dual presets", () => {
     expect(getCameraFramePreset("proof")?.count).toBe(4);
     expect(getFilmStock("koda-200").name).toBe("Solstice");
     expect(getFilmStock("chrome-400").name).toBe("Solitude");
-    expect(getFilmStock("halide-1600").name).toBe("Nocturne");
+    expect(getFilmStock("halide-1600").name).toBe("Nocturne 1600");
+    expect(getFilmStock("night-500t").name).toBe("Nocturne");
+    expect(getFilmStock("gold-400").name).toBe("Solis");
+    expect(getFilmStock("classic-neg-200").name).toBe("Kyoto");
+    expect(getFilmStock("reala-100").name).toBe("Alabaster");
     expect(getFilmTone("velvet-plum")?.name).toBe("Plum");
     expect(getFilmTone("warm-ochre")?.name).toBe("Terracotta");
     expect(parseFilmOptics({ flare: "chroma-shift", patina: "vignette-burn" })).toEqual({

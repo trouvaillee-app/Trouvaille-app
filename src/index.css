@@ -1652,10 +1652,64 @@ html.native-preview-active .capture-preview {
   box-shadow: inset 0 1px 0.5px rgba(255, 224, 180, 0.38), 0 3px 10px rgba(0, 0, 0, 0.28);
 }
 .optic-picker { min-width: 0; padding-top: 7px; }
+.optic-picker-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 18px;
+  margin: 0 2px 6px;
+}
+.optic-picker-meta strong {
+  font: 600 11px/1.2 var(--font-ui);
+  letter-spacing: 0.02em;
+  color: rgba(255, 253, 248, 0.88);
+  white-space: nowrap;
+}
+.optic-picker-meta span {
+  font: 500 11px/1.25 var(--font-ui);
+  color: rgba(255, 253, 248, 0.56);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .optic-strip { scrollbar-width: thin; scrollbar-color: #ffffff45 transparent; padding-bottom: 9px; }
 .optic-strip .capture-film-thumbnail img { width: 100%; height: 100%; object-fit: cover; }
 .optic-strip button > span:last-child { min-height: 2.4em; line-height: 1.2; }
 .optic-detail { min-height: 1.3em; margin: 6px 1px 2px; }
+
+/* Develop floating utility pill group ([Original] + [Auto] Smart Light) */
+.develop-screen.develop-spatial .develop-utility-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.develop-screen.develop-spatial .develop-utility-pill.is-auto {
+  color: rgba(255, 253, 248, 0.72);
+  --glass-base: rgba(16, 19, 27, 0.56);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.develop-screen.develop-spatial .develop-utility-pill.is-auto[aria-pressed="true"] {
+  color: #fffaf0;
+  background: linear-gradient(180deg, rgba(245, 180, 97, 0.28) 0%, rgba(245, 180, 97, 0.13) 100%);
+  border-color: rgba(245, 180, 97, 0.46);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 226, 184, 0.42),
+    0 4px 12px rgba(0, 0, 0, 0.34);
+}
+.develop-screen.develop-spatial .develop-auto-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 253, 248, 0.28);
+  flex-shrink: 0;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+.develop-screen.develop-spatial .develop-utility-pill.is-auto[aria-pressed="true"] .develop-auto-dot {
+  background: #f5b461;
+  box-shadow: 0 0 6px rgba(245, 180, 97, 0.75);
+}
 .optic-strength {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) 2.1em;

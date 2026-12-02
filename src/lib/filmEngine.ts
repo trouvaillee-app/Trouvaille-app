@@ -1,5 +1,6 @@
 import type { CropAspect, CropRect, DateStampColor, DateStampSettings, DateStampStyle, FilmStockSpec, RecipeCrop, RecipeValues } from "@/types";
 import { getFilmStock } from "./filmStocks";
+import { getSmartLightScale } from "./autoTone";
 import { applyFilmMood } from "./filmMoods";
 import { applyFilmTone } from "./filmTones";
 import { DEFAULT_OPTICS_INTENSITY, type FilmOptics } from "./filmOptics";
@@ -79,6 +80,7 @@ export function computeFilmPixelTransform(
   const baseOrNeutral = recipe.base === "original" ? neutralStock : stockSpec;
   const moodedStock = recipe.mood ? applyFilmMood(baseOrNeutral, recipe.mood, moodMix) : baseOrNeutral;
   const effectiveStock = recipe.tone ? applyFilmTone(moodedStock, recipe.tone, moodMix) : moodedStock;
+  const autoToneActive = Boolean(recipe.autoTone) && recipe.autoToneEnabled !== false;
   const hasV3Adjust =
     (recipe.temp !== undefined && recipe.temp !== 50) ||
     (recipe.tint !== undefined && recipe.tint !== 50) ||
@@ -87,16 +89,58 @@ export function computeFilmPixelTransform(
     (recipe.shadows !== undefined && recipe.shadows !== 50) ||
     (recipe.vibrance !== undefined && recipe.vibrance > 0) ||
     (recipe.sharpen !== undefined && recipe.sharpen > 0) ||
-    Boolean(recipe.autoTone);
+    autoToneActive;
 
   if (recipe.engineVersion === 3 && (!linear || hasV3Adjust || recipe.flashFired || recipe.light !== 50 || recipe.color !== 50 || recipe.fade !== 0 || recipe.grain !== 0)) {
-    // Engine v3 CPU parity: Linearize -> WB/Exposure -> Highlights/Shadows -> AgX -> 33³ LUT -> Vibrance -> Contrast/Fade -> Vignette -> Organic Grain
+    // Engine v3/v4 CPU parity: Linearize -> Smart Adaptive -> WB/Exposure -> Highlights/Shadows -> AgX -> 33³ LUT -> Vibrance -> Contrast/Fade -> Vignette -> Organic Grain
     let lr = srgbToLinearChannel(r / 255);
     let lg = srgbToLinearChannel(g / 255);
     let lb = srgbToLinearChannel(b / 255);
 
-    const at = recipe.autoTone;
-    const exposure = (recipe.light - 50) / 46 + (at?.ev ?? 0);
+    const at = autoToneActive ? recipe.autoTone : undefined;
+    const useSmartAuto = Boolean(at && at.version === 2 && !recipe.flashFired);
+
+    if (useSmartAuto && at) {
+      const smartScale = getSmartLightScale(effectiveStock);
+      const sEv = at.smartEv ?? 0;
+      const sSh = (at.smartShadow ?? 0) * smartScale;
+      const sHi = at.smartHighlight ?? 0;
+      if (Math.abs(sEv) > 0.0005 || sSh > 0.0005 || Math.abs(sHi) > 0.0005) {
+        const sLum = Math.max(0.2126 * lr + 0.7152 * lg + 0.0722 * lb, 1e-5);
+        const logL = Math.log2(sLum);
+        const ss = (e0: number, e1: number, x: number) => {
+          const t = clamp01((x - e0) / (e1 - e0));
+          return t * t * (3 - 2 * t);
+        };
+        const shW = 1 - ss(-6.4, -1.5, logL);
+        const toeGuard = ss(-10.2, -7.2, logL);
+        const hiW = ss(-1.4, 0.0, logL);
+        const gainEV = sEv + sSh * shW * toeGuard + sHi * hiW;
+        const gMul = 2 ** gainEV;
+        lr = Math.max(0, lr * gMul);
+        lg = Math.max(0, lg * gMul);
+        lb = Math.max(0, lb * gMul);
+
+        const liftAmt = clamp01((gainEV - sEv) / 1.6) * shW;
+        if (liftAmt > 0.01) {
+          const nl = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+          const satKeep = 1 - 0.14 * liftAmt;
+          lr = Math.max(0, nl + (lr - nl) * satKeep);
+          lg = Math.max(0, nl + (lg - nl) * satKeep);
+          lb = Math.max(0, nl + (lb - nl) * satKeep);
+        }
+        const roll = (ch: number) => (ch <= 0.90 ? ch : 0.90 + (ch - 0.90) / (1 + (ch - 0.90) * 2.2));
+        lr = roll(lr);
+        lg = roll(lg);
+        lb = roll(lb);
+      }
+    }
+
+    const legacyAtEv = !useSmartAuto ? (at?.ev ?? 0) : 0;
+    const legacyAtShadows = !useSmartAuto ? (at?.shadows ?? 0) : 0;
+    const legacyAtHighlights = !useSmartAuto ? (at?.highlights ?? 0) : 0;
+
+    const exposure = (recipe.light - 50) / 46 + legacyAtEv;
     const temp = ((recipe.temp ?? 50) - 50) / 50;
     const tint = ((recipe.tint ?? 50) - 50) / 50;
     const expGain = 2 ** exposure;
@@ -108,8 +152,8 @@ export function computeFilmPixelTransform(
     const shadowMask = (1 - clamp01(lum)) ** 3.0;
     const hiT = clamp01((lum - 0.32) / 0.68);
     const highMask = hiT * hiT * (3 - 2 * hiT);
-    const shadows = ((recipe.shadows ?? 50) - 50) / 50 + (at?.shadows ?? 0);
-    const highlights = ((recipe.highlights ?? 50) - 50) / 50 + (at?.highlights ?? 0);
+    const shadows = ((recipe.shadows ?? 50) - 50) / 50 + legacyAtShadows;
+    const highlights = ((recipe.highlights ?? 50) - 50) / 50 + legacyAtHighlights;
     const hsGain = 2 ** (shadows * 0.55 * shadowMask + highlights * 0.9 * highMask);
     lr *= hsGain;
     lg *= hsGain;
@@ -720,6 +764,7 @@ export function renderFilmFrameToCanvas(
     (recipe.vibrance !== undefined && recipe.vibrance > 0) ||
     (recipe.sharpen !== undefined && recipe.sharpen > 0) ||
     (recipe.skinFinish !== undefined && recipe.skinFinish > 0);
+  const autoToneActive = Boolean(recipe.autoTone) && recipe.autoToneEnabled !== false;
   const adjusted =
     recipe.light !== 50 ||
     recipe.color !== 50 ||
@@ -729,7 +774,7 @@ export function renderFilmFrameToCanvas(
     hasV3Sliders ||
     hasCustomLut ||
     Boolean(recipe.flashFired) ||
-    Boolean(recipe.autoTone) ||
+    autoToneActive ||
     Boolean(options.subjectMask) ||
     Boolean(recipe.optics?.leak || recipe.optics?.flare || recipe.optics?.lens);
   const needsFilmProcessing = !showOriginal && (!linear || adjusted);
@@ -986,9 +1031,18 @@ export function renderFilmFrameToCanvas(
         : 0;
 
     const canBurnQuartzStamp = Boolean(dateText && encodeQuartzDateStamp(dateText));
-    const at = recipe.autoTone;
-    const exposureEV = (recipe.light - 50) / 46 + (at?.ev ?? 0);
-    const whitePoint = Math.max(1, 2 ** Math.max(0, exposureEV));
+    const at = autoToneActive ? recipe.autoTone : undefined;
+    const useSmartAuto = Boolean(at && at.version === 2 && !recipe.flashFired);
+    const smartScale = getSmartLightScale(stockSpec);
+    const smartEv = useSmartAuto ? (at?.smartEv ?? 0) : 0;
+    const smartShadow = useSmartAuto ? (at?.smartShadow ?? 0) * smartScale : 0;
+    const smartHighlight = useSmartAuto ? (at?.smartHighlight ?? 0) : 0;
+    const smartLocalContrast = useSmartAuto ? (at?.localContrast ?? 0) * smartScale : 0;
+    const legacyAtEv = !useSmartAuto ? (at?.ev ?? 0) : 0;
+    const legacyAtHighlights = !useSmartAuto ? (at?.highlights ?? 0) : 0;
+    const legacyAtShadows = !useSmartAuto ? (at?.shadows ?? 0) : 0;
+    const exposureEV = (recipe.light - 50) / 46 + legacyAtEv;
+    const whitePoint = Math.max(1, 2 ** Math.max(0, exposureEV + smartEv));
     const ok = renderV3WebGL(v3Scratch, {
       source: textureSource as TexImageSource,
       width: w,
@@ -1004,11 +1058,15 @@ export function renderFilmFrameToCanvas(
       agxPunch: linear ? 0 : (stockSpec.agxPunch ?? 0.30),
       whitePoint,
       exposure: exposureEV,
+      smartEv,
+      smartShadow,
+      smartHighlight,
+      smartLocalContrast,
       temp: ((recipe.temp ?? 50) - 50) / 50,
       tint: ((recipe.tint ?? 50) - 50) / 50,
       contrast: ((recipe.contrast ?? 50) - 50) / 50,
-      highlights: ((recipe.highlights ?? 50) - 50) / 50 + (at?.highlights ?? 0),
-      shadows: ((recipe.shadows ?? 50) - 50) / 50 + (at?.shadows ?? 0),
+      highlights: ((recipe.highlights ?? 50) - 50) / 50 + legacyAtHighlights,
+      shadows: ((recipe.shadows ?? 50) - 50) / 50 + legacyAtShadows,
       fade: clamp01(recipe.fade / 100),
       halation: halationVal,
       bloom: bloomVal,

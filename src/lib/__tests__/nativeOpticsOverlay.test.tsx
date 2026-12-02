@@ -285,7 +285,7 @@ describe("CaptureScreen live native-Metal optics overlay (Leaks, Flare, Lens)", 
     expect(drawFilmOpticsSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         optics: { leak: "film-burn" },
-        intensity: 45,
+        intensity: 50,
         source: undefined,
       }),
     );
@@ -306,18 +306,18 @@ describe("CaptureScreen live native-Metal optics overlay (Leaks, Flare, Lens)", 
       }),
     );
 
-    // 2. Select Flare -> Sun Flare (and Pro Mist -> native Metal bloom boost)
+    // 2. Select Flare -> Anamorphic (blue-streak) and Pro Mist (diffusion -> native Metal bloom boost)
     await act(async () => {
       tabBtn("Flare").click();
     });
     await act(async () => {
-      opticBtn("sun-glare").click();
+      opticBtn("blue-streak").click();
     });
     expect(host.querySelector('[data-testid="native-optics-overlay"]')).not.toBeNull();
     expect(drawFilmOpticsSpy).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        optics: { flare: "sun-glare" },
-        intensity: 100,
+        optics: { flare: "blue-streak" },
+        intensity: 68,
       }),
     );
 
@@ -343,7 +343,7 @@ describe("CaptureScreen live native-Metal optics overlay (Leaks, Flare, Lens)", 
     expect(drawFilmOpticsSpy).toHaveBeenLastCalledWith(
       expect.objectContaining({
         optics: { lens: "holga" },
-        intensity: 100,
+        intensity: 72,
       }),
     );
     const holgaVideoArgs = setNativeVideoEffectsMock.mock.calls[setNativeVideoEffectsMock.mock.calls.length - 1][0] as { preGrainSoften: number };
@@ -355,11 +355,11 @@ describe("CaptureScreen live native-Metal optics overlay (Leaks, Flare, Lens)", 
     expect(drawFilmOpticsSpy).toHaveBeenLastCalledWith(
       expect.objectContaining({
         optics: { lens: "dust-specks" },
-        intensity: 100,
+        intensity: 75,
       }),
     );
 
-    // 4. Verify native capture preserves the active optic & intensity in the captured recipe
+    // 4. Verify native capture preserves BOTH the active Film Stock (no Free stock-wipe!) AND optic + calibrated defaultIntensity
     const dismissBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Close camera panel"]')!;
     await act(async () => {
       dismissBtn.click();
@@ -380,8 +380,16 @@ describe("CaptureScreen live native-Metal optics overlay (Leaks, Flare, Lens)", 
       await new Promise((r) => setTimeout(r, 175));
     });
     expect(capturedRecipes).toHaveLength(1);
+    expect(capturedRecipes[0].base).toBeUndefined();
+    expect(capturedRecipes[0].stock).toBe("aster-400");
     expect(capturedRecipes[0].optics).toEqual({ lens: "dust-specks" });
-    expect(capturedRecipes[0].opticsIntensity).toBe(100);
+    expect(capturedRecipes[0].opticsIntensity).toBe(75);
+    expect(setNativePreviewLookMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        smartLightEnabled: true,
+        smartLightScale: expect.any(Number),
+      }),
+    );
 
     // 5. Turn Off -> overlay canvas unmounts cleanly
     await act(async () => {

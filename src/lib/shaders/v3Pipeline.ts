@@ -48,6 +48,27 @@ void main() {
 }
 `;
 
+// Pass 0A: Downsampled coarse log2-luminance extractor (rendered with FULLSCREEN_VERT so UV matches u_tex 1:1)
+const LOG_LUMA_EXTRACT_FRAG = `
+precision highp float;
+uniform sampler2D u_tex;
+uniform vec2 u_crop;
+varying vec2 v_uv;
+
+vec3 decLin(vec3 c) {
+  vec3 v = clamp(c, 0.0, 1.0);
+  return mix(v / 12.92, pow((v + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), v));
+}
+
+void main() {
+  vec2 uv = (v_uv - 0.5) * u_crop + 0.5;
+  vec3 lin = decLin(texture2D(u_tex, uv).rgb);
+  float lum = max(dot(lin, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+  float enc = clamp((log2(lum) + 13.5) / 14.0, 0.0, 1.0);
+  gl_FragColor = vec4(enc, enc, enc, 1.0);
+}
+`;
+
 const SKIN_HUE_GLSL = `
 float skinHueWeight(vec3 rgb) {
   float lum = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -170,6 +191,7 @@ precision highp sampler3D;
 uniform sampler2D u_tex;
 uniform sampler3D u_cube3d;
 uniform sampler2D u_mask;
+uniform sampler2D u_lumaBlurTex;
 uniform float u_lutSize;
 in vec2 v_uv;
 out vec4 fragColor;`
@@ -177,6 +199,7 @@ out vec4 fragColor;`
 uniform sampler2D u_tex;
 uniform sampler2D u_cube;
 uniform sampler2D u_mask;
+uniform sampler2D u_lumaBlurTex;
 uniform float u_lutSize;
 varying vec2 v_uv;`;
 
@@ -239,6 +262,10 @@ uniform float u_useLut;
 uniform float u_agxPunch;
 uniform float u_whitePoint;
 uniform float u_exposure;
+uniform float u_smartEv;
+uniform float u_smartShadow;
+uniform float u_smartHighlight;
+uniform float u_smartLocalContrast;
 uniform float u_temp;
 uniform float u_tint;
 uniform float u_contrast;
@@ -274,6 +301,40 @@ void main() {
 
   // 1. Linearize sRGB/P3 -> linear light
   vec3 lin = srgbToLinear(srgb);
+
+  // 1b. Smart Scene-Aware Pre-LUT Adaptive Light Engine (v4.1)
+  // Runs in linear light before the 3D LUT so every film stock keeps authentic dye hues & black anchor.
+  if (abs(u_smartEv) > 0.0005 || u_smartShadow > 0.0005 || abs(u_smartHighlight) > 0.0005) {
+    float sLum = max(dot(lin, vec3(0.2126, 0.7152, 0.0722)), 1e-5);
+    float logL = log2(sLum);
+    float shW = 1.0 - smoothstep(-6.4, -1.5, logL);
+    float toeGuard = smoothstep(-10.2, -7.2, logL);
+    float hiW = smoothstep(-1.4, 0.0, logL);
+    float detailLog = 0.0;
+    if (u_smartLocalContrast > 0.001) {
+      float encBlur = ${tex2D}(u_lumaBlurTex, v_uv).r;
+      float blurLogL = encBlur * 14.0 - 13.5;
+      detailLog = clamp(logL - blurLogL, -0.75, 0.75);
+    }
+    float gainEV =
+      u_smartEv +
+      u_smartShadow * shW * toeGuard +
+      u_smartHighlight * hiW +
+      detailLog * u_smartLocalContrast * shW;
+    lin = max(lin * exp2(gainEV), vec3(0.0));
+
+    // Gentle noise-chroma restraint in strongly lifted deep shadows
+    float liftAmt = clamp((gainEV - u_smartEv) / 1.6, 0.0, 1.0) * shW;
+    if (liftAmt > 0.01) {
+      float nl = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+      float satKeep = 1.0 - 0.14 * liftAmt;
+      lin = max(vec3(nl) + (lin - vec3(nl)) * satKeep, vec3(0.0));
+    }
+
+    // Soft linear highlight shoulder > 0.90 preserving silky cloud & white-fabric texture
+    vec3 over = max(lin - vec3(0.90), vec3(0.0));
+    lin = min(lin, vec3(0.90)) + over / (vec3(1.0) + over * 2.2);
+  }
 
   // 2. White Balance (Temp/Tint) & Exposure in linear space
   float expGain = pow(2.0, u_exposure);
@@ -434,7 +495,7 @@ void main() {
   vec4 baseSample = texture2D(u_baseTex, v_uv);
   vec3 c = clamp(baseSample.rgb, 0.0, 1.0);
   float skinW = baseSample.a;
-  if (frameWeight > 0.0 && (u_ca > 0.001 || (u_lensMode >= 1 && u_lensMode <= 3 && u_lensStrength > 0.001))) {
+  if (frameWeight > 0.0 && (u_ca > 0.001 || (((u_lensMode >= 1 && u_lensMode <= 3) || u_lensMode == 8) && u_lensStrength > 0.001))) {
     vec3 lens = clamp(sampleLensBase(u_baseTex, v_uv, frameUv, u_frameRect, u_lensMode, u_lensStrength, u_ca), 0.0, 1.0);
     c = mix(c, lens, frameWeight);
   }
@@ -536,9 +597,9 @@ void main() {
     c = 1.0 - (1.0 - c) * (1.0 - clamp(smearCol + fringeCol, 0.0, 0.55));
   }
 
-  // 4. Scene-Reactive GPU Optical Flare
+  // 4. Scene-Reactive GPU Optical Flare (receives both tight specular u_halTex & wide u_bloomTex)
   if (u_flareMode > 0 && u_flareStrength > 0.001) {
-    vec3 flare = computeGpuOpticalFlare(u_bloomTex, v_uv, u_flareMode, u_flareStrength, u_seed, u_resolution);
+    vec3 flare = computeGpuOpticalFlare(u_halTex, u_bloomTex, v_uv, u_flareMode, u_flareStrength, u_seed, u_resolution);
     c = 1.0 - (1.0 - c) * (1.0 - clamp(flare, 0.0, 0.92));
   }
 
@@ -802,6 +863,8 @@ export function mapLensIdToGpuMode(id?: FilmOpticId): number {
       return 6;
     case "flash-gel-cyber":
       return 7;
+    case "swirl-soft":
+      return 8;
     default:
       return 0;
   }
@@ -827,10 +890,13 @@ interface V3PipelineState {
   uploadedLutSize: number;
   uploadedMask?: TexImageSource | null;
   baseProg: WebGLProgram;
+  lumaProg: WebGLProgram;
   extractProg: WebGLProgram;
   blurProg: WebGLProgram;
   compProg: WebGLProgram;
   baseFbo: FboTarget;
+  lumaA: FboTarget;
+  lumaB: FboTarget;
   halA: FboTarget;
   halB: FboTarget;
   bloomA: FboTarget;
@@ -980,10 +1046,11 @@ function initV3(canvas: HTMLCanvasElement): V3PipelineState | null {
     if (!baseProg) {
       baseProg = compileProgram(gl, VIDEO_VERT, BASE_GRADE_FRAG_GL1);
     }
+    const lumaProg = compileProgram(gl, FULLSCREEN_VERT, LOG_LUMA_EXTRACT_FRAG);
     const extractProg = compileProgram(gl, FULLSCREEN_VERT, HIGHLIGHT_EXTRACT_FRAG);
     const blurProg = compileProgram(gl, FULLSCREEN_VERT, BLUR_PASS_FRAG);
     const compProg = compileProgram(gl, FULLSCREEN_VERT, COMPOSITE_FRAG);
-    if (!baseProg || !extractProg || !blurProg || !compProg) return null;
+    if (!baseProg || !lumaProg || !extractProg || !blurProg || !compProg) return null;
 
     const quadBuf = gl.createBuffer();
     if (!quadBuf) return null;
@@ -997,15 +1064,17 @@ function initV3(canvas: HTMLCanvasElement): V3PipelineState | null {
     const maskTex = createLinearTex(gl);
     const baseFbo = createFbo(gl, 2, 2, wantsHalfFloat);
     const useHalfFloat = Boolean(baseFbo?.halfFloat);
+    const lumaA = createFbo(gl, 2, 2, useHalfFloat);
+    const lumaB = createFbo(gl, 2, 2, useHalfFloat);
     const halA = createFbo(gl, 2, 2, useHalfFloat);
     const halB = createFbo(gl, 2, 2, useHalfFloat);
     const bloomA = createFbo(gl, 2, 2, useHalfFloat);
     const bloomB = createFbo(gl, 2, 2, useHalfFloat);
     const skinA = createFbo(gl, 2, 2, useHalfFloat);
     const skinB = createFbo(gl, 2, 2, useHalfFloat);
-    if (!srcTex || !lutTex || !maskTex || !baseFbo || !halA || !halB || !bloomA || !bloomB || !skinA || !skinB) return null;
+    if (!srcTex || !lutTex || !maskTex || !baseFbo || !lumaA || !lumaB || !halA || !halB || !bloomA || !bloomB || !skinA || !skinB) return null;
     const allHalfFloat =
-      baseFbo.halfFloat && halA.halfFloat && halB.halfFloat && bloomA.halfFloat && bloomB.halfFloat && skinA.halfFloat && skinB.halfFloat;
+      baseFbo.halfFloat && lumaA.halfFloat && lumaB.halfFloat && halA.halfFloat && halB.halfFloat && bloomA.halfFloat && bloomB.halfFloat && skinA.halfFloat && skinB.halfFloat;
     // A neutral Original capture still binds the LUT & mask samplers, even when the shader skips them.
     if (useGL2Lut3D && gl2) {
       gl2.bindTexture(gl2.TEXTURE_3D, lutTex);
@@ -1029,10 +1098,13 @@ function initV3(canvas: HTMLCanvasElement): V3PipelineState | null {
       uploadedLutSize: 1,
       uploadedMask: null,
       baseProg,
+      lumaProg,
       extractProg,
       blurProg,
       compProg,
       baseFbo,
+      lumaA,
+      lumaB,
       halA,
       halB,
       bloomA,
@@ -1071,6 +1143,11 @@ export interface V3RenderParams {
   agxPunch: number;
   whitePoint?: number;
   exposure: number; // EV shift (-1.1..1.1)
+  /** Smart Scene-Aware Pre-LUT Adaptive Light Engine params (v4.1). */
+  smartEv?: number;
+  smartShadow?: number;
+  smartHighlight?: number;
+  smartLocalContrast?: number;
   temp: number; // -1..1
   tint: number; // -1..1
   contrast: number; // -1..1
@@ -1221,7 +1298,45 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   const quartzStamp = params.dateStampText ? encodeQuartzDateStamp(params.dateStampText) : null;
   const stampEmission = quartzStamp ? mapDateStampEmission(params.dateStampColor, params.dateStampStyle) : null;
 
-  // --- PASS 1: Base Color Pipeline (RGBA16F unclamped -> 3D Float LUT -> Quartz LED Burn-in) ---
+  // --- PASS 0: Coarse 1/10-res Blurred Log-Luminance (only when Smart Local Shadow Contrast is active) ---
+  const smartEv = params.smartEv ?? 0;
+  const smartShadow = params.smartShadow ?? 0;
+  const smartHighlight = params.smartHighlight ?? 0;
+  const smartLocalContrast = params.smartLocalContrast ?? 0;
+  if (smartLocalContrast > 0.001) {
+    const lumaW = Math.max(8, Math.round(w / 10));
+    const lumaH = Math.max(8, Math.round(h / 10));
+    resizeFbo(state, state.lumaA, lumaW, lumaH);
+    resizeFbo(state, state.lumaB, lumaW, lumaH);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, state.lumaA.fbo);
+    gl.viewport(0, 0, lumaW, lumaH);
+    gl.useProgram(state.lumaProg);
+    bindQuad(gl, state.lumaProg, state.quadBuf);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, state.srcTex);
+    gl.uniform1i(gl.getUniformLocation(state.lumaProg, "u_tex"), 0);
+    gl.uniform2f(gl.getUniformLocation(state.lumaProg, "u_crop"), params.cropX, params.cropY);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    gl.useProgram(state.blurProg);
+    bindQuad(gl, state.blurProg, state.quadBuf);
+    gl.uniform1i(gl.getUniformLocation(state.blurProg, "u_tex"), 0);
+    const lDirLoc = gl.getUniformLocation(state.blurProg, "u_dir");
+    const lStep = 1.65;
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, state.lumaB.fbo);
+    gl.bindTexture(gl.TEXTURE_2D, state.lumaA.tex);
+    gl.uniform2f(lDirLoc, lStep / lumaW, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, state.lumaA.fbo);
+    gl.bindTexture(gl.TEXTURE_2D, state.lumaB.tex);
+    gl.uniform2f(lDirLoc, 0, lStep / lumaH);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  // --- PASS 1: Base Color Pipeline (RGBA16F unclamped -> Smart Adaptive -> 3D Float LUT -> Quartz LED Burn-in) ---
   gl.bindFramebuffer(gl.FRAMEBUFFER, state.baseFbo.fbo);
   gl.viewport(0, 0, w, h);
   gl.useProgram(state.baseProg);
@@ -1238,14 +1353,21 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   }
   gl.activeTexture(gl.TEXTURE2);
   gl.bindTexture(gl.TEXTURE_2D, state.maskTex);
+  gl.activeTexture(gl.TEXTURE3);
+  gl.bindTexture(gl.TEXTURE_2D, smartLocalContrast > 0.001 ? state.lumaA.tex : state.maskTex);
   gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_tex"), 0);
   gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_mask"), 2);
+  gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_lumaBlurTex"), 3);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_lutSize"), activeLutSize);
   gl.uniform2f(gl.getUniformLocation(state.baseProg, "u_crop"), params.cropX, params.cropY);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_useLut"), params.useLut && hasUploadedLut ? 1 : 0);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_agxPunch"), params.agxPunch);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_whitePoint"), params.whitePoint ?? 1);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_exposure"), params.exposure);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_smartEv"), smartEv);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_smartShadow"), smartShadow);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_smartHighlight"), smartHighlight);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_smartLocalContrast"), smartLocalContrast);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_temp"), params.temp);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_tint"), params.tint);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_contrast"), params.contrast);

@@ -36,6 +36,275 @@ struct TrouvailleFilmUniforms {
   var effectsB: SIMD4<Float>        // x = preGrainSoften, y = focusPeaking, z = focusPeakingThreshold, w = shutterFlickerEv
   var motionAndFlags: SIMD4<Float>  // x = weaveX, y = weaveY, z = mirror (0/1), w = hasLut (0/1)
   var extra: SIMD4<Float>           // x = frameSeed, y = lutSize, z = blurRadiusPx, w = ccdMode (0/1)
+  var smartLight: SIMD4<Float>      // x = smartEv, y = smartShadow, z = smartHighlight, w = reserved (0)
+}
+
+// MARK: - Zero-Alloc Smart Scene-Aware Low-Light Analyzer (5 Hz Sample + Smooth EMA)
+
+private final class TrouvailleSmartLightAnalyzer {
+  private static let gridW = 48
+  private static let gridH = 64
+  private static let histBins = 512
+  private static let analyzeEveryFrames: UInt64 = 12
+
+  private let srgbToLinLUT: [Float]
+  private let binToLinLUT: [Float]
+  private let subjectWeights: [Float]
+  private let subjectWeightsInt: [Int]
+  private let subjectWeightSum: Float
+  private let subjectWeightIntTotal: Int
+
+  private var globalHist: [Int]
+  private var subjHist: [Int]
+  private var frameCounter: UInt64 = 0
+  private var targetEv: Float = 0.0
+  private var targetShadow: Float = 0.0
+  private var targetHighlight: Float = 0.0
+  private var emaEv: Float = 0.0
+  private var emaShadow: Float = 0.0
+  private var emaHighlight: Float = 0.0
+  private var lastStepTime: CFTimeInterval = 0
+
+  private let outputLock = NSLock()
+  private var latestUniform = SIMD4<Float>.zero
+
+  init() {
+    var sLut = [Float](repeating: 0, count: 256)
+    for i in 0..<256 {
+      let c = Float(i) / 255.0
+      sLut[i] = (c <= 0.04045) ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4)
+    }
+    self.srgbToLinLUT = sLut
+
+    var bLut = [Float](repeating: 0, count: Self.histBins)
+    let denom = Float(Self.histBins - 1)
+    for i in 0..<Self.histBins {
+      let t = Float(i) / denom
+      bLut[i] = t * t
+    }
+    self.binToLinLUT = bLut
+
+    let totalCells = Self.gridW * Self.gridH
+    var weights = [Float](repeating: 0, count: totalCells)
+    var weightsInt = [Int](repeating: 0, count: totalCells)
+    var wSum: Float = 0
+    var wIntSum = 0
+    for gy in 0..<Self.gridH {
+      let ny = (Float(gy) + 0.5) / Float(Self.gridH)
+      let dy = ny - 0.55
+      for gx in 0..<Self.gridW {
+        let nx = (Float(gx) + 0.5) / Float(Self.gridW)
+        let dx = nx - 0.50
+        let w = exp(-(dx * dx + dy * dy) / 0.10)
+        let idx = gy * Self.gridW + gx
+        weights[idx] = w
+        let wi = max(1, Int((w * 256.0).rounded()))
+        weightsInt[idx] = wi
+        wSum += w
+        wIntSum += wi
+      }
+    }
+    self.subjectWeights = weights
+    self.subjectWeightsInt = weightsInt
+    self.subjectWeightSum = max(wSum, 1e-5)
+    self.subjectWeightIntTotal = max(wIntSum, 1)
+    self.globalHist = [Int](repeating: 0, count: Self.histBins)
+    self.subjHist = [Int](repeating: 0, count: Self.histBins)
+  }
+
+  func reset() {
+    frameCounter = 0
+    targetEv = 0
+    targetShadow = 0
+    targetHighlight = 0
+    emaEv = 0
+    emaShadow = 0
+    emaHighlight = 0
+    lastStepTime = 0
+    outputLock.lock()
+    latestUniform = .zero
+    outputLock.unlock()
+  }
+
+  func currentUniform() -> SIMD4<Float> {
+    outputLock.lock()
+    let u = latestUniform
+    outputLock.unlock()
+    return u
+  }
+
+  private static func smoothstep(_ edge0: Float, _ edge1: Float, _ x: Float) -> Float {
+    let denom = edge1 - edge0
+    if abs(denom) < 1e-7 { return x >= edge1 ? 1.0 : 0.0 }
+    let t = max(0.0, min(1.0, (x - edge0) / denom))
+    return t * t * (3.0 - 2.0 * t)
+  }
+
+  func sampleAndUpdate(
+    pixelBuffer: CVPixelBuffer,
+    enabled: Bool,
+    scale: Float,
+    manualExposureBias: Float
+  ) -> SIMD4<Float> {
+    if !enabled || abs(manualExposureBias) > 0.05 {
+      if emaEv != 0 || emaShadow != 0 || emaHighlight != 0 || targetEv != 0 || targetShadow != 0 || targetHighlight != 0 {
+        reset()
+      }
+      return .zero
+    }
+
+    let shouldAnalyze = (frameCounter % Self.analyzeEveryFrames == 0)
+    frameCounter &+= 1
+
+    if shouldAnalyze {
+      analyzeScene(pixelBuffer: pixelBuffer, shadowScale: max(0.0, min(1.0, scale)))
+    }
+
+    let now = CACurrentMediaTime()
+    let dt = (lastStepTime > 0 && now > lastStepTime) ? min(0.25, now - lastStepTime) : (1.0 / 60.0)
+    lastStepTime = now
+    // Smooth EMA (~0.25s time constant; capped at alpha=0.18 per step for zero flicker).
+    let alpha = min(0.18, max(0.04, Float(1.0 - exp(-dt / 0.25))))
+
+    emaEv += (targetEv - emaEv) * alpha
+    emaShadow += (targetShadow - emaShadow) * alpha
+    emaHighlight += (targetHighlight - emaHighlight) * alpha
+
+    let out = SIMD4<Float>(emaEv, emaShadow, emaHighlight, 0.0)
+    outputLock.lock()
+    latestUniform = out
+    outputLock.unlock()
+    return out
+  }
+
+  private func analyzeScene(pixelBuffer: CVPixelBuffer, shadowScale: Float) {
+    let lockStatus = CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+    guard lockStatus == kCVReturnSuccess else { return }
+    defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+
+    let isPlanar = CVPixelBufferIsPlanar(pixelBuffer)
+    let width = isPlanar ? CVPixelBufferGetWidthOfPlane(pixelBuffer, 0) : CVPixelBufferGetWidth(pixelBuffer)
+    let height = isPlanar ? CVPixelBufferGetHeightOfPlane(pixelBuffer, 0) : CVPixelBufferGetHeight(pixelBuffer)
+    let bytesPerRow = isPlanar ? CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0) : CVPixelBufferGetBytesPerRow(pixelBuffer)
+    guard width >= 4, height >= 4 else { return }
+
+    let baseRaw = isPlanar ? CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) : CVPixelBufferGetBaseAddress(pixelBuffer)
+    guard let baseRaw else { return }
+    let bytes = baseRaw.assumingMemoryBound(to: UInt8.self)
+
+    let pixelFmt = CVPixelBufferGetPixelFormatType(pixelBuffer)
+    let isBGRA = (!isPlanar && pixelFmt == kCVPixelFormatType_32BGRA)
+    if isBGRA && bytesPerRow < width * 4 { return }
+    if !isBGRA && bytesPerRow < width { return }
+
+    for i in 0..<Self.histBins {
+      globalHist[i] = 0
+      subjHist[i] = 0
+    }
+
+    let maxBinFloat = Float(Self.histBins - 1)
+    let totalSamples = Self.gridW * Self.gridH
+    var logSubjSum: Float = 0
+
+    for gy in 0..<Self.gridH {
+      let py = min(height - 1, (gy * height) / Self.gridH)
+      let rowOffset = py * bytesPerRow
+      let gridRow = gy * Self.gridW
+      for gx in 0..<Self.gridW {
+        let px = min(width - 1, (gx * width) / Self.gridW)
+        let linL: Float
+        if isBGRA {
+          let o = rowOffset + px * 4
+          let b = Int(bytes[o])
+          let g = Int(bytes[o + 1])
+          let r = Int(bytes[o + 2])
+          linL = 0.2126 * srgbToLinLUT[r] + 0.7152 * srgbToLinLUT[g] + 0.0722 * srgbToLinLUT[b]
+        } else {
+          let yVal = Int(bytes[rowOffset + px])
+          linL = srgbToLinLUT[yVal]
+        }
+
+        let bin = min(Self.histBins - 1, max(0, Int((sqrt(max(0.0, linL)) * maxBinFloat) + 0.5)))
+        let cellIdx = gridRow + gx
+        globalHist[bin] &+= 1
+        subjHist[bin] &+= subjectWeightsInt[cellIdx]
+        logSubjSum += subjectWeights[cellIdx] * log2(max(linL, 1e-4))
+      }
+    }
+
+    // Extract global linear percentiles p05, p50, p95, p99 from 512-bin sqrt histogram.
+    let t05 = max(1, Int(Float(totalSamples) * 0.05))
+    let t50 = max(1, Int(Float(totalSamples) * 0.50))
+    let t95 = max(1, Int(Float(totalSamples) * 0.95))
+    let t99 = max(1, Int(Float(totalSamples) * 0.99))
+
+    var acc = 0
+    var p05: Float = 0.0
+    var p50: Float = 0.18
+    var p95: Float = 0.75
+    var p99: Float = 0.90
+    var got05 = false
+    var got50 = false
+    var got95 = false
+
+    for b in 0..<Self.histBins {
+      acc &+= globalHist[b]
+      if !got05 && acc >= t05 {
+        p05 = binToLinLUT[b]
+        got05 = true
+      }
+      if !got50 && acc >= t50 {
+        p50 = binToLinLUT[b]
+        got50 = true
+      }
+      if !got95 && acc >= t95 {
+        p95 = binToLinLUT[b]
+        got95 = true
+      }
+      if acc >= t99 {
+        p99 = binToLinLUT[b]
+        break
+      }
+    }
+
+    // Extract weighted subject upper quartile subjP75 (chiaroscuro guard).
+    let tSubj75 = max(1, Int(Float(subjectWeightIntTotal) * 0.75))
+    var subjAcc = 0
+    var subjP75: Float = 0.18
+    for b in 0..<Self.histBins {
+      subjAcc &+= subjHist[b]
+      if subjAcc >= tSubj75 {
+        subjP75 = binToLinLUT[b]
+        break
+      }
+    }
+
+    let keySubj = exp2(logSubjSum / subjectWeightSum)
+
+    // Continuous scene classification (#59 Pre-LUT Adaptive Tone formulas).
+    let lowLight = Self.smoothstep(0.14, 0.025, p50)
+    let backlit = Self.smoothstep(0.12, 0.032, p50) * Self.smoothstep(0.42, 0.68, p95)
+    let subjectDark = Self.smoothstep(0.11, 0.032, keySubj) * (1.0 - 0.55 * Self.smoothstep(0.22, 0.45, subjP75))
+    let nightDark = lowLight * (1.0 - Self.smoothstep(0.28, 0.55, p95))
+
+    let evCap = max(0.0, log2(0.96 / max(p99, 0.1)))
+    let rawEv = nightDark * 0.85
+      + backlit * subjectDark * 0.35
+      + Self.smoothstep(0.13, 0.06, p50) * 0.10
+    let smartEv = min(evCap, max(0.0, rawEv))
+
+    let rawShadow = backlit * (0.35 + 1.35 * subjectDark)
+      + nightDark * 0.95
+      + (p05 < 0.005 ? 0.20 : 0.0)
+    let smartShadow = min(1.75, max(0.0, rawShadow)) * shadowScale
+
+    let rawHighlight = backlit * 0.42 + Self.smoothstep(0.76, 0.94, p99) * 0.25
+    let smartHighlight = -min(0.55, max(0.0, rawHighlight))
+
+    targetEv = smartEv
+    targetShadow = smartShadow
+    targetHighlight = smartHighlight
+  }
 }
 
 final class TrouvailleMetalFilmPipeline {
@@ -1070,7 +1339,10 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var previewFocusPeaking = false
   private var previewFocusPeakingThreshold: Double = 0.18
   private var previewCcdMode = false
+  private var previewSmartLightEnabled: Bool = true
+  private var previewSmartLightScale: Float = 1.0
   private var previewFrameCounter: UInt64 = 0
+  private let smartLightAnalyzer = TrouvailleSmartLightAnalyzer()
 
   // Session & hardware state
   private var captureSession: AVCaptureSession?
@@ -1096,6 +1368,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private let cameraStateLock = NSLock()
   private var sharedZoomFactor: Double = 1.0
   private var sharedFrontCamera = false
+  private var sharedExposureBias: Float = 0.0
   private var lastEncodedTime: CFTimeInterval = 0
   private var lastTelemetryEmitTime: CFTimeInterval = 0
 
@@ -1366,7 +1639,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       }
 
       let exposureSlider = AVCaptureSystemExposureBiasSlider(device: device) { [weak self] bias in
-        self?.emitCameraControlEvent(control: "ev", value: Double(bias), fullscreen: nil, active: nil)
+        guard let self else { return }
+        self.cameraStateLock.lock()
+        self.sharedExposureBias = bias
+        self.cameraStateLock.unlock()
+        self.emitCameraControlEvent(control: "ev", value: Double(bias), fullscreen: nil, active: nil)
       }
       if session.canAddControl(exposureSlider) {
         session.addControl(exposureSlider)
@@ -1444,6 +1721,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.previewFocusPeaking = false
       self.previewCcdMode = false
       self.previewLock.unlock()
+      self.cameraStateLock.lock()
+      self.sharedExposureBias = 0.0
+      self.cameraStateLock.unlock()
+      self.videoDataQueue.async { [weak self] in
+        self?.smartLightAnalyzer.reset()
+      }
       CameraFrameBufferStore.shared.resetFrames()
       DispatchQueue.main.async {
         self.removeHardwareShutterInteractionOnMain()
@@ -1559,6 +1842,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let optBloom = call.getDouble("bloom")
     let optGrain = call.getDouble("grain")
     let optSoften = call.getDouble("preGrainSoften")
+    let optSmartLightEnabled = call.getBool("smartLightEnabled")
+    let optSmartLightScale = call.getDouble("smartLightScale")
 
     processingQueue.async { [weak self] in
       guard let self else {
@@ -1611,6 +1896,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       if let optBloom { self.previewBloom = max(0.0, min(1.0, optBloom)) }
       if let optGrain { self.previewGrain = max(0.0, min(1.0, optGrain)) }
       if let optSoften { self.previewPreGrainSoften = max(0.0, min(1.0, optSoften)) }
+      if let optSmartLightEnabled { self.previewSmartLightEnabled = optSmartLightEnabled }
+      if let optSmartLightScale { self.previewSmartLightScale = Float(max(0.0, min(1.0, optSmartLightScale))) }
       self.previewLock.unlock()
       call.resolve()
     }
@@ -1991,6 +2278,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         try device.lockForConfiguration()
         device.setExposureTargetBias(clamped, completionHandler: nil)
         device.unlockForConfiguration()
+        self.cameraStateLock.lock()
+        self.sharedExposureBias = clamped
+        self.cameraStateLock.unlock()
         call.resolve(["ev": Double(clamped)])
       } catch {
         call.resolve(["ev": 0])
@@ -2659,7 +2949,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       cameraStateLock.lock()
       sharedZoomFactor = Double(self.uiZoomFactor)
       sharedFrontCamera = isFront
+      sharedExposureBias = 0.0
       cameraStateLock.unlock()
+      videoDataQueue.async { [weak self] in
+        self?.smartLightAnalyzer.reset()
+      }
 
       updateRawFormatSelection(pOut: pOut, profile: captureProfile)
 
@@ -2827,6 +3121,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let focusPeaking = previewFocusPeaking
     let focusPeakingThreshold = previewFocusPeakingThreshold
     let ccdMode = previewCcdMode
+    let smartLightEnabled = previewSmartLightEnabled
+    let smartLightScale = previewSmartLightScale
     previewFrameCounter &+= 1
     let frameIdx = previewFrameCounter
     previewLock.unlock()
@@ -2839,6 +3135,16 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       if let pipeline = metalFilmPipeline,
          let drawable = layer.nextDrawable(),
          let cb = pipeline.commandQueue.makeCommandBuffer() {
+        cameraStateLock.lock()
+        let curEvBias = sharedExposureBias
+        cameraStateLock.unlock()
+        let smartLightUniform = smartLightAnalyzer.sampleAndUpdate(
+          pixelBuffer: pixelBuffer,
+          enabled: smartLightEnabled,
+          scale: smartLightScale,
+          manualExposureBias: curEvBias
+        )
+
         let srcW = Float(CVPixelBufferGetWidth(pixelBuffer))
         let srcH = Float(CVPixelBufferGetHeight(pixelBuffer))
         let dstW = Float(drawable.texture.width)
@@ -2864,7 +3170,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
             flickerEv
           ),
           motionAndFlags: SIMD4<Float>(weaveX, weaveY, mirror ? 1.0 : 0.0, lutTex != nil ? 1.0 : 0.0),
-          extra: SIMD4<Float>(Float(frameIdx % 4096), Float(lutSize), blurRadiusPx, ccdMode ? 1.0 : 0.0)
+          extra: SIMD4<Float>(Float(frameIdx % 4096), Float(lutSize), blurRadiusPx, ccdMode ? 1.0 : 0.0),
+          smartLight: smartLightUniform
         )
 
         if pipeline.encode(
@@ -4253,7 +4560,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           effectsA: SIMD4<Float>(Float(vig), Float(hal), Float(blm), Float(grn)),
           effectsB: SIMD4<Float>(Float(soften), 0.0, 0.18, flickerEv),
           motionAndFlags: SIMD4<Float>(weaveX, weaveY, recordingMirrored ? 1.0 : 0.0, lutTex != nil ? 1.0 : 0.0),
-          extra: SIMD4<Float>(frameNum, Float(lutSize), max(1.2, (shortEdge / 1080.0) * 3.2), ccd ? 1.0 : 0.0)
+          extra: SIMD4<Float>(frameNum, Float(lutSize), max(1.2, (shortEdge / 1080.0) * 3.2), ccd ? 1.0 : 0.0),
+          smartLight: smartLightAnalyzer.currentUniform()
         )
         if pipeline.encode(
           sourcePixelBuffer: pixelBuffer,
@@ -5318,7 +5626,8 @@ class TrouvailleVideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
               effectsA: SIMD4<Float>(Float(vignette), Float(halation), Float(bloom), Float(grain)),
               effectsB: SIMD4<Float>(Float(preGrainSoften), 0.0, 0.18, flickerEv),
               motionAndFlags: SIMD4<Float>(weaveX, weaveY, mirrored ? 1.0 : 0.0, lutPair != nil ? 1.0 : 0.0),
-              extra: SIMD4<Float>(t, Float(lutPair?.size ?? 33), blurRadiusPx, 0.0)
+              extra: SIMD4<Float>(t, Float(lutPair?.size ?? 33), blurRadiusPx, 0.0),
+              smartLight: .zero
             )
 
             if pipeline.encode(

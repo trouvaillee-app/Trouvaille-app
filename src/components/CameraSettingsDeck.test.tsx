@@ -75,6 +75,8 @@ function renderDeck(overrides: Partial<Parameters<typeof CameraSettingsDeck>[0]>
         onToggleAutoSaveToPhotos={vi.fn()}
         preserveCameraSettings
         onTogglePreserveCameraSettings={vi.fn()}
+        smartLightEnabled
+        onToggleSmartLight={vi.fn()}
         usingNativeIos
         captureProfile="superraw"
         rawAvailable
@@ -127,15 +129,21 @@ describe("CameraSettingsDeck", () => {
     const onToggleAutoSaveToPhotos = vi.fn();
     const onChangeExportFormat = vi.fn();
     const onToggleCaptureProfile = vi.fn();
+    const onToggleSmartLight = vi.fn();
 
     const host = renderDeck({
       onTogglePuristRollMode,
       onToggleAutoSaveToPhotos,
       onChangeExportFormat,
       onToggleCaptureProfile,
+      smartLightEnabled: true,
+      onToggleSmartLight,
     });
 
     clickButton(host, "Prefs");
+
+    clickButton(host, /Smart Light/i);
+    expect(onToggleSmartLight).toHaveBeenCalledWith(false);
 
     clickButton(host, /Purist 24-Roll/i);
     expect(onTogglePuristRollMode).toHaveBeenCalledWith(true);

@@ -174,6 +174,7 @@ function hsvToRgb255(h: number, s: number, v: number): RGB {
 }
 
 const SUPPORTED_LENSES = new Set([
+  "swirl-soft",
   "holga",
   "prism-lens",
   "dust-specks",
@@ -545,19 +546,12 @@ function drawProceduralFlare(
   }
 
   if (presetId === "star-filter") {
-    const stars: readonly [number, number, number][] = [
-      [sx, sy + 0.06, 1.0],
-      [1 - sx * 0.72, sy + 0.22, 0.58],
-    ];
-    for (const [ux, uy, s] of stars) {
-      const x = ux * frame.width;
-      const y = uy * frame.height;
-      fillEllipse(ctx, x, y, unit * 0.10 * s, unit * 0.10 * s, [255, 244, 216], 0.52 * s * gain);
-      for (const angle of [Math.PI * 0.25, -Math.PI * 0.25]) {
-        fillEllipse(ctx, x, y, unit * 0.34 * s, unit * 0.016 * s, [186, 218, 255], 0.24 * s * gain, angle + 0.03);
-        fillEllipse(ctx, x, y, unit * 0.34 * s, unit * 0.016 * s, [255, 184, 196], 0.22 * s * gain, angle - 0.03);
-        fillEllipse(ctx, x, y, unit * 0.36 * s, unit * 0.009 * s, [255, 246, 224], 0.68 * s * gain, angle);
-      }
+    // Delicate specular cross-screen diffraction glint for live native Metal overlay (never loud fake X-stars)
+    const x = sx * frame.width;
+    const y = (sy + 0.05) * frame.height;
+    fillEllipse(ctx, x, y, unit * 0.055, unit * 0.055, [255, 246, 224], 0.32 * gain);
+    for (const angle of [Math.PI * 0.25, -Math.PI * 0.25]) {
+      fillEllipse(ctx, x, y, unit * 0.20, unit * 0.006, [255, 246, 226], 0.38 * gain, angle);
     }
     return;
   }
@@ -583,6 +577,33 @@ function paintLens(ctx: CanvasRenderingContext2D, presetId: string, seed: number
   const { width, height } = ctx.canvas;
   const unit = Math.min(width, height);
   const rng = randomGenerator(seed + 701);
+
+  if (presetId === "swirl-soft") {
+    // Helios 58mm f/2: clear sharp center, subtle tangential Petzval arc swirl halos & warm single-coated optical edge glow
+    const cx = width * 0.5;
+    const cy = height * 0.5;
+    const outerR = Math.hypot(cx, cy);
+    const vig = ctx.createRadialGradient(cx, cy, unit * 0.30, cx, cy, outerR * 1.04);
+    vig.addColorStop(0, "rgba(18, 14, 10, 0)");
+    vig.addColorStop(0.68, "rgba(16, 12, 9, 0.08)");
+    vig.addColorStop(1, "rgba(10, 8, 6, 0.28)");
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    // Subtle pearlescent tangential cat's-eye arcs around outer perimeter
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + (seed % 7) * 0.17;
+      const rx = cx + Math.cos(a) * width * 0.40;
+      const ry = cy + Math.sin(a) * height * 0.40;
+      const tangAngle = a + Math.PI * 0.5;
+      fillEllipse(ctx, rx, ry, unit * 0.22, unit * 0.065, [255, 242, 220], 0.12, tangAngle);
+    }
+    fillEllipse(ctx, cx, cy * 0.88, unit * 0.46, unit * 0.42, [255, 246, 230], 0.10);
+    ctx.restore();
+    return;
+  }
 
   if (presetId === "holga") {
     // Plastic Lens: clear sharp center, authentic heavy corner falloff + subtle lateral chromatic edge rim

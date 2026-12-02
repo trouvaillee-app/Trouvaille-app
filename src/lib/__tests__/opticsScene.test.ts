@@ -46,9 +46,13 @@ describe("adaptive optics", () => {
     expect(blurred.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1);
   });
 
-  it("curates active optics groups and keeps existing saved legacy recipe IDs readable", () => {
-    expect(FILM_OPTIC_GROUPS.map(({ options }) => options.length)).toEqual([8, 8, 3]);
+  it("curates active optics groups (4 Leaks, 6 Flare, 4 Lens) and keeps retired legacy recipe IDs readable", () => {
+    expect(FILM_OPTIC_GROUPS.map(({ options }) => options.length)).toEqual([4, 6, 4]);
+    expect(parseFilmOptics({ lens: "swirl-soft" })).toEqual({ lens: "swirl-soft" });
     expect(parseFilmOptics({ lens: "holga" })).toEqual({ lens: "holga" });
+    expect(parseFilmOptics({ leak: "rainbow-leak", flare: "sun-glare" }))
+      .toEqual({ leak: "rainbow-leak", flare: "sun-glare" });
+    expect(parseFilmOptics({ flare: "rainbow-ring" })).toEqual({ flare: "rainbow-ring" });
     expect(parseFilmOptics({ patina: "fiber-paper" })).toEqual({ patina: "fiber-paper" });
     expect(parseFilmOptics({ leak: "sunbeam", flare: "anamorphic", patina: "soft-bloom" }))
       .toEqual({ leak: "sunbeam", flare: "anamorphic", patina: "soft-bloom" });
@@ -60,7 +64,7 @@ describe("adaptive optics", () => {
       .toEqual({ leak: "gate-fog", flare: "tungsten-trail" });
   });
 
-  it("renders non-zero visible overlay output for all 19 active Leaks, Flare, and Lens presets without a live source frame", () => {
+  it("renders non-zero visible overlay output for all 14 active Leaks, Flare, and Lens presets without a live source frame", () => {
     interface TrackedSurface {
       drawOps: number;
       nonZeroImagePixels: number;
@@ -155,9 +159,9 @@ describe("adaptive optics", () => {
     try {
       for (const group of FILM_OPTIC_GROUPS) {
         for (const opt of group.options) {
-          // Verify selectable in both single-preset and dual-preset modes and preserved in recipe
+          // Verify selectable in both free (1 stock + 1 optic) and dual-preset modes and preserved in recipe
           const singleLayers = selectOpticLayer([{ kind: "stock" }], group.id, opt.id, false);
-          expect(singleLayers).toEqual([{ kind: "optic", category: group.id, id: opt.id }]);
+          expect(singleLayers).toEqual([{ kind: "stock" }, { kind: "optic", category: group.id, id: opt.id }]);
           const singleRecipe = createLayeredLookRecipe("aster-400", singleLayers, true, 80);
           expect(singleRecipe.optics).toEqual({ [group.id]: opt.id });
           expect(singleRecipe.opticsIntensity).toBe(80);

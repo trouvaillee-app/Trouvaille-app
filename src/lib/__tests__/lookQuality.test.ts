@@ -67,7 +67,10 @@ describe("anti-dull look quality gates", () => {
       const isBleach = e.kind === "stock" && e.id === "silver-bleach";
       const isSubtractiveV35 =
         e.kind === "stock" &&
-        ["cine-2383", "eterna-3513", "portra-atelier", "classic-chrome", "tokyo-neg", "halide-800t", "pastel-400h", "koda-64"].includes(e.id);
+        [
+          "cine-2383", "eterna-3513", "portra-atelier", "classic-chrome", "tokyo-neg",
+          "halide-800t", "pastel-400h", "koda-64", "gold-400", "classic-neg-200", "reala-100", "night-500t",
+        ].includes(e.id);
       if (!e.mono) {
         if (isInstant) {
           if (m.chromaRatio < 0.85 || m.chromaRatio > 1.05) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} outside 0.85..1.05`);

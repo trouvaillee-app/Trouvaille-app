@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowUpRight, CalendarDays, ChevronDown, ImagePlus, Images, LayoutTemplate, Mic, MicOff, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, Upload, X, Zap, ZapOff } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
-import type { AutoTone, CameraFramePreset, CameraPreservedSettings, CaptureAspect, CaptureProfileMode, DateStampSettings, ExportFormat, FilmMoodId, FilmRollSession, FilmStockId, FilmStockSpec, FilmToneId, FinderStyle, FlashMode, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, VideoMediaMeta, WhiteBalancePreset } from "@/types";
-import { analyzeAutoTone } from "@/lib/autoTone";
+import type { AutoTone, CameraFramePreset, CameraPreservedSettings, CaptureAspect, CaptureProfileMode, DateStampSettings, ExportFormat, FilmMoodId, FilmRollSession, FilmStockId, FilmStockSpec, FilmToneId, FinderStyle, FinishingWashRef, FlashMode, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, VideoMediaMeta, WhiteBalancePreset } from "@/types";
+import { analyzeAutoTone, getSmartLightScale } from "@/lib/autoTone";
 import { enableContinuousAutofocus, getFocusModes, type FocusMode } from "@/lib/cameraAutofocus";
 import { recordCameraClip } from "@/lib/cameraRecording";
 import { VIDEO_CADENCES, type VideoCadenceFps, type VideoPreset } from "@/lib/videoPresets";
@@ -12,9 +12,8 @@ import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, clampCameraZoom, formatZoomFactor, ge
 import { canUseCameraTorch, setCameraTorch, waitForRetinaFlashExposure, waitForTorchExposure } from "@/lib/cameraFlash";
 import { encodeLut33ToBase64, parseCubeLutFile } from "@/lib/cubeLutParser";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock, getStocksForTab } from "@/lib/filmStocks";
-import { FILM_MOODS } from "@/lib/filmMoods";
-import { FILM_TONES } from "@/lib/filmTones";
-import { DEFAULT_OPTICS_INTENSITY, NEW_OPTICS_INTENSITY, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
+import { ACTIVE_FINISHING_WASHES } from "@/lib/filmMoods";
+import { DEFAULT_OPTICS_INTENSITY, getOpticDefaultIntensity, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
 import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe, getRecipeLookName, selectOpticLayer, updateLookLayers, type CameraLook, type CameraLookLayer } from "@/lib/cameraLooks";
 import { drawFilmOptics, hasRenderableOptics, type OpticsFrame } from "@/lib/filmOpticsRenderer";
 import { bakeNativePreviewLook, DATE_STAMP_COLORS, formatFilmDateStamp, loadSubjectMaskImage, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
@@ -61,6 +60,7 @@ interface CaptureScreenProps {
       maskFileUri?: string;
       previewDataUrl?: string;
       autoTone?: AutoTone;
+      autoToneEnabled?: boolean;
     },
   ) => void;
   onCaptureVideo?: (payload: {
@@ -78,9 +78,13 @@ interface CaptureScreenProps {
   onRetakeFrameSlot: (index: number) => void;
   looks: CameraLookLayer[];
   onChangeLooks: (looks: CameraLookLayer[]) => void;
+  finishingWash?: FinishingWashRef | null;
+  onChangeFinishingWash?: (wash: FinishingWashRef | null) => void;
   dualPreset: boolean;
   hasPro?: boolean;
   onToggleDualPreset: (enabled: boolean) => void;
+  smartLightEnabled?: boolean;
+  onToggleSmartLight?: (enabled: boolean) => void;
   soundEnabled: boolean;
   onToggleSound: (enabled: boolean) => void;
   hapticsEnabled: boolean;
@@ -131,7 +135,7 @@ interface CaptureScreenProps {
 
 type CameraStatus = "studio" | "starting" | "live" | "denied" | "unavailable";
 type CapturePanel = "film" | "frame" | "settings";
-const presetCategories = [{ id: "film", label: "Film" }, { id: "mood", label: "Mood" }, { id: "tone", label: "Tones" }, { id: "leak", label: "Leaks" }, { id: "flare", label: "Flare" }, { id: "lens", label: "Lens" }, { id: "saved", label: "Saved" }] as const;
+const presetCategories = [{ id: "film", label: "Film" }, { id: "cinema", label: "Cinema" }, { id: "bw", label: "B&W" }, { id: "leak", label: "Leaks" }, { id: "flare", label: "Flare" }, { id: "lens", label: "Lens" }, { id: "saved", label: "Saved" }] as const;
 const defaultDateStamp: DateStampSettings = { dateStamp: true };
 const frameCategories = TEMPLATE_CATEGORIES;
 const frameRatios: Record<Exclude<CaptureAspect, "full">, number> = VIDEO_ASPECT_RATIOS;
@@ -139,8 +143,8 @@ const PHOTO_ASPECTS: readonly CaptureAspect[] = PHOTO_ASPECT_CHOICES;
 type FrameRatio = CaptureAspect;
 const quickZoomStops = [0.5, 1, 2, 3];
 const filmTabStocks = getStocksForTab("film");
-const moodTabStocks = getStocksForTab("mood");
-const toneTabStocks = getStocksForTab("tone");
+const cinemaTabStocks = getStocksForTab("cinema");
+const bwTabStocks = getStocksForTab("bw");
 const stockPreviewRecipes = new Map<FilmStockId, RecipeValues>(
   FILM_STOCKS.map((film) => [film.id, createDefaultRecipe(film.id, false)]),
 );
@@ -178,7 +182,7 @@ function getViewfinderFrame(
 export function CaptureScreen({
   activeRoll, lastPhoto, resumeCamera, onCameraConnected, onCaptureFrame, onAttachCaptureMetadata, onCaptureVideo, onDevelopPhoto, onOpenVideoInCompose: _onOpenVideoInCompose, onTryStudio, onImportPhoto, onRequestSwitchStock,
   onConfirmSwitchStock, onOpenContactSheet, onOpenRoll, onOpenTemplates,
-  framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, dualPreset, hasPro = false, onToggleDualPreset, soundEnabled, onToggleSound, hapticsEnabled, onToggleHaptics, showFocalTag, onToggleShowFocalTag, histogramEnabled = false, onToggleHistogram, zebraEnabled = false, onToggleZebra, finderStyle = "glass", onChangeFinderStyle, mirrorCamera = true, cameraDateStamp = defaultDateStamp, onChangeDateStamp, onToggleMirror, highResExport, onToggleHighResExport, exportFormat = "heic", onChangeExportFormat, puristRollMode = false, onTogglePuristRollMode, autoSaveToPhotos = false, onToggleAutoSaveToPhotos, preserveCameraSettings, onTogglePreserveCameraSettings, savedCameraPrefs, onChangeSavedCameraPrefs, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
+  framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, finishingWash: controlledFinishingWash, onChangeFinishingWash, dualPreset, hasPro = false, onToggleDualPreset, smartLightEnabled = true, onToggleSmartLight, soundEnabled, onToggleSound, hapticsEnabled, onToggleHaptics, showFocalTag, onToggleShowFocalTag, histogramEnabled = false, onToggleHistogram, zebraEnabled = false, onToggleZebra, finderStyle = "glass", onChangeFinderStyle, mirrorCamera = true, cameraDateStamp = defaultDateStamp, onChangeDateStamp, onToggleMirror, highResExport, onToggleHighResExport, exportFormat = "heic", onChangeExportFormat, puristRollMode = false, onTogglePuristRollMode, autoSaveToPhotos = false, onToggleAutoSaveToPhotos, preserveCameraSettings, onTogglePreserveCameraSettings, savedCameraPrefs, onChangeSavedCameraPrefs, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
 }: CaptureScreenProps) {
   const { t } = useTranslation();
   const usingNative = isNativeIosCameraSupported();
@@ -255,7 +259,7 @@ export function CaptureScreen({
   const [tintOverride, setTintOverride] = useState<number | undefined>(() => initialPrefs?.tintOverride);
   const [contrastOverride, setContrastOverride] = useState<number>();
   const [vignetteOverride, setVignetteOverride] = useState<number>();
-  const [opticsIntensity, setOpticsIntensity] = useState(NEW_OPTICS_INTENSITY);
+  const [opticsIntensity, setOpticsIntensity] = useState(() => getOpticDefaultIntensity());
   const [opticsSeed, setOpticsSeed] = useState(() => Math.floor(Math.random() * 0xffffffff));
   const [lookVersion, setLookVersion] = useState<RecipeValues["engineVersion"]>(3);
   const [opticPreviewUrl, setOpticPreviewUrl] = useState<string>();
@@ -292,10 +296,16 @@ export function CaptureScreen({
   const [micEnabled, setMicEnabled] = useState(true);
   micEnabledRef.current = micEnabled;
   const [torchEnabled, setTorchEnabled] = useState(false);
-  const [finishingWash, setFinishingWash] = useState<
-    { kind: "mood"; id: FilmMoodId } | { kind: "tone"; id: FilmToneId } | null
-  >(null);
-  const [washGroup, setWashGroup] = useState<"mood" | "tone">("mood");
+  const [localFinishingWash, setLocalFinishingWash] = useState<FinishingWashRef | null>(null);
+  const finishingWash = controlledFinishingWash !== undefined ? controlledFinishingWash : localFinishingWash;
+  const setFinishingWash = useCallback(
+    (next: FinishingWashRef | null | ((prev: FinishingWashRef | null) => FinishingWashRef | null)) => {
+      const resolved = typeof next === "function" ? next(finishingWash) : next;
+      if (onChangeFinishingWash) onChangeFinishingWash(resolved);
+      else setLocalFinishingWash(resolved);
+    },
+    [finishingWash, onChangeFinishingWash],
+  );
   const [videoPhase, setVideoPhase] = useState<"idle" | "starting" | "recording" | "finishing">("idle");
   const recording = videoPhase === "recording";
   const videoBusy = videoPhase !== "idle";
@@ -390,10 +400,15 @@ export function CaptureScreen({
   const hasActiveOptics = hasRenderableOptics(recipe.optics);
   const previewOptic = (id?: FilmOpticId) => buildRecipe(
     selectOpticLayer(looks, activeOpticCat, id, dualPreset),
-    recipe.optics && opticsIntensity > 0 ? opticsIntensity : NEW_OPTICS_INTENSITY,
+    id ? getOpticDefaultIntensity(id) : opticsIntensity,
   );
   const selectOptic = (id?: FilmOpticId) => {
-    if (id && (!recipe.optics || opticsIntensity === 0)) setOpticsIntensity(NEW_OPTICS_INTENSITY);
+    if (id) {
+      const currentOptic = getActiveOpticId(activeOpticCat);
+      if (currentOptic !== id || opticsIntensity === 0) {
+        setOpticsIntensity(getOpticDefaultIntensity(id));
+      }
+    }
     onChangeLooks(selectOpticLayer(looks, activeOpticCat, id, dualPreset));
     void triggerSelectionHaptic();
   };
@@ -459,7 +474,7 @@ export function CaptureScreen({
   };
 
   useEffect(() => {
-    if (panel === "film" && (presetCategory === "film" || presetCategory === "mood" || presetCategory === "tone")) {
+    if (panel === "film" && (presetCategory === "film" || presetCategory === "cinema" || presetCategory === "bw")) {
       selectedStock.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   }, [panel, presetCategory, stockId, hasStockLook, isOriginalLook, activeMoodId, activeToneId]);
@@ -1133,7 +1148,9 @@ export function CaptureScreen({
       const vignette = Math.min(1, baked.vignette + (lensId === "holga" ? opticStrength * 0.36 : 0));
       const preGrainSoften = Math.min(1, (linear ? 0 : 0.45) + (lensId === "holga" ? opticStrength * 0.55 : 0));
       const grain = Math.max(0, Math.min(1, recipe.grain / 100));
-      const lookKey = `${baked.key}|h${halation.toFixed(2)}|b${bloom.toFixed(2)}|g${grain.toFixed(2)}|v${vignette.toFixed(2)}|s${preGrainSoften.toFixed(2)}`;
+      const effectiveSmartLight = smartLightEnabled && Math.abs(lightOffset) < 0.05;
+      const smartLightScale = getSmartLightScale(activeStock);
+      const lookKey = `${baked.key}|h${halation.toFixed(2)}|b${bloom.toFixed(2)}|g${grain.toFixed(2)}|v${vignette.toFixed(2)}|s${preGrainSoften.toFixed(2)}|sl${effectiveSmartLight ? 1 : 0}|ss${smartLightScale.toFixed(2)}`;
       if (lookKey === lastNativeLookKeyRef.current) return;
       lastNativeLookKeyRef.current = lookKey;
       void TrouvailleCamera.setNativePreviewLook({
@@ -1143,13 +1160,15 @@ export function CaptureScreen({
         bloom,
         grain,
         preGrainSoften,
+        smartLightEnabled: effectiveSmartLight,
+        smartLightScale,
       }).catch(() => undefined);
     }, 80);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [usingNative, live, nativePreviewActive, videoMode, recipe]);
+  }, [usingNative, live, nativePreviewActive, videoMode, recipe, smartLightEnabled, lightOffset]);
 
   useEffect(() => {
     if (!usingNative || !live) return;
@@ -1536,10 +1555,11 @@ export function CaptureScreen({
     onPhotoCreated?: (photoId: string) => void;
   }) => {
     const usedFlash = flashFired || Boolean(doubleExposure && firstExposure && firstExposureUsedFlash.current);
+    const autoToneActive = smartLightEnabled && Math.abs(lightOffset) < 0.05;
     const captureRecipe: RecipeValues = {
       ...recipe,
       ...(usedFlash ? { flashFired: true } : {}),
-      ...(autoTone && !doubleExposure ? { autoTone } : {}),
+      ...(autoTone && !doubleExposure ? { autoTone, autoToneEnabled: autoToneActive } : {}),
     };
     const jpegQuality = highResExport ? 0.96 : 0.93;
     if (doubleExposure) {
@@ -1723,14 +1743,17 @@ export function CaptureScreen({
                       lightOffset: capturedLightOffset,
                       manualEvActive: capturedLightOffset !== 0,
                     });
+                    const autoToneEnabled = smartLightEnabled && Math.abs(capturedLightOffset) < 0.05;
                     const recipeWithTone: RecipeValues = {
                       ...capturedRecipe,
                       ...(res.flashFired ? { flashFired: true } : {}),
                       autoTone,
+                      autoToneEnabled,
                     };
                     const previewDataUrl = makeDevelopedPreview(decoded, recipeWithTone);
                     onAttachCaptureMetadataRef.current?.(photoId, {
                       autoTone,
+                      autoToneEnabled,
                       ...(previewDataUrl ? { previewDataUrl } : {}),
                     });
                   } catch {
@@ -2683,6 +2706,8 @@ export function CaptureScreen({
               onToggleAutoSaveToPhotos={onToggleAutoSaveToPhotos}
               preserveCameraSettings={preserveCameraSettings}
               onTogglePreserveCameraSettings={onTogglePreserveCameraSettings}
+              smartLightEnabled={smartLightEnabled}
+              onToggleSmartLight={onToggleSmartLight}
               usingNativeIos={usingNative}
               captureProfile={captureProfile}
               rawAvailable={rawAvailable}
@@ -2845,10 +2870,10 @@ export function CaptureScreen({
                   {presetCategories.map(({ id, label }) => {
                     const hasActiveLayer = id === "film"
                       ? hasStockLook && activeStockTab === "film"
-                      : id === "mood"
-                        ? hasStockLook && activeStockTab === "mood"
-                        : id === "tone"
-                          ? hasStockLook && activeStockTab === "tone"
+                      : id === "cinema"
+                        ? hasStockLook && activeStockTab === "cinema"
+                        : id === "bw"
+                          ? hasStockLook && activeStockTab === "bw"
                           : id === "leak"
                             ? Boolean(getActiveOpticId("leak"))
                             : id === "flare"
@@ -2873,19 +2898,19 @@ export function CaptureScreen({
                   })}
                 </div>
                 {dualPreset && (
-                  <span className="capture-dual-pill" aria-label={`Dual preset: ${looks.length} of 2 active`}>
-                    {looks.length}/2
+                  <span className="capture-dual-pill" aria-label={`Multi-layer optics: ${looks.length} active`}>
+                    {looks.length}×
                   </span>
                 )}
               </div>
 
-              {presetCategory === "film" || presetCategory === "mood" || presetCategory === "tone" ? (
+              {presetCategory === "film" || presetCategory === "cinema" || presetCategory === "bw" ? (
                 <>
                   <div
                     key={presetCategory}
                     className="capture-film-picker capture-stock-strip"
                     role="group"
-                    aria-label={presetCategory === "film" ? "Film stocks" : presetCategory === "mood" ? "Mood stocks" : "Tone stocks"}
+                    aria-label={presetCategory === "film" ? "Film stocks" : presetCategory === "cinema" ? "Cinema film stocks" : "Black and white film stocks"}
                   >
                     <button ref={isOriginalLook ? selectedStock : undefined}
                       type="button" aria-pressed={isOriginalLook} onClick={() => selectLook({ kind: "original" })}>
@@ -2897,34 +2922,16 @@ export function CaptureScreen({
                     {sortTabStocks(
                       presetCategory === "film"
                         ? filmTabStocks
-                        : presetCategory === "mood"
-                          ? moodTabStocks
-                          : toneTabStocks,
+                        : presetCategory === "cinema"
+                          ? cinemaTabStocks
+                          : bwTabStocks,
                     ).map(({ film }) => renderStockCard(film))}
                   </div>
-                  <div className="finishing-wash-section" role="group" aria-label="Finishing Wash">
+                  <div className="finishing-wash-section" role="group" aria-label="Wash">
                     <div className="finishing-wash-head">
                       <div className="finishing-wash-title">
-                        <span>Finishing Wash</span>
+                        <span>Wash</span>
                         <small>{activeMoodId || activeToneId ? "Layered" : "Optional"}</small>
-                      </div>
-                      <div className="finishing-wash-tabs">
-                        <button
-                          type="button"
-                          aria-pressed={washGroup === "mood"}
-                          data-active-layer={activeMoodId ? "" : undefined}
-                          onClick={() => setWashGroup("mood")}
-                        >
-                          Moods
-                        </button>
-                        <button
-                          type="button"
-                          aria-pressed={washGroup === "tone"}
-                          data-active-layer={activeToneId ? "" : undefined}
-                          onClick={() => setWashGroup("tone")}
-                        >
-                          Tints
-                        </button>
                       </div>
                     </div>
                     <div className="finishing-wash-strip">
@@ -2936,29 +2943,26 @@ export function CaptureScreen({
                       >
                         None
                       </button>
-                      {washGroup === "mood"
-                        ? FILM_MOODS.map((mood) => (
-                            <button
-                              key={mood.id}
-                              type="button"
-                              className="finishing-wash-pill"
-                              aria-pressed={activeMoodId === mood.id}
-                              onClick={() => selectFinishingWash({ kind: "mood", id: mood.id })}
-                            >
-                              {mood.name}
-                            </button>
-                          ))
-                        : FILM_TONES.map((tone) => (
-                            <button
-                              key={tone.id}
-                              type="button"
-                              className="finishing-wash-pill"
-                              aria-pressed={activeToneId === tone.id}
-                              onClick={() => selectFinishingWash({ kind: "tone", id: tone.id })}
-                            >
-                              {tone.name}
-                            </button>
-                          ))}
+                      {ACTIVE_FINISHING_WASHES.map((wash) => {
+                        const active = wash.kind === "mood"
+                          ? activeMoodId === wash.id
+                          : activeToneId === wash.id;
+                        return (
+                          <button
+                            key={wash.key}
+                            type="button"
+                            className="finishing-wash-pill"
+                            aria-pressed={active}
+                            onClick={() => selectFinishingWash(
+                              wash.kind === "mood"
+                                ? { kind: "mood", id: wash.id as FilmMoodId }
+                                : { kind: "tone", id: wash.id as FilmToneId },
+                            )}
+                          >
+                            {wash.name}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 </>

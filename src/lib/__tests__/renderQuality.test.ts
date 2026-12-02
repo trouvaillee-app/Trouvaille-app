@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FILM_OPTIC_GROUPS, LEGACY_FILM_OPTIC_GROUPS } from "@/lib/filmOptics";
+import { FILM_OPTIC_GROUPS, getOpticDefaultIntensity, LEGACY_FILM_OPTIC_GROUPS } from "@/lib/filmOptics";
 import { createDefaultRecipe, getFilmStock } from "@/lib/filmStocks";
 import { evaluateFilmLab, getFilmLabParams } from "@/lib/filmLab";
 import {
@@ -250,14 +250,27 @@ describe("W2 rendering quality", () => {
     expect(encodeQuartzDateStamp("2026年11月19日")).toBeNull();
   });
 
-  it("exposes curated Holga, Prism Lens, and Dust Specks in active FILM_OPTIC_GROUPS without duplicating legacy groups", () => {
+  it("exposes curated Helios 58, Holga, Prism Lens, and Dust Specks with per-optic defaultIntensity and retires tacky optics to legacy", () => {
     const activeIds = FILM_OPTIC_GROUPS.flatMap((g) => g.options.map((p) => p.id));
     const legacyIds = LEGACY_FILM_OPTIC_GROUPS.flatMap((g) => g.options.map((p) => p.id));
+    expect(activeIds).toContain("swirl-soft");
     expect(activeIds).toContain("holga");
     expect(activeIds).toContain("prism-lens");
     expect(activeIds).toContain("dust-specks");
+    expect(legacyIds).not.toContain("swirl-soft");
     expect(legacyIds).not.toContain("holga");
     expect(legacyIds).not.toContain("prism-lens");
     expect(legacyIds).not.toContain("dust-specks");
+
+    // Retired tacky/gimmick optics live only in legacy for backward compatibility
+    for (const retired of ["rainbow-leak", "rainbow-ring", "sun-glare", "green-fog", "violet-burn", "double-strip"] as const) {
+      expect(activeIds).not.toContain(retired);
+      expect(legacyIds).toContain(retired);
+    }
+
+    // Calibrated per-optic default intensities
+    expect(getOpticDefaultIntensity("swirl-soft")).toBeGreaterThanOrEqual(60);
+    expect(getOpticDefaultIntensity("diffusion")).toBeGreaterThanOrEqual(65);
+    expect(getOpticDefaultIntensity("edge-leak")).toBeGreaterThanOrEqual(50);
   });
 });

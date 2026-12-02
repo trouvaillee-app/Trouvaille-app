@@ -53,7 +53,11 @@ export type FilmStockId =
   | "pastel-400h"
   | "koda-64"
   | "silver-bleach"
-  | "selenium-400";
+  | "selenium-400"
+  | "gold-400"
+  | "classic-neg-200"
+  | "reala-100"
+  | "night-500t";
 
 export type FilmMoodId =
   | "after-hours"
@@ -127,7 +131,20 @@ export type FilmToneId =
   | "azure"
   | "cyanotype"
   | "soft-daylight"
-  | "cool-print";
+  | "cool-print"
+  | "warm-ivory";
+
+export type FinishingWashRef =
+  | { kind: "mood"; id: FilmMoodId }
+  | { kind: "tone"; id: FilmToneId };
+
+export interface FinishingWashSpec {
+  key: string;
+  kind: "mood" | "tone";
+  id: FilmMoodId | FilmToneId;
+  name: string;
+  subtitle: string;
+}
 
 export type DateStampStyle = "classic" | "editorial" | "iso" | "numeric" | "short" | "time" | "kanji" | "dot" | "month-year";
 export type DateStampColor = "amber" | "red" | "ivory" | "white" | "ink";
@@ -157,15 +174,24 @@ export interface RecipeCrop {
   flipX?: boolean;
 }
 
+export type SmartSceneProfile = "normal" | "backlit" | "low-light" | "chiaroscuro" | "flash";
+
 export interface AutoTone {
   ev: number;
   highlights: number;
   shadows: number;
   vibrance: number;
   detail: number;
+  /** Smart Scene-Aware Pre-LUT Adaptive Light Engine fields (v4.1; optional for legacy Roll photos). */
+  smartEv?: number;
+  smartShadow?: number;
+  smartHighlight?: number;
+  localContrast?: number;
+  sceneProfile?: SmartSceneProfile;
+  version?: 2;
 }
 
-export type FilmDrawerTab = "film" | "mood" | "tone";
+export type FilmDrawerTab = "film" | "cinema" | "bw";
 
 export interface FilmStockSpec {
   id: FilmStockId;
@@ -224,6 +250,8 @@ export interface RecipeValues extends DateStampSettings {
   skinFinish?: number; // 0..100 subtle edge-preserving skin smoothing when subject mask is present
   flashFired?: boolean;
   autoTone?: AutoTone;
+  /** Non-destructive toggle for Smart Scene-Aware Light (defaults to true when autoTone is present). */
+  autoToneEnabled?: boolean;
   customLutData?: string; // base64 33^3 RGBA LUT bytes imported from .cube
   customLutName?: string;
   crop?: RecipeCrop;
@@ -272,6 +300,8 @@ export interface RollPhotoItem {
   videoMeta?: VideoMediaMeta;
   flashFired?: boolean;
   autoTone?: AutoTone;
+  /** Non-destructive toggle for Smart Scene-Aware Light (defaults to true when autoTone is present). */
+  autoToneEnabled?: boolean;
   captureRotation?: 0 | 90 | 180 | 270;
   subjectMaskDataUrl?: string;
   maskFileUri?: string;
@@ -514,4 +544,6 @@ export interface AppStorageState {
   preserveCameraSettings?: boolean;
   savedCameraPrefs?: CameraPreservedSettings;
   cameraDateStamp?: DateStampSettings;
+  smartLightEnabled?: boolean;
+  finishingWash?: FinishingWashRef | null;
 }

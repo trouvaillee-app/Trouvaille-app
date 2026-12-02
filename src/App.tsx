@@ -10,6 +10,7 @@ import type {
   ComposedPosterItem,
   CreatorProfile,
   FilmStockId,
+  FinishingWashRef,
   RecipeValues,
   RollPhotoItem,
   ScreenId,
@@ -63,7 +64,8 @@ import { ProSheet } from "./components/ProSheet";
 import { RECIPE_SAMPLE_IMAGE, STUDIO_FRAME_TITLE } from "@/lib/samplePhotos";
 import { createFramePreviewPhotos, getCameraFramePreset, getDefaultTextFields, getPresetPhotoBounds } from "@/lib/framePresets";
 import { createDefaultRecipe, getFilmStock } from "@/lib/filmStocks";
-import { renderPhotoForExport } from "@/lib/filmEngine";
+import { analyzeAutoTone } from "@/lib/autoTone";
+import { loadSubjectMaskImage, renderPhotoForExport } from "@/lib/filmEngine";
 import { saveImageToGallery } from "@/lib/saveToGallery";
 import { trimLookLayersToSingle, type CameraLookLayer } from "@/lib/cameraLooks";
 import { playFilmAdvance, setCameraSoundEnabled } from "@/lib/soundEffects";
@@ -79,6 +81,32 @@ import { BottomTabBar, type PrimaryTab } from "./components/BottomTabBar";
 import { ContactSheetModal } from "./components/ContactSheetModal";
 import { AuthPage } from "./components/AuthPage";
 
+const SMART_LIGHT_STORAGE_KEY = "trouvaille_smart_light_v1";
+const FINISHING_WASH_STORAGE_KEY = "trouvaille_finishing_wash_v1";
+
+function loadStoredSmartLight(): boolean {
+  try {
+    if (typeof window === "undefined") return true;
+    const raw = window.localStorage.getItem(SMART_LIGHT_STORAGE_KEY);
+    return raw === null ? true : raw !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function loadStoredFinishingWash(): FinishingWashRef | null {
+  try {
+    if (typeof window === "undefined") return null;
+    const raw = window.localStorage.getItem(FINISHING_WASH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<FinishingWashRef> | null;
+    if (!parsed || (parsed.kind !== "mood" && parsed.kind !== "tone") || typeof parsed.id !== "string") return null;
+    return parsed as FinishingWashRef;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const [state, setState] = useState<AppStorageState>(createInitialAppState);
   const [libraryReady, setLibraryReady] = useState(false);
@@ -91,6 +119,33 @@ export default function App() {
   const [studioPhoto, setStudioPhoto] = useState<RollPhotoItem>();
   const [resumeCamera, setResumeCamera] = useState(false);
   const [captureLooks, setCaptureLooks] = useState<CameraLookLayer[]>([{ kind: "stock" }]);
+  const [finishingWash, setFinishingWash] = useState<FinishingWashRef | null>(loadStoredFinishingWash);
+  const [smartLightEnabled, setSmartLightEnabled] = useState<boolean>(loadStoredSmartLight);
+  const smartLightEnabledRef = useRef(smartLightEnabled);
+  smartLightEnabledRef.current = smartLightEnabled;
+
+  const handleChangeFinishingWash = useCallback((next: FinishingWashRef | null) => {
+    setFinishingWash(next);
+    try {
+      if (typeof window !== "undefined") {
+        if (next) window.localStorage.setItem(FINISHING_WASH_STORAGE_KEY, JSON.stringify(next));
+        else window.localStorage.removeItem(FINISHING_WASH_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage failures.
+    }
+  }, []);
+
+  const handleToggleSmartLight = useCallback((enabled: boolean) => {
+    setSmartLightEnabled(enabled);
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(SMART_LIGHT_STORAGE_KEY, enabled ? "1" : "0");
+      }
+    } catch {
+      // Ignore storage failures.
+    }
+  }, []);
   const [frameSession, setFrameSession] = useState<{ preset?: CameraFramePreset; slots: (string | null)[] }>({ slots: [] });
   const [draftSamplePhotos, setDraftSamplePhotos] = useState<RollPhotoItem[]>([]);
   const [draft, setDraft] = useState<ComposeDraft>();
@@ -425,9 +480,74 @@ export default function App() {
       maskFileUri?: string;
       previewDataUrl?: string;
       autoTone?: RollPhotoItem["autoTone"];
+      autoToneEnabled?: boolean;
     },
   ) => {
-    void updateState((prev) => attachPhotoMaskAndMetadata(prev, photoId, patch));
+    void updateState((prev) => {
+      const nextState = attachPhotoMaskAndMetadata(prev, photoId, patch);
+      if (patch.autoTone === undefined && patch.autoToneEnabled === undefined) return nextState;
+      const enabled = patch.autoToneEnabled ?? smartLightEnabledRef.current;
+      return {
+        ...nextState,
+        photos: nextState.photos.map((photo) =>
+          photo.id === photoId
+            ? {
+                ...photo,
+                autoToneEnabled: enabled,
+                recipe: {
+                  ...photo.recipe,
+                  ...(patch.autoTone ? { autoTone: patch.autoTone } : {}),
+                  autoToneEnabled: enabled,
+                },
+              }
+            : photo,
+        ),
+      };
+    });
+  };
+
+  const analyzeImportedPhotoBestEffort = (
+    photoId: string,
+    dataUrl: string,
+    maskDataUrl?: string,
+  ) => {
+    if (typeof Image === "undefined" || !dataUrl) return;
+    void (async () => {
+      try {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.src = dataUrl;
+        await img.decode();
+        const maskImg = maskDataUrl
+          ? await loadSubjectMaskImage(maskDataUrl).catch(() => undefined)
+          : undefined;
+        const autoTone = analyzeAutoTone(img, maskImg, {
+          flashFired: false,
+          frontCamera: false,
+        });
+        if (!autoTone) return;
+        const enabled = smartLightEnabledRef.current;
+        void updateState((prev) => ({
+          ...prev,
+          photos: prev.photos.map((p) => {
+            if (p.id !== photoId) return p;
+            const effectiveEnabled = p.recipe.autoToneEnabled ?? p.autoToneEnabled ?? enabled;
+            return {
+              ...p,
+              autoTone,
+              autoToneEnabled: effectiveEnabled,
+              recipe: {
+                ...p.recipe,
+                autoTone,
+                autoToneEnabled: effectiveEnabled,
+              },
+            };
+          }),
+        }));
+      } catch {
+        // Non-critical: photo stays cleanly usable without autoTone.
+      }
+    })();
   };
 
   const segmentImportedPhotoBestEffort = (photoId: string, dataUrl: string) => {
@@ -441,6 +561,7 @@ export default function App() {
             p.id === photoId ? { ...p, subjectMaskDataUrl: res.maskBase64 } : p,
           ),
         }));
+        analyzeImportedPhotoBestEffort(photoId, dataUrl, res.maskBase64);
       })
       .catch(() => undefined);
   };
@@ -508,6 +629,7 @@ export default function App() {
   ) => {
     const res = importPhotoToRoll(latestState.current, originalDataUrl, stock, recipe);
     void updateState(() => res.nextState);
+    analyzeImportedPhotoBestEffort(res.photo.id, originalDataUrl);
     segmentImportedPhotoBestEffort(res.photo.id, originalDataUrl);
     setActivePhotoId(res.photo.id);
     setDevelopFrom(previousTab);
@@ -686,6 +808,8 @@ export default function App() {
     if (draftSession.current !== expectedDraftId) return;
     const input = importPhotoToRoll(latestState.current, dataUrl, composePhotos[0]?.recipe.stock ?? activeRoll.stock);
     void updateState(() => input.nextState);
+    analyzeImportedPhotoBestEffort(input.photo.id, dataUrl);
+    segmentImportedPhotoBestEffort(input.photo.id, dataUrl);
     addDraftPhoto(input.photo.id);
   };
 
@@ -777,9 +901,13 @@ export default function App() {
           }))}
           looks={captureLooks}
           onChangeLooks={(looks) => setCaptureLooks(hasPro ? looks : trimLookLayersToSingle(looks))}
+          finishingWash={finishingWash}
+          onChangeFinishingWash={handleChangeFinishingWash}
           dualPreset={dualPreset}
           hasPro={hasPro}
           onToggleDualPreset={handleToggleDualPreset}
+          smartLightEnabled={smartLightEnabled}
+          onToggleSmartLight={handleToggleSmartLight}
           soundEnabled={soundEnabled}
           onToggleSound={(val) => void updateState((prev) => setSoundPreference(prev, val))}
           hapticsEnabled={hapticsEnabled}
@@ -851,7 +979,10 @@ export default function App() {
                 imported.push({ id: res.photo.id, url });
                 return res.nextState;
               }, current), true);
-              for (const item of imported) segmentImportedPhotoBestEffort(item.id, item.url);
+              for (const item of imported) {
+                analyzeImportedPhotoBestEffort(item.id, item.url);
+                segmentImportedPhotoBestEffort(item.id, item.url);
+              }
               return promise;
             }
           }}

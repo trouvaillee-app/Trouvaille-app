@@ -71,7 +71,7 @@ export function ProSheet({ ownerId, active, appearance, privacyUrl, onClose, onS
           </p>
         )}
         <ul className="pro-benefits" aria-label="Trouvaille Pro benefits">
-          <li><Aperture size={20} aria-hidden="true" /><span><strong>Layer two film presets</strong><small>Blend two looks in the camera and editor.</small></span></li>
+          <li><Aperture size={20} aria-hidden="true" /><span><strong>Multi-layer optics &amp; looks</strong><small>Stack Leaks, Flare, and Lens optics together in camera and editor.</small></span></li>
           <li><ImageUp size={20} aria-hidden="true" /><span><strong>Full-resolution export</strong><small>Save photos at their source resolution.</small></span></li>
         </ul>
         {busy && (

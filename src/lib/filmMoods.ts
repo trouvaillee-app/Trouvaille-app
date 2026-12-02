@@ -1,4 +1,4 @@
-import type { FilmMoodId, FilmStockId, FilmStockSpec, RecipeValues } from "@/types";
+import type { FilmMoodId, FilmStockId, FilmStockSpec, FinishingWashSpec, RecipeValues } from "@/types";
 import type { FilmOptics } from "./filmOptics";
 
 type Tint = FilmStockSpec["shadowTint"];
@@ -356,28 +356,28 @@ const NEW_MOOD_SPECS: readonly FilmMoodSpec[] = [
   {
     id: "magic-hour",
     name: "Magic Hour",
-    subtitle: "Pink-violet dusk glow with soft peach highlights",
-    warmth: 0,
-    contrast: 1.1,
-    saturation: 1.1,
-    shadowTint: [0, 0, 0],
-    highlightTint: [0, 0, 0],
-    agxPunch: 0.26,
-    colorGrain: 0.12,
+    subtitle: "Gentle late-sun peach glow with open shadows & warm highlights",
+    warmth: 0.035,
+    contrast: 1.02,
+    saturation: 1.04,
+    shadowTint: [0.006, -0.004, 0.012],
+    highlightTint: [0.018, 0.008, -0.014],
+    agxPunch: 0.22,
+    colorGrain: 0.10,
     light: 50,
     color: 50,
-    grain: 42,
-    grainSize: 0.86,
+    grain: 28,
+    grainSize: 0.84,
     fade: 0,
     temp: 50,
     tint: 50,
     userContrast: 50,
     highlights: 50,
     shadows: 50,
-    halation: 22,
-    bloom: 18,
-    chromaticAberration: 6,
-    vignette: 20,
+    halation: 20,
+    bloom: 16,
+    chromaticAberration: 5,
+    vignette: 16,
   },
   {
     id: "steel-blue",
@@ -409,11 +409,46 @@ const NEW_MOOD_SPECS: readonly FilmMoodSpec[] = [
 
 const ALL_MOOD_SPECS: readonly FilmMoodSpec[] = [...CURRENT_MOOD_SPECS, ...NEW_MOOD_SPECS];
 
-/** Curated, ordered list shown in the camera & develop pickers; the rest stay resolvable (legacy). */
-const ACTIVE_MOOD_IDS: FilmMoodId[] = ["amber-room", "hong-kong", "rainlight", "magic-hour", "sunset-flash"];
+/** Curated, ordered list shown in pickers; retired moods stay resolvable (legacy). */
+const ACTIVE_MOOD_IDS: FilmMoodId[] = ["magic-hour"];
 
 export const FILM_MOODS: readonly FilmMoodSpec[] = ACTIVE_MOOD_IDS.map((id) => ALL_MOOD_SPECS.find((m) => m.id === id)!);
 export const LEGACY_FILM_MOODS: readonly FilmMoodSpec[] = ALL_MOOD_SPECS.filter((m) => !ACTIVE_MOOD_IDS.includes(m.id));
+
+/**
+ * Unified 1-row Finishing Wash shelf combining curated calibrated moods & tones (zero cellophane gels).
+ * Replaces the overlapping Moods | Tints sub-tab split while preserving 100% legacy recipe resolution.
+ */
+export const ACTIVE_FINISHING_WASHES: readonly FinishingWashSpec[] = [
+  {
+    key: "tone:warm-ivory",
+    kind: "tone",
+    id: "warm-ivory",
+    name: "Warm Ivory",
+    subtitle: "Soft cream-ivory print warmth with clean highlights",
+  },
+  {
+    key: "mood:magic-hour",
+    kind: "mood",
+    id: "magic-hour",
+    name: "Magic Hour",
+    subtitle: "Gentle late-sun peach glow with open shadows",
+  },
+  {
+    key: "tone:rose-dusk",
+    kind: "tone",
+    id: "rose-dusk",
+    name: "Rose",
+    subtitle: "Subtle rose-blush split wash with porcelain whites",
+  },
+  {
+    key: "tone:cyanotype",
+    kind: "tone",
+    id: "cyanotype",
+    name: "Cyanotype",
+    subtitle: "Classic Prussian-blue archival contact print",
+  },
+];
 
 const MOOD_MAP: Record<FilmMoodId, FilmMoodSpec> = ALL_MOOD_SPECS.reduce(
   (acc, item) => {

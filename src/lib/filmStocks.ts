@@ -237,24 +237,24 @@ const CURRENT_STOCK_SPECS: FilmStockSpec[] = [
     id: "ccd-200",
     name: "Luster",
     iso: "200",
-    subtitle: "Early-2000s compact CCD sensor with specular smear, purple fringe & crisp blacks",
-    defaultLight: 54,
+    subtitle: "Early-2000s compact CCD sensor with crisp neutral whites, specular smear & purple fringe",
+    defaultLight: 51,
     defaultColor: 52,
     defaultGrain: 18,
     defaultFade: 0,
     monochrome: false,
-    warmth: -0.02,
-    contrast: 1.22,
-    saturation: 1.14,
+    warmth: 0.0,
+    contrast: 1.18,
+    saturation: 1.12,
     halation: 0.10,
     grainSize: 0.56,
-    shadowTint: [-0.024, 0.016, 0.038],
-    highlightTint: [0.018, 0.022, 0.024],
-    bloom: 0.16,
-    chromaticAberration: 0.24,
+    shadowTint: [-0.012, 0.008, 0.022],
+    highlightTint: [0.006, 0.008, 0.008],
+    bloom: 0.14,
+    chromaticAberration: 0.22,
     colorGrain: 0.14,
-    agxPunch: 0.32,
-    vignette: 0.22,
+    agxPunch: 0.26,
+    vignette: 0.20,
   },
   {
     id: "inst-c",
@@ -444,24 +444,24 @@ const CURRENT_STOCK_SPECS: FilmStockSpec[] = [
     id: "aero-400",
     name: "Vermilion",
     iso: "400",
-    subtitle: "Editorial false-color infrared: crimson foliage against cerulean sky",
+    subtitle: "Editorial Aerochrome infrared: terracotta-crimson foliage, warm ochre contrast & cerulean skies",
     defaultLight: 50,
     defaultColor: 52,
     defaultGrain: 32,
     defaultFade: 0,
     monochrome: false,
-    warmth: 0.0,
-    contrast: 1.12,
-    saturation: 1.08,
-    halation: 0.26,
+    warmth: 0.03,
+    contrast: 1.16,
+    saturation: 1.10,
+    halation: 0.28,
     grainSize: 0.88,
-    shadowTint: [-0.018, -0.014, 0.032],
-    highlightTint: [0.018, 0.012, 0.014],
-    bloom: 0.22,
+    shadowTint: [-0.014, -0.012, 0.026],
+    highlightTint: [0.022, 0.010, -0.010],
+    bloom: 0.20,
     chromaticAberration: 0.12,
     colorGrain: 0.12,
-    agxPunch: 0.30,
-    vignette: 0.24,
+    agxPunch: 0.28,
+    vignette: 0.22,
   },
   {
     id: "silver-50",
@@ -490,24 +490,24 @@ const CURRENT_STOCK_SPECS: FilmStockSpec[] = [
     id: "noir-800",
     name: "Umbra",
     iso: "800",
-    subtitle: "Crisp silver gelatin monochrome, deep contrast & expressive 800-speed grain",
-    defaultLight: 47,
+    subtitle: "Crisp silver gelatin monochrome with open shadow texture & expressive 800-speed grain",
+    defaultLight: 49,
     defaultColor: 50,
-    defaultGrain: 52,
+    defaultGrain: 50,
     defaultFade: 0,
     monochrome: true,
     warmth: 0.0,
-    contrast: 1.32,
+    contrast: 1.24,
     saturation: 0.0,
     halation: 0.08,
-    grainSize: 1.24,
+    grainSize: 1.22,
     shadowTint: [0, 0, 0],
-    highlightTint: [0.01, 0.01, 0.0],
+    highlightTint: [0.008, 0.008, 0.0],
     bloom: 0.12,
     chromaticAberration: 0.0,
     colorGrain: 0.0,
-    agxPunch: 0.42,
-    vignette: 0.30,
+    agxPunch: 0.34,
+    vignette: 0.26,
   },
 ];
 
@@ -608,24 +608,24 @@ const NEW_STOCK_SPECS: FilmStockSpec[] = [
     id: "gold-100",
     name: "Apricity",
     iso: "100",
-    subtitle: "Crisp golden-hour warmth with clean blue shade",
+    subtitle: "Warm golden-hour positive film with clean neutral whites & punchy reds",
     defaultLight: 50,
     defaultColor: 50,
-    defaultGrain: 22,
+    defaultGrain: 20,
     defaultFade: 0,
     monochrome: false,
-    warmth: 0.04,
+    warmth: 0.025,
     contrast: 1.18,
     saturation: 1.14,
-    halation: 0.22,
+    halation: 0.20,
     grainSize: 0.68,
-    shadowTint: [0.016, -0.002, -0.022],
-    highlightTint: [0.028, 0.010, -0.030],
-    bloom: 0.14,
+    shadowTint: [0.010, -0.002, -0.016],
+    highlightTint: [0.014, 0.006, -0.012],
+    bloom: 0.12,
     chromaticAberration: 0.08,
     colorGrain: 0.11,
     agxPunch: 0.26,
-    vignette: 0.22,
+    vignette: 0.20,
   },
   {
     id: "teal-200",
@@ -981,7 +981,7 @@ const EXISTING_LEGACY_SPECS: FilmStockSpec[] = [
   },
   {
     id: "halide-1600",
-    name: "Nocturne",
+    name: "Nocturne 1600",
     iso: "1600",
     subtitle: "Pushed nocturnal monochrome with gritty grain & luminous whites",
     defaultLight: 47,
@@ -1245,6 +1245,103 @@ const ENGINE_V35_STOCK_SPECS: FilmStockSpec[] = [
     vignette: 0.24,
     detail: 0.18,
   },
+  // --- v1.8 Curated Signature Additions (4) ---
+  {
+    id: "gold-400",
+    name: "Solis",
+    iso: "400",
+    subtitle: "Sunlit golden-hour editorial negative with ivory whites, radiant skin & open shadows",
+    defaultLight: 50,
+    defaultColor: 50,
+    defaultGrain: 26,
+    defaultFade: 0,
+    monochrome: false,
+    warmth: 0.035,
+    contrast: 1.12,
+    saturation: 1.08,
+    halation: 0.22,
+    grainSize: 0.82,
+    shadowTint: [0.008, 0.002, -0.010],
+    highlightTint: [0.014, 0.008, -0.010],
+    bloom: 0.20,
+    chromaticAberration: 0.07,
+    colorGrain: 0.11,
+    agxPunch: 0.22,
+    vignette: 0.16,
+    detail: 0.06,
+  },
+  {
+    id: "classic-neg-200",
+    name: "Kyoto",
+    iso: "200",
+    subtitle: "Japanese Classic Negative documentary with copper reds, pine greens & clean neutral whites",
+    defaultLight: 50,
+    defaultColor: 50,
+    defaultGrain: 24,
+    defaultFade: 0,
+    monochrome: false,
+    warmth: -0.01,
+    contrast: 1.20,
+    saturation: 0.98,
+    halation: 0.16,
+    grainSize: 0.76,
+    shadowTint: [-0.024, 0.010, 0.024],
+    highlightTint: [0.010, 0.006, -0.006],
+    bloom: 0.10,
+    chromaticAberration: 0.09,
+    colorGrain: 0.11,
+    agxPunch: 0.28,
+    vignette: 0.22,
+    detail: 0.16,
+  },
+  {
+    id: "reala-100",
+    name: "Alabaster",
+    iso: "100",
+    subtitle: "Medium-format architectural daylight negative with pure neutral whites & porcelain skin",
+    defaultLight: 50,
+    defaultColor: 50,
+    defaultGrain: 16,
+    defaultFade: 0,
+    monochrome: false,
+    warmth: 0.0,
+    contrast: 1.14,
+    saturation: 1.02,
+    halation: 0.08,
+    grainSize: 0.62,
+    shadowTint: [-0.004, 0.002, 0.006],
+    highlightTint: [0.002, 0.002, 0.0],
+    bloom: 0.08,
+    chromaticAberration: 0.05,
+    colorGrain: 0.08,
+    agxPunch: 0.20,
+    vignette: 0.12,
+    detail: 0.18,
+  },
+  {
+    id: "night-500t",
+    name: "Nocturne",
+    iso: "500T",
+    subtitle: "High-latitude twilight cinema stock with open cyan-slate shadows, amber skin & ruby halation",
+    defaultLight: 50,
+    defaultColor: 50,
+    defaultGrain: 44,
+    defaultFade: 0,
+    monochrome: false,
+    warmth: -0.06,
+    contrast: 1.14,
+    saturation: 1.06,
+    halation: 0.56,
+    grainSize: 1.10,
+    shadowTint: [-0.028, 0.014, 0.036],
+    highlightTint: [0.028, 0.014, -0.014],
+    bloom: 0.24,
+    chromaticAberration: 0.10,
+    colorGrain: 0.13,
+    agxPunch: 0.24,
+    vignette: 0.24,
+    detail: 0.08,
+  },
 ];
 
 const ALL_STOCK_SPECS: FilmStockSpec[] = [
@@ -1254,67 +1351,48 @@ const ALL_STOCK_SPECS: FilmStockSpec[] = [
   ...EXISTING_LEGACY_SPECS,
 ];
 
-/** Curated, ordered list shown in the camera & develop pickers. Everything else stays resolvable (legacy). */
-const ACTIVE_STOCK_IDS: FilmStockId[] = [
-  // Engine v3.5 Flagship Emulsions (10)
-  "cine-2383",
-  "eterna-3513",
-  "portra-atelier",
-  "classic-chrome",
-  "tokyo-neg",
-  "halide-800t",
-  "pastel-400h",
-  "koda-64",
-  "silver-bleach",
-  "selenium-400",
-  // Existing 13 Active Emulsions
-  "aster-400",
-  "portrait-400",
-  "gold-100",
-  "chrome-200",
-  "superia-200",
-  "teal-200",
-  "deepblue-200",
-  "inst-c",
-  "flash-35",
-  "ccd-200",
-  "aero-400",
-  "silver-50",
-  "noir-800",
+/** Curated drawer tab metadata for Camera, Develop, and Compose pickers. */
+export const FILM_DRAWER_TABS: readonly { id: FilmDrawerTab; label: string }[] = [
+  { id: "film", label: "Film" },
+  { id: "cinema", label: "Cinema" },
+  { id: "bw", label: "B&W" },
 ];
 
-/** Curated partition of the 23 active stocks across Film (13), Mood (5), and Tones (5) drawer tabs. */
+/** Curated partition of the 19 active stocks across Film (12), Cinema (5), and B&W (2). */
 const DRAWER_TAB_STOCK_IDS: Record<FilmDrawerTab, readonly FilmStockId[]> = {
   film: [
-    "cine-2383",      // Meraki
-    "eterna-3513",    // Solace
-    "portra-atelier", // Aurelia
-    "classic-chrome", // Sonder
-    "tokyo-neg",      // Flaneur
-    "koda-64",        // Heirloom
-    "selenium-400",   // Elegy
-    "aster-400",      // Reverie
-    "portrait-400",   // Halcyon
-    "superia-200",    // Verdant
-    "inst-c",         // Saudade
-    "flash-35",       // Candid
-    "silver-50",      // Vellum
+    "portra-atelier",  // Aurelia 400
+    "gold-400",        // Solis 400 [BARU]
+    "classic-neg-200", // Kyoto 200 [BARU]
+    "reala-100",       // Alabaster 100 [BARU]
+    "aster-400",       // Reverie 400
+    "tokyo-neg",       // Flaneur 400
+    "koda-64",         // Heirloom 64
+    "pastel-400h",     // Ephemeral 400H
+    "flash-35",        // Candid 400
+    "gold-100",        // Apricity 100
+    "ccd-200",         // Luster 200
+    "aero-400",        // Vermilion 400
   ],
-  mood: [
-    "halide-800t",    // Vesper
-    "pastel-400h",    // Ephemeral
-    "silver-bleach",  // Argent
-    "teal-200",       // Mirage
-    "noir-800",       // Umbra
+  cinema: [
+    "eterna-3513",     // Solace 250
+    "cine-2383",       // Meraki 250
+    "night-500t",      // Nocturne 500T [BARU]
+    "halide-800t",     // Vesper 800T
+    "teal-200",        // Mirage 200
   ],
-  tone: [
-    "deepblue-200",   // Limerence
-    "ccd-200",        // Luster
-    "gold-100",       // Apricity
-    "chrome-200",     // Lucid
-    "aero-400",       // Vermilion
+  bw: [
+    "silver-50",       // Vellum 50
+    "noir-800",        // Umbra 800
   ],
 };
+
+/** Curated, ordered list of 19 active emulsions. Retired stocks remain resolvable in LEGACY_FILM_STOCKS. */
+const ACTIVE_STOCK_IDS: FilmStockId[] = [
+  ...DRAWER_TAB_STOCK_IDS.film,
+  ...DRAWER_TAB_STOCK_IDS.cinema,
+  ...DRAWER_TAB_STOCK_IDS.bw,
+];
 
 const STOCK_DRAWER_TAB: Partial<Record<FilmStockId, FilmDrawerTab>> = {};
 for (const [tab, ids] of Object.entries(DRAWER_TAB_STOCK_IDS) as [FilmDrawerTab, readonly FilmStockId[]][]) {
@@ -1338,8 +1416,8 @@ const STOCK_MAP: Record<FilmStockId, FilmStockSpec> = [...FILM_STOCKS, ...LEGACY
 
 const STOCKS_BY_TAB: Record<FilmDrawerTab, readonly FilmStockSpec[]> = {
   film: DRAWER_TAB_STOCK_IDS.film.map((id) => STOCK_MAP[id]),
-  mood: DRAWER_TAB_STOCK_IDS.mood.map((id) => STOCK_MAP[id]),
-  tone: DRAWER_TAB_STOCK_IDS.tone.map((id) => STOCK_MAP[id]),
+  cinema: DRAWER_TAB_STOCK_IDS.cinema.map((id) => STOCK_MAP[id]),
+  bw: DRAWER_TAB_STOCK_IDS.bw.map((id) => STOCK_MAP[id]),
 };
 
 export function getStocksForTab(tab: FilmDrawerTab): readonly FilmStockSpec[] {

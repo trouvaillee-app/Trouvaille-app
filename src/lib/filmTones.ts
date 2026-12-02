@@ -51,8 +51,13 @@ const CURRENT_TONES: readonly FilmTone[] = [
   },
   {
     id: "rose-dusk", name: "Rose",
-    warmth: .0, contrast: 1.0, saturation: .96, halation: 1.08,
-    shadow: [.024, -.020, .024], highlight: [.024, -.004, .014],
+    warmth: .0, contrast: 1.0, saturation: .98, halation: 1.04,
+    shadow: [.012, -.009, .012], highlight: [.011, -.002, .006],
+  },
+  {
+    id: "warm-ivory", name: "Warm Ivory",
+    warmth: .025, contrast: 1.0, saturation: 1.0, halation: 1.04,
+    shadow: [.004, .002, -.006], highlight: [.012, .007, -.011],
   },
   {
     id: "velvet-plum", name: "Plum",
@@ -91,8 +96,8 @@ const EXISTING_LEGACY_TONES: readonly FilmTone[] = [
 
 const ALL_FILM_TONES: readonly FilmTone[] = [...CURRENT_TONES, ...EXISTING_LEGACY_TONES];
 
-/** Curated, ordered list shown in the pickers; the rest stay resolvable (legacy). */
-const ACTIVE_TONE_IDS: FilmToneId[] = ["azure", "cyanotype", "soft-rain", "rose-dusk", "velvet-plum", "amber-veil"];
+/** Curated, ordered list shown in the pickers; retired tones stay resolvable (legacy). */
+const ACTIVE_TONE_IDS: FilmToneId[] = ["warm-ivory", "rose-dusk", "cyanotype"];
 
 export const FILM_TONES: readonly FilmTone[] = ACTIVE_TONE_IDS.map((id) => ALL_FILM_TONES.find((t) => t.id === id)!);
 export const LEGACY_FILM_TONES: readonly FilmTone[] = ALL_FILM_TONES.filter((t) => !ACTIVE_TONE_IDS.includes(t.id));

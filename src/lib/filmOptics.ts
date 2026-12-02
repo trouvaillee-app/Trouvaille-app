@@ -13,6 +13,10 @@ export const LEGACY_FILM_OPTIC_GROUPS = [
     { id: "split-gate", name: "Split Gate" },
     { id: "frame-seam", name: "Frame Seam" },
     { id: "perforation", name: "Perforation" },
+    { id: "rainbow-leak", name: "Rainbow" },
+    { id: "green-fog", name: "Emerald Fog" },
+    { id: "violet-burn", name: "Violet Burn" },
+    { id: "double-strip", name: "Twin Strip" },
   ] },
   { id: "flare", label: "Flare", options: [
     { id: "halo", name: "Halo" },
@@ -25,6 +29,8 @@ export const LEGACY_FILM_OPTIC_GROUPS = [
     { id: "tungsten-trail", name: "Tungsten Trail" },
     { id: "prism-glass", name: "Prism Glass" },
     { id: "gold-streak", name: "Gold Streak" },
+    { id: "sun-glare", name: "Sun Flare" },
+    { id: "rainbow-ring", name: "Rainbow Ring" },
   ] },
   { id: "patina", label: "Patina", options: [
     { id: "fine-dust", name: "Fine Dust" },
@@ -55,35 +61,30 @@ export const LEGACY_FILM_OPTIC_GROUPS = [
 ] as const;
 
 /**
- * Active curated optics groups exposed in Camera & Develop UI.
- * Retired patina, flash gels & legacy optics live in LEGACY_FILM_OPTIC_GROUPS
- * so previously saved photos remain readable.
+ * Active curated optics groups exposed in Camera & Develop UI (4 Leaks, 6 Flare, 4 Lens = 14).
+ * Retired leaks, flares, patina, flash gels & legacy optics live in LEGACY_FILM_OPTIC_GROUPS
+ * so previously saved photos remain readable and render identically.
  */
 export const FILM_OPTIC_GROUPS = [
   { id: "leak", label: "Leaks", options: [
-    { id: "edge-leak", name: "Amber Edge", detail: "Soft amber seep along one edge." },
-    { id: "film-burn", name: "Film Burn", detail: "Crimson edge burn with a pale core." },
-    { id: "cool-edge", name: "Blue Edge", detail: "Deep coastal cobalt wash along the edge." },
-    { id: "rose-leak", name: "Rose Leak", detail: "Muted rose bleed in the upper corner." },
-    { id: "rainbow-leak", name: "Rainbow", detail: "Prismatic diagonal spectral emulsion leak." },
-    { id: "green-fog", name: "Emerald Fog", detail: "Organic emerald light fog rising from the lower corner." },
-    { id: "violet-burn", name: "Violet Burn", detail: "Electric ultraviolet left-edge film burn." },
-    { id: "double-strip", name: "Twin Strip", detail: "Opposing warm amber and cool cyan gate strips." },
+    { id: "edge-leak", name: "Amber Edge", detail: "Soft amber seep along one edge.", defaultIntensity: 55 },
+    { id: "film-burn", name: "Film Burn", detail: "Crimson edge burn with a pale core.", defaultIntensity: 50 },
+    { id: "cool-edge", name: "Blue Edge", detail: "Deep coastal cobalt wash along the edge.", defaultIntensity: 60 },
+    { id: "rose-leak", name: "Rose Leak", detail: "Muted rose bleed in the upper corner.", defaultIntensity: 55 },
   ] },
   { id: "flare", label: "Flare", options: [
-    { id: "diffusion", name: "Pro Mist", detail: "Creamy Pro-Mist glow around highlights." },
-    { id: "highlight-halo", name: "Halation", detail: "Warm red-amber fringe around bright edges." },
-    { id: "sun-glare", name: "Sun Flare", detail: "Radiant sun burst with optical lens ghosts." },
-    { id: "lens-ghost", name: "Lens Ghost", detail: "Optical reflections opposite strong lights." },
-    { id: "rainbow-ring", name: "Rainbow Ring", detail: "Prismatic chromatic halo ring around a light source." },
-    { id: "bokeh-orbs", name: "Bokeh Orbs", detail: "Soft floating multi-color optical bokeh discs." },
-    { id: "blue-streak", name: "Anamorphic", detail: "Cool horizontal anamorphic streak." },
-    { id: "star-filter", name: "Star Filter", detail: "4-point diffraction rays on bright lights." },
+    { id: "diffusion", name: "Pro Mist", detail: "Creamy 1/4 Black Pro-Mist highlight bloom.", defaultIntensity: 70 },
+    { id: "highlight-halo", name: "Halation", detail: "Warm red-orange emulsion scatter around bright edges.", defaultIntensity: 72 },
+    { id: "blue-streak", name: "Anamorphic", detail: "Horizontal cinema anamorphic flare across highlights.", defaultIntensity: 68 },
+    { id: "star-filter", name: "Star Filter", detail: "Crisp 4-point diffraction spikes on specular lights.", defaultIntensity: 70 },
+    { id: "lens-ghost", name: "Lens Ghost", detail: "Optical glass ring reflections opposite strong lights.", defaultIntensity: 65 },
+    { id: "bokeh-orbs", name: "Bokeh Orbs", detail: "Soft floating multi-color optical bokeh discs.", defaultIntensity: 62 },
   ] },
   { id: "lens", label: "Lenses", options: [
-    { id: "holga", name: "Plastic Lens", detail: "Vintage plastic-lens peripheral smear and chromatic edge." },
-    { id: "prism-lens", name: "Prism", detail: "Multi-facet refractive glass ghosting around bright edges." },
-    { id: "dust-specks", name: "Neg Dust", detail: "Sparse crisp negative dust specks and fine archival lint." },
+    { id: "swirl-soft", name: "Helios 58", detail: "Vintage 58mm f/2 center-sharp swirl with pearlescent glow.", defaultIntensity: 68 },
+    { id: "prism-lens", name: "Prism", detail: "Multi-facet refractive glass ghosting around bright edges.", defaultIntensity: 58 },
+    { id: "holga", name: "Plastic Lens", detail: "Vintage plastic-lens peripheral smear, fringe & corner vignette.", defaultIntensity: 72 },
+    { id: "dust-specks", name: "Neg Dust", detail: "Crisp archival negative dust specks and fine lint hairlines.", defaultIntensity: 75 },
   ] },
 ] as const;
 
@@ -93,17 +94,29 @@ export type CurrentFilmOpticId = typeof FILM_OPTIC_GROUPS[number]["options"][num
 export type FilmOpticId = CurrentFilmOpticId | typeof LEGACY_FILM_OPTIC_GROUPS[number]["options"][number]["id"];
 export type FilmOptics = Partial<Record<FilmOpticCategory, FilmOpticId>>;
 
+export interface OpticPreset {
+  readonly id: FilmOpticId;
+  readonly name: string;
+  readonly detail?: string;
+  readonly defaultIntensity?: number;
+}
+
 export const DEFAULT_OPTICS_INTENSITY = 75;
 export const NEW_OPTICS_INTENSITY = 45;
 
 const allOpticGroups = [...FILM_OPTIC_GROUPS, ...LEGACY_FILM_OPTIC_GROUPS];
 
-export function getFilmOptic(preset?: FilmOpticId) {
+export function getFilmOptic(preset?: FilmOpticId): OpticPreset | undefined {
   for (const { options } of allOpticGroups) {
     const match = options.find(({ id }) => id === preset);
-    if (match) return match;
+    if (match) return match as OpticPreset;
   }
   return undefined;
+}
+
+export function getOpticDefaultIntensity(preset?: FilmOpticId): number {
+  const match = getFilmOptic(preset);
+  return match?.defaultIntensity ?? NEW_OPTICS_INTENSITY;
 }
 
 export function getFilmOpticCategory(preset?: FilmOpticId): FilmOpticCategory | undefined {

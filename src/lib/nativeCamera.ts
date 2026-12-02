@@ -144,6 +144,17 @@ export interface NativePickedVideoResult {
   hasAudio?: boolean;
 }
 
+export interface NativePreviewLookPayload {
+  cubeBase64: string;
+  vignette: number;
+  halation?: number;
+  bloom?: number;
+  grain?: number;
+  preGrainSoften?: number;
+  smartLightEnabled?: boolean;
+  smartLightScale?: number;
+}
+
 export interface NativeSaveImageOptions {
   base64Jpeg: string;
   format?: NativePhotoFormat;
@@ -237,14 +248,7 @@ export interface TrouvailleCameraPluginInterface {
     mirror?: boolean;
     zoom?: number;
   }): Promise<{ active: boolean; metalPipeline?: boolean }>;
-  setNativePreviewLook(options: {
-    cubeBase64: string;
-    vignette: number;
-    halation?: number;
-    bloom?: number;
-    grain?: number;
-    preGrainSoften?: number;
-  }): Promise<void>;
+  setNativePreviewLook(options: NativePreviewLookPayload): Promise<void>;
   saveImageToLibrary(options: NativeSaveImageOptions): Promise<{ saved: boolean; format?: NativePhotoFormat }>;
   startVideoRecording(options: NativeVideoRecordingOptions): Promise<{ started: boolean }>;
   stopVideoRecording(): Promise<NativeVideoCaptureResult>;

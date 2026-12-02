@@ -141,6 +141,8 @@ interface CameraSettingsDeckProps {
   onToggleAutoSaveToPhotos?: (enabled: boolean) => void;
   preserveCameraSettings: boolean;
   onTogglePreserveCameraSettings: (enabled: boolean) => void;
+  smartLightEnabled?: boolean;
+  onToggleSmartLight?: (enabled: boolean) => void;
   usingNativeIos?: boolean;
   captureProfile?: CaptureProfileMode;
   rawAvailable?: boolean;
@@ -259,6 +261,8 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     onToggleAutoSaveToPhotos,
     preserveCameraSettings,
     onTogglePreserveCameraSettings,
+    smartLightEnabled = true,
+    onToggleSmartLight,
     usingNativeIos = false,
     captureProfile = "natural",
     rawAvailable = false,
@@ -878,6 +882,25 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
             <div className="settings-prefs-section">
               <p className="settings-prefs-label">Capture</p>
               <div className="settings-prefs-card">
+                {onToggleSmartLight && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={smartLightEnabled}
+                    className="settings-pref-row"
+                    onClick={() => {
+                      onToggleSmartLight(!smartLightEnabled);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <span className="settings-pref-left">
+                      <span className="settings-pref-icon"><Sparkles size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                      <span className="settings-pref-title">Smart Light</span>
+                    </span>
+                    <span className="settings-pref-switch" aria-hidden="true" />
+                  </button>
+                )}
+
                 <button
                   type="button"
                   role="switch"

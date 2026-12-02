@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FILM_STOCKS, LEGACY_FILM_STOCKS, getFilmStock, getStocksForTab } from "../filmStocks";
+import { FILM_DRAWER_TABS, FILM_STOCKS, LEGACY_FILM_STOCKS, getFilmStock, getStocksForTab } from "../filmStocks";
+import { ACTIVE_FINISHING_WASHES } from "../filmMoods";
 import {
   CAMERA_FRAME_PRESETS,
   getComposedSlotRects,
@@ -22,8 +23,8 @@ function assertValidNormalizedRects(rects: TemplateSlotRect[], expectedLength: n
 }
 
 describe("v1.8 Polish: Poetic 1-Word Stocks, Dynamic Frame Slots & Real Template Previews", () => {
-  it("gives all 23 active FILM_STOCKS unique single-word poetic names with zero banned trademarks", () => {
-    expect(FILM_STOCKS).toHaveLength(23);
+  it("gives all 19 curated active FILM_STOCKS unique single-word poetic names with zero banned trademarks", () => {
+    expect(FILM_STOCKS).toHaveLength(19);
 
     const names = new Set<string>();
     const bannedTrademark = /\b(kodak|fuji|fujifilm|polaroid|pantone|netflix|eastman|kodachrome)\b/i;
@@ -46,34 +47,43 @@ describe("v1.8 Polish: Poetic 1-Word Stocks, Dynamic Frame Slots & Real Template
     expect(getFilmStock("cine-2383").name).toBe("Meraki");
     expect(getFilmStock("eterna-3513").name).toBe("Solace");
     expect(getFilmStock("portra-atelier").name).toBe("Aurelia");
-    expect(getFilmStock("classic-chrome").name).toBe("Sonder");
+    expect(getFilmStock("gold-400").name).toBe("Solis");
+    expect(getFilmStock("classic-neg-200").name).toBe("Kyoto");
+    expect(getFilmStock("reala-100").name).toBe("Alabaster");
+    expect(getFilmStock("night-500t").name).toBe("Nocturne");
     expect(getFilmStock("tokyo-neg").name).toBe("Flaneur");
     expect(getFilmStock("pastel-400h").name).toBe("Ephemeral");
+    // Legacy stocks stay resolvable for backward compatibility
+    expect(getFilmStock("classic-chrome").name).toBe("Sonder");
     expect(getFilmStock("deepblue-200").name).toBe("Limerence");
     expect(getFilmStock("inst-c").name).toBe("Saudade");
   });
 
-  it("partitions all 23 active stocks cleanly across Film (13), Mood (5), and Tones (5) with 0 duplicates", () => {
+  it("partitions all 19 curated active stocks cleanly across Film (12), Cinema (5), and B&W (2) with 4 unified washes", () => {
+    expect(FILM_DRAWER_TABS.map((t) => t.label)).toEqual(["Film", "Cinema", "B&W"]);
     const film = getStocksForTab("film");
-    const mood = getStocksForTab("mood");
-    const tone = getStocksForTab("tone");
+    const cinema = getStocksForTab("cinema");
+    const bw = getStocksForTab("bw");
 
-    expect(film).toHaveLength(13);
-    expect(mood).toHaveLength(5);
-    expect(tone).toHaveLength(5);
+    expect(film).toHaveLength(12);
+    expect(cinema).toHaveLength(5);
+    expect(bw).toHaveLength(2);
 
-    const combined = [...film, ...mood, ...tone];
-    expect(combined).toHaveLength(23);
+    const combined = [...film, ...cinema, ...bw];
+    expect(combined).toHaveLength(19);
 
     const uniqueIds = new Set(combined.map((stock) => stock.id));
-    expect(uniqueIds.size).toBe(23);
+    expect(uniqueIds.size).toBe(19);
 
     const activeIds = new Set(FILM_STOCKS.map((stock) => stock.id));
     expect(uniqueIds).toEqual(activeIds);
 
-    expect(film.map((s) => s.name)).toContain("Verdant");
-    expect(mood.map((s) => s.name)).toEqual(["Vesper", "Ephemeral", "Argent", "Mirage", "Umbra"]);
-    expect(tone.map((s) => s.name)).toEqual(["Limerence", "Luster", "Apricity", "Lucid", "Vermilion"]);
+    expect(film.map((s) => s.name)).toContain("Solis");
+    expect(film.map((s) => s.name)).toContain("Kyoto");
+    expect(film.map((s) => s.name)).toContain("Alabaster");
+    expect(cinema.map((s) => s.name)).toEqual(["Solace", "Meraki", "Nocturne", "Vesper", "Mirage"]);
+    expect(bw.map((s) => s.name)).toEqual(["Vellum", "Umbra"]);
+    expect(ACTIVE_FINISHING_WASHES.map((w) => w.name)).toEqual(["Warm Ivory", "Magic Hour", "Rose", "Cyanotype"]);
   });
 
   it("unlocks dynamic multi-photo bounds and valid 0..1 slot rects for calendar-recap, contact-sheet, polaroid-pinboard, and binder-9", () => {

@@ -43,29 +43,25 @@ describe("Dazz-grade 13 active stock families", () => {
   const [, orangeInC] = toLch(PATCH_ORANGE);
   const [, skinInC] = toLch(PATCH_LIGHT_SKIN);
 
-  it("exposes all 23 curated active stocks (10 Engine v3.5 flagship + 13 Dazz-grade) with monochrome-dominant colorGrain", () => {
+  it("exposes all 19 curated active stocks (12 Film, 5 Cinema, 2 B&W) with monochrome-dominant colorGrain", () => {
     expect(FILM_STOCKS.map((s) => s.id)).toEqual([
-      "cine-2383",
-      "eterna-3513",
       "portra-atelier",
-      "classic-chrome",
-      "tokyo-neg",
-      "halide-800t",
-      "pastel-400h",
-      "koda-64",
-      "silver-bleach",
-      "selenium-400",
+      "gold-400",
+      "classic-neg-200",
+      "reala-100",
       "aster-400",
-      "portrait-400",
-      "gold-100",
-      "chrome-200",
-      "superia-200",
-      "teal-200",
-      "deepblue-200",
-      "inst-c",
+      "tokyo-neg",
+      "koda-64",
+      "pastel-400h",
       "flash-35",
+      "gold-100",
       "ccd-200",
       "aero-400",
+      "eterna-3513",
+      "cine-2383",
+      "night-500t",
+      "halide-800t",
+      "teal-200",
       "silver-50",
       "noir-800",
     ]);
@@ -367,5 +363,36 @@ describe("Dazz-grade 13 active stock families", () => {
     const sel255 = evalStock("selenium-400", [255, 255, 255]);
     expect(sel0[2]).toBeGreaterThan(sel0[0]);
     expect(sel255[0]).toBeGreaterThan(sel255[2] + 6);
+  });
+
+  it("delivers authentic distinct signatures for the 4 v1.8 additions (Solis, Kyoto, Alabaster, Nocturne)", () => {
+    // Solis 400: warm honey sunlit midtones & clean ivory whites
+    const sol128 = evalStock("gold-400", [128, 128, 128]);
+    const sol255 = evalStock("gold-400", [255, 255, 255]);
+    expect(sol128[0]).toBeGreaterThan(sol128[2] + 8);
+    expect(luma(sol255)).toBeGreaterThanOrEqual(242);
+
+    // Kyoto 200: Classic Negative cool slate shadows, copper-shifted red, muted dark forest green
+    const ky40 = evalStock("classic-neg-200", [40, 40, 40]);
+    expect(ky40[2]).toBeGreaterThan(ky40[0] + 4);
+    const [, , redInH] = toLch(PATCH_RED);
+    const [, , kyRedH] = toLch(evalStock("classic-neg-200", PATCH_RED));
+    expect(hueDelta(redInH, kyRedH)).toBeGreaterThan(8);
+    const [, kyFolC] = toLch(evalStock("classic-neg-200", PATCH_FOLIAGE));
+    expect(kyFolC).toBeLessThan(foliageInC);
+
+    // Alabaster 100: medium-format razor-neutral architectural whites (|R - B| <= 3)
+    const al255 = evalStock("reala-100", [255, 255, 255]);
+    const al128 = evalStock("reala-100", [128, 128, 128]);
+    expect(Math.abs(al255[0] - al255[2])).toBeLessThanOrEqual(3);
+    expect(Math.abs(al128[0] - al128[2])).toBeLessThanOrEqual(4);
+    expect(luma(al255)).toBeGreaterThanOrEqual(248);
+
+    // Nocturne 500T: open indigo-cyan shadow beds + warm amber highlights + high halation default
+    const noc30 = evalStock("night-500t", [30, 30, 30]);
+    const noc220 = evalStock("night-500t", [220, 220, 220]);
+    expect(noc30[2]).toBeGreaterThan(noc30[0] + 8);
+    expect(noc220[0]).toBeGreaterThan(noc220[2] + 4);
+    expect(getFilmStock("night-500t").halation).toBeGreaterThanOrEqual(0.5);
   });
 });

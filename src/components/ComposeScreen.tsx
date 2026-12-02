@@ -57,9 +57,8 @@ import {
   PAPER_SWATCHES,
   TEMPLATE_CATEGORIES,
 } from "@/lib/framePresets";
-import { createDefaultRecipe, getFilmStock, getStocksForTab, type FilmDrawerTab } from "@/lib/filmStocks";
-import { FILM_MOODS } from "@/lib/filmMoods";
-import { FILM_TONES } from "@/lib/filmTones";
+import { createDefaultRecipe, FILM_DRAWER_TABS, getFilmStock, getStocksForTab, type FilmDrawerTab } from "@/lib/filmStocks";
+import { ACTIVE_FINISHING_WASHES } from "@/lib/filmMoods";
 import {
   renderComposedPieceToCanvas,
   renderComposedPieceToDataUrl,
@@ -168,11 +167,7 @@ const ASPECT_LABELS: Record<PosterAspect, string> = {
 
 type ComposeSheet = "format" | "paper" | "look" | "photos";
 
-const COMPOSE_LOOK_TABS: readonly { id: FilmDrawerTab; label: string }[] = [
-  { id: "film", label: "Film" },
-  { id: "mood", label: "Mood" },
-  { id: "tone", label: "Tones" },
-];
+const COMPOSE_LOOK_TABS = FILM_DRAWER_TABS;
 
 function loadLogo(url: string) {
   return new Promise<HTMLImageElement | null>((resolve) => {
@@ -262,9 +257,6 @@ export function ComposeScreen({
   const [sheet, setSheet] = useState<ComposeSheet | undefined>(missingCount ? "photos" : undefined);
   const [lookTab, setLookTab] = useState<FilmDrawerTab>(() => (
     draft.stockOverride ? (getFilmStock(draft.stockOverride).drawerTab ?? "film") : "film"
-  ));
-  const [washGroup, setWashGroup] = useState<"mood" | "tone">(() => (
-    draft.toneOverride && !draft.moodOverride ? "tone" : "mood"
   ));
   const [hudMinimized, setHudMinimized] = useState(false);
   const [templateCategory, setTemplateCategory] = useState<TemplateCategory>("all");
@@ -2301,32 +2293,14 @@ export function ComposeScreen({
               </button>
             ))}
           </div>
-          <div className="finishing-wash-section" role="region" aria-label="Finishing Wash optional modifier">
+          <div className="finishing-wash-section" role="region" aria-label="Wash optional modifier">
             <div className="finishing-wash-head">
               <div className="finishing-wash-title">
-                <span>Finishing Wash</span>
-                <small>Optional layer</small>
-              </div>
-              <div className="finishing-wash-tabs" role="group" aria-label="Finishing wash type">
-                <button
-                  type="button"
-                  aria-pressed={washGroup === "mood"}
-                  data-active-layer={draft.moodOverride ? "" : undefined}
-                  onClick={() => { setWashGroup("mood"); void triggerSelectionHaptic(); }}
-                >
-                  Moods
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={washGroup === "tone"}
-                  data-active-layer={draft.toneOverride ? "" : undefined}
-                  onClick={() => { setWashGroup("tone"); void triggerSelectionHaptic(); }}
-                >
-                  Tints
-                </button>
+                <span>Wash</span>
+                <small>{draft.moodOverride || draft.toneOverride ? "Layered" : "Optional"}</small>
               </div>
             </div>
-            <div className="finishing-wash-strip" role="group" aria-label={washGroup === "mood" ? "Atmosphere moods" : "Finishing tints"}>
+            <div className="finishing-wash-strip" role="group" aria-label="Finishing wash">
               <button
                 type="button"
                 className="finishing-wash-pill"
@@ -2338,37 +2312,31 @@ export function ComposeScreen({
               >
                 None
               </button>
-              {washGroup === "mood"
-                ? FILM_MOODS.map((mood) => (
-                    <button
-                      key={mood.id}
-                      type="button"
-                      className="finishing-wash-pill"
-                      aria-pressed={draft.moodOverride === mood.id}
-                      onClick={() => {
-                        const nextMood: FilmMoodId | undefined = draft.moodOverride === mood.id ? undefined : mood.id;
+              {ACTIVE_FINISHING_WASHES.map((wash) => {
+                const active = wash.kind === "mood"
+                  ? draft.moodOverride === wash.id
+                  : draft.toneOverride === wash.id;
+                return (
+                  <button
+                    key={wash.key}
+                    type="button"
+                    className="finishing-wash-pill"
+                    aria-pressed={active}
+                    onClick={() => {
+                      if (wash.kind === "mood") {
+                        const nextMood: FilmMoodId | undefined = active ? undefined : (wash.id as FilmMoodId);
                         update({ moodOverride: nextMood, ...(nextMood ? { toneOverride: undefined } : {}) });
-                        void triggerSelectionHaptic();
-                      }}
-                    >
-                      {mood.name}
-                    </button>
-                  ))
-                : FILM_TONES.map((tone) => (
-                    <button
-                      key={tone.id}
-                      type="button"
-                      className="finishing-wash-pill"
-                      aria-pressed={draft.toneOverride === tone.id}
-                      onClick={() => {
-                        const nextTone: FilmToneId | undefined = draft.toneOverride === tone.id ? undefined : tone.id;
+                      } else {
+                        const nextTone: FilmToneId | undefined = active ? undefined : (wash.id as FilmToneId);
                         update({ toneOverride: nextTone, ...(nextTone ? { moodOverride: undefined } : {}) });
-                        void triggerSelectionHaptic();
-                      }}
-                    >
-                      {tone.name}
-                    </button>
-                  ))}
+                      }
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    {wash.name}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </GlassSheet>

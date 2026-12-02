@@ -9,6 +9,7 @@ struct TrouvailleFilmUniforms {
     float4 effectsB;        // x = preGrainSoften, y = focusPeaking, z = focusPeakingThreshold, w = shutterFlickerEv
     float4 motionAndFlags;  // x = weaveX, y = weaveY, z = mirror (0/1), w = hasLut (0/1)
     float4 extra;           // x = frameSeed, y = lutSize (33), z = blurRadiusPx, w = ccdMode (0/1)
+    float4 smartLight;      // x = smartEv, y = smartShadow, z = smartHighlight, w = reserved (0)
 };
 
 // Display P3 / sRGB piecewise transfer functions preserving unclamped HDR headroom (> 1.0).
@@ -63,6 +64,19 @@ static inline float3 softHighlightShoulder(float3 rgb) {
     return min(rgb, float3(0.92f)) + over / (1.0f + over * 1.15f);
 }
 
+// Pre-LUT linear highlight shoulder above 0.90 linear (protects skies/whites during adaptive shadow lift).
+static inline float softSmartShoulderChan(float v) {
+    return (v > 0.90f) ? (0.90f + (v - 0.90f) / (1.0f + (v - 0.90f) * 2.2f)) : v;
+}
+
+static inline float3 softSmartShoulder(float3 rgb) {
+    return float3(
+        softSmartShoulderChan(rgb.r),
+        softSmartShoulderChan(rgb.g),
+        softSmartShoulderChan(rgb.b)
+    );
+}
+
 // MARK: - Pass 1: Crop/Scale/Mirror/Weave + Unclamped 3D LUT in rgba16Float
 kernel void trouvaille_base_grade(
     texture2d<half, access::sample> srcTex [[texture(0)]],
@@ -88,9 +102,37 @@ kernel void trouvaille_base_grade(
 
     float3 rgb = float3(srcTex.sample(linearClamp, srcUV).rgb);
 
-    // Optional shutter flicker exposure modulation (linear space).
-    if (abs(u.effectsB.w) > 0.0001f) {
-        float3 lin = srgbToLinear(rgb) * exp2(u.effectsB.w);
+    // Pre-LUT linear tone pass: optional shutter flicker + Smart Scene-Aware Adaptive Light.
+    float smartEv = u.smartLight.x;
+    float smartShadow = u.smartLight.y;
+    float smartHighlight = u.smartLight.z;
+    bool hasSmartLight = (abs(smartEv) > 0.0005f || abs(smartShadow) > 0.0005f || abs(smartHighlight) > 0.0005f);
+    bool hasFlicker = (abs(u.effectsB.w) > 0.0001f);
+
+    if (hasSmartLight || hasFlicker) {
+        float3 lin = max(srgbToLinear(rgb), float3(0.0f));
+        if (hasFlicker) {
+            lin *= exp2(u.effectsB.w);
+        }
+        if (hasSmartLight) {
+            float lum = dot(lin, float3(0.2126f, 0.7152f, 0.0722f));
+            float logL = log2(max(lum, 1e-5f));
+            float shW = 1.0f - smoothstep(-6.4f, -1.5f, logL);
+            float toeGuard = smoothstep(-10.2f, -7.2f, logL);
+            float hiW = smoothstep(-1.4f, 0.0f, logL);
+            float gainEV = smartEv + smartShadow * shW * toeGuard + smartHighlight * hiW;
+            lin *= exp2(gainEV);
+
+            // Shadow chroma noise guard inside strongly lifted shadows.
+            float liftAmt = clamp((gainEV - smartEv) / 1.6f, 0.0f, 1.0f) * shW;
+            if (liftAmt > 0.001f) {
+                float lumaAfter = dot(lin, float3(0.2126f, 0.7152f, 0.0722f));
+                lin = mix(float3(lumaAfter), lin, 1.0f - 0.14f * liftAmt);
+            }
+
+            // Soft highlight shoulder above 0.90 linear before 3D LUT lookup.
+            lin = softSmartShoulder(lin);
+        }
         rgb = linearToSrgb(lin);
     }
 

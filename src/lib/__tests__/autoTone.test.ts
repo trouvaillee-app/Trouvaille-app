@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { computeAutoTone } from "@/lib/autoTone";
+import { computeAutoTone, getSmartLightScale } from "@/lib/autoTone";
+import { computeFilmPixelTransform } from "@/lib/filmEngine";
+import { createDefaultRecipe, getFilmStock } from "@/lib/filmStocks";
 
 function makeSolidBuffer(w: number, h: number, r: number, g: number, b: number): Uint8ClampedArray {
   const buf = new Uint8ClampedArray(w * h * 4);
@@ -110,5 +112,91 @@ describe("computeAutoTone", () => {
     });
     expect(manualOffset.ev).toBe(0);
     expect(manualOffset.shadows).toBe(0);
+    expect(manualOffset.smartEv).toBe(0);
+    expect(manualOffset.smartShadow).toBe(0);
+  });
+
+  it("rescues dark backlit bimodal scenes with strong smartShadow & highlight guard without grey-haze black lift", () => {
+    const w = 64;
+    const h = 64;
+    // Simulate RAW-1 backlit scene: bright overcast sky top 35% (225), dark foreground/subject bottom 65% (34)
+    const rgba = makeSolidBuffer(w, h, 34, 34, 34);
+    for (let y = 0; y < Math.floor(h * 0.35); y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        rgba[idx] = 225;
+        rgba[idx + 1] = 228;
+        rgba[idx + 2] = 232;
+      }
+    }
+    const tone = computeAutoTone(rgba, w, h, { flashFired: false, frontCamera: false });
+    expect(tone.version).toBe(2);
+    expect(tone.sceneProfile).toBe("backlit");
+    expect(tone.smartShadow).toBeGreaterThan(1.2);
+    expect(tone.smartHighlight).toBeLessThan(-0.3);
+    expect(tone.localContrast).toBeGreaterThan(0.15);
+
+    // Pre-LUT Smart Adaptive lifts shadowed subject cleanly while toeGuard keeps pure black [0,0,0] anchored!
+    const stock = getFilmStock("portra-atelier");
+    const baseRecipe = { ...createDefaultRecipe("portra-atelier", false), grain: 0, vignette: 0 };
+    const smartOn = { ...baseRecipe, autoTone: tone, autoToneEnabled: true };
+    const smartOff = { ...baseRecipe, autoTone: tone, autoToneEnabled: false };
+
+    const subjOff = computeFilmPixelTransform(42, 42, 42, 0.5, 0.5, smartOff, stock, 1, false);
+    const subjOn = computeFilmPixelTransform(42, 42, 42, 0.5, 0.5, smartOn, stock, 1, false);
+    expect(subjOn[0]).toBeGreaterThan(subjOff[0] + 18);
+
+    // Pure black stays pinned (zero milky grey fog!)
+    const blkOff = computeFilmPixelTransform(0, 0, 0, 0.5, 0.5, smartOff, stock, 1, false);
+    const blkOn = computeFilmPixelTransform(0, 0, 0, 0.5, 0.5, smartOn, stock, 1, false);
+    expect(Math.abs(blkOn[0] - blkOff[0])).toBeLessThanOrEqual(2);
+  });
+
+  it("distinguishes chiaroscuro portraits (lit subject in dark room) from backlit silhouettes and leaves well-exposed scenes alone", () => {
+    const w = 64;
+    const h = 64;
+    // Chiaroscuro portrait: bright lit shirt/subject in center-bottom + bright window panes, dark timber surroundings
+    const chiaroscuro = makeSolidBuffer(w, h, 24, 24, 24);
+    for (let y = 0; y < 14; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        chiaroscuro[idx] = 220;
+        chiaroscuro[idx + 1] = 220;
+        chiaroscuro[idx + 2] = 220;
+      }
+    }
+    for (let y = 26; y < 56; y++) {
+      for (let x = 20; x < 44; x++) {
+        const idx = (y * w + x) * 4;
+        chiaroscuro[idx] = 195;
+        chiaroscuro[idx + 1] = 190;
+        chiaroscuro[idx + 2] = 185;
+      }
+    }
+    const chTone = computeAutoTone(chiaroscuro, w, h, { flashFired: false, frontCamera: false });
+
+    // Backlit silhouette (same bright top, dark center)
+    const silhouette = makeSolidBuffer(w, h, 24, 24, 24);
+    for (let y = 0; y < 14; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        silhouette[idx] = 220;
+        silhouette[idx + 1] = 220;
+        silhouette[idx + 2] = 220;
+      }
+    }
+    const silTone = computeAutoTone(silhouette, w, h, { flashFired: false, frontCamera: false });
+    expect(chTone.smartShadow!).toBeLessThan(silTone.smartShadow! - 0.35);
+
+    // Well-exposed scene: zero false lift
+    const well = makeSolidBuffer(w, h, 130, 130, 130);
+    const wellTone = computeAutoTone(well, w, h, { flashFired: false, frontCamera: false });
+    expect(wellTone.smartEv).toBe(0);
+    expect(wellTone.smartShadow).toBe(0);
+    expect(wellTone.sceneProfile).toBe("normal");
+
+    // Stock scaling: monochrome & high-punch stocks attenuate smartShadow cleanly
+    expect(getSmartLightScale(getFilmStock("noir-800"))).toBeLessThan(0.85);
+    expect(getSmartLightScale(getFilmStock("portra-atelier"))).toBe(1);
   });
 });

@@ -5,8 +5,8 @@ import { Share } from "@capacitor/share";
 import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, CircleDot, Contrast, Crop, Download, Droplet, Focus, Layers2, Maximize2, Minimize2, Palette, Pause, Play, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload, Volume2, VolumeX, X } from "lucide-react";
 import type { ExportFormat, FilmMoodId, FilmStockId, FilmToneId, RecipeCrop, RecipeValues, RollPhotoItem, SavedLookPreset, VideoMediaMeta } from "@/types";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock, getStocksForTab } from "@/lib/filmStocks";
-import { FILM_MOODS, getFilmMood } from "@/lib/filmMoods";
-import { FILM_TONES } from "@/lib/filmTones";
+import { ACTIVE_FINISHING_WASHES, getFilmMood } from "@/lib/filmMoods";
+import { analyzeAutoTone } from "@/lib/autoTone";
 import {
   createLayeredLookRecipe,
   createLookRecipe,
@@ -16,14 +16,14 @@ import {
   updateLookLayers,
   type CameraLook,
 } from "@/lib/cameraLooks";
-import { bakeNativePreviewLook, formatFilmDateStamp, getEffectiveCropDimensions, isFullCropRect, renderFilmFrameToCanvas, renderPhotoForExport, STANDARD_PHOTO_EXPORT_EDGE } from "@/lib/filmEngine";
+import { bakeNativePreviewLook, formatFilmDateStamp, getEffectiveCropDimensions, isFullCropRect, loadSubjectMaskImage, renderFilmFrameToCanvas, renderPhotoForExport, STANDARD_PHOTO_EXPORT_EDGE } from "@/lib/filmEngine";
 import { saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
 import { captureAudioStreamFromVideo, getSupportedVideoMimeTypes, VIDEO_RECORDING_BITRATE_BPS } from "@/lib/cameraRecording";
 import { compositeVideoFrame, formatVideoDuration, videoRaster } from "@/lib/videoExposure";
 import { resolveVideoPlaybackUrl } from "@/lib/videoStorage";
 import { appendFrame, beginExport, cancelExport, exportGradedVideoNative, finishExport, isNativeSinglePassVideoExportAvailable, isNativeVideoExportAvailable } from "@/lib/nativeVideoExport";
 import { encodeLut33ToBase64, parseCubeLutFile } from "@/lib/cubeLutParser";
-import { DEFAULT_OPTICS_INTENSITY, FILM_OPTIC_GROUPS, getOpticsSeed, NEW_OPTICS_INTENSITY, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
+import { DEFAULT_OPTICS_INTENSITY, FILM_OPTIC_GROUPS, getOpticDefaultIntensity, getOpticsSeed, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
 import { triggerMechanicalDetent, triggerSelectionHaptic } from "@/lib/haptics";
 import { playDialTick } from "@/lib/soundEffects";
 import { FilmCanvas } from "./FilmCanvas";
@@ -64,13 +64,13 @@ function grainSizeToSlider(scale: number): number {
 }
 
 const filmTabStocks = getStocksForTab("film");
-const moodTabStocks = getStocksForTab("mood");
-const toneTabStocks = getStocksForTab("tone");
+const cinemaTabStocks = getStocksForTab("cinema");
+const bwTabStocks = getStocksForTab("bw");
 const stockPreviewRecipes = new Map<FilmStockId, RecipeValues>(
   FILM_STOCKS.map((film) => [film.id, createDefaultRecipe(film.id, false)]),
 );
 const originalPreview = createLookRecipe("aster-400", { kind: "original" }, false);
-const filmSections = ["Film", "Mood", "Tones", "LUTs"] as const;
+const filmSections = ["Film", "Cinema", "B&W", "Optics", "Saved"] as const;
 const MAX_HISTORY = 25;
 
 export function DevelopScreen({
@@ -120,7 +120,7 @@ export function DevelopScreen({
   const [localVideoMeta, setLocalVideoMeta] = useState<Partial<VideoMediaMeta>>({});
   const [hudMinimized, setHudMinimized] = useState(false);
   const [customStampDate, setCustomStampDate] = useState<string>();
-  const [washGroup, setWashGroup] = useState<"mood" | "tone">(() => (photo.recipe.tone && !photo.recipe.mood ? "tone" : "mood"));
+  const [autoAnalyzing, setAutoAnalyzing] = useState(false);
   const [past, setPast] = useState<RecipeValues[]>([]);
   const [future, setFuture] = useState<RecipeValues[]>([]);
   const filmstripRef = useRef<HTMLDivElement>(null);
@@ -608,7 +608,7 @@ export function DevelopScreen({
   const [original, setOriginal] = useState(false);
   const [stockPicker, setStockPicker] = useState(false);
   const [filmSection, setFilmSection] = useState<(typeof filmSections)[number]>("Film");
-  const [opticCategory, setOpticCategory] = useState<ActiveFilmOpticCategory>();
+  const [opticCategory, setOpticCategory] = useState<ActiveFilmOpticCategory>("leak");
   const [cropOpen, setCropOpen] = useState(false);
   const [stampOpen, setStampOpen] = useState(false);
   const sliderTapRef = useRef(0);
@@ -767,6 +767,7 @@ export function DevelopScreen({
       datePosition: recipe.datePosition,
       flashFired: recipe.flashFired,
       autoTone: recipe.autoTone,
+      ...(recipe.autoToneEnabled !== undefined ? { autoToneEnabled: recipe.autoToneEnabled } : {}),
     });
     void triggerSelectionHaptic();
   };
@@ -780,8 +781,50 @@ export function DevelopScreen({
     crop: recipe.crop,
     flashFired: recipe.flashFired,
     autoTone: recipe.autoTone,
+    ...(recipe.autoToneEnabled !== undefined ? { autoToneEnabled: recipe.autoToneEnabled } : {}),
     opticsSeed: recipe.opticsSeed ?? getOpticsSeed(photo.id),
   });
+
+  const effectiveAutoTone = recipe.autoTone ?? photo.autoTone;
+  const smartAutoActive = Boolean(effectiveAutoTone) && recipe.autoToneEnabled !== false;
+
+  const handleToggleSmartAuto = async () => {
+    if (autoAnalyzing) return;
+    setOriginal(false);
+    if (smartAutoActive) {
+      commitRecipe({ ...recipe, autoToneEnabled: false });
+      void triggerSelectionHaptic();
+      return;
+    }
+    if (effectiveAutoTone) {
+      commitRecipe({ ...recipe, autoTone: effectiveAutoTone, autoToneEnabled: true });
+      void triggerSelectionHaptic();
+      return;
+    }
+    // On-demand Smart Light analysis for older Roll items lacking autoTone
+    setAutoAnalyzing(true);
+    try {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.src = photo.originalDataUrl;
+      await img.decode();
+      const maskImg = photo.subjectMaskDataUrl
+        ? await loadSubjectMaskImage(photo.subjectMaskDataUrl).catch(() => undefined)
+        : undefined;
+      const computed = analyzeAutoTone(img, maskImg, {
+        flashFired: Boolean(recipe.flashFired),
+        frontCamera: false,
+      });
+      if (computed) {
+        commitRecipe({ ...recipe, autoTone: computed, autoToneEnabled: true });
+        void triggerSelectionHaptic();
+      }
+    } catch {
+      // Keep photo untouched if decode fails
+    } finally {
+      setAutoAnalyzing(false);
+    }
+  };
 
   const handleImportCube = async (file: File) => {
     try {
@@ -807,10 +850,12 @@ export function DevelopScreen({
   const switchStock = (id: FilmStockId) => {
     setOriginal(false);
     if (!dualPreset) {
-      if (recipe.engineVersion !== 3 || id !== recipe.stock || !stockLook || recipe.mood || recipe.tone || recipe.customLutData) {
+      if (recipe.engineVersion !== 3 || id !== recipe.stock || !stockLook || recipe.customLutData) {
         const nextBase = createDefaultRecipe(id, recipe.dateStamp);
         commitRecipe(withPreservedMetadata({
           ...nextBase,
+          ...(recipe.mood ? { mood: recipe.mood } : {}),
+          ...(recipe.tone ? { tone: recipe.tone } : {}),
           optics: recipe.optics,
           opticsIntensity: recipe.opticsIntensity,
         }));
@@ -824,13 +869,23 @@ export function DevelopScreen({
     void triggerSelectionHaptic();
   };
 
-  const openStockPicker = () => {
-    if (recipe.customLutData) setFilmSection("LUTs");
-    else if (stockLook && moodTabStocks.some((s) => s.id === recipe.stock)) setFilmSection("Mood");
-    else if (stockLook && toneTabStocks.some((s) => s.id === recipe.stock)) setFilmSection("Tones");
-    else setFilmSection("Film");
-    if (recipe.tone && !recipe.mood) setWashGroup("tone");
-    else if (recipe.mood) setWashGroup("mood");
+  const openStockPicker = (targetSection?: (typeof filmSections)[number]) => {
+    if (targetSection) {
+      setFilmSection(targetSection);
+    } else if (recipe.customLutData) {
+      setFilmSection("Saved");
+    } else if (stockLook && cinemaTabStocks.some((s) => s.id === recipe.stock)) {
+      setFilmSection("Cinema");
+    } else if (stockLook && bwTabStocks.some((s) => s.id === recipe.stock)) {
+      setFilmSection("B&W");
+    } else {
+      setFilmSection("Film");
+    }
+    if (targetSection === "Optics") {
+      if (recipe.optics?.flare && !recipe.optics?.leak) setOpticCategory("flare");
+      else if (recipe.optics?.lens && !recipe.optics?.leak) setOpticCategory("lens");
+      else setOpticCategory("leak");
+    }
     setStockPicker(true);
   };
 
@@ -851,7 +906,7 @@ export function DevelopScreen({
         if (togglingOff) delete next.mood;
         else {
           next.mood = wash.id;
-          if (!dualPreset) delete next.tone;
+          delete next.tone;
         }
         commitRecipe(next);
       } else {
@@ -870,7 +925,7 @@ export function DevelopScreen({
       if (togglingOff) delete next.tone;
       else {
         next.tone = wash.id;
-        if (!dualPreset) delete next.mood;
+        delete next.mood;
       }
       commitRecipe(next);
     } else {
@@ -895,10 +950,12 @@ export function DevelopScreen({
   };
 
   const previewOptic = (id?: FilmOpticId): RecipeValues => {
-    if (!opticCategory) return recipe;
     const next = selectOpticLayer(activeLayers, opticCategory, id, dualPreset);
-    const strength = recipe.optics ? opticsIntensity : NEW_OPTICS_INTENSITY;
-    const { base, mood, tone, optics } = createLayeredLookRecipe(photo.recipe.stock, next, recipe.dateStamp, strength);
+    const sameActive = id !== undefined && recipe.optics?.[opticCategory] === id;
+    const strength = id
+      ? (sameActive ? opticsIntensity : getOpticDefaultIntensity(id))
+      : opticsIntensity;
+    const { base, mood, tone, optics } = createLayeredLookRecipe(recipe.stock, next, recipe.dateStamp, strength);
     return {
       ...recipe,
       base,
@@ -1048,7 +1105,7 @@ export function DevelopScreen({
               type="button"
               className="liquid-glass liquid-pill develop-look-pill"
               aria-label={`Film settings: ${displayedLook}`}
-              onClick={openStockPicker}
+              onClick={() => openStockPicker()}
             >
               <span className="develop-emulsion-dot" data-original={originalLook ? "" : undefined} aria-hidden="true" />
               <span>{recipe.customLutName ?? displayedLook}</span>
@@ -1155,25 +1212,42 @@ export function DevelopScreen({
           {savedDirectNotice && !savingDirect && <p className="editor-note text-center" role="status">{savedDirectNotice}</p>}
 
           <div className="develop-utility-row" role="group" aria-label="Preview controls">
-            <button
-              type="button"
-              className="liquid-glass develop-utility-pill is-compare"
-              aria-label="Compare with original"
-              aria-pressed={original}
-              onPointerDown={(event) => {
-                if (event.button !== 0) return;
-                event.currentTarget.setPointerCapture(event.pointerId);
-                setOriginal(true);
-              }}
-              onLostPointerCapture={() => setOriginal(false)}
-              onPointerUp={() => setOriginal(false)}
-              onPointerCancel={() => setOriginal(false)}
-              onBlur={() => setOriginal(false)}
-              onClick={(event) => { if (event.detail === 0) setOriginal(!original); }}
-            >
-              <Contrast size={14} strokeWidth={1.85} aria-hidden="true" />
-              <span>Original</span>
-            </button>
+            <div className="develop-utility-group">
+              <button
+                type="button"
+                className="liquid-glass develop-utility-pill is-compare"
+                aria-label="Compare with original"
+                aria-pressed={original}
+                onPointerDown={(event) => {
+                  if (event.button !== 0) return;
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  setOriginal(true);
+                }}
+                onLostPointerCapture={() => setOriginal(false)}
+                onPointerUp={() => setOriginal(false)}
+                onPointerCancel={() => setOriginal(false)}
+                onBlur={() => setOriginal(false)}
+                onClick={(event) => { if (event.detail === 0) setOriginal(!original); }}
+              >
+                <Contrast size={14} strokeWidth={1.85} aria-hidden="true" />
+                <span>Original</span>
+              </button>
+
+              {!isVideo && (
+                <button
+                  type="button"
+                  className="liquid-glass develop-utility-pill is-auto"
+                  aria-label="Smart Light Auto Enhance"
+                  aria-pressed={smartAutoActive}
+                  disabled={autoAnalyzing}
+                  onClick={() => void handleToggleSmartAuto()}
+                >
+                  <Sparkles size={13} strokeWidth={1.85} aria-hidden="true" />
+                  <span>Auto</span>
+                  <span className="develop-auto-dot" aria-hidden="true" />
+                </button>
+              )}
+            </div>
 
             {isVideo && (
               <button
@@ -1473,9 +1547,9 @@ export function DevelopScreen({
                   type="button"
                   className="develop-param-chip"
                   aria-label="Optics & light leaks"
-                  aria-pressed={Boolean(opticCategory)}
+                  aria-pressed={stockPicker && filmSection === "Optics"}
                   data-modified={hasActiveOptics ? "" : undefined}
-                  onClick={() => { setOpticCategory("leak"); void triggerSelectionHaptic(); }}
+                  onClick={() => { openStockPicker("Optics"); void triggerSelectionHaptic(); }}
                 >
                   <Aperture size={12} strokeWidth={1.8} aria-hidden="true" />
                   <span>Optics</span>
@@ -1565,227 +1639,167 @@ export function DevelopScreen({
           onClose={() => setStockPicker(false)}
         >
           <div className="develop-film-sections" role="group" aria-label="Film settings categories">
-            {filmSections.map((section) => (
-              <button type="button" key={section} aria-pressed={section === filmSection} onClick={() => {
-                setFilmSection(section);
-                void triggerSelectionHaptic();
-              }}>{section}</button>
-            ))}
-          </div>
-          {dualPreset && (
-            <p className="editor-note">Dual preset active · {displayedLook}</p>
-          )}
-          {filmSection === "Film" && (
-            <div key="film" className="capture-film-picker capture-stock-strip" role="group" aria-label="Film stocks">
-              <button type="button" aria-pressed={originalLook} onClick={() => changeLook({ kind: "original" })}>
-                <span className="capture-film-thumbnail">
-                  <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={originalPreview} targetWidth={126} targetHeight={160} />
-                </span>
-                <span>Original</span>
-              </button>
-              {filmTabStocks.map((film) => {
-                const active = stockLook && recipe.stock === film.id;
-                const badge = active ? getLayerBadge((layer) => layer.kind === "stock") : undefined;
-                const previewRecipe = stockPreviewRecipes.get(film.id) ?? createDefaultRecipe(film.id, false);
-                return (
-                  <button
-                    key={film.id}
-                    type="button"
-                    aria-pressed={active}
-                    aria-label={`${film.name} ${film.iso}`}
-                    onClick={() => switchStock(film.id)}
-                  >
-                    <span className="capture-film-thumbnail">
-                      <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={previewRecipe} targetWidth={126} targetHeight={160} />
-                      {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
-                    </span>
-                    <span>{film.name}</span>
-                    <small>{film.iso}</small>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {filmSection === "Mood" && (
-            <div key="mood" className="capture-film-picker capture-stock-strip" role="group" aria-label="Mood film stocks">
-              <button type="button" aria-pressed={originalLook} onClick={() => changeLook({ kind: "original" })}>
-                <span className="capture-film-thumbnail">
-                  <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={originalPreview} targetWidth={126} targetHeight={160} />
-                </span>
-                <span>Original</span>
-              </button>
-              {moodTabStocks.map((film) => {
-                const active = stockLook && recipe.stock === film.id;
-                const badge = active ? getLayerBadge((layer) => layer.kind === "stock") : undefined;
-                const previewRecipe = stockPreviewRecipes.get(film.id) ?? createDefaultRecipe(film.id, false);
-                return (
-                  <button
-                    key={film.id}
-                    type="button"
-                    aria-pressed={active}
-                    aria-label={`${film.name} ${film.iso}`}
-                    onClick={() => switchStock(film.id)}
-                  >
-                    <span className="capture-film-thumbnail">
-                      <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={previewRecipe} targetWidth={126} targetHeight={160} />
-                      {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
-                    </span>
-                    <span>{film.name}</span>
-                    <small>{film.iso}</small>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {filmSection === "Tones" && (
-            <div key="tone" className="capture-film-picker capture-stock-strip" role="group" aria-label="Tone film stocks">
-              <button type="button" aria-pressed={originalLook} onClick={() => changeLook({ kind: "original" })}>
-                <span className="capture-film-thumbnail">
-                  <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={originalPreview} targetWidth={126} targetHeight={160} />
-                </span>
-                <span>Original</span>
-              </button>
-              {toneTabStocks.map((film) => {
-                const active = stockLook && recipe.stock === film.id;
-                const badge = active ? getLayerBadge((layer) => layer.kind === "stock") : undefined;
-                const previewRecipe = stockPreviewRecipes.get(film.id) ?? createDefaultRecipe(film.id, false);
-                return (
-                  <button
-                    key={film.id}
-                    type="button"
-                    aria-pressed={active}
-                    aria-label={`${film.name} ${film.iso}`}
-                    onClick={() => switchStock(film.id)}
-                  >
-                    <span className="capture-film-thumbnail">
-                      <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={previewRecipe} targetWidth={126} targetHeight={160} />
-                      {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
-                    </span>
-                    <span>{film.name}</span>
-                    <small>{film.iso}</small>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {filmSection !== "LUTs" && (
-            <div className="finishing-wash-section" role="region" aria-label="Finishing Wash optional modifier">
-              <div className="finishing-wash-head">
-                <div className="finishing-wash-title">
-                  <span>Finishing Wash</span>
-                  <small>Optional layer</small>
-                </div>
-                <div className="finishing-wash-tabs" role="group" aria-label="Finishing wash type">
-                  <button
-                    type="button"
-                    aria-pressed={washGroup === "mood"}
-                    data-active-layer={recipe.mood ? "" : undefined}
-                    onClick={() => { setWashGroup("mood"); void triggerSelectionHaptic(); }}
-                  >
-                    Moods
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={washGroup === "tone"}
-                    data-active-layer={recipe.tone ? "" : undefined}
-                    onClick={() => { setWashGroup("tone"); void triggerSelectionHaptic(); }}
-                  >
-                    Tints
-                  </button>
-                </div>
-              </div>
-              <div className="finishing-wash-strip" role="group" aria-label={washGroup === "mood" ? "Atmosphere moods" : "Finishing tints"}>
+            {filmSections.map((section) => {
+              const hasSectionActive = section === "Film"
+                ? stockLook && filmTabStocks.some((s) => s.id === recipe.stock)
+                : section === "Cinema"
+                  ? stockLook && cinemaTabStocks.some((s) => s.id === recipe.stock)
+                  : section === "B&W"
+                    ? stockLook && bwTabStocks.some((s) => s.id === recipe.stock)
+                    : section === "Optics"
+                      ? hasActiveOptics
+                      : Boolean(recipe.customLutData);
+              return (
                 <button
                   type="button"
-                  className="finishing-wash-pill"
-                  aria-pressed={!recipe.mood && !recipe.tone}
-                  onClick={() => applyFinishingWash({ kind: "none" })}
+                  key={section}
+                  aria-pressed={section === filmSection}
+                  data-active-layer={hasSectionActive ? "" : undefined}
+                  onClick={() => {
+                    setFilmSection(section);
+                    void triggerSelectionHaptic();
+                  }}
                 >
-                  None
+                  {section}
                 </button>
-                {washGroup === "mood"
-                  ? FILM_MOODS.map((mood) => (
-                      <button
-                        key={mood.id}
-                        type="button"
-                        className="finishing-wash-pill"
-                        aria-pressed={recipe.mood === mood.id}
-                        onClick={() => applyFinishingWash({ kind: "mood", id: mood.id })}
-                      >
-                        {mood.name}
-                      </button>
-                    ))
-                  : FILM_TONES.map((tone) => (
-                      <button
-                        key={tone.id}
-                        type="button"
-                        className="finishing-wash-pill"
-                        aria-pressed={recipe.tone === tone.id}
-                        onClick={() => applyFinishingWash({ kind: "tone", id: tone.id })}
-                      >
-                        {tone.name}
-                      </button>
-                    ))}
+              );
+            })}
+          </div>
+          {dualPreset && (
+            <p className="editor-note">Multi-layer active · {displayedLook}</p>
+          )}
+          {(filmSection === "Film" || filmSection === "Cinema" || filmSection === "B&W") && (
+            <>
+              <div
+                key={filmSection}
+                className="capture-film-picker capture-stock-strip"
+                role="group"
+                aria-label={filmSection === "Film" ? "Film stocks" : filmSection === "Cinema" ? "Cinema film stocks" : "Black and white film stocks"}
+              >
+                <button type="button" aria-pressed={originalLook} onClick={() => changeLook({ kind: "original" })}>
+                  <span className="capture-film-thumbnail">
+                    <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={originalPreview} targetWidth={126} targetHeight={160} />
+                  </span>
+                  <span>Original</span>
+                </button>
+                {(filmSection === "Film" ? filmTabStocks : filmSection === "Cinema" ? cinemaTabStocks : bwTabStocks).map((film) => {
+                  const active = stockLook && recipe.stock === film.id;
+                  const badge = active ? getLayerBadge((layer) => layer.kind === "stock") : undefined;
+                  const previewRecipe = stockPreviewRecipes.get(film.id) ?? createDefaultRecipe(film.id, false);
+                  return (
+                    <button
+                      key={film.id}
+                      type="button"
+                      aria-pressed={active}
+                      aria-label={`${film.name} ${film.iso}`}
+                      onClick={() => switchStock(film.id)}
+                    >
+                      <span className="capture-film-thumbnail">
+                        <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={previewRecipe} targetWidth={126} targetHeight={160} />
+                        {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
+                      </span>
+                      <span>{film.name}</span>
+                      <small>{film.iso}</small>
+                    </button>
+                  );
+                })}
               </div>
-            </div>
+
+              <div className="finishing-wash-section" role="region" aria-label="Wash optional modifier">
+                <div className="finishing-wash-head">
+                  <div className="finishing-wash-title">
+                    <span>Wash</span>
+                    <small>{recipe.mood || recipe.tone ? "Layered" : "Optional"}</small>
+                  </div>
+                </div>
+                <div className="finishing-wash-strip" role="group" aria-label="Finishing wash">
+                  <button
+                    type="button"
+                    className="finishing-wash-pill"
+                    aria-pressed={!recipe.mood && !recipe.tone}
+                    onClick={() => applyFinishingWash({ kind: "none" })}
+                  >
+                    None
+                  </button>
+                  {ACTIVE_FINISHING_WASHES.map((wash) => {
+                    const active = wash.kind === "mood"
+                      ? recipe.mood === wash.id
+                      : recipe.tone === wash.id;
+                    return (
+                      <button
+                        key={wash.key}
+                        type="button"
+                        className="finishing-wash-pill"
+                        aria-pressed={active}
+                        onClick={() => applyFinishingWash(
+                          wash.kind === "mood"
+                            ? { kind: "mood", id: wash.id as FilmMoodId }
+                            : { kind: "tone", id: wash.id as FilmToneId },
+                        )}
+                      >
+                        {wash.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
           )}
 
-          {filmSection === "LUTs" && (
-              <div key="luts" className="capture-film-picker capture-stock-strip" role="group" aria-label="Custom LUTs and saved looks">
-                <input
-                  ref={cubeInputRef}
-                  type="file"
-                  accept=".cube,text/plain"
-                  hidden
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    event.target.value = "";
-                    if (file) void handleImportCube(file);
-                  }}
-                />
-                <button type="button" onClick={() => cubeInputRef.current?.click()}>
-                  <span className="capture-film-thumbnail grid place-content-center">
-                    <Upload size={18} aria-hidden="true" />
-                  </span>
-                  <span>Import .cube</span>
-                </button>
-                {savedLooks.map((item) => (
-                  <button key={item.id} type="button" onClick={() => applySaved(item)}>
-                    <span className="capture-film-thumbnail">
-                      <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={item.recipe} targetWidth={126} targetHeight={160} />
-                    </span>
-                    <span>{item.name}</span>
-                  </button>
-                ))}
+          {filmSection === "Optics" && (
+            <>
+              <div className="capture-panel-heading mt-2">
+                <div className="capture-preset-tabs develop-optics-tabs" role="group" aria-label="Optics categories">
+                  {FILM_OPTIC_GROUPS.map(({ id, label: groupLabel }) => (
+                    <button key={id} type="button" aria-pressed={opticCategory === id}
+                      data-active-layer={recipe.optics?.[id] ? "" : undefined}
+                      onClick={() => { setOpticCategory(id); void triggerSelectionHaptic(); }}>{groupLabel}</button>
+                  ))}
+                </div>
               </div>
+              <OpticPresetPicker category={opticCategory} source={photo.originalDataUrl}
+                selected={recipe.optics?.[opticCategory]}
+                strength={recipe.optics?.[opticCategory] ? opticsIntensity : undefined}
+                onStrengthChange={(value) => { setOriginal(false); commitRecipe({ ...recipe, opticsIntensity: value }, true); }}
+                layerBadge={getLayerBadge((layer) => layer.kind === "optic" && layer.category === opticCategory)}
+                getPreviewRecipe={previewOptic}
+                onSelect={(id) => {
+                  setOriginal(false);
+                  commitRecipe(previewOptic(id));
+                  void triggerSelectionHaptic();
+                }} />
+            </>
           )}
-        </GlassSheet>
-      )}
-      {opticCategory && (
-        <GlassSheet title="Optics" onClose={() => setOpticCategory(undefined)}>
-          <div className="capture-panel-heading mt-2">
-            <div className="capture-preset-tabs develop-optics-tabs" role="group" aria-label="Optics categories">
-              {FILM_OPTIC_GROUPS.map(({ id, label }) => (
-                <button key={id} type="button" aria-pressed={opticCategory === id}
-                  data-active-layer={recipe.optics?.[id] ? "" : undefined}
-                  onClick={() => setOpticCategory(id)}>{label}</button>
+
+          {filmSection === "Saved" && (
+            <div key="saved" className="capture-film-picker capture-stock-strip" role="group" aria-label="Saved custom looks">
+              <input
+                ref={cubeInputRef}
+                type="file"
+                accept=".cube,text/plain"
+                hidden
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) void handleImportCube(file);
+                }}
+              />
+              <button type="button" onClick={() => cubeInputRef.current?.click()}>
+                <span className="capture-film-thumbnail grid place-content-center">
+                  <Upload size={18} aria-hidden="true" />
+                </span>
+                <span>Import .cube</span>
+              </button>
+              {savedLooks.map((item) => (
+                <button key={item.id} type="button" onClick={() => applySaved(item)}>
+                  <span className="capture-film-thumbnail">
+                    <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={item.recipe} targetWidth={126} targetHeight={160} />
+                  </span>
+                  <span>{item.name}</span>
+                </button>
               ))}
             </div>
-          </div>
-          <OpticPresetPicker category={opticCategory} source={photo.originalDataUrl}
-            selected={recipe.optics?.[opticCategory]}
-            strength={recipe.optics?.[opticCategory] ? opticsIntensity : undefined}
-            onStrengthChange={(value) => { setOriginal(false); commitRecipe({ ...recipe, opticsIntensity: value }, true); }}
-            layerBadge={getLayerBadge((layer) => layer.kind === "optic" && layer.category === opticCategory)}
-            getPreviewRecipe={previewOptic}
-            onSelect={(id) => {
-              setOriginal(false);
-              commitRecipe(previewOptic(id));
-              void triggerSelectionHaptic();
-            }} />
+          )}
         </GlassSheet>
       )}
       {cropOpen && (

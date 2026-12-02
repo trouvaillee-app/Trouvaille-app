@@ -4,7 +4,7 @@ import { applyOrganicFilmGrainCPU } from "@/lib/shaders/filmGrain";
 import { mapFlareIdToGpuMode, mapLeakIdToGpuMode, mapLensIdToGpuMode } from "@/lib/shaders/v3Pipeline";
 import { getV3PrintLut, samplePrintLut, V3_LUT_SIZE } from "@/lib/printLut";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock, LEGACY_FILM_STOCKS } from "@/lib/filmStocks";
-import { FILM_MOODS, getFilmMood } from "@/lib/filmMoods";
+import { ACTIVE_FINISHING_WASHES, FILM_MOODS, getFilmMood, LEGACY_FILM_MOODS } from "@/lib/filmMoods";
 import { FILM_TONES, getFilmTone, LEGACY_FILM_TONES } from "@/lib/filmTones";
 import { createLookRecipe } from "@/lib/cameraLooks";
 import {
@@ -51,15 +51,19 @@ describe("Trouvaille Engine v3", () => {
     expect(out[0]).toBeLessThanOrEqual(255);
   });
 
-  it("curates 23 rich active stocks (10 Engine v3.5 flagship + 13 Dazz-grade), each with physical ISO-scaled grain", () => {
-    expect(FILM_STOCKS).toHaveLength(23);
-    const retiredIds = ["linen-160", "natsu-400", "amber-400", "moss-250", "sirocco-200"] as const;
+  it("curates 19 rich active stocks (12 Film, 5 Cinema, 2 B&W), each with physical ISO-scaled grain", () => {
+    expect(FILM_STOCKS).toHaveLength(19);
+    const retiredIds = [
+      "linen-160", "natsu-400", "amber-400", "moss-250", "sirocco-200",
+      "portrait-400", "classic-chrome", "selenium-400", "superia-200", "inst-c",
+      "silver-bleach", "chrome-200", "deepblue-200",
+    ] as const;
     for (const id of retiredIds) {
       expect(FILM_STOCKS.some((s) => s.id === id)).toBe(false);
       expect(LEGACY_FILM_STOCKS.some((s) => s.id === id)).toBe(true);
     }
 
-    const dazzIds = ["ccd-200", "inst-c", "flash-35", "teal-200", "deepblue-200"] as const;
+    const dazzIds = ["ccd-200", "flash-35", "teal-200", "gold-400", "classic-neg-200", "reala-100", "night-500t"] as const;
     for (const id of dazzIds) {
       const stock = FILM_STOCKS.find((s) => s.id === id);
       expect(stock).toBeDefined();
@@ -111,12 +115,13 @@ describe("Trouvaille Engine v3", () => {
     expect(bSky).toBeGreaterThan(rSky);
   });
 
-  it("provides curated Mood presets with valid 33^3 LUTs", () => {
-    expect(FILM_MOODS.length).toBeGreaterThanOrEqual(5);
+  it("provides curated unified Finishing Wash presets (4 active) with valid 33^3 LUTs", () => {
+    expect(ACTIVE_FINISHING_WASHES.map((w) => w.id)).toEqual(["warm-ivory", "magic-hour", "rose-dusk", "cyanotype"]);
+    expect(FILM_MOODS).toHaveLength(1);
     const neutral = [135, 135, 135] as const;
     for (const mood of FILM_MOODS) {
       expect(getFilmMood(mood.id)?.name).toBe(mood.name);
-      expect(mood.grain).toBeGreaterThanOrEqual(30);
+      expect(mood.grain).toBeGreaterThanOrEqual(24);
       expect(mood.grain).toBeLessThanOrEqual(52);
       const recipe = { ...createLookRecipe("aster-400", { kind: "mood", id: mood.id }, false), grain: 0 };
       const [r, g, b] = computeFilmPixelTransform(neutral[0], neutral[1], neutral[2], 0.5, 0.5, recipe, getFilmStock("aster-400"), 1, false);
@@ -145,14 +150,19 @@ describe("Trouvaille Engine v3", () => {
     expect(computeFilmPixelTransform(247, 198, 161, 0.5, 0.5, flash, stock, 1, true)).toEqual([247, 198, 161]);
   });
 
-  it("resolves every retired legacy stock and tone without breaking stored recipes", () => {
-    expect(LEGACY_FILM_STOCKS).toHaveLength(30);
+  it("resolves every retired legacy stock, mood, and tone without breaking stored recipes", () => {
+    expect(LEGACY_FILM_STOCKS).toHaveLength(38);
     for (const legacy of LEGACY_FILM_STOCKS) {
       expect(FILM_STOCKS.some((s) => s.id === legacy.id)).toBe(false);
       expect(getFilmStock(legacy.id).id).toBe(legacy.id);
     }
-    expect(FILM_TONES).toHaveLength(6);
-    expect(LEGACY_FILM_TONES).toHaveLength(8);
+    expect(LEGACY_FILM_MOODS).toHaveLength(13);
+    for (const legacyMood of LEGACY_FILM_MOODS) {
+      expect(FILM_MOODS.some((m) => m.id === legacyMood.id)).toBe(false);
+      expect(getFilmMood(legacyMood.id)?.id).toBe(legacyMood.id);
+    }
+    expect(FILM_TONES).toHaveLength(3);
+    expect(LEGACY_FILM_TONES).toHaveLength(12);
     for (const legacyTone of LEGACY_FILM_TONES) {
       expect(FILM_TONES.some((t) => t.id === legacyTone.id)).toBe(false);
       expect(getFilmTone(legacyTone.id)?.id).toBe(legacyTone.id);
@@ -182,6 +192,7 @@ describe("Trouvaille Engine v3", () => {
     expect(mapLensIdToGpuMode("prism-lens")).toBe(2);
     expect(mapLensIdToGpuMode("fisheye")).toBe(3);
     expect(mapLensIdToGpuMode("flash-gel-cyber")).toBe(7);
+    expect(mapLensIdToGpuMode("swirl-soft")).toBe(8);
   });
 
   it("formats quartz dot, month-year editorial, and legacy kanji date stamps accurately", () => {

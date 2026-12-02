@@ -36,15 +36,15 @@ const COLORCHECKER_PATCHES: readonly [number, number, number][] = [
 
 // Looks that intentionally tint the neutral axis (cool shadows / warm light / teal-red print finish)
 const CAST_STOCKS = new Set([
-  "deepblue-200", "teal-200", "gold-100", "chrome-200", "vivid-100", "ccd-200", "inst-c", "flash-35", "superia-200",
-  "cine-2383", "eterna-3513", "tokyo-neg", "halide-800t", "pastel-400h", "koda-64",
+  "deepblue-200", "teal-200", "gold-100", "gold-400", "chrome-200", "vivid-100", "ccd-200", "inst-c", "flash-35", "superia-200",
+  "cine-2383", "eterna-3513", "tokyo-neg", "halide-800t", "night-500t", "pastel-400h", "koda-64",
 ]);
 
 function displayLuma(rgb: readonly number[]): number {
   return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
 }
 
-describe("Trouvaille Film Lab (23 active stocks)", () => {
+describe("Trouvaille Film Lab (19 active stocks)", () => {
   it("defines Film Lab parameters for every active stock", () => {
     for (const stock of FILM_STOCKS) {
       expect(getFilmLabParams(stock.id), `Missing FilmLabParams for ${stock.id}`).toBeDefined();
@@ -209,7 +209,7 @@ describe("Trouvaille Film Lab (23 active stocks)", () => {
     expect(bright[0]).toBeGreaterThan(bright[2]);
   });
 
-  it("eliminates radioactive 195° cyan-band clipping across all 23 active stocks", () => {
+  it("eliminates radioactive 195° cyan-band clipping across all 19 active stocks", () => {
     const cyanPatch = COLORCHECKER_PATCHES[17].map((c) => c / 255); // [8, 133, 161]
     const coastalWater: [number, number, number] = [0.24, 0.62, 0.72];
     const [inL, inA, inB] = srgbToOklab(coastalWater[0], coastalWater[1], coastalWater[2]);
