@@ -12,9 +12,11 @@ export interface VideoPreset {
   defaultFps: VideoCadenceFps;
   gateWeave?: boolean;
   shutterFlicker?: boolean;
+  sprocketHalation?: boolean;
+  chromaBlur?: boolean;
 }
 
-/** Curated analog cinema motion presets built on Engine v3.5 film stocks. */
+/** Curated analog cinema motion presets built on Engine v4 film stocks. */
 export const VIDEO_PRESETS: readonly VideoPreset[] = [
   {
     id: "daylight",
@@ -65,6 +67,28 @@ export const VIDEO_PRESETS: readonly VideoPreset[] = [
     defaultFps: 24,
     gateWeave: false,
     shutterFlicker: false,
+  },
+  {
+    id: "16mm",
+    name: "16mm Reel",
+    shortName: "16mm",
+    description: "24fps cinema emulsion with subtle gate weave, shutter breath & sprocket halation.",
+    stock: "cine-2383",
+    defaultFps: 24,
+    gateWeave: true,
+    shutterFlicker: true,
+    sprocketHalation: true,
+  },
+  {
+    id: "hi8",
+    name: "Hi8 Tape",
+    shortName: "Hi8",
+    description: "Early-2000s analog camcorder CCD color with soft Y/C chroma roll-off & tape flicker.",
+    stock: "ccd-200",
+    defaultFps: 30,
+    gateWeave: false,
+    shutterFlicker: true,
+    chromaBlur: true,
   },
 ] as const;
 

@@ -390,17 +390,71 @@ describe("posterComposer video alignment, paletteCache stability & mixed renderi
     // Both pre-graded video canvas and photo tile were composited
     expect(drawnSources.includes(gradedVideoCanvas)).toBe(true);
     expect(drawnSources.length).toBeGreaterThanOrEqual(4);
-  });
+
+    // 3. Standard Compose renders at 1440px, Pro highRes renders at 3240px (3K), and landscape rotation avoids JPEG re-encode
+    const toDataUrlSpy = vi.spyOn(HTMLCanvasElement.prototype, "toDataURL");
+    const stdDim = await renderComposedPieceToCanvas(
+      outCanvas,
+      {
+        layout: "sprocket-135",
+        aspect: "4:5",
+        title: "",
+        titleFont: "instrument-italic",
+        paperTone: "black",
+        photos: [videoItem],
+        highRes: false,
+      },
+      { gradedVideoFrames: new Map([[videoItem.id, gradedVideoCanvas]]), slotCanvasPool: new Map(), paletteCache: new Map() },
+    );
+    expect(stdDim.width).toBe(1440);
+    expect(stdDim.height).toBe(1800);
+
+    const proDim = await renderComposedPieceToCanvas(
+      outCanvas,
+      {
+        layout: "sprocket-135",
+        aspect: "4:5",
+        title: "",
+        titleFont: "instrument-italic",
+        paperTone: "black",
+        photos: [videoItem],
+        highRes: true,
+      },
+      { gradedVideoFrames: new Map([[videoItem.id, gradedVideoCanvas]]), slotCanvasPool: new Map(), paletteCache: new Map() },
+    );
+    expect(proDim.width).toBe(3240);
+    expect(proDim.height).toBe(4050);
+
+    // Single-slot landscape photo uses lossless canvas rotation (zero JPEG toDataURL re-encode)
+    const landscapePhoto = { ...makePhoto("p-land"), captureRotation: 90 as const };
+    await renderComposedPieceToCanvas(
+      outCanvas,
+      {
+        layout: "sprocket-135",
+        aspect: "4:5",
+        title: "",
+        titleFont: "instrument-italic",
+        paperTone: "black",
+        photos: [landscapePhoto],
+      },
+      { scale: 0.25, slotCanvasPool: new Map(), paletteCache: new Map() },
+    );
+    expect(toDataUrlSpy).not.toHaveBeenCalled();
+  }, 15_000);
 });
 
 describe("videoPresets, videoExposure & cameraRecording cinema specs", () => {
   it("exposes cinema aspects (16:9, 2.39:1) for video only and computes even H.264 sizes", () => {
     expect(VIDEO_ASPECT_CHOICES).toContain("16:9");
     expect(VIDEO_ASPECT_CHOICES).toContain("2.39:1");
+    expect(PHOTO_ASPECT_CHOICES).toContain("3:2");
+    expect(PHOTO_ASPECT_CHOICES).toContain("65:24");
     expect(PHOTO_ASPECT_CHOICES).not.toContain("16:9");
     expect(PHOTO_ASPECT_CHOICES).not.toContain("2.39:1");
     expect(VIDEO_ASPECT_RATIOS["16:9"]).toBeCloseTo(16 / 9, 5);
     expect(VIDEO_ASPECT_RATIOS["2.39:1"]).toBeCloseTo(2.39, 5);
+    expect(VIDEO_ASPECT_RATIOS["3:2"]).toBeCloseTo(1.5, 5);
+    expect(VIDEO_ASPECT_RATIOS["65:24"]).toBeCloseTo(65 / 24, 5);
 
     const widescreen = videoSizeForAspect("16:9", 9 / 16, 1920);
     expect(widescreen.width).toBe(1920);
@@ -424,7 +478,7 @@ describe("videoPresets, videoExposure & cameraRecording cinema specs", () => {
     expect(Math.abs(super8Motion.flickerDelta)).toBeGreaterThan(0);
   });
 
-  it("provides curated analog cinema video presets including Super-8 18fps weave & flicker", () => {
+  it("provides curated analog cinema video presets including Super-8 18fps, 16mm 24fps, and Hi8 Tape", () => {
     expect(VIDEO_CADENCES.map((c) => c.fps)).toEqual([18, 24, 30]);
     expect(VIDEO_PRESETS.map((p) => p.id)).toEqual([
       "daylight",
@@ -432,12 +486,25 @@ describe("videoPresets, videoExposure & cameraRecording cinema specs", () => {
       "super8",
       "compact",
       "noir",
+      "16mm",
+      "hi8",
     ]);
     const super8 = getVideoPreset("super8");
     expect(super8.defaultFps).toBe(18);
     expect(super8.gateWeave).toBe(true);
     expect(super8.shutterFlicker).toBe(true);
     expect(createVideoPresetRecipe(super8).stock).toBe(super8.stock);
+
+    const reel16 = getVideoPreset("16mm");
+    expect(reel16.defaultFps).toBe(24);
+    expect(reel16.gateWeave).toBe(true);
+    expect(reel16.shutterFlicker).toBe(true);
+    expect(reel16.sprocketHalation).toBe(true);
+
+    const hi8 = getVideoPreset("hi8");
+    expect(hi8.defaultFps).toBe(30);
+    expect(hi8.stock).toBe("ccd-200");
+    expect(hi8.chromaBlur).toBe(true);
   });
 
   it("prefers H.264 High Profile codec and configures 12 Mbps recording bitrate", async () => {

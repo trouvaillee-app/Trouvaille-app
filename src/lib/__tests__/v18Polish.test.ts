@@ -71,8 +71,9 @@ describe("v1.8 Polish: Poetic 1-Word Stocks, Dynamic Frame Slots & Real Template
     const activeIds = new Set(FILM_STOCKS.map((stock) => stock.id));
     expect(uniqueIds).toEqual(activeIds);
 
+    expect(film.map((s) => s.name)).toContain("Verdant");
     expect(mood.map((s) => s.name)).toEqual(["Vesper", "Ephemeral", "Argent", "Mirage", "Umbra"]);
-    expect(tone.map((s) => s.name)).toEqual(["Limerence", "Verdant", "Apricity", "Lucid", "Vermilion"]);
+    expect(tone.map((s) => s.name)).toEqual(["Limerence", "Luster", "Apricity", "Lucid", "Vermilion"]);
   });
 
   it("unlocks dynamic multi-photo bounds and valid 0..1 slot rects for calendar-recap, contact-sheet, polaroid-pinboard, and binder-9", () => {

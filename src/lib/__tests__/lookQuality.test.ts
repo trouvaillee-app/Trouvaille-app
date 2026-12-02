@@ -141,7 +141,7 @@ describe("anti-dull look quality gates", () => {
     expect(FILM_TONES.length).toBeLessThanOrEqual(9);
   });
 
-  it("gives every film stock and mood a visible built-in grain like 35mm / Dazz", () => {
+  it("gives every film stock physical ISO-differentiated silver-halide grain and visible mood grain", () => {
     const sigmaFor = (grain: number, grainSize: number, colorGrain: number): number => {
       const vals: number[] = [];
       for (let y = 0; y < 48; y++) {
@@ -154,11 +154,19 @@ describe("anti-dull look quality gates", () => {
       const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
       return Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / vals.length);
     };
+    const sigmas = new Map<string, number>();
     for (const s of FILM_STOCKS) {
       const sigma = sigmaFor(s.defaultGrain, s.grainSize, s.monochrome ? 0 : s.colorGrain ?? 0.2);
-      expect(sigma, `${s.id} grain sigma ${sigma.toFixed(2)}/255`).toBeGreaterThan(3.2);
+      sigmas.set(s.id, sigma);
+      // Fine-grain ISO 50/64/100 & CCD sit gently above 1.2/255 while ISO 400-800 scale up toward 13/255
+      const minSigma = s.defaultGrain <= 24 ? 1.2 : 3.2;
+      expect(sigma, `${s.id} grain sigma ${sigma.toFixed(2)}/255`).toBeGreaterThan(minSigma);
       expect(sigma, `${s.id} grain sigma ${sigma.toFixed(2)}/255`).toBeLessThan(13);
     }
+    // Real ISO differentiation: ISO 50 (Vellum) < ISO 100 (Apricity) < ISO 400 (Reverie) < ISO 800 (Umbra)
+    expect(sigmas.get("silver-50")!).toBeLessThan(sigmas.get("gold-100")!);
+    expect(sigmas.get("gold-100")!).toBeLessThan(sigmas.get("aster-400")!);
+    expect(sigmas.get("aster-400")!).toBeLessThan(sigmas.get("noir-800")!);
     for (const m of FILM_MOODS) {
       const sigma = sigmaFor(m.grain, m.grainSize, m.colorGrain);
       expect(sigma, `${m.id} grain sigma ${sigma.toFixed(2)}/255`).toBeGreaterThan(3.2);

@@ -1,6 +1,7 @@
 import type { FilmMoodId, FilmStockSpec, FilmToneId, RecipeValues } from "@/types";
 import tableBase64 from "../assets/print-tables.b64?raw";
 import { evaluateFilmLab, getFilmLabParams, getMoodLabParams, getToneLabParams } from "./filmLab";
+import { float32ToHalfFloat } from "./shaders/glContext";
 
 // DAEDAL's display-referred 17³ CC0 color tables (resampled smoothly to 33³ for Engine v3).
 // See docs/camera-rendering-plan.md for sources and license.
@@ -40,9 +41,12 @@ const printProfiles: Partial<Record<FilmStockSpec["id"], [number, number]>> = {
 // Engine v3 upgrades to 33³ (1089x33) for smooth sky & skin gradients without banding.
 export const CUBE_SIZE = 17;
 export const V3_LUT_SIZE = 33;
+export const V3_EXPORT_LUT_SIZE = 64;
 
 const cacheV2 = new Map<string, Uint8Array>();
 const cacheV3 = new Map<string, Uint8Array>();
+const cacheV3Float = new Map<string, Float32Array>();
+const cacheV3Half = new Map<string, Uint16Array>();
 
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
 const decode = (s: number) => (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
@@ -518,6 +522,181 @@ export function getV3PrintLut(recipe: RecipeValues, stock: FilmStockSpec) {
   if (cacheV3.size >= 24) cacheV3.delete(cacheV3.keys().next().value!);
   cacheV3.set(key, lut);
   return lut;
+}
+
+function buildLutFloat3D(recipe: RecipeValues, stock: FilmStockSpec, size: number): Float32Array {
+  const last = size - 1;
+  const lut = new Float32Array(size ** 3 * 4);
+  const stockLab = recipe.base !== "original" ? getFilmLabParams(stock.id) : undefined;
+  const moodLab = recipe.mood ? getMoodLabParams(recipe.mood) : undefined;
+  const toneLab = recipe.tone ? getToneLabParams(recipe.tone) : undefined;
+  const useLab =
+    (Boolean(stockLab) || recipe.base === "original") &&
+    (!recipe.mood || Boolean(moodLab)) &&
+    (!recipe.tone || Boolean(toneLab)) &&
+    Boolean(stockLab || moodLab || toneLab);
+  const dualMix = recipe.dualMix !== undefined ? clamp(recipe.dualMix / 100) : 1;
+
+  if (useLab) {
+    for (let b = 0; b <= last; b++) {
+      const vb = b / last;
+      for (let g = 0; g <= last; g++) {
+        const vg = g / last;
+        for (let r = 0; r <= last; r++) {
+          let lab: [number, number, number] = [r / last, vg, vb];
+          if (stockLab) {
+            lab = evaluateFilmLab(stockLab, lab);
+          }
+          if (moodLab) {
+            if (stockLab) {
+              const moodOut = evaluateFilmLab(moodLab, lab, { gradeOnly: true });
+              lab = [
+                mixVal(lab[0], moodOut[0], dualMix),
+                mixVal(lab[1], moodOut[1], dualMix),
+                mixVal(lab[2], moodOut[2], dualMix),
+              ];
+            } else {
+              lab = evaluateFilmLab(moodLab, lab);
+            }
+          }
+          if (toneLab) {
+            if (stockLab || moodLab) {
+              const toneOut = evaluateFilmLab(toneLab, lab, { gradeOnly: true });
+              lab = [
+                mixVal(lab[0], toneOut[0], dualMix),
+                mixVal(lab[1], toneOut[1], dualMix),
+                mixVal(lab[2], toneOut[2], dualMix),
+              ];
+            } else {
+              lab = evaluateFilmLab(toneLab, lab);
+            }
+          }
+          const at = ((b * size + g) * size + r) * 4;
+          lut[at] = lab[0];
+          lut[at + 1] = lab[1];
+          lut[at + 2] = lab[2];
+          lut[at + 3] = 1;
+        }
+      }
+    }
+    return lut;
+  }
+
+  // Fallback for legacy stocks without FilmLab params: promote 33³ byte LUT cleanly into float32 3D layout
+  const u8 = getV3PrintLut(recipe, stock);
+  const tmp = [0, 0, 0];
+  for (let b = 0; b <= last; b++) {
+    const bb = (b / last) * 255;
+    for (let g = 0; g <= last; g++) {
+      const gg = (g / last) * 255;
+      for (let r = 0; r <= last; r++) {
+        sampleCubeAtSize(u8, V3_LUT_SIZE, (r / last) * 255, gg, bb, tmp);
+        const at = ((b * size + g) * size + r) * 4;
+        lut[at] = tmp[0] / 255;
+        lut[at + 1] = tmp[1] / 255;
+        lut[at + 2] = tmp[2] / 255;
+        lut[at + 3] = 1;
+      }
+    }
+  }
+  return lut;
+}
+
+/**
+ * High-precision Float32Array 3D LUT in WebGL2 TEXTURE_3D layout `((b * size + g) * size + r) * 4`.
+ * Preserves full floating-point film lab output without 8-bit quantization (supports 33³ live & 64³ export).
+ */
+export function getV3PrintLutFloat(
+  recipe: RecipeValues,
+  stock: FilmStockSpec,
+  size = V3_LUT_SIZE,
+): Float32Array {
+  const key = [recipe.base, stock.id, recipe.mood, recipe.tone, recipe.dualMix ?? 100, size].join("|");
+  const cached = cacheV3Float.get(key);
+  if (cached) return cached;
+  const lut = buildLutFloat3D(recipe, stock, size);
+  if (cacheV3Float.size >= 24) cacheV3Float.delete(cacheV3Float.keys().next().value!);
+  cacheV3Float.set(key, lut);
+  return lut;
+}
+
+/**
+ * Packed IEEE-754 HALF_FLOAT (`Uint16Array`) 3D LUT ready for WebGL2 `RGBA16F` `texImage3D` upload.
+ */
+export function getV3PrintLutHalfFloat(
+  recipe: RecipeValues,
+  stock: FilmStockSpec,
+  size = V3_LUT_SIZE,
+): Uint16Array {
+  const key = [recipe.base, stock.id, recipe.mood, recipe.tone, recipe.dualMix ?? 100, size].join("|");
+  const cached = cacheV3Half.get(key);
+  if (cached) return cached;
+  const half = float32ToHalfFloat(getV3PrintLutFloat(recipe, stock, size));
+  if (cacheV3Half.size >= 24) cacheV3Half.delete(cacheV3Half.keys().next().value!);
+  cacheV3Half.set(key, half);
+  return half;
+}
+
+/**
+ * Tetrahedral interpolation on a Float32Array 3D LUT in `((b * size + g) * size + r) * 4` layout.
+ * Inputs and outputs are normalized `[0, 1]` RGB floats.
+ */
+export function samplePrintLutFloat(
+  lut3D: Float32Array,
+  size: number,
+  r01: number,
+  g01: number,
+  b01: number,
+  out: number[],
+): void {
+  const last = size - 1;
+  const x = clamp(r01) * last;
+  const y = clamp(g01) * last;
+  const z = clamp(b01) * last;
+  const ix = Math.min(last - 1, Math.floor(x));
+  const iy = Math.min(last - 1, Math.floor(y));
+  const iz = Math.min(last - 1, Math.floor(z));
+  const fx = x - ix;
+  const fy = y - iy;
+  const fz = z - iz;
+
+  const p000 = ((iz * size + iy) * size + ix) * 4;
+  const sX = 4;
+  const sY = size * 4;
+  const sZ = size * size * 4;
+
+  for (let c = 0; c < 3; c++) {
+    const a = p000 + c;
+    const c000 = lut3D[a];
+    const c111 = lut3D[a + sX + sY + sZ];
+    if (fx >= fy) {
+      if (fy >= fz) {
+        const c100 = lut3D[a + sX];
+        const c110 = lut3D[a + sX + sY];
+        out[c] = (1 - fx) * c000 + (fx - fy) * c100 + (fy - fz) * c110 + fz * c111;
+      } else if (fx >= fz) {
+        const c100 = lut3D[a + sX];
+        const c101 = lut3D[a + sX + sZ];
+        out[c] = (1 - fx) * c000 + (fx - fz) * c100 + (fz - fy) * c101 + fy * c111;
+      } else {
+        const c001 = lut3D[a + sZ];
+        const c101 = lut3D[a + sX + sZ];
+        out[c] = (1 - fz) * c000 + (fz - fx) * c001 + (fx - fy) * c101 + fy * c111;
+      }
+    } else if (fz > fy) {
+      const c001 = lut3D[a + sZ];
+      const c011 = lut3D[a + sY + sZ];
+      out[c] = (1 - fz) * c000 + (fz - fy) * c001 + (fy - fx) * c011 + fx * c111;
+    } else if (fz > fx) {
+      const c010 = lut3D[a + sY];
+      const c011 = lut3D[a + sY + sZ];
+      out[c] = (1 - fy) * c000 + (fy - fz) * c010 + (fz - fx) * c011 + fx * c111;
+    } else {
+      const c010 = lut3D[a + sY];
+      const c110 = lut3D[a + sX + sY];
+      out[c] = (1 - fy) * c000 + (fy - fx) * c010 + (fx - fz) * c110 + fz * c111;
+    }
+  }
 }
 
 export function samplePrintLut(lut: Uint8Array, r: number, g: number, b: number, out: number[]) {

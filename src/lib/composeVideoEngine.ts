@@ -25,6 +25,7 @@ import {
   resolveVideoPlaybackUrl,
   saveWebVideoBlob,
 } from "./videoStorage";
+import { getCanvas2DContext } from "./shaders/glContext";
 
 export const MAX_UNIQUE_VIDEOS_PER_PIECE = 4;
 export const MAX_COMPOSED_VIDEO_DURATION_SEC = 15;
@@ -496,7 +497,7 @@ export class ComposeVideoSession {
       if (!this.disposed && this.backCanvas.width > 0 && this.backCanvas.height > 0) {
         if (this.canvas.width !== this.backCanvas.width) this.canvas.width = this.backCanvas.width;
         if (this.canvas.height !== this.backCanvas.height) this.canvas.height = this.backCanvas.height;
-        const outCtx = this.canvas.getContext("2d");
+        const outCtx = getCanvas2DContext(this.canvas, { preferP3: true });
         if (outCtx) {
           outCtx.setTransform(1, 0, 0, 1, 0, 0);
           outCtx.clearRect(0, 0, this.canvas.width, this.canvas.height);
@@ -738,6 +739,8 @@ export class ComposeVideoSession {
 
 export interface ExportComposedVideoOptions {
   renderOptions: ComposeRenderOptions;
+  /** Pro high-resolution export (2160px wide vs 1440px standard). Also respects `renderOptions.highRes`. */
+  highResExport?: boolean;
   fps?: VideoFps;
   durationMode?: VideoDurationMode;
   audioMode?: VideoAudioMode;
@@ -892,9 +895,12 @@ export async function exportComposedVideo(
   const durationMode = options.durationMode ?? "longest";
   const audioMode = options.audioMode ?? "primary";
   const fps: VideoFps = options.fps ?? 24;
+  const isHighRes = Boolean(options.highResExport ?? renderOptions.highRes);
+  const targetWidth = isHighRes ? 2160 : 1440;
+  const tileMaxEdge = isHighRes ? 2160 : 1440;
   const durationSec = computeComposedDuration(uniqueVideos, durationMode, MAX_COMPOSED_VIDEO_DURATION_SEC);
   const totalFrames = Math.max(1, Math.round(durationSec * fps));
-  const { width, height } = computeComposedDimensions(renderOptions.layout, renderOptions.aspect, 1080);
+  const { width, height } = computeComposedDimensions(renderOptions.layout, renderOptions.aspect, targetWidth);
   const audioPlan = buildAudioPlan(renderOptions.photos, audioMode, options.audioSlotIndex);
 
   // Load dedicated offscreen decoders for export (max 4 unique videos)
@@ -932,7 +938,7 @@ export async function exportComposedVideo(
     exportCanvas.height = height;
 
     const env: Partial<RenderEnv> = {
-      scale: 1,
+      scale: width / 1080,
       photoOffsets: renderOptions.photoOffsets,
       gradedVideoFrames: new Map(),
       slotCanvasPool: new Map(),
@@ -952,7 +958,7 @@ export async function exportComposedVideo(
           const clipT = loopTimeForClip(t, trimStart, trimEnd);
           await seekVideoSafely(entry.video, clipT, 450);
           if (entry.video.readyState >= 2 && entry.video.videoWidth > 0 && entry.video.videoHeight > 0) {
-            gradeVideoSourceToCanvas(entry.gradedCanvas, entry.video, photo, 1280, frameIdx);
+            gradeVideoSourceToCanvas(entry.gradedCanvas, entry.video, photo, tileMaxEdge, frameIdx);
             env.gradedVideoFrames!.set(photo.id, entry.gradedCanvas);
           }
         }),
@@ -960,7 +966,7 @@ export async function exportComposedVideo(
       env.frameIndex = frameIdx;
       await renderComposedPieceToCanvas(
         exportCanvas,
-        { ...renderOptions, highRes: false },
+        { ...renderOptions, highRes: isHighRes },
         env,
       );
     };
@@ -971,7 +977,7 @@ export async function exportComposedVideo(
         width,
         height,
         fps,
-        bitrate: 14_000_000,
+        bitrate: isHighRes ? 24_000_000 : 16_000_000,
         outputName: options.outputName,
       });
 
@@ -984,9 +990,9 @@ export async function exportComposedVideo(
           }
           await renderFrameAt(frameIdx);
           if (frameIdx === 0) {
-            posterDataUrl = exportCanvas.toDataURL("image/jpeg", 0.85);
+            posterDataUrl = exportCanvas.toDataURL("image/jpeg", 0.90);
           }
-          const frameDataUrl = exportCanvas.toDataURL("image/jpeg", 0.88);
+          const frameDataUrl = exportCanvas.toDataURL("image/jpeg", 0.94);
           const comma = frameDataUrl.indexOf(",");
           const jpegBase64 = comma >= 0 ? frameDataUrl.slice(comma + 1) : frameDataUrl;
           await appendFrame({ jobId, frameIndex: frameIdx, jpegBase64 });
@@ -1039,7 +1045,10 @@ export async function exportComposedVideo(
 
     let recorder: MediaRecorder;
     try {
-      recorder = new MediaRecorder(combinedStream, { mimeType, videoBitsPerSecond: 12_000_000 });
+      recorder = new MediaRecorder(combinedStream, {
+        mimeType,
+        videoBitsPerSecond: isHighRes ? 18_000_000 : 14_000_000,
+      });
     } catch {
       recorder = new MediaRecorder(combinedStream, { mimeType });
     }

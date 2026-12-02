@@ -8,11 +8,16 @@ export interface AutoToneOptions {
   mask?: Uint8ClampedArray;
   flashFired: boolean;
   frontCamera: boolean;
+  /** True when the photographer explicitly adjusted EV compensation; prevents AutoTone from fighting manual EV. */
+  manualEvActive?: boolean;
+  /** Non-zero manual exposure slider offset; also disables AutoTone EV/shadow override. */
+  lightOffset?: number;
 }
 
 /**
- * Pure per-photo exposure, highlight/shadow, vibrance, and micro-detail analyzer.
- * Prevents flash wash-out and gives ambient shots balanced studio exposure & clarity.
+ * Pure per-photo exposure, highlight/shadow, and vibrance analyzer.
+ * Prevents flash wash-out, respects manual EV intent, and sets `detail = 0` so digital sharpening
+ * never fights pre-grain analog edge softening.
  */
 export function computeAutoTone(
   rgba: Uint8ClampedArray,
@@ -22,7 +27,7 @@ export function computeAutoTone(
 ): AutoTone {
   const totalPixels = w * h;
   if (totalPixels <= 0) {
-    return { ev: 0, highlights: 0, shadows: 0, vibrance: 0, detail: opts.frontCamera ? 0.08 : 0.10 };
+    return { ev: 0, highlights: 0, shadows: 0, vibrance: 0, detail: 0 };
   }
 
   let useMask = false;
@@ -107,32 +112,42 @@ export function computeAutoTone(
   let shadows: number;
   let vibrance: number;
 
+  const manualEv =
+    Boolean(opts.manualEvActive) ||
+    (opts.lightOffset !== undefined && Math.abs(opts.lightOffset) > 0.001);
+
   if (opts.flashFired) {
     const target = useMask ? 0.24 : 0.18;
-    ev = clamp(Math.log2(target / Math.max(key, 1e-4)), -0.4, 0.35);
+    ev = manualEv ? 0 : clamp(Math.log2(target / Math.max(key, 1e-4)), -0.4, 0.35);
     highlights = -clamp(clip * 6, 0, 0.6);
     shadows = 0;
     vibrance = clamp(0.12 + Math.max(0, 0.22 - satMean) * 0.8, 0.12, 0.32);
   } else {
     const target = 0.17;
-    ev = clamp(Math.log2(target / Math.max(key, 1e-4)) * 0.5, -0.6, 0.6);
-    if (ev > 0) {
-      const cap = Math.log2(0.95 / Math.max(p99, 1e-4));
-      ev = Math.max(0, Math.min(ev, cap));
+    if (manualEv) {
+      ev = 0;
+      shadows = 0;
+    } else {
+      ev = clamp(Math.log2(target / Math.max(key, 1e-4)) * 0.5, -0.6, 0.6);
+      if (ev > 0) {
+        const cap = Math.log2(0.95 / Math.max(p99, 1e-4));
+        ev = Math.max(0, Math.min(ev, cap));
+      }
+      shadows = p5 < 0.004 ? clamp((0.004 - p5) * 60, 0, 0.3) : 0;
     }
     highlights = -clamp((clip - 0.01) * 5, 0, 0.45);
-    shadows = p5 < 0.004 ? clamp((0.004 - p5) * 60, 0, 0.3) : 0;
     vibrance = clamp((0.18 - satMean) * 0.8, 0, 0.15);
   }
 
-  const detail = opts.frontCamera ? 0.08 : 0.10;
+  // Keep detail at 0 so AutoTone never injects digital unsharp-mask halos before analog film grain
+  const detail = 0;
 
   return {
     ev: round3(ev),
     highlights: round3(highlights),
     shadows: round3(shadows),
     vibrance: round3(vibrance),
-    detail: round3(detail),
+    detail,
   };
 }
 
@@ -142,7 +157,7 @@ export function computeAutoTone(
 export function analyzeAutoTone(
   image: CanvasImageSource,
   mask: HTMLImageElement | HTMLCanvasElement | undefined,
-  opts: { flashFired: boolean; frontCamera: boolean },
+  opts: { flashFired: boolean; frontCamera: boolean; manualEvActive?: boolean; lightOffset?: number },
 ): AutoTone | undefined {
   try {
     const srcW =
@@ -191,6 +206,8 @@ export function analyzeAutoTone(
       mask: maskData,
       flashFired: opts.flashFired,
       frontCamera: opts.frontCamera,
+      manualEvActive: opts.manualEvActive,
+      lightOffset: opts.lightOffset,
     });
   } catch {
     return undefined;

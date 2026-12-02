@@ -5,9 +5,10 @@ import { triggerSelectionHaptic } from "@/lib/haptics";
 import { RECIPE_SAMPLE_IMAGE } from "@/lib/samplePhotos";
 import { FilmCanvas } from "./FilmCanvas";
 
-const sampleSources: Record<ActiveFilmOpticCategory, string> = {
+const sampleSources: Record<string, string> = {
   leak: RECIPE_SAMPLE_IMAGE,
   flare: "/studio-roll/lit-window.jpg",
+  lens: RECIPE_SAMPLE_IMAGE,
 };
 
 export function OpticPresetPicker({

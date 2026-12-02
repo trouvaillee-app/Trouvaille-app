@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyRecipeToPhotos,
+  attachPhotoMaskAndMetadata,
   canRemixRecipe,
   captureFrameToActiveRoll,
   closeRollEarly,
@@ -12,8 +13,11 @@ import {
   importPhotoToRoll,
   loadAppState,
   saveAppState,
+  setAutoSaveToPhotosPreference,
+  setExportFormatPreference,
   setHapticsPreference,
   setPreserveCameraSettingsPreference,
+  setPuristRollModePreference,
   setSavedCameraPrefs,
   setShowFocalTagPreference,
   switchRollStock,
@@ -109,18 +113,26 @@ describe("rollStorage & 24-frame roll lifecycle", () => {
     expect(nextShot.photo.frameNumber).toBe(24);
   });
 
-  it("requires confirmation when switching stocks mid-roll and parks/resumes properly", () => {
+  it("switches stocks in 1 tap by default (Zero-Friction) and requires confirmation when Purist 24-Roll Mode is enabled", () => {
     let state0 = createInitialAppState();
     for (let i = 0; i < 3; i++) state0 = captureFrameToActiveRoll(state0, sampleFrame).nextState;
     const active0 = getActiveRoll(state0);
     expect(active0.stock).toBe("aster-400");
     expect(active0.frameIds.length).toBe(3);
 
-    const check = switchRollStock(state0, "noir-800");
+    // Zero-Friction default: switches immediately without blocking modal while still parking roll
+    const instant = switchRollStock(state0, "noir-800");
+    expect(instant.requiresConfirm).toBe(false);
+    expect(getActiveRoll(instant.nextState).stock).toBe("noir-800");
+    expect(instant.nextState.rolls.find((r) => r.id === active0.id)?.status).toBe("parked");
+
+    // Opt-in Purist 24-Roll Mode: requires explicit confirmation mid-roll and parks/resumes properly
+    const puristState0 = setPuristRollModePreference(state0, true);
+    const check = switchRollStock(puristState0, "noir-800");
     expect(check.requiresConfirm).toBe(true);
     expect(check.activeFrameCount).toBe(3);
 
-    const state1 = confirmSwitchRollStock(state0, "noir-800");
+    const state1 = confirmSwitchRollStock(puristState0, "noir-800");
     const active1 = getActiveRoll(state1);
     expect(active1.stock).toBe("noir-800");
     expect(active1.frameIds.length).toBe(0);
@@ -142,6 +154,26 @@ describe("rollStorage & 24-frame roll lifecycle", () => {
     expect(resumed.id).toBe(active0.id);
     expect(resumed.status).toBe("active");
     expect(resumed.frameIds.length).toBe(3);
+  });
+
+  it("supports disk-backed photoFileUri/maskFileUri, async mask attachment, and preferences", async () => {
+    let state = createInitialAppState();
+    state = setAutoSaveToPhotosPreference(state, true);
+    state = setExportFormatPreference(state, "jpeg");
+    const { nextState, photo } = captureFrameToActiveRoll(state, "", undefined, {
+      photoFileUri: "file:///var/mobile/Documents/photos/shot-1.heic",
+    });
+    expect(photo.photoFileUri).toBe("file:///var/mobile/Documents/photos/shot-1.heic");
+    expect(photo.originalDataUrl).toBe("file:///var/mobile/Documents/photos/shot-1.heic");
+
+    const withMask = attachPhotoMaskAndMetadata(nextState, photo.id, {
+      maskFileUri: "file:///var/mobile/Documents/photos/mask-1.jpg",
+    });
+    const updated = withMask.photos.find((p) => p.id === photo.id)!;
+    expect(updated.maskFileUri).toBe("file:///var/mobile/Documents/photos/mask-1.jpg");
+    expect(updated.subjectMaskDataUrl).toBe("file:///var/mobile/Documents/photos/mask-1.jpg");
+    expect(withMask.autoSaveToPhotos).toBe(true);
+    expect(withMask.exportFormat).toBe("jpeg");
   });
 
   it("marks roll completed at frame 24 and exposes rollCompleted flag", () => {

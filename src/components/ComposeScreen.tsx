@@ -29,7 +29,10 @@ import type {
   ComposeDraft,
   ComposeLayout,
   ComposedPosterItem,
+  ExportFormat,
+  FilmMoodId,
   FilmStockId,
+  FilmToneId,
   PhotoCropOffset,
   PosterAspect,
   RollPhotoItem,
@@ -55,6 +58,8 @@ import {
   TEMPLATE_CATEGORIES,
 } from "@/lib/framePresets";
 import { createDefaultRecipe, getFilmStock, getStocksForTab, type FilmDrawerTab } from "@/lib/filmStocks";
+import { FILM_MOODS } from "@/lib/filmMoods";
+import { FILM_TONES } from "@/lib/filmTones";
 import { renderComposedPieceToDataUrl, type ComposeRenderOptions } from "@/lib/posterComposer";
 import {
   buildAudioPlan,
@@ -210,6 +215,7 @@ export function ComposeScreen({
   savedPreview,
   rollPhotos,
   highResExport = false,
+  exportFormat = "heic",
   authorHandle,
   onDraftChange,
   onAddPhoto,
@@ -225,6 +231,7 @@ export function ComposeScreen({
 }: {
   draft: ComposeDraft;
   highResExport?: boolean;
+  exportFormat?: ExportFormat;
   authorHandle?: string;
   photos: RollPhotoItem[];
   savedPreview?: string;
@@ -245,6 +252,9 @@ export function ComposeScreen({
   const [sheet, setSheet] = useState<ComposeSheet | undefined>(missingCount ? "photos" : undefined);
   const [lookTab, setLookTab] = useState<FilmDrawerTab>(() => (
     draft.stockOverride ? (getFilmStock(draft.stockOverride).drawerTab ?? "film") : "film"
+  ));
+  const [washGroup, setWashGroup] = useState<"mood" | "tone">(() => (
+    draft.toneOverride && !draft.moodOverride ? "tone" : "mood"
   ));
   const [hudMinimized, setHudMinimized] = useState(false);
   const [templateCategory, setTemplateCategory] = useState<TemplateCategory>("all");
@@ -326,13 +336,18 @@ export function ComposeScreen({
 
   const usedPhotos = useMemo(() => {
     const sliced = photos.slice(0, selectedLayout.maxPhotos);
-    if (!draft.stockOverride) return sliced;
+    if (!draft.stockOverride && !draft.moodOverride && !draft.toneOverride) return sliced;
     return sliced.map((photo) => {
-      const nextBase = createDefaultRecipe(draft.stockOverride!, Boolean(photo.recipe.dateStamp));
+      const nextBase = draft.stockOverride
+        ? createDefaultRecipe(draft.stockOverride, Boolean(photo.recipe.dateStamp))
+        : photo.recipe;
       return {
         ...photo,
         recipe: {
           ...nextBase,
+          engineVersion: 3 as const,
+          ...(draft.moodOverride ? { mood: draft.moodOverride } : draft.stockOverride ? { mood: undefined } : {}),
+          ...(draft.toneOverride ? { tone: draft.toneOverride } : draft.stockOverride ? { tone: undefined } : {}),
           dateStyle: photo.recipe.dateStyle,
           dateColor: photo.recipe.dateColor,
           datePosition: photo.recipe.datePosition,
@@ -345,7 +360,7 @@ export function ComposeScreen({
         },
       };
     });
-  }, [photos, selectedLayout, draft.stockOverride]);
+  }, [photos, selectedLayout, draft.stockOverride, draft.moodOverride, draft.toneOverride]);
 
   const needed = Math.max(0, selectedLayout.minPhotos - usedPhotos.length);
   const waitingForPhotos = missingCount > 0 || needed > 0;
@@ -415,6 +430,8 @@ export function ComposeScreen({
     showCredits,
     authorHandle ?? "",
     draft.stockOverride ?? "",
+    draft.moodOverride ?? "",
+    draft.toneOverride ?? "",
     draft.photoOffsets ?? {},
     effectiveTitle,
     effectiveSubtitle,
@@ -870,7 +887,8 @@ export function ComposeScreen({
         await ensureComposeFontsLoaded(draft.layout, draft.titleFont);
 
         const exported = await exportComposedVideo({
-          renderOptions: buildRenderOptions(logoDark, logoLight, filteredOffsets),
+          renderOptions: { ...buildRenderOptions(logoDark, logoLight, filteredOffsets), highRes: highResExport },
+          highResExport,
           fps: videoFps,
           durationMode,
           audioMode,
@@ -893,6 +911,8 @@ export function ComposeScreen({
           paperTone: activePaperTone,
           showCredits,
           stockOverride: draft.stockOverride,
+          moodOverride: draft.moodOverride,
+          toneOverride: draft.toneOverride,
           photoOffsets: filteredOffsets,
           photoIds: usedPhotos.map((photo) => photo.id),
           mediaType: "video",
@@ -960,6 +980,8 @@ export function ComposeScreen({
       paperTone: activePaperTone,
       showCredits,
       stockOverride: draft.stockOverride,
+      moodOverride: draft.moodOverride,
+      toneOverride: draft.toneOverride,
       photoOffsets: filteredOffsets,
       photoIds: usedPhotos.map((photo) => photo.id),
       stock: first.recipe.stock,
@@ -976,8 +998,12 @@ export function ComposeScreen({
         onContinueToShare(piece);
         return;
       }
-      const fileName = `${slug}-${draft.layout}.jpg`;
-      const result = await saveImageToGallery(preview.url, fileName);
+      const ext = exportFormat === "png" ? "png" : exportFormat === "heic" ? "heic" : "jpg";
+      const fileName = `${slug}-${draft.layout}.${ext}`;
+      const result = await saveImageToGallery(preview.url, fileName, {
+        format: exportFormat,
+        stockName: getFilmStock(first.recipe.stock).name,
+      });
       setSavedNotice(result.target === "photos" ? "Saved to Photos" : "Saved");
       window.clearTimeout(savedNoticeTimer.current);
       savedNoticeTimer.current = window.setTimeout(() => setSavedNotice(""), 2400);
@@ -1869,7 +1895,7 @@ export function ComposeScreen({
               )}
               <button
                 type="button"
-                aria-pressed={sheet === "look" || Boolean(draft.stockOverride)}
+                aria-pressed={sheet === "look" || Boolean(draft.stockOverride || draft.moodOverride || draft.toneOverride)}
                 onClick={() => {
                   setCategoryMenuOpen(false);
                   setLookTab(draft.stockOverride ? (getFilmStock(draft.stockOverride).drawerTab ?? "film") : "film");
@@ -2187,7 +2213,7 @@ export function ComposeScreen({
 
       {sheet === "look" && (
         <GlassSheet title="Film look" onClose={() => setSheet(undefined)}>
-          <p className="editor-note mt-2">Apply one consistent film stock across all frames in this piece.</p>
+          <p className="editor-note mt-2">Apply one consistent film stock across all frames in this piece, plus an optional Finishing Wash.</p>
           <div className="compose-look-tabs" role="tablist" aria-label="Film look categories">
             {COMPOSE_LOOK_TABS.map((tab) => (
               <button
@@ -2225,6 +2251,76 @@ export function ComposeScreen({
                 {film.name} {film.iso}
               </button>
             ))}
+          </div>
+          <div className="finishing-wash-section" role="region" aria-label="Finishing Wash optional modifier">
+            <div className="finishing-wash-head">
+              <div className="finishing-wash-title">
+                <span>Finishing Wash</span>
+                <small>Optional layer</small>
+              </div>
+              <div className="finishing-wash-tabs" role="group" aria-label="Finishing wash type">
+                <button
+                  type="button"
+                  aria-pressed={washGroup === "mood"}
+                  data-active-layer={draft.moodOverride ? "" : undefined}
+                  onClick={() => { setWashGroup("mood"); void triggerSelectionHaptic(); }}
+                >
+                  Moods
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={washGroup === "tone"}
+                  data-active-layer={draft.toneOverride ? "" : undefined}
+                  onClick={() => { setWashGroup("tone"); void triggerSelectionHaptic(); }}
+                >
+                  Tints
+                </button>
+              </div>
+            </div>
+            <div className="finishing-wash-strip" role="group" aria-label={washGroup === "mood" ? "Atmosphere moods" : "Finishing tints"}>
+              <button
+                type="button"
+                className="finishing-wash-pill"
+                aria-pressed={!draft.moodOverride && !draft.toneOverride}
+                onClick={() => {
+                  update({ moodOverride: undefined, toneOverride: undefined });
+                  void triggerSelectionHaptic();
+                }}
+              >
+                None
+              </button>
+              {washGroup === "mood"
+                ? FILM_MOODS.map((mood) => (
+                    <button
+                      key={mood.id}
+                      type="button"
+                      className="finishing-wash-pill"
+                      aria-pressed={draft.moodOverride === mood.id}
+                      onClick={() => {
+                        const nextMood: FilmMoodId | undefined = draft.moodOverride === mood.id ? undefined : mood.id;
+                        update({ moodOverride: nextMood, ...(nextMood ? { toneOverride: undefined } : {}) });
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      {mood.name}
+                    </button>
+                  ))
+                : FILM_TONES.map((tone) => (
+                    <button
+                      key={tone.id}
+                      type="button"
+                      className="finishing-wash-pill"
+                      aria-pressed={draft.toneOverride === tone.id}
+                      onClick={() => {
+                        const nextTone: FilmToneId | undefined = draft.toneOverride === tone.id ? undefined : tone.id;
+                        update({ toneOverride: nextTone, ...(nextTone ? { moodOverride: undefined } : {}) });
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      {tone.name}
+                    </button>
+                  ))}
+            </div>
           </div>
         </GlassSheet>
       )}

@@ -1,26 +1,31 @@
 /**
- * Trouvaille Engine v3 — Multi-Pass WebGL1 FBO Film Pipeline
+ * Trouvaille Engine v4 — Display P3 Half-Float Multi-Pass WebGL2 / WebGL1 FBO Film Pipeline
  *
  * Deterministic physical pass order:
- *   Pass 1 (Base Grade FBO):
- *     sRGB -> Linearize -> White Balance (Temp/Tint) -> Exposure -> Highlights/Shadows
- *     -> AgX Filmic Tone Mapping -> 33³ 3D LUT -> Matte Fade
+ *   Pass 1 (Base Grade RGBA16F FBO — unclamped >1.0 HDR headroom):
+ *     Linearize -> White Balance (Temp/Tint) -> Exposure -> Highlights/Shadows
+ *     -> Subject-Aware Xenon Flash (-0.85 EV cool ambient falloff + warm skin bounce)
+ *     -> Mid-Gray-Pinned AgX Filmic Tone Mapping -> Hardware 3D Half-Float LUT (33³/64³)
+ *     -> Skin Protection -> Saturation/Vibrance/Contrast/Fade -> In-Shader lookIntensity Blend
+ *     -> Emulsion-Burned 7-Segment Quartz LED Date Stamp (emissive >1.0 light before halation & grain)
  *   Pass 2 (Highlight Extract FBO, 1/4 res):
- *     Extract specular bloom energy (RGB) & extreme halation energy (A)
- *   Pass 3 (Halation Blur Ping-Pong, 1/4 res):
- *     Separable Gaussian H + V (tight-medium radius for anti-halation red-orange scatter)
- *   Pass 4 (Bloom Blur Ping-Pong, 1/8 res):
- *     Separable Gaussian H + V (wide radius for Pro-Mist lens diffusion & GPU optical flares)
- *   Pass 5 (Final Composite -> Canvas):
- *     Lateral Chromatic Aberration -> Red-Orange Halation -> Soft Lens Bloom
- *     -> GPU Scene-Reactive Optical Flare -> Organic 3D Animated Film Grain + Color Grain
- *     -> Optical Vignette -> GPU Organic FBM Light Leak -> Output sRGB
+ *     Extract unclamped red-weighted linear halation radiance (A) & HDR bloom energy (RGB)
+ *   Pass 3 (Halation Core Blur Ping-Pong, 1/4 res, shortEdge-normalized):
+ *     Separable Gaussian H + V (tight ruby-orange core)
+ *   Pass 4 (Wide Tail & Pro-Mist Bloom Ping-Pong, 1/8 res, shortEdge-normalized):
+ *     Separable Gaussian H + V x2 (wide exponential crimson scatter tail + Pro-Mist diffusion)
+ *   Pass 5 (Final Composite -> Display P3 Canvas):
+ *     Lens Attachment + Lateral CA + Radial Corner MTF Softness -> Pre-Grain 0.45px ISP Softening
+ *     -> Normalized Micro-Detail -> Skin Finish -> Dual-Scale Red-Layer Halation -> Pro-Mist Bloom
+ *     -> CCD Vertical Smear & Purple Fringe (on CCD stocks) -> Scene-Reactive Optical Flare
+ *     -> Log-Density Multi-Scale Film Grain (or CCD Sensor Noise) -> Vignette -> FBM Light Leak -> Dither
  */
 
+import type { DateStampColor, DateStampPosition, DateStampStyle } from "@/types";
 import type { FilmOpticId } from "../filmOptics";
 import { AGX_GLSL } from "./agxToneMap";
 import { GRAIN_GLSL } from "./filmGrain";
-import { getFilmGL, isWebGL2Context, type FilmGLContext } from "./glContext";
+import { float32ToHalfFloat, getFilmGL, isWebGL2Context, type FilmGLContext } from "./glContext";
 import {
   BLUR_PASS_FRAG,
   FULLSCREEN_VERT,
@@ -29,9 +34,19 @@ import {
   VIDEO_VERT,
 } from "./opticalEffects";
 
-import { FLASH_GRADE_GLSL } from "../flashGrade";
+import { FLASH_GRADE_GLSL, XENON_DEFAULT_FALLOFF_EV } from "../flashGrade";
 
 export const V3_CUBE_SIZE = 33;
+
+const VIDEO_VERT_GL2 = `#version 300 es
+in vec2 a_pos;
+out vec2 v_uv;
+void main() {
+  v_uv = a_pos * 0.5 + 0.5;
+  v_uv.y = 1.0 - v_uv.y;
+  gl_Position = vec4(a_pos, 0.0, 1.0);
+}
+`;
 
 const SKIN_HUE_GLSL = `
 float skinHueWeight(vec3 rgb) {
@@ -45,39 +60,144 @@ float skinHueWeight(vec3 rgb) {
 }
 `;
 
-const BASE_GRADE_FRAG = `
+const QUARTZ_LED_GLSL = `
+float sdSegCapsule(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a;
+  vec2 ba = b - a;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-5), 0.0, 1.0);
+  return length(pa - ba * h);
+}
+
+float segBit(float mask, float bitVal) {
+  return step(0.5, mod(floor(mask / bitVal + 0.001), 2.0));
+}
+
+float evalQuartzGlyph(vec2 p, float code, float dotStyle) {
+  if (code < 0.5) return 0.0;
+  float d = 10.0;
+  float thick = dotStyle > 0.5 ? 0.095 : 0.088;
+  if (code < 127.5) {
+    // Standard 7-segment LED geometry in local cell x in [0,1], y in [0,1] (y=0 top, y=1 bottom)
+    if (segBit(code, 1.0) > 0.5)  d = min(d, sdSegCapsule(p, vec2(0.22, 0.10), vec2(0.78, 0.10)));
+    if (segBit(code, 2.0) > 0.5)  d = min(d, sdSegCapsule(p, vec2(0.84, 0.16), vec2(0.84, 0.45)));
+    if (segBit(code, 4.0) > 0.5)  d = min(d, sdSegCapsule(p, vec2(0.84, 0.55), vec2(0.84, 0.84)));
+    if (segBit(code, 8.0) > 0.5)  d = min(d, sdSegCapsule(p, vec2(0.22, 0.90), vec2(0.78, 0.90)));
+    if (segBit(code, 16.0) > 0.5) d = min(d, sdSegCapsule(p, vec2(0.16, 0.55), vec2(0.16, 0.84)));
+    if (segBit(code, 32.0) > 0.5) d = min(d, sdSegCapsule(p, vec2(0.16, 0.16), vec2(0.16, 0.45)));
+    if (segBit(code, 64.0) > 0.5) d = min(d, sdSegCapsule(p, vec2(0.22, 0.50), vec2(0.78, 0.50)));
+  } else if (code < 128.5) {
+    // 128: apostrophe '
+    d = sdSegCapsule(p, vec2(0.56, 0.08), vec2(0.46, 0.30));
+  } else if (code < 129.5) {
+    // 129: period .
+    d = length(p - vec2(0.50, 0.86));
+    thick = 0.105;
+  } else if (code < 130.5) {
+    // 130: middle dot
+    d = length(p - vec2(0.50, 0.50));
+    thick = 0.105;
+  } else if (code < 131.5) {
+    // 131: slash /
+    d = sdSegCapsule(p, vec2(0.76, 0.12), vec2(0.24, 0.88));
+  } else if (code < 132.5) {
+    // 132: colon :
+    d = min(length(p - vec2(0.50, 0.33)), length(p - vec2(0.50, 0.67)));
+    thick = 0.095;
+  }
+  float core = 1.0 - smoothstep(thick * 0.55, thick * 1.25, d);
+  // Subtle optical LED phosphor falloff around each diode bar
+  float halo = exp(-d * d * (dotStyle > 0.5 ? 24.0 : 38.0)) * (dotStyle > 0.5 ? 0.52 : 0.34);
+  return clamp(core + halo, 0.0, 1.35);
+}
+
+float sampleQuartzDateStamp(
+  vec2 uv,
+  vec2 res,
+  int count,
+  float glyphs[16],
+  int posMode,
+  float dotStyle
+) {
+  if (count <= 0) return 0.0;
+  float shortEdge = max(1.0, min(res.x, res.y));
+  float charH = shortEdge * (dotStyle > 0.5 ? 0.029 : 0.031);
+  float charW = charH * 0.60;
+  float advance = charW * 1.18;
+  float totalW = float(count) * advance - (advance - charW);
+
+  vec2 px = uv * res;
+  vec2 localPx;
+  if (posMode == 4) {
+    // vertical-left: bottom-up along left margin
+    vec2 origin = vec2(res.x * 0.048, res.y * 0.94);
+    vec2 rel = px - origin;
+    localPx = vec2(-rel.y, rel.x);
+  } else {
+    float left = (posMode == 1 || posMode == 3) ? 1.0 : 0.0;
+    float top = (posMode == 2 || posMode == 3) ? 1.0 : 0.0;
+    float ox = left > 0.5 ? res.x * 0.055 : res.x * 0.945 - totalW;
+    float oy = top > 0.5 ? res.y * 0.045 : res.y * 0.955 - charH;
+    localPx = px - vec2(ox, oy);
+  }
+
+  // Fast reject outside padded stamp bounding box
+  float pad = charH * 0.45;
+  if (localPx.x < -pad || localPx.x > totalW + pad || localPx.y < -pad || localPx.y > charH + pad) {
+    return 0.0;
+  }
+
+  float idxF = floor(localPx.x / advance);
+  float maxEmit = 0.0;
+  // Evaluate active cell and immediate horizontal neighbor for continuous phosphor bleed
+  for (int k = 0; k < 16; k++) {
+    if (k >= count) break;
+    float fk = float(k);
+    if (abs(fk - idxF) > 1.1) continue;
+    vec2 cellUv = vec2((localPx.x - fk * advance) / charW, localPx.y / charH);
+    if (cellUv.x > -0.35 && cellUv.x < 1.35 && cellUv.y > -0.35 && cellUv.y < 1.35) {
+      maxEmit = max(maxEmit, evalQuartzGlyph(cellUv, glyphs[k], dotStyle));
+    }
+  }
+  return maxEmit;
+}
+`;
+
+function buildBaseGradeFrag(useGL2: boolean): string {
+  const header = useGL2
+    ? `#version 300 es
 precision highp float;
+precision highp sampler3D;
+uniform sampler2D u_tex;
+uniform sampler3D u_cube3d;
+uniform sampler2D u_mask;
+uniform float u_lutSize;
+in vec2 v_uv;
+out vec4 fragColor;`
+    : `precision highp float;
 uniform sampler2D u_tex;
 uniform sampler2D u_cube;
 uniform sampler2D u_mask;
-uniform vec2 u_crop;
-uniform float u_useLut;
-uniform float u_agxPunch;
-uniform float u_whitePoint;
-uniform float u_exposure;
-uniform float u_temp;
-uniform float u_tint;
-uniform float u_contrast;
-uniform float u_highlights;
-uniform float u_shadows;
-uniform float u_fade;
-uniform float u_flashFired;
-uniform float u_hasMask;
-uniform float u_flashFalloffEV;
-uniform float u_saturation;
-uniform float u_vibrance;
-varying vec2 v_uv;
+uniform float u_lutSize;
+varying vec2 v_uv;`;
 
-${AGX_GLSL}
-${FLASH_GRADE_GLSL}
-${SKIN_HUE_GLSL}
+  const tex2D = useGL2 ? "texture" : "texture2D";
+  const outVar = useGL2 ? "fragColor" : "gl_FragColor";
 
+  const lutLookup = useGL2
+    ? `
+vec3 sampleFilmLut(vec3 rgb) {
+  float n = max(2.0, u_lutSize);
+  vec3 coord = (clamp(rgb, 0.0, 1.0) * (n - 1.0) + 0.5) / n;
+  return texture(u_cube3d, coord).rgb;
+}
+`
+    : `
 vec3 fetchLut33(float r, float g, float b) {
   vec2 uv = (vec2(r + 33.0 * b, g) + 0.5) / vec2(1089.0, 33.0);
   return texture2D(u_cube, uv).rgb;
 }
 
-vec3 sampleLut33(vec3 rgb) {
+vec3 sampleFilmLut(vec3 rgb) {
   vec3 pos = clamp(rgb, 0.0, 1.0) * 32.0;
   vec3 i0 = min(floor(pos), vec3(31.0));
   vec3 f = pos - i0;
@@ -111,13 +231,48 @@ vec3 sampleLut33(vec3 rgb) {
     return (1.0 - f.g) * c000 + (f.g - f.r) * c010 + (f.r - f.b) * c110 + f.b * c111;
   }
 }
+`;
+
+  return `${header}
+uniform vec2 u_crop;
+uniform float u_useLut;
+uniform float u_agxPunch;
+uniform float u_whitePoint;
+uniform float u_exposure;
+uniform float u_temp;
+uniform float u_tint;
+uniform float u_contrast;
+uniform float u_highlights;
+uniform float u_shadows;
+uniform float u_fade;
+uniform float u_flashFired;
+uniform float u_hasMask;
+uniform float u_flashFalloffEV;
+uniform float u_saturation;
+uniform float u_vibrance;
+uniform float u_lookIntensity;
+uniform float u_halfFloat;
+uniform float u_stampEnabled;
+uniform vec2 u_stampResolution;
+uniform int u_stampCount;
+uniform float u_stampGlyphs[16];
+uniform vec3 u_stampColor;
+uniform float u_stampInk;
+uniform int u_stampPos;
+uniform float u_stampDotStyle;
+
+${AGX_GLSL}
+${FLASH_GRADE_GLSL}
+${SKIN_HUE_GLSL}
+${QUARTZ_LED_GLSL}
+${lutLookup}
 
 void main() {
   vec2 uv = (v_uv - 0.5) * u_crop + 0.5;
-  vec3 srgb = texture2D(u_tex, uv).rgb;
-  float mask = u_hasMask > 0.5 ? texture2D(u_mask, uv).r : 0.0;
+  vec3 srgb = ${tex2D}(u_tex, uv).rgb;
+  float mask = u_hasMask > 0.5 ? ${tex2D}(u_mask, uv).r : 0.0;
 
-  // 1. Linearize sRGB -> linear light
+  // 1. Linearize sRGB/P3 -> linear light
   vec3 lin = srgbToLinear(srgb);
 
   // 2. White Balance (Temp/Tint) & Exposure in linear space
@@ -134,18 +289,23 @@ void main() {
   float shadowMask = pow(1.0 - clamp(lum, 0.0, 1.0), 3.0);
   float highMask = smoothstep(0.32, 1.0, lum);
   lin *= pow(2.0, u_shadows * 0.55 * shadowMask + u_highlights * 0.9 * highMask);
+
+  // 3b. Subject-Aware Xenon Flash physics (-0.85 EV cool ambient falloff + warm skin bounce)
   if (u_flashFired > 0.5) {
     if (u_hasMask > 0.5) {
-      lin *= mix(1.0, exp2(-u_flashFalloffEV), 1.0 - mask);
+      lin = applySubjectXenonFlash(lin, mask, u_flashFalloffEV);
     }
     lin = shapeRecordedFlash(lin);
   }
 
-  // 4. AgX Filmic Tone Mapping (natural highlight desaturation & roll-off)
+  // Capture linear HDR specular headroom (>1.0) so RGBA16F baseFbo feeds physical halation/bloom
+  vec3 hdrExcess = max(lin - vec3(1.0), vec3(0.0));
+
+  // 4. Mid-Gray-Pinned AgX Filmic Tone Mapping
   vec3 mapped = u_useLut > 0.5 ? agxToneMap(lin, u_agxPunch, u_whitePoint) : linearToSrgb(lin);
 
-  // 5. 33^3 Film Stock + Tone 3D LUT
-  vec3 graded = u_useLut > 0.5 ? sampleLut33(mapped) : mapped;
+  // 5. Hardware 3D Half-Float LUT (WebGL2) / 33³ Tetrahedral Atlas (WebGL1)
+  vec3 graded = u_useLut > 0.5 ? sampleFilmLut(mapped) : mapped;
 
   // 5b. Subject-aware skin protection (mask x skin hue)
   float skinW = 0.0;
@@ -159,13 +319,13 @@ void main() {
     }
   }
 
-  // 5b2. Post-LUT user saturation (works identically on Original, Film Lab, and custom .cube LUTs)
+  // 5b2. Post-LUT user saturation
   if (abs(u_saturation) > 0.001) {
     float sL = dot(graded, vec3(0.2126, 0.7152, 0.0722));
     graded = clamp(vec3(sL) + (graded - vec3(sL)) * (1.0 + u_saturation), 0.0, 1.0);
   }
 
-  // 5c. Per-photo adaptive vibrance (lifts muted colors while protecting already-saturated hues & skin)
+  // 5c. Per-photo adaptive vibrance (lifts muted colors while protecting saturated hues & skin)
   if (u_vibrance > 0.001) {
     float l = dot(graded, vec3(0.2126, 0.7152, 0.0722));
     float ch = max(graded.r, max(graded.g, graded.b)) - min(graded.r, min(graded.g, graded.b));
@@ -186,9 +346,38 @@ void main() {
   }
 
   if (u_flashFired > 0.5) graded = softenFlashHighlightChroma(graded);
-  gl_FragColor = vec4(clamp(graded, 0.0, 1.0), clamp(skinW, 0.0, 1.0));
+
+  // 8. In-shader lookIntensity blend BEFORE CA/lens/optics so partial intensity never causes double-image ghosting
+  if (u_lookIntensity < 0.999) {
+    graded = mix(srgb, graded, clamp(u_lookIntensity, 0.0, 1.0));
+  }
+
+  // 9. Preserve HDR specular energy (>1.0) into RGBA16F FBO for Pass 2 red-layer halation & bloom
+  graded = max(graded, vec3(0.0));
+  if (u_halfFloat > 0.5) {
+    float hiPeak = max(graded.r, max(graded.g, graded.b));
+    graded += hdrExcess * 0.45 * smoothstep(0.80, 0.98, hiPeak);
+  }
+
+  // 10. Emulsion-burned 7-Segment Quartz LED Date Stamp (emitted as HDR scene light BEFORE halation & grain)
+  if (u_stampEnabled > 0.5) {
+    float led = sampleQuartzDateStamp(v_uv, u_stampResolution, u_stampCount, u_stampGlyphs, u_stampPos, u_stampDotStyle);
+    if (led > 0.001) {
+      if (u_stampInk > 0.5) {
+        graded = mix(graded, u_stampColor, clamp(led, 0.0, 0.92));
+      } else {
+        graded += u_stampColor * led;
+      }
+    }
+  }
+
+  ${outVar} = vec4(max(graded, vec3(0.0)), clamp(skinW, 0.0, 1.0));
 }
 `;
+}
+
+const BASE_GRADE_FRAG_GL1 = buildBaseGradeFrag(false);
+const BASE_GRADE_FRAG_GL2 = buildBaseGradeFrag(true);
 
 const COMPOSITE_FRAG = `
 precision highp float;
@@ -216,6 +405,9 @@ uniform float u_lensStrength;
 uniform float u_flashFired;
 uniform float u_skinFinish;
 uniform float u_detail;
+uniform float u_preGrainSoften;
+uniform float u_cornerSoftness;
+uniform float u_ccdMode;
 varying vec2 v_uv;
 
 ${GRAIN_GLSL}
@@ -235,53 +427,113 @@ void main() {
   // Fade frame-relative optics into the surrounding live scene without sampling a repeated edge.
   vec2 outside = max(abs(centered) - 0.5, 0.0);
   float frameWeight = 1.0 - smoothstep(0.0, 0.04, max(outside.x, outside.y));
+  float shortEdge = max(1.0, min(u_resolution.x, u_resolution.y));
+  vec2 normPx = vec2(max(1.0, shortEdge / 1200.0)) / max(u_resolution, vec2(1.0));
 
   // 1. Base Sample + Optical Lens Attachment (Holga/Prism/Fisheye) + Lateral CA
   vec4 baseSample = texture2D(u_baseTex, v_uv);
-  vec3 c = baseSample.rgb;
+  vec3 c = clamp(baseSample.rgb, 0.0, 1.0);
   float skinW = baseSample.a;
   if (frameWeight > 0.0 && (u_ca > 0.001 || (u_lensMode >= 1 && u_lensMode <= 3 && u_lensStrength > 0.001))) {
-    vec3 lens = sampleLensBase(u_baseTex, v_uv, frameUv, u_frameRect, u_lensMode, u_lensStrength, u_ca);
+    vec3 lens = clamp(sampleLensBase(u_baseTex, v_uv, frameUv, u_frameRect, u_lensMode, u_lensStrength, u_ca), 0.0, 1.0);
     c = mix(c, lens, frameWeight);
   }
 
-  // 1a. Edge-aware micro-detail / crispness (attenuated on skin)
+  // 1a0. Subtle radial corner MTF softness for vintage compact lenses (Saudade, Candid, Flaneur)
+  if (u_cornerSoftness > 0.001 && frameWeight > 0.0) {
+    float cornerW = smoothstep(0.16, 0.68, r2) * u_cornerSoftness * frameWeight;
+    if (cornerW > 0.002) {
+      vec2 tang = vec2(-centered.y, centered.x);
+      vec2 offA = (centered * 1.6 + tang * 0.9) * normPx * 3.2;
+      vec2 offB = (centered * 1.6 - tang * 0.9) * normPx * 3.2;
+      vec3 mtf = (
+        clamp(texture2D(u_baseTex, clamp(v_uv + offA, 0.0, 1.0)).rgb, 0.0, 1.0) +
+        clamp(texture2D(u_baseTex, clamp(v_uv - offA, 0.0, 1.0)).rgb, 0.0, 1.0) +
+        clamp(texture2D(u_baseTex, clamp(v_uv + offB, 0.0, 1.0)).rgb, 0.0, 1.0) +
+        clamp(texture2D(u_baseTex, clamp(v_uv - offB, 0.0, 1.0)).rgb, 0.0, 1.0)
+      ) * 0.25;
+      c = mix(c, mtf, clamp(cornerW * 0.65, 0.0, 0.65));
+    }
+  }
+
+  // 1a1. Pre-grain ~0.45px digital ISP edge de-sharpening on analog film stocks
+  if (u_preGrainSoften > 0.001) {
+    vec2 sp = normPx * 0.48;
+    vec3 soft4 = (
+      clamp(texture2D(u_baseTex, clamp(v_uv + vec2(sp.x, sp.y), 0.0, 1.0)).rgb, 0.0, 1.0) +
+      clamp(texture2D(u_baseTex, clamp(v_uv + vec2(-sp.x, sp.y), 0.0, 1.0)).rgb, 0.0, 1.0) +
+      clamp(texture2D(u_baseTex, clamp(v_uv + vec2(sp.x, -sp.y), 0.0, 1.0)).rgb, 0.0, 1.0) +
+      clamp(texture2D(u_baseTex, clamp(v_uv + vec2(-sp.x, -sp.y), 0.0, 1.0)).rgb, 0.0, 1.0)
+    ) * 0.25;
+    c = mix(c, soft4, clamp(u_preGrainSoften * 0.42, 0.0, 0.45));
+  }
+
+  // 1a. Resolution-normalized edge-aware micro-detail / crispness (attenuated on skin)
   if (u_detail > 0.001) {
-    vec2 px = 1.0 / max(u_resolution, vec2(1.0));
     vec3 blur4 = (
-      texture2D(u_baseTex, clamp(v_uv + vec2(px.x, 0.0), 0.0, 1.0)).rgb +
-      texture2D(u_baseTex, clamp(v_uv - vec2(px.x, 0.0), 0.0, 1.0)).rgb +
-      texture2D(u_baseTex, clamp(v_uv + vec2(0.0, px.y), 0.0, 1.0)).rgb +
-      texture2D(u_baseTex, clamp(v_uv - vec2(0.0, px.y), 0.0, 1.0)).rgb
+      clamp(texture2D(u_baseTex, clamp(v_uv + vec2(normPx.x, 0.0), 0.0, 1.0)).rgb, 0.0, 1.0) +
+      clamp(texture2D(u_baseTex, clamp(v_uv - vec2(normPx.x, 0.0), 0.0, 1.0)).rgb, 0.0, 1.0) +
+      clamp(texture2D(u_baseTex, clamp(v_uv + vec2(0.0, normPx.y), 0.0, 1.0)).rgb, 0.0, 1.0) +
+      clamp(texture2D(u_baseTex, clamp(v_uv - vec2(0.0, normPx.y), 0.0, 1.0)).rgb, 0.0, 1.0)
     ) * 0.25;
     vec3 d = c - blur4;
     d = sign(d) * max(abs(d) - 0.012, 0.0);
     vec3 delta = clamp(d, -0.08, 0.08);
     float skinA = max(skinW, skinHueWeight(c));
-    c = clamp(c + delta * u_detail * 1.6 * (1.0 - 0.7 * skinA), 0.0, 1.0);
+    c = clamp(c + delta * u_detail * 1.45 * (1.0 - 0.72 * skinA), 0.0, 1.0);
   }
 
   // 1b. Edge-preserving subject skin finish
   if (u_skinFinish > 0.001 && skinW > 0.001) {
-    vec3 blurred = texture2D(u_skinBlurTex, v_uv).rgb;
+    vec3 blurred = clamp(texture2D(u_skinBlurTex, v_uv).rgb, 0.0, 1.0);
     float edgePreserve = 1.0 - clamp(length(c - blurred) * 6.0, 0.0, 1.0);
     c = mix(c, blurred, 0.5 * u_skinFinish * skinW * edgePreserve);
   }
 
-  // 2. GPU Halation Pass (physical ruby-orange anti-halation edge scatter around extreme highlights)
+  // 2. Dual-Scale Red-Layer Halation Pass (tight scarlet core + wide crimson backing scatter)
   if (u_halation > 0.001) {
-    vec4 halSample = texture2D(u_halTex, v_uv);
-    float baseLum = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    float spill = max(0.0, halSample.a - smoothstep(0.78, 0.95, baseLum) * 0.85);
-    vec3 halTint = u_mono > 0.5 ? vec3(0.75) : vec3(1.0, 0.22, 0.06);
-    c = 1.0 - (1.0 - c) * (1.0 - clamp(halTint * spill * u_halation * 1.10, 0.0, 0.82));
+    float halCore = texture2D(u_halTex, v_uv).a;
+    float halWide = texture2D(u_bloomTex, v_uv).a;
+    float selfCore = smoothstep(0.84, 0.99, dot(c, vec3(0.2126, 0.7152, 0.0722))) * 0.55;
+    float coreSpill = max(0.0, halCore - selfCore);
+    float wideSpill = max(0.0, halWide - selfCore * 0.35);
+    vec3 coreTint = u_mono > 0.5 ? vec3(0.75) : vec3(1.0, 0.28, 0.07);
+    vec3 tailTint = u_mono > 0.5 ? vec3(0.55) : vec3(1.0, 0.12, 0.04);
+    vec3 halGlow = (coreTint * coreSpill * 0.78 + tailTint * wideSpill * 0.68) * u_halation * 1.15;
+    c = 1.0 - (1.0 - c) * (1.0 - clamp(halGlow, 0.0, 0.85));
   }
 
-  // 3. GPU Bloom / Pro-Mist Lens Diffusion Pass
-  if (u_bloom > 0.001) {
+  // 3. GPU Bloom / Pro-Mist Lens Diffusion Pass (with extra pearlescent sheen on flash speculars)
+  float effBloom = u_bloom + (u_flashFired > 0.5 ? 0.14 : 0.0);
+  if (effBloom > 0.001) {
     vec3 bloomCol = texture2D(u_bloomTex, v_uv).rgb;
-    vec3 veil = bloomCol * (u_mono > 0.5 ? vec3(1.0) : vec3(1.03, 0.99, 0.94)) * u_bloom * 0.68;
-    c = 1.0 - (1.0 - c) * (1.0 - clamp(veil, 0.0, 0.72));
+    vec3 bloomTint = u_mono > 0.5
+      ? vec3(1.0)
+      : u_flashFired > 0.5
+        ? vec3(1.04, 1.01, 0.97)
+        : vec3(1.03, 0.99, 0.94);
+    vec3 veil = bloomCol * bloomTint * effBloom * 0.66;
+    c = 1.0 - (1.0 - c) * (1.0 - clamp(veil, 0.0, 0.74));
+  }
+
+  // 3b. Authentic Early-2000s CCD Sensor Physics (vertical highlight smear + purple microlens fringe)
+  if (u_ccdMode > 0.5) {
+    float smear = 0.0;
+    smear += texture2D(u_halTex, clamp(v_uv + vec2(0.0, 0.025), 0.0, 1.0)).a * 0.40;
+    smear += texture2D(u_halTex, clamp(v_uv - vec2(0.0, 0.025), 0.0, 1.0)).a * 0.40;
+    smear += texture2D(u_halTex, clamp(v_uv + vec2(0.0, 0.060), 0.0, 1.0)).a * 0.28;
+    smear += texture2D(u_halTex, clamp(v_uv - vec2(0.0, 0.060), 0.0, 1.0)).a * 0.28;
+    smear += texture2D(u_halTex, clamp(v_uv + vec2(0.0, 0.110), 0.0, 1.0)).a * 0.16;
+    smear += texture2D(u_halTex, clamp(v_uv - vec2(0.0, 0.110), 0.0, 1.0)).a * 0.16;
+    float smearEnergy = max(0.0, smear - 0.58) * 0.36;
+    vec3 smearCol = vec3(0.92, 0.88, 1.0) * smearEnergy;
+
+    float halEdge = texture2D(u_halTex, v_uv).a;
+    float baseLumCcd = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float purpleFringe = max(0.0, halEdge - smoothstep(0.75, 0.96, baseLumCcd) * 0.85) * 0.42;
+    vec3 fringeCol = vec3(0.54, 0.14, 0.86) * purpleFringe;
+
+    c = 1.0 - (1.0 - c) * (1.0 - clamp(smearCol + fringeCol, 0.0, 0.55));
   }
 
   // 4. Scene-Reactive GPU Optical Flare
@@ -298,12 +550,16 @@ void main() {
 
   // 5b. Radial direct-flash falloff before film grain
   if (u_flashFired > 0.5) {
-    float flashFalloff = 1.0 - 0.06 * smoothstep(0.18, 0.95, r2);
+    float flashFalloff = 1.0 - 0.08 * smoothstep(0.18, 0.95, r2);
     c *= mix(1.0, flashFalloff, frameWeight);
   }
 
-  // 6. Animated Organic 3D Film Grain + Color Dye-Cloud Grain
-  c = applyOrganicFilmGrain(c, v_uv, u_resolution, u_grain, u_grainSize, u_colorGrain, u_seed);
+  // 6. Constituent Log-Density Film Grain (or CCD electronic read noise on CCD stocks)
+  if (u_ccdMode > 0.5) {
+    c = applyCcdSensorNoise(c, v_uv, u_resolution, u_grain, u_seed);
+  } else {
+    c = applyOrganicFilmGrain(c, v_uv, u_resolution, u_grain, u_grainSize, u_colorGrain, u_seed);
+  }
 
   // 7. Optical Vignette locked to frameRect
   if (u_vignette > 0.001) {
@@ -324,6 +580,95 @@ void main() {
   gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }
 `;
+
+const QUARTZ_DIGIT_MASKS: Record<string, number> = {
+  "0": 63,
+  "1": 6,
+  "2": 91,
+  "3": 79,
+  "4": 102,
+  "5": 109,
+  "6": 125,
+  "7": 7,
+  "8": 127,
+  "9": 111,
+  "-": 64,
+  "'": 128,
+  ".": 129,
+  "·": 130,
+  "/": 131,
+  ":": 132,
+  " ": 0,
+};
+
+/**
+ * Encode a quartz date stamp string into 7-segment LED glyph codes for Pass 1 emulsion burn-in.
+ * Returns `null` if the string contains letters/Kanji that require typographic Canvas 2D rendering.
+ */
+export function encodeQuartzDateStamp(text: string): { glyphs: Float32Array; count: number } | null {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.length > 16) return null;
+  const glyphs = new Float32Array(16);
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = QUARTZ_DIGIT_MASKS[trimmed[i]];
+    if (code === undefined) return null;
+    glyphs[i] = code;
+  }
+  return { glyphs, count: trimmed.length };
+}
+
+function mapDateStampPos(pos?: DateStampPosition): number {
+  switch (pos) {
+    case "bottom-left":
+      return 1;
+    case "top-right":
+      return 2;
+    case "top-left":
+      return 3;
+    case "vertical-left":
+      return 4;
+    default:
+      return 0; // bottom-right
+  }
+}
+
+function mapDateStampEmission(color?: DateStampColor, style?: DateStampStyle): { rgb: [number, number, number]; ink: boolean } {
+  const effective = color ?? (style === "dot" ? "amber" : "white");
+  switch (effective) {
+    case "amber":
+      return { rgb: [2.35, 0.58, 0.10], ink: false };
+    case "red":
+      return { rgb: [2.45, 0.24, 0.14], ink: false };
+    case "ivory":
+      return { rgb: [1.45, 1.32, 1.08], ink: false };
+    case "ink":
+      return { rgb: [0.11, 0.10, 0.09], ink: true };
+    default:
+      return { rgb: [1.55, 1.55, 1.55], ink: false };
+  }
+}
+
+/**
+ * Compute shortEdge-normalized separable Gaussian blur steps for dual-scale halation & bloom
+ * so 126px thumbnails, 1440px previews, and 4032px exports match spatially 1:1.
+ */
+export function computeNormalizedBlurSteps(width: number, height: number): {
+  halW: number;
+  halH: number;
+  bloomW: number;
+  bloomH: number;
+  halStep: number;
+  bloomStep: number;
+} {
+  const halW = Math.max(16, Math.round(width * 0.25));
+  const halH = Math.max(16, Math.round(height * 0.25));
+  const bloomW = Math.max(16, Math.round(width * 0.125));
+  const bloomH = Math.max(16, Math.round(height * 0.125));
+  const shortEdge = Math.max(1, Math.min(width, height));
+  const halStep = Math.max(0.25, (shortEdge * 0.25) / 280);
+  const bloomStep = Math.max(0.25, (shortEdge * 0.125) / 72);
+  return { halW, halH, bloomW, bloomH, halStep, bloomStep };
+}
 
 function ditherHash12CPU(x: number, y: number): number {
   const fract = (v: number) => v - Math.floor(v);
@@ -472,12 +817,14 @@ interface FboTarget {
 
 interface V3PipelineState {
   gl: FilmGLContext;
+  useGL2Lut3D: boolean;
   useHalfFloat: boolean;
   quadBuf: WebGLBuffer;
   srcTex: WebGLTexture;
   lutTex: WebGLTexture;
   maskTex: WebGLTexture;
-  uploadedLut?: Uint8Array;
+  uploadedLutKey?: Uint8Array | Float32Array | Uint16Array;
+  uploadedLutSize: number;
   uploadedMask?: TexImageSource | null;
   baseProg: WebGLProgram;
   extractProg: WebGLProgram;
@@ -491,6 +838,7 @@ interface V3PipelineState {
   skinA: FboTarget;
   skinB: FboTarget;
   maxTexSize: number;
+  max3DTexSize: number;
 }
 
 const v3Cache = new WeakMap<HTMLCanvasElement, V3PipelineState>();
@@ -533,6 +881,36 @@ function createLinearTex(gl: FilmGLContext): WebGLTexture | null {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   return tex;
+}
+
+function createLinearTex3D(gl: WebGL2RenderingContext): WebGLTexture | null {
+  const tex = gl.createTexture();
+  if (!tex) return null;
+  gl.bindTexture(gl.TEXTURE_3D, tex);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+  return tex;
+}
+
+function convertStrip33ToHalf3D(strip: Uint8Array): Uint16Array {
+  const size = V3_CUBE_SIZE;
+  const f32 = new Float32Array(size ** 3 * 4);
+  for (let b = 0; b < size; b++) {
+    for (let g = 0; g < size; g++) {
+      for (let r = 0; r < size; r++) {
+        const srcAt = ((g * size + b) * size + r) * 4;
+        const dstAt = ((b * size + g) * size + r) * 4;
+        f32[dstAt] = strip[srcAt] / 255;
+        f32[dstAt + 1] = strip[srcAt + 1] / 255;
+        f32[dstAt + 2] = strip[srcAt + 2] / 255;
+        f32[dstAt + 3] = 1;
+      }
+    }
+  }
+  return float32ToHalfFloat(f32);
 }
 
 function allocateFboTexture(gl: FilmGLContext, tex: WebGLTexture, w: number, h: number, halfFloat: boolean): void {
@@ -592,7 +970,16 @@ function initV3(canvas: HTMLCanvasElement): V3PipelineState | null {
     });
     if (!gl) return null;
 
-    const baseProg = compileProgram(gl, VIDEO_VERT, BASE_GRADE_FRAG);
+    const gl2 = isWebGL2Context(gl) ? gl : null;
+    let useGL2Lut3D = false;
+    let baseProg: WebGLProgram | null = null;
+    if (gl2) {
+      baseProg = compileProgram(gl2, VIDEO_VERT_GL2, BASE_GRADE_FRAG_GL2);
+      if (baseProg) useGL2Lut3D = true;
+    }
+    if (!baseProg) {
+      baseProg = compileProgram(gl, VIDEO_VERT, BASE_GRADE_FRAG_GL1);
+    }
     const extractProg = compileProgram(gl, FULLSCREEN_VERT, HIGHLIGHT_EXTRACT_FRAG);
     const blurProg = compileProgram(gl, FULLSCREEN_VERT, BLUR_PASS_FRAG);
     const compProg = compileProgram(gl, FULLSCREEN_VERT, COMPOSITE_FRAG);
@@ -603,10 +990,10 @@ function initV3(canvas: HTMLCanvasElement): V3PipelineState | null {
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
 
-    const wantsHalfFloat = isWebGL2Context(gl) && Boolean(gl.getExtension("EXT_color_buffer_float"));
+    const wantsHalfFloat = Boolean(gl2 && (gl2.getExtension("EXT_color_buffer_float") || gl2.getExtension("EXT_color_buffer_half_float")));
 
     const srcTex = createLinearTex(gl);
-    const lutTex = createLinearTex(gl);
+    const lutTex = useGL2Lut3D && gl2 ? createLinearTex3D(gl2) : createLinearTex(gl);
     const maskTex = createLinearTex(gl);
     const baseFbo = createFbo(gl, 2, 2, wantsHalfFloat);
     const useHalfFloat = Boolean(baseFbo?.halfFloat);
@@ -620,18 +1007,26 @@ function initV3(canvas: HTMLCanvasElement): V3PipelineState | null {
     const allHalfFloat =
       baseFbo.halfFloat && halA.halfFloat && halB.halfFloat && bloomA.halfFloat && bloomB.halfFloat && skinA.halfFloat && skinB.halfFloat;
     // A neutral Original capture still binds the LUT & mask samplers, even when the shader skips them.
-    gl.bindTexture(gl.TEXTURE_2D, lutTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    if (useGL2Lut3D && gl2) {
+      gl2.bindTexture(gl2.TEXTURE_3D, lutTex);
+      const idHalf = float32ToHalfFloat(new Float32Array([0, 0, 0, 1]));
+      gl2.texImage3D(gl2.TEXTURE_3D, 0, gl2.RGBA16F, 1, 1, 1, 0, gl2.RGBA, gl2.HALF_FLOAT, idHalf);
+    } else {
+      gl.bindTexture(gl.TEXTURE_2D, lutTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    }
     gl.bindTexture(gl.TEXTURE_2D, maskTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
 
     const state: V3PipelineState = {
       gl,
+      useGL2Lut3D,
       useHalfFloat: allHalfFloat,
       quadBuf,
       srcTex,
       lutTex,
       maskTex,
+      uploadedLutSize: 1,
       uploadedMask: null,
       baseProg,
       extractProg,
@@ -645,6 +1040,7 @@ function initV3(canvas: HTMLCanvasElement): V3PipelineState | null {
       skinA,
       skinB,
       maxTexSize: gl.getParameter(gl.MAX_TEXTURE_SIZE) as number,
+      max3DTexSize: gl2 ? (gl2.getParameter(gl2.MAX_3D_TEXTURE_SIZE) as number) : 0,
     };
     v3Cache.set(canvas, state);
     canvas.addEventListener("webglcontextlost", (e) => {
@@ -665,6 +1061,12 @@ export interface V3RenderParams {
   cropY: number;
   frameRect?: [x: number, top: number, width: number, height: number];
   lut?: Uint8Array;
+  /** Optional native-resolution Float32Array 3D LUT in TEXTURE_3D layout ((b*N+g)*N+r)*4. */
+  lutFloat?: Float32Array;
+  /** Optional pre-packed IEEE-754 HALF_FLOAT Uint16Array 3D LUT for zero-conversion RGBA16F upload. */
+  lutHalf?: Uint16Array;
+  /** Cube edge length for `lutFloat`/`lutHalf` (e.g., 33 or 64). Defaults to 33. */
+  lutSize?: number;
   useLut: boolean;
   agxPunch: number;
   whitePoint?: number;
@@ -679,7 +1081,7 @@ export interface V3RenderParams {
   bloom: number; // 0..1
   ca: number; // 0..1
   grain: number; // 0..1
-  grainSize: number; // ~0.6..2.0
+  grainSize: number; // ~0.5..2.0
   colorGrain: number; // 0..0.45
   vignette: number; // 0..1
   mono: boolean;
@@ -697,6 +1099,19 @@ export interface V3RenderParams {
   saturation?: number; // -0.48..0.48 post-LUT chroma scale
   vibrance?: number; // 0..0.95
   detail?: number; // 0..0.6
+  /** In-shader look intensity blend (0..1) applied inside Pass 1 before CA/optics (eliminates ghosting). */
+  lookIntensity?: number;
+  /** Subtle ~0.45px pre-grain digital ISP edge softening (0..1) on analog film stocks. */
+  preGrainSoften?: number;
+  /** Subtle radial corner MTF softness (0..1) on vintage compact stocks. */
+  cornerSoftness?: number;
+  /** Enables authentic CCD vertical specular smear, purple microlens fringe & electronic read noise. */
+  ccdMode?: boolean;
+  /** Optional quartz date stamp text burned into Pass 1 emulsion before halation & grain. */
+  dateStampText?: string;
+  dateStampColor?: DateStampColor;
+  dateStampPosition?: DateStampPosition;
+  dateStampStyle?: DateStampStyle;
 }
 
 function bindQuad(gl: FilmGLContext, prog: WebGLProgram, buf: WebGLBuffer) {
@@ -707,7 +1122,7 @@ function bindQuad(gl: FilmGLContext, prog: WebGLProgram, buf: WebGLBuffer) {
 }
 
 /**
- * Executes the 5-stage multi-pass WebGL v3 pipeline on `scratchCanvas`.
+ * Executes the 5-stage multi-pass WebGL2/WebGL1 Display P3 Half-Float pipeline on `scratchCanvas`.
  * Returns true on success; caller falls back to CPU renderer if false.
  */
 export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3RenderParams): boolean {
@@ -720,10 +1135,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   if (scratchCanvas.width !== w) scratchCanvas.width = w;
   if (scratchCanvas.height !== h) scratchCanvas.height = h;
 
-  const halW = Math.max(16, Math.round(w * 0.25));
-  const halH = Math.max(16, Math.round(h * 0.25));
-  const bloomW = Math.max(16, Math.round(w * 0.125));
-  const bloomH = Math.max(16, Math.round(h * 0.125));
+  const { halW, halH, bloomW, bloomH, halStep, bloomStep } = computeNormalizedBlurSteps(w, h);
 
   resizeFbo(state, state.baseFbo, w, h);
   resizeFbo(state, state.halA, halW, halH);
@@ -736,22 +1148,59 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.bindTexture(gl.TEXTURE_2D, state.srcTex);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, params.source);
 
-  // Upload 33³ LUT atlas (1089 x 33) when changed
-  if (params.lut && state.uploadedLut !== params.lut) {
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, state.lutTex);
-    gl.texImage2D(
-      gl.TEXTURE_2D,
-      0,
-      gl.RGBA,
-      V3_CUBE_SIZE * V3_CUBE_SIZE,
-      V3_CUBE_SIZE,
-      0,
-      gl.RGBA,
-      gl.UNSIGNED_BYTE,
-      params.lut,
-    );
-    state.uploadedLut = params.lut;
+  // Upload 3D LUT (WebGL2 hardware RGBA16F TEXTURE_3D, or WebGL1 2D 1089x33 strip fallback)
+  let hasUploadedLut = false;
+  let activeLutSize = V3_CUBE_SIZE;
+  if (state.useGL2Lut3D && isWebGL2Context(gl)) {
+    const requestedSize = params.lutSize ?? V3_CUBE_SIZE;
+    const lutKey = params.lutHalf ?? params.lutFloat ?? params.lut;
+    if (lutKey && requestedSize <= state.max3DTexSize) {
+      hasUploadedLut = true;
+      activeLutSize = params.lutHalf || params.lutFloat ? requestedSize : V3_CUBE_SIZE;
+      if (state.uploadedLutKey !== lutKey) {
+        const halfData =
+          params.lutHalf ??
+          (params.lutFloat ? float32ToHalfFloat(params.lutFloat) : convertStrip33ToHalf3D(params.lut!));
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_3D, state.lutTex);
+        gl.texImage3D(
+          gl.TEXTURE_3D,
+          0,
+          gl.RGBA16F,
+          activeLutSize,
+          activeLutSize,
+          activeLutSize,
+          0,
+          gl.RGBA,
+          gl.HALF_FLOAT,
+          halfData,
+        );
+        state.uploadedLutKey = lutKey;
+        state.uploadedLutSize = activeLutSize;
+      } else {
+        activeLutSize = state.uploadedLutSize;
+      }
+    }
+  } else if (params.lut) {
+    hasUploadedLut = true;
+    activeLutSize = V3_CUBE_SIZE;
+    if (state.uploadedLutKey !== params.lut) {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, state.lutTex);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA,
+        V3_CUBE_SIZE * V3_CUBE_SIZE,
+        V3_CUBE_SIZE,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        params.lut,
+      );
+      state.uploadedLutKey = params.lut;
+      state.uploadedLutSize = V3_CUBE_SIZE;
+    }
   }
 
   // Upload Vision subject mask (or bind 1x1 black fallback when absent)
@@ -768,7 +1217,11 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
     state.uploadedMask = null;
   }
 
-  // --- PASS 1: Base Color Pipeline (Linear -> WB/Exp -> Subject Flash -> AgX -> 33³ LUT -> Skin Protect -> Fade) ---
+  // Encode Quartz 7-Segment LED Date Stamp if requested & representable in 7-segment glyphs
+  const quartzStamp = params.dateStampText ? encodeQuartzDateStamp(params.dateStampText) : null;
+  const stampEmission = quartzStamp ? mapDateStampEmission(params.dateStampColor, params.dateStampStyle) : null;
+
+  // --- PASS 1: Base Color Pipeline (RGBA16F unclamped -> 3D Float LUT -> Quartz LED Burn-in) ---
   gl.bindFramebuffer(gl.FRAMEBUFFER, state.baseFbo.fbo);
   gl.viewport(0, 0, w, h);
   gl.useProgram(state.baseProg);
@@ -776,14 +1229,20 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.activeTexture(gl.TEXTURE0);
   gl.bindTexture(gl.TEXTURE_2D, state.srcTex);
   gl.activeTexture(gl.TEXTURE1);
-  gl.bindTexture(gl.TEXTURE_2D, state.lutTex);
+  if (state.useGL2Lut3D && isWebGL2Context(gl)) {
+    gl.bindTexture(gl.TEXTURE_3D, state.lutTex);
+    gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_cube3d"), 1);
+  } else {
+    gl.bindTexture(gl.TEXTURE_2D, state.lutTex);
+    gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_cube"), 1);
+  }
   gl.activeTexture(gl.TEXTURE2);
   gl.bindTexture(gl.TEXTURE_2D, state.maskTex);
   gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_tex"), 0);
-  gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_cube"), 1);
   gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_mask"), 2);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_lutSize"), activeLutSize);
   gl.uniform2f(gl.getUniformLocation(state.baseProg, "u_crop"), params.cropX, params.cropY);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_useLut"), params.useLut && params.lut ? 1 : 0);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_useLut"), params.useLut && hasUploadedLut ? 1 : 0);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_agxPunch"), params.agxPunch);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_whitePoint"), params.whitePoint ?? 1);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_exposure"), params.exposure);
@@ -795,15 +1254,43 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_fade"), params.fade);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_flashFired"), params.flashFired ? 1 : 0);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_hasMask"), hasMask ? 1 : 0);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_flashFalloffEV"), params.flashFalloffEV ?? 0.25);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_flashFalloffEV"), params.flashFalloffEV ?? XENON_DEFAULT_FALLOFF_EV);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_saturation"), params.saturation ?? 0);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_vibrance"), params.vibrance ?? 0);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_lookIntensity"), params.lookIntensity ?? 1);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_halfFloat"), state.useHalfFloat ? 1 : 0);
+
+  if (quartzStamp && stampEmission) {
+    gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_stampEnabled"), 1);
+    gl.uniform2f(gl.getUniformLocation(state.baseProg, "u_stampResolution"), w, h);
+    gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_stampCount"), quartzStamp.count);
+    gl.uniform1fv(gl.getUniformLocation(state.baseProg, "u_stampGlyphs[0]"), quartzStamp.glyphs);
+    gl.uniform3f(
+      gl.getUniformLocation(state.baseProg, "u_stampColor"),
+      stampEmission.rgb[0],
+      stampEmission.rgb[1],
+      stampEmission.rgb[2],
+    );
+    gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_stampInk"), stampEmission.ink ? 1 : 0);
+    gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_stampPos"), mapDateStampPos(params.dateStampPosition));
+    gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_stampDotStyle"), params.dateStampStyle === "dot" ? 1 : 0);
+  } else {
+    gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_stampEnabled"), 0);
+    gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_stampCount"), 0);
+  }
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-  const needsGlow = params.halation > 0.001 || params.bloom > 0.001 || (params.flareMode > 0 && params.flareStrength > 0.001);
+  const hasEmissiveStamp = Boolean(quartzStamp && stampEmission && !stampEmission.ink);
+  const effHalation = hasEmissiveStamp ? Math.max(params.halation, 0.16) : params.halation;
+  const needsGlow =
+    effHalation > 0.001 ||
+    params.bloom > 0.001 ||
+    Boolean(params.flashFired) ||
+    Boolean(params.ccdMode) ||
+    (params.flareMode > 0 && params.flareStrength > 0.001);
 
   if (needsGlow) {
-    // --- PASS 2: Highlight Extraction into halA (1/4 res) ---
+    // --- PASS 2: Unclamped Red-Weighted Highlight Extraction into halA (1/4 res) ---
     gl.bindFramebuffer(gl.FRAMEBUFFER, state.halA.fbo);
     gl.viewport(0, 0, halW, halH);
     gl.useProgram(state.extractProg);
@@ -813,13 +1300,11 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
     gl.uniform1i(gl.getUniformLocation(state.extractProg, "u_baseTex"), 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    // --- PASS 3: Halation Separable Blur (halA -> halB -> halA) ---
+    // --- PASS 3: Halation Core Separable Blur (halA -> halB -> halA) ---
     gl.useProgram(state.blurProg);
     bindQuad(gl, state.blurProg, state.quadBuf);
     gl.uniform1i(gl.getUniformLocation(state.blurProg, "u_tex"), 0);
     const dirLoc = gl.getUniformLocation(state.blurProg, "u_dir");
-    const halStep = Math.max(1.0, Math.max(halW, halH) / 260);
-    const bloomStep = Math.max(1.8, Math.max(bloomW, bloomH) / 80);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, state.halB.fbo);
     gl.viewport(0, 0, halW, halH);
@@ -832,7 +1317,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
     gl.uniform2f(dirLoc, 0, halStep / halH);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    // --- PASS 4: Wide Bloom / Pro-Mist Separable Blur (halA -> bloomA -> bloomB -> bloomA) ---
+    // --- PASS 4: Wide Exponential Halation Tail & Pro-Mist Bloom (halA -> bloomA -> bloomB -> bloomA) ---
     gl.bindFramebuffer(gl.FRAMEBUFFER, state.bloomA.fbo);
     gl.viewport(0, 0, bloomW, bloomH);
     gl.bindTexture(gl.TEXTURE_2D, state.halA.tex);
@@ -846,7 +1331,18 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, state.bloomA.fbo);
     gl.bindTexture(gl.TEXTURE_2D, state.bloomB.tex);
-    gl.uniform2f(dirLoc, (bloomStep * 0.8) / bloomW, 0);
+    gl.uniform2f(dirLoc, (bloomStep * 1.35) / bloomW, 0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, state.bloomB.fbo);
+    gl.bindTexture(gl.TEXTURE_2D, state.bloomA.tex);
+    gl.uniform2f(dirLoc, 0, (bloomStep * 1.35) / bloomH);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    // Final vertical-to-bloomA copy with soft wide radius so bloomA holds symmetric 2D Gaussian tail
+    gl.bindFramebuffer(gl.FRAMEBUFFER, state.bloomA.fbo);
+    gl.bindTexture(gl.TEXTURE_2D, state.bloomB.tex);
+    gl.uniform2f(dirLoc, (bloomStep * 0.75) / bloomW, 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
@@ -862,7 +1358,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
     bindQuad(gl, state.blurProg, state.quadBuf);
     gl.uniform1i(gl.getUniformLocation(state.blurProg, "u_tex"), 0);
     const dirLoc = gl.getUniformLocation(state.blurProg, "u_dir");
-    const skinStep = Math.max(1.0, Math.min(2.6, Math.max(skinW, skinH) / 520));
+    const skinStep = Math.max(0.5, Math.min(2.6, Math.min(skinW, skinH) / 420));
 
     gl.activeTexture(gl.TEXTURE0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, state.skinB.fbo);
@@ -900,7 +1396,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.uniform2f(gl.getUniformLocation(state.compProg, "u_resolution"), w, h);
   // The caller measures from the canvas top. The framebuffer origin is at the bottom.
   gl.uniform4f(gl.getUniformLocation(state.compProg, "u_frameRect"), fx, 1 - fy - fh, fw, fh);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_halation"), params.halation);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_halation"), effHalation);
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_bloom"), params.bloom);
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_ca"), params.ca);
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_grain"), params.grain);
@@ -918,6 +1414,9 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_flashFired"), params.flashFired ? 1 : 0);
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_skinFinish"), skinFinish);
   gl.uniform1f(gl.getUniformLocation(state.compProg, "u_detail"), params.detail ?? 0);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_preGrainSoften"), params.preGrainSoften ?? 0);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_cornerSoftness"), params.cornerSoftness ?? 0);
+  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_ccdMode"), params.ccdMode ? 1 : 0);
 
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   return true;

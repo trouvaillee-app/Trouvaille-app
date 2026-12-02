@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent, type TouchEvent } from "react";
 import { LockKeyhole, Sun } from "lucide-react";
 import { clampCameraZoom } from "@/lib/captureFraming";
+import { triggerMechanicalDetent } from "@/lib/haptics";
+import { playDialTick } from "@/lib/soundEffects";
 
 interface Point {
   x: number;
@@ -92,7 +94,14 @@ export function ViewfinderLight({
     if (!gesture.moved && Math.abs(distance) < 6) return;
     gesture.moved = true;
     setAdjusting(true);
-    onLightChange(Math.max(-lightLimit, Math.min(lightLimit, gesture.light + Math.round(distance / 4))));
+    const nextLight = Math.max(-lightLimit, Math.min(lightLimit, gesture.light + Math.round(distance / 4)));
+    if (nextLight !== light) {
+      if (nextLight === 0 || Math.floor(nextLight / 2) !== Math.floor(light / 2)) {
+        playDialTick();
+        void triggerMechanicalDetent(nextLight === 0 ? 0.85 : 0.4);
+      }
+      onLightChange(nextLight);
+    }
   };
 
   const endDrag = (event: PointerEvent<HTMLButtonElement>) => {
@@ -202,7 +211,15 @@ export function ViewfinderLight({
               onPointerUp={hideSoon}
               onPointerCancel={hideSoon}
               onBlur={hideSoon}
-              onChange={(event) => { onLightChange(Number(event.target.value)); hideSoon(); }}
+              onChange={(event) => {
+                const nextLight = Number(event.target.value);
+                if (nextLight !== light && (nextLight === 0 || Math.floor(nextLight / 2) !== Math.floor(light / 2))) {
+                  playDialTick();
+                  void triggerMechanicalDetent(nextLight === 0 ? 0.85 : 0.4);
+                }
+                onLightChange(nextLight);
+                hideSoon();
+              }}
             />
             {light !== 0 && <span aria-hidden="true">{value}</span>}
             {onToggleLock && !lockedPoint && (

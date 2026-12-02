@@ -11,6 +11,8 @@ export const VIDEO_ASPECT_RATIOS: Record<Exclude<CaptureAspect, "full">, number>
   "3:4": 3 / 4,
   "4:5": 4 / 5,
   "1:1": 1,
+  "3:2": 3 / 2,
+  "65:24": 65 / 24,
   "9:16": 9 / 16,
   "16:9": 16 / 9,
   "2.39:1": 2.39,
@@ -21,6 +23,8 @@ export const PHOTO_ASPECT_CHOICES: readonly Exclude<CaptureAspect, "16:9" | "2.3
   "3:4",
   "4:5",
   "1:1",
+  "3:2",
+  "65:24",
   "9:16",
 ];
 

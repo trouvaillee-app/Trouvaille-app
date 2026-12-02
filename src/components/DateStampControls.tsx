@@ -3,6 +3,7 @@ import { CalendarDays, ChevronRight } from "lucide-react";
 import type { DateStampColor, DateStampPosition, DateStampSettings, DateStampStyle } from "@/types";
 import { DATE_STAMP_COLORS, formatFilmDateStamp } from "@/lib/filmEngine";
 import { triggerSelectionHaptic } from "@/lib/haptics";
+import { playDialTick } from "@/lib/soundEffects";
 import "./DevelopSpatial.css";
 
 type WheelStop =
@@ -62,6 +63,7 @@ export function DateStampControls({
   settings,
   date,
   customDateActive = false,
+  embedded = false,
   onChange,
   onDateChange,
   onDone,
@@ -70,12 +72,14 @@ export function DateStampControls({
   settings: DateStampSettings;
   date: string;
   customDateActive?: boolean;
+  embedded?: boolean;
   onChange: (changes: Partial<DateStampSettings>) => void;
   onDateChange?: (isoDate?: string) => void;
   onDone?: () => void;
   titleId?: string;
 }) {
   const [fallbackDate, setFallbackDate] = useState<string | undefined>(undefined);
+  const trackRef = useRef<HTMLDivElement>(null);
   const activeStopRef = useRef<HTMLButtonElement>(null);
   const effectiveDate = fallbackDate ?? date;
   const isCustom = customDateActive || fallbackDate !== undefined;
@@ -92,11 +96,22 @@ export function DateStampControls({
   const hotTickIndex = Math.round((activeStopIndex / Math.max(1, WHEEL_STOPS.length - 1)) * (TICK_COUNT - 1));
 
   useEffect(() => {
-    activeStopRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const track = trackRef.current;
+    const stop = activeStopRef.current;
+    if (!track || !stop) return;
+    const targetLeft = stop.offsetLeft - (track.clientWidth - stop.offsetWidth) / 2;
+    const maxScroll = Math.max(0, track.scrollWidth - track.clientWidth);
+    const clamped = Math.max(0, Math.min(maxScroll, targetLeft));
+    if (typeof track.scrollTo === "function") {
+      track.scrollTo({ left: clamped, behavior: "auto" });
+    } else {
+      track.scrollLeft = clamped;
+    }
   }, [settings.dateStamp, activeStyle]);
 
   const update = (changes: Partial<DateStampSettings>) => {
     onChange(changes);
+    playDialTick();
     void triggerSelectionHaptic();
   };
 
@@ -118,29 +133,31 @@ export function DateStampControls({
   };
 
   return (
-    <div className="stamp-dial">
-      <div className="stamp-dial-header">
-        <div className="stamp-dial-title-group">
-          <h2 id={titleId} className={`stamp-dial-title${onDone ? "" : " stamp-dial-title-embedded"}`}>
-            Date Stamp
-          </h2>
-          <span
-            className="stamp-dial-live-preview"
-            data-off={!settings.dateStamp ? "" : undefined}
-            style={{ "--stamp-preview-ink": activePalette.ink } as CSSProperties}
-          >
-            {settings.dateStamp ? formatFilmDateStamp(effectiveDate, activeStyle) : "OFF"}
-          </span>
+    <div className="stamp-dial" data-embedded={embedded ? "" : undefined}>
+      {!embedded && (
+        <div className="stamp-dial-header">
+          <div className="stamp-dial-title-group">
+            <h2 id={titleId} className={`stamp-dial-title${onDone ? "" : " stamp-dial-title-embedded"}`}>
+              Date Stamp
+            </h2>
+            <span
+              className="stamp-dial-live-preview"
+              data-off={!settings.dateStamp ? "" : undefined}
+              style={{ "--stamp-preview-ink": activePalette.ink } as CSSProperties}
+            >
+              {settings.dateStamp ? formatFilmDateStamp(effectiveDate, activeStyle) : "OFF"}
+            </span>
+          </div>
+          {onDone && (
+            <button type="button" className="stamp-dial-done" onClick={onDone}>
+              Done
+            </button>
+          )}
         </div>
-        {onDone && (
-          <button type="button" className="stamp-dial-done" onClick={onDone}>
-            Done
-          </button>
-        )}
-      </div>
+      )}
 
       <div className="stamp-wheel-box">
-        <div className="stamp-wheel-track" role="group" aria-label="Date stamp format">
+        <div ref={trackRef} className="stamp-wheel-track" role="group" aria-label="Date stamp format">
           {WHEEL_STOPS.map((stop) => {
             const pressed = stop.kind === "off"
               ? !settings.dateStamp

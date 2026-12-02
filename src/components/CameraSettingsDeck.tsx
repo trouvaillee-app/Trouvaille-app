@@ -8,9 +8,12 @@ import {
   Compass,
   Contrast,
   Crosshair,
+  Download,
   Eclipse,
+  Film,
   Flame,
   FlipHorizontal2,
+  Focus,
   Gauge,
   Grid2x2,
   ImagePlus,
@@ -30,17 +33,21 @@ import {
   X,
 } from "lucide-react";
 import type {
+  CaptureProfileMode,
   DateStampSettings,
+  ExportFormat,
   FilmStockSpec,
   FinderStyle,
   RecipeValues,
   WhiteBalancePreset,
 } from "@/types";
 import { formatFilmDateStamp } from "@/lib/filmEngine";
-import { triggerSelectionHaptic } from "@/lib/haptics";
+import { triggerMechanicalDetent, triggerSelectionHaptic } from "@/lib/haptics";
+import { playDialTick } from "@/lib/soundEffects";
+import { VIDEO_PRESETS, type VideoPreset } from "@/lib/videoPresets";
 import { DateStampControls } from "./DateStampControls";
 
-export type SettingsMode = "wb" | "ev" | "timer" | "guides" | "tune" | "stamp" | "prefs";
+export type SettingsMode = "video" | "wb" | "ev" | "timer" | "guides" | "tune" | "stamp" | "prefs";
 export type SettingsDial = "grain" | "fade" | "halation" | "bloom" | "vignette" | "contrast";
 export type FrameGuide = "off" | "grid" | "center";
 
@@ -135,14 +142,35 @@ interface CameraSettingsDeckProps {
   onToggleHaptics: (enabled: boolean) => void;
   highResExport: boolean;
   onToggleHighResExport: (enabled: boolean) => void;
+  exportFormat?: ExportFormat;
+  onChangeExportFormat?: (format: ExportFormat) => void;
+  puristRollMode?: boolean;
+  onTogglePuristRollMode?: (enabled: boolean) => void;
+  autoSaveToPhotos?: boolean;
+  onToggleAutoSaveToPhotos?: (enabled: boolean) => void;
   preserveCameraSettings: boolean;
   onTogglePreserveCameraSettings: (enabled: boolean) => void;
   usingNativeIos?: boolean;
-  captureProfile?: "natural" | "raw";
+  captureProfile?: CaptureProfileMode;
   rawAvailable?: boolean;
-  onToggleCaptureProfile?: (profile: "natural" | "raw") => void;
+  bayerRawAvailable?: boolean;
+  proRawAvailable?: boolean;
+  onToggleCaptureProfile?: (profile: CaptureProfileMode) => void;
   nativePreview?: boolean;
   onToggleNativePreview?: (enabled: boolean) => void;
+  focusPeaking?: boolean;
+  onToggleFocusPeaking?: (enabled: boolean) => void;
+  manualFocus?: number | null;
+  onChangeManualFocus?: (lensPosition: number | null) => void;
+  videoMode?: boolean;
+  activeVideoPresetId?: string;
+  onSelectVideoPreset?: (preset: VideoPreset) => void;
+  videoGateWeave?: boolean;
+  onToggleVideoGateWeave?: (enabled: boolean) => void;
+  videoShutterFlicker?: boolean;
+  onToggleVideoShutterFlicker?: (enabled: boolean) => void;
+  autoMotion180?: boolean;
+  onToggleAutoMotion180?: (enabled: boolean) => void;
   onSaveLook: () => void;
   onImportPhoto: () => void;
   onOpenTemplates: () => void;
@@ -237,24 +265,46 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     onToggleHaptics,
     highResExport,
     onToggleHighResExport,
+    exportFormat = "heic",
+    onChangeExportFormat,
+    puristRollMode = false,
+    onTogglePuristRollMode,
+    autoSaveToPhotos = false,
+    onToggleAutoSaveToPhotos,
     preserveCameraSettings,
     onTogglePreserveCameraSettings,
     usingNativeIos = false,
     captureProfile = "natural",
     rawAvailable = false,
+    bayerRawAvailable = false,
+    proRawAvailable = false,
     onToggleCaptureProfile,
     nativePreview = false,
     onToggleNativePreview,
+    focusPeaking = false,
+    onToggleFocusPeaking,
+    manualFocus = null,
+    onChangeManualFocus,
+    videoMode = false,
+    activeVideoPresetId,
+    onSelectVideoPreset,
+    videoGateWeave = false,
+    onToggleVideoGateWeave,
+    videoShutterFlicker = false,
+    onToggleVideoShutterFlicker,
+    autoMotion180 = true,
+    onToggleAutoMotion180,
     onSaveLook,
     onImportPhoto,
     onOpenTemplates,
     onTryStudio,
   } = props;
 
-  const [mode, setMode] = useState<SettingsMode>("wb");
+  const [mode, setMode] = useState<SettingsMode>(() => (videoMode ? "video" : "wb"));
   const [dial, setDial] = useState<SettingsDial>("grain");
   const titleId = useId();
   const rangeId = useId();
+  const focusRangeId = useId();
 
   const tuneDials: {
     id: SettingsDial;
@@ -298,15 +348,31 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     ? formatFilmDateStamp(stampDate, cameraDateStamp.dateStyle)
     : "OFF";
 
+  const activeVideoPreset = VIDEO_PRESETS.find((p) => p.id === activeVideoPresetId);
+  const videoDisplay = (() => {
+    const parts: string[] = [];
+    if (activeVideoPreset) parts.push(activeVideoPreset.shortName.toUpperCase());
+    if (autoMotion180) parts.push("180°");
+    if (videoGateWeave) parts.push("WEAVE");
+    if (videoShutterFlicker) parts.push("FLICKER");
+    return parts.length > 0 ? parts.join(" · ") : "CINEMA";
+  })();
+
   const modeMeta: Record<SettingsMode, { kicker: string; value: string; modified: boolean; resetLabel: string }> = {
+    video: {
+      kicker: "MOTION REEL",
+      value: videoDisplay,
+      modified: Boolean(videoGateWeave || videoShutterFlicker || !autoMotion180),
+      resetLabel: "Reset motion controls to Cinema 24",
+    },
     wb: { kicker: "WHITE BALANCE", value: wbDisplay, modified: wbIsCustom, resetLabel: "Reset white balance to Auto" },
     ev: { kicker: "EXPOSURE", value: formatEv(lightOffset), modified: lightOffset !== 0, resetLabel: "Reset exposure to 0.0 EV" },
     timer: { kicker: "SELF TIMER", value: delay ? `${delay} SEC` : "OFF", modified: delay !== 0, resetLabel: "Turn timer off" },
     guides: {
       kicker: "COMPOSITION",
       value: guidesDisplay,
-      modified: guide !== "off" || levelEnabled || histogramEnabled || zebraEnabled || finderStyle === "rangefinder",
-      resetLabel: "Turn guides and level off",
+      modified: guide !== "off" || levelEnabled || histogramEnabled || zebraEnabled || focusPeaking || manualFocus !== null || finderStyle === "rangefinder",
+      resetLabel: "Turn guides, peaking and level off",
     },
     tune: { kicker: "LOOK FINE-TUNE", value: `${activeDial.label.toUpperCase()} · ${activeDial.value}`, modified: anyTuneCustom, resetLabel: "Reset all look adjustments" },
     stamp: { kicker: "DATE STAMP", value: stampDisplay, modified: Boolean(cameraDateStamp.dateStamp), resetLabel: "Turn date stamp off" },
@@ -317,7 +383,11 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
 
   const handleAutoOrAction = () => {
     void triggerSelectionHaptic();
-    if (mode === "wb") {
+    if (mode === "video") {
+      onToggleVideoGateWeave?.(false);
+      onToggleVideoShutterFlicker?.(false);
+      onToggleAutoMotion180?.(true);
+    } else if (mode === "wb") {
       onSelectWbPreset("auto");
     } else if (mode === "ev") {
       onChangeLightOffset(0);
@@ -328,6 +398,8 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
       if (levelEnabled) onToggleLevel();
       if (histogramEnabled) onToggleHistogram?.();
       if (zebraEnabled) onToggleZebra?.();
+      if (focusPeaking) onToggleFocusPeaking?.(false);
+      if (manualFocus !== null) onChangeManualFocus?.(null);
       if (finderStyle === "rangefinder") onChangeFinderStyle?.("glass");
     } else if (mode === "tune") {
       onChangeGrain(undefined);
@@ -344,14 +416,45 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
   };
 
   const railTabs: { id: SettingsMode; label: string; Icon: typeof Sun; dot: boolean }[] = [
+    ...(videoMode
+      ? [{ id: "video" as const, label: "Cinema", Icon: Film, dot: modeMeta.video.modified }]
+      : []),
     { id: "wb", label: "WB", Icon: Contrast, dot: wbIsCustom },
     { id: "ev", label: "EV", Icon: Sun, dot: lightOffset !== 0 },
     { id: "timer", label: "Timer", Icon: Timer, dot: delay > 0 },
     { id: "guides", label: "Guides", Icon: Grid2x2, dot: modeMeta.guides.modified },
     { id: "tune", label: "Tune", Icon: SlidersHorizontal, dot: anyTuneCustom },
     { id: "stamp", label: "Stamp", Icon: CalendarDays, dot: Boolean(cameraDateStamp.dateStamp) },
-    { id: "prefs", label: "Prefs", Icon: Settings2, dot: mirrorCamera || doubleExposure || preserveCameraSettings },
+    { id: "prefs", label: "Prefs", Icon: Settings2, dot: mirrorCamera || doubleExposure || preserveCameraSettings || puristRollMode || autoSaveToPhotos },
   ];
+
+  const cycleExportFormat = () => {
+    const order: ExportFormat[] = ["heic", "jpeg", "png"];
+    const next = order[(order.indexOf(exportFormat) + 1) % order.length];
+    onChangeExportFormat?.(next);
+    void triggerSelectionHaptic();
+  };
+
+  const cycleCaptureProfile = () => {
+    const available: CaptureProfileMode[] = ["natural"];
+    if (bayerRawAvailable || rawAvailable) available.unshift("superraw");
+    if (proRawAvailable) available.push("proraw");
+    const currentNormalized: CaptureProfileMode =
+      captureProfile === "raw" ? (bayerRawAvailable ? "superraw" : "natural") : captureProfile;
+    const idx = available.indexOf(currentNormalized);
+    const next = available[(idx + 1) % available.length] ?? "natural";
+    onToggleCaptureProfile?.(next);
+    void triggerSelectionHaptic();
+  };
+
+  const captureProfileLabel =
+    captureProfile === "superraw" || captureProfile === "raw"
+      ? "SuperRAW"
+      : captureProfile === "proraw"
+        ? "ProRAW"
+        : bayerRawAvailable || rawAvailable
+          ? "Natural"
+          : "Natural (No RAW)";
 
   return (
     <section
@@ -390,6 +493,68 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
       </div>
 
       <div className="settings-deck-body">
+        {mode === "video" && (
+          <>
+            <div className="capture-dial-tabs" role="group" aria-label="Cinema video presets">
+              {VIDEO_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-pressed={activeVideoPresetId === preset.id}
+                  onClick={() => {
+                    onSelectVideoPreset?.(preset);
+                    playDialTick();
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  {preset.shortName}
+                </button>
+              ))}
+            </div>
+            <div className="settings-prefs-grid">
+              <button
+                type="button"
+                className="capture-tile capture-tile-wide"
+                aria-pressed={autoMotion180}
+                onClick={() => {
+                  onToggleAutoMotion180?.(!autoMotion180);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <Aperture size={15} strokeWidth={1.65} aria-hidden="true" />
+                <span>AutoMotion 180°</span>
+                <small>{autoMotion180 ? "Cinema" : "Auto"}</small>
+              </button>
+              <button
+                type="button"
+                className="capture-tile"
+                aria-pressed={videoGateWeave}
+                onClick={() => {
+                  onToggleVideoGateWeave?.(!videoGateWeave);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <Film size={15} strokeWidth={1.65} aria-hidden="true" />
+                <span>Gate Weave</span>
+                <small>{videoGateWeave ? "On" : "Off"}</small>
+              </button>
+              <button
+                type="button"
+                className="capture-tile"
+                aria-pressed={videoShutterFlicker}
+                onClick={() => {
+                  onToggleVideoShutterFlicker?.(!videoShutterFlicker);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <Sparkles size={15} strokeWidth={1.65} aria-hidden="true" />
+                <span>Flicker</span>
+                <small>{videoShutterFlicker ? "On" : "Off"}</small>
+              </button>
+            </div>
+          </>
+        )}
+
         {mode === "wb" && (
           <>
             <div className="settings-option-row" role="group" aria-label="White balance presets">
@@ -428,7 +593,13 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                   value={tempOverride ?? currentWb.temp ?? 50}
                   aria-label="Fine white balance temperature"
                   onChange={(e) => {
-                    onChangeTemp(Number(e.target.value));
+                    const nextVal = Number(e.target.value);
+                    const prevVal = tempOverride ?? currentWb.temp ?? 50;
+                    if (Math.floor(nextVal / 3) !== Math.floor(prevVal / 3) || nextVal === 50) {
+                      playDialTick();
+                      void triggerMechanicalDetent(nextVal === 50 ? 0.85 : 0.35);
+                    }
+                    onChangeTemp(nextVal);
                     if (wbPreset === "auto" && tintOverride === undefined) onChangeTint?.(50);
                   }}
                 />
@@ -457,7 +628,14 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                 value={lightOffset}
                 aria-label="Exposure compensation"
                 aria-valuetext={formatEv(lightOffset)}
-                onChange={(e) => onChangeLightOffset(Number(e.target.value))}
+                onChange={(e) => {
+                  const nextEv = Number(e.target.value);
+                  if (nextEv !== lightOffset) {
+                    playDialTick();
+                    void triggerMechanicalDetent(nextEv === 0 ? 0.88 : 0.42);
+                  }
+                  onChangeLightOffset(nextEv);
+                }}
               />
             </div>
           </div>
@@ -556,6 +734,21 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                   <small>{zebraEnabled ? "On" : "Off"}</small>
                 </button>
               )}
+              {onToggleFocusPeaking && (
+                <button
+                  type="button"
+                  className="capture-tile"
+                  aria-pressed={focusPeaking}
+                  onClick={() => {
+                    onToggleFocusPeaking(!focusPeaking);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <Focus size={15} strokeWidth={1.65} aria-hidden="true" />
+                  <span>Focus Peak</span>
+                  <small>{focusPeaking ? "On" : "Off"}</small>
+                </button>
+              )}
               {onChangeFinderStyle && (
                 <button
                   type="button"
@@ -572,6 +765,48 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                 </button>
               )}
             </div>
+            {usingNativeIos && onChangeManualFocus && (
+              <div className="settings-fine-slider">
+                <div className="settings-fine-labels">
+                  <label htmlFor={focusRangeId}>Manual Focus</label>
+                  {manualFocus !== null && (
+                    <button
+                      type="button"
+                      className="capture-dial-reset"
+                      onClick={() => {
+                        onChangeManualFocus(null);
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      Auto
+                    </button>
+                  )}
+                  <output htmlFor={focusRangeId}>
+                    {manualFocus === null ? "AF" : manualFocus < 0.15 ? "Macro" : manualFocus > 0.88 ? "∞" : `${Math.round(manualFocus * 100)}%`}
+                  </output>
+                </div>
+                <div className="develop-ticks">
+                  <input
+                    id={focusRangeId}
+                    className="develop-range"
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={manualFocus === null ? 50 : Math.round(manualFocus * 100)}
+                    aria-label="Manual focus distance"
+                    onChange={(e) => {
+                      const pct = Number(e.target.value);
+                      const prevPct = manualFocus === null ? 50 : Math.round(manualFocus * 100);
+                      if (Math.floor(pct / 3) !== Math.floor(prevPct / 3)) {
+                        playDialTick();
+                        void triggerMechanicalDetent(0.38);
+                      }
+                      onChangeManualFocus(pct / 100);
+                    }}
+                  />
+                </div>
+              </div>
+            )}
           </>
         )}
 
@@ -618,7 +853,14 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                   min={0}
                   max={100}
                   value={activeDial.value}
-                  onChange={(e) => activeDial.onChange(Number(e.target.value))}
+                  onChange={(e) => {
+                    const nextVal = Number(e.target.value);
+                    if (Math.floor(nextVal / 4) !== Math.floor(activeDial.value / 4) || nextVal === activeDial.defaultValue) {
+                      playDialTick();
+                      void triggerMechanicalDetent(nextVal === activeDial.defaultValue ? 0.85 : 0.36);
+                    }
+                    activeDial.onChange(nextVal);
+                  }}
                 />
               </div>
             </div>
@@ -640,6 +882,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
 
         {mode === "stamp" && (
           <DateStampControls
+            embedded
             date={stampDate}
             customDateActive={customStampDateActive}
             settings={cameraDateStamp}
@@ -730,6 +973,47 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                 <span>High-Res {!hasPro && <em className="capture-moat-badge">PRO</em>}</span>
                 <small>{highResExport ? "On" : "Std"}</small>
               </button>
+              {onTogglePuristRollMode && (
+                <button
+                  type="button"
+                  className="capture-tile"
+                  aria-pressed={puristRollMode}
+                  onClick={() => {
+                    onTogglePuristRollMode(!puristRollMode);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <Film size={15} strokeWidth={1.65} aria-hidden="true" />
+                  <span>Purist 24-Roll</span>
+                  <small>{puristRollMode ? "On" : "Off"}</small>
+                </button>
+              )}
+              {onToggleAutoSaveToPhotos && (
+                <button
+                  type="button"
+                  className="capture-tile"
+                  aria-pressed={autoSaveToPhotos}
+                  onClick={() => {
+                    onToggleAutoSaveToPhotos(!autoSaveToPhotos);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <Download size={15} strokeWidth={1.65} aria-hidden="true" />
+                  <span>Auto-Save</span>
+                  <small>{autoSaveToPhotos ? "Photos" : "Roll"}</small>
+                </button>
+              )}
+              {onChangeExportFormat && (
+                <button
+                  type="button"
+                  className="capture-tile"
+                  onClick={cycleExportFormat}
+                >
+                  <Sparkles size={15} strokeWidth={1.65} aria-hidden="true" />
+                  <span>Export Format</span>
+                  <small>{exportFormat.toUpperCase()}</small>
+                </button>
+              )}
               <button
                 type="button"
                 className="capture-tile"
@@ -747,15 +1031,12 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                 <button
                   type="button"
                   className="capture-tile capture-tile-wide"
-                  aria-pressed={captureProfile === "raw"}
-                  onClick={() => {
-                    onToggleCaptureProfile(captureProfile === "raw" ? "natural" : "raw");
-                    void triggerSelectionHaptic();
-                  }}
+                  aria-pressed={captureProfile === "superraw" || captureProfile === "raw" || captureProfile === "proraw"}
+                  onClick={cycleCaptureProfile}
                 >
                   <Scan size={15} strokeWidth={1.65} aria-hidden="true" />
                   <span>Capture Pipeline</span>
-                  <small>{captureProfile === "raw" ? "RAW Natural" : rawAvailable ? "Natural" : "Natural (no RAW)"}</small>
+                  <small>{captureProfileLabel}</small>
                 </button>
               )}
               {usingNativeIos && onToggleNativePreview && (
@@ -769,8 +1050,8 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                   }}
                 >
                   <Aperture size={15} strokeWidth={1.65} aria-hidden="true" />
-                  <span>Native Viewfinder <em className="capture-moat-badge">BETA</em></span>
-                  <small>{nativePreview ? "On · effects on capture" : "Off"}</small>
+                  <span>Metal Viewfinder</span>
+                  <small>{nativePreview ? "60fps Metal" : "Canvas"}</small>
                 </button>
               )}
             </div>

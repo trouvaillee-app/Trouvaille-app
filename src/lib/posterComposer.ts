@@ -7,6 +7,8 @@ import type {
   TemplatePaperTone,
 } from "@/types";
 import { formatFilmDateStamp, loadSubjectMaskImage, renderFilmFrameToCanvas } from "./filmEngine";
+import { getCanvas2DContext } from "./shaders/glContext";
+import { computeAnalogMotionFrame } from "./videoExposure";
 import { getFilmStock } from "./filmStocks";
 import { getRecipeLookName } from "./cameraLooks";
 import {
@@ -85,6 +87,10 @@ export interface RenderEnv {
   frameIndex?: number;
   /** Optional decoded HTMLImageElement cache for zero-await repeat frames */
   imageCache?: Map<string, HTMLImageElement>;
+  /** Losslessly pre-rotated landscape photo canvases (avoids double-JPEG re-compression) */
+  preRotatedSources?: Map<string, HTMLCanvasElement>;
+  /** Losslessly pre-rotated landscape subject mask canvases */
+  preRotatedMasks?: Map<string, HTMLCanvasElement>;
 }
 
 export function alignEvenDimension(value: number): number {
@@ -187,15 +193,20 @@ export function gradeVideoSourceToCanvas(
   const scale = Math.min(1, maxEdge / Math.max(srcW, srcH));
   const outW = alignEvenDimension(srcW * scale);
   const outH = alignEvenDimension(srcH * scale);
-  const flicker = photo.videoMeta?.shutterFlicker
-    ? Math.sin(frameIndex * 2.39996 + 0.7) * 0.9 + Math.sin(frameIndex * 5.17) * 0.5
-    : 0;
-  const effectiveRecipe = flicker !== 0
-    ? { ...photo.recipe, light: Math.max(0, Math.min(100, photo.recipe.light + flicker)) }
+  const motion = computeAnalogMotionFrame(
+    frameIndex,
+    false,
+    Boolean(photo.videoMeta?.shutterFlicker),
+  );
+  // Map shared videoExposure flickerDelta (~+-0.024) smoothly onto recipe light for 1:1 parity
+  const flickerLightDelta = motion.flickerDelta * 55;
+  const effectiveRecipe = Math.abs(flickerLightDelta) > 0.001
+    ? { ...photo.recipe, light: Math.max(0, Math.min(100, photo.recipe.light + flickerLightDelta)) }
     : photo.recipe;
   renderFilmFrameToCanvas(dest, source, effectiveRecipe, {
     targetWidth: outW,
     targetHeight: outH,
+    originalResolution: true,
     seed: (photo.recipe.opticsSeed ?? 73) + frameIndex * 17,
     dateText: formatFilmDateStamp(photo.createdAt, photo.recipe.dateStyle),
   });
@@ -321,32 +332,45 @@ async function renderDevelopedTile(
     }
     if (slotCanvas.width !== targetW) slotCanvas.width = targetW;
     if (slotCanvas.height !== targetH) slotCanvas.height = targetH;
-    const sctx = slotCanvas.getContext("2d");
+    const sctx = getCanvas2DContext(slotCanvas, { preferP3: true });
     if (sctx) {
       const dstRatio = targetW / targetH;
       const srcRatio = srcW / srcH;
       const baseCropW = srcRatio > dstRatio ? srcH * dstRatio : srcW;
       const baseCropH = srcRatio > dstRatio ? srcH : srcW / dstRatio;
       const baseZoom = Math.max(1, Math.min(2.5, offset?.zoom || 1));
-      const zoom = weave ? Math.max(1.008, baseZoom) : baseZoom;
+      const zoom = weave ? Math.max(1.016, baseZoom) : baseZoom;
       const cropW = baseCropW / zoom;
       const cropH = baseCropH / zoom;
       const maxShiftX = Math.max(0, (srcW - cropW) / 2);
       const maxShiftY = Math.max(0, (srcH - cropH) / 2);
       const fi = env.frameIndex ?? 0;
-      const weaveX = weave ? Math.sin(fi * 1.73 + 0.4) * Math.min(maxShiftX, srcW * 0.0022) : 0;
-      const weaveY = weave ? Math.cos(fi * 2.19 + 1.1) * Math.min(maxShiftY, srcH * 0.0022) : 0;
+      const motion = computeAnalogMotionFrame(fi, weave, false);
+      const weaveX = weave ? Math.max(-maxShiftX, Math.min(maxShiftX, motion.dxNorm * srcW)) : 0;
+      const weaveY = weave ? Math.max(-maxShiftY, Math.min(maxShiftY, motion.dyNorm * srcH)) : 0;
       const sx = Math.max(0, Math.min(srcW - cropW, (srcW - cropW) / 2 + Math.max(-1, Math.min(1, offset?.x ?? 0)) * maxShiftX + weaveX));
       const sy = Math.max(0, Math.min(srcH - cropH, (srcH - cropH) / 2 + Math.max(-1, Math.min(1, offset?.y ?? 0)) * maxShiftY + weaveY));
+      sctx.save();
       sctx.imageSmoothingEnabled = true;
       sctx.imageSmoothingQuality = "high";
       sctx.clearRect(0, 0, targetW, targetH);
-      sctx.drawImage(gradedVideo, sx, sy, cropW, cropH, 0, 0, targetW, targetH);
+      if (motion.rotRad) {
+        sctx.translate(targetW * 0.5, targetH * 0.5);
+        sctx.rotate(motion.rotRad);
+        sctx.scale(1.016, 1.016);
+        sctx.drawImage(gradedVideo, sx, sy, cropW, cropH, -targetW * 0.5, -targetH * 0.5, targetW, targetH);
+      } else {
+        sctx.drawImage(gradedVideo, sx, sy, cropW, cropH, 0, 0, targetW, targetH);
+      }
+      sctx.restore();
     }
     return slotCanvas;
   }
 
-  const cacheKey = `${photo.id}|${photo.subjectMaskDataUrl ? "m1" : "m0"}|${targetW}x${targetH}|${JSON.stringify(offset ?? null)}|${JSON.stringify(photo.recipe)}`;
+  const preRotated = env.preRotatedSources?.get(photo.id);
+  const preRotatedMask = env.preRotatedMasks?.get(photo.id);
+  const rotTag = preRotated ? `rot:${preRotated.width}x${preRotated.height}` : "rot0";
+  const cacheKey = `${photo.id}|${rotTag}|${photo.subjectMaskDataUrl ? "m1" : "m0"}|${targetW}x${targetH}|${JSON.stringify(offset ?? null)}|${JSON.stringify(photo.recipe)}`;
   const hit = tileCache.get(cacheKey);
   if (hit) {
     tileCache.delete(cacheKey);
@@ -358,14 +382,14 @@ async function renderDevelopedTile(
   canvas.width = targetW;
   canvas.height = targetH;
   const [img, loadedMask] = await Promise.all([
-    loadImage(photo.originalDataUrl, env.imageCache),
-    loadSubjectMaskImage(photo.subjectMaskDataUrl),
+    preRotated ? Promise.resolve(preRotated) : loadImage(photo.originalDataUrl, env.imageCache),
+    preRotatedMask ? Promise.resolve(preRotatedMask) : loadSubjectMaskImage(photo.subjectMaskDataUrl),
   ]);
   let source: HTMLImageElement | HTMLCanvasElement = img;
   let maskSource: HTMLImageElement | HTMLCanvasElement | undefined = loadedMask;
   if (offset && (offset.x !== 0 || offset.y !== 0 || offset.zoom > 1.01)) {
-    const srcW = img.naturalWidth || width;
-    const srcH = img.naturalHeight || height;
+    const srcW = img instanceof HTMLImageElement ? (img.naturalWidth || width) : (img.width || width);
+    const srcH = img instanceof HTMLImageElement ? (img.naturalHeight || height) : (img.height || height);
     const dstRatio = width / height;
     const srcRatio = srcW / srcH;
     const baseCropW = srcRatio > dstRatio ? srcH * dstRatio : srcW;
@@ -380,12 +404,14 @@ async function renderDevelopedTile(
     const cropped = document.createElement("canvas");
     cropped.width = canvas.width;
     cropped.height = canvas.height;
-    const cctx = cropped.getContext("2d");
+    const cctx = getCanvas2DContext(cropped, { preferP3: true });
     if (cctx) {
       cctx.drawImage(img, sx, sy, cropW, cropH, 0, 0, cropped.width, cropped.height);
       source = cropped;
     }
-    if (loadedMask && loadedMask.naturalWidth > 0 && loadedMask.naturalHeight > 0) {
+    const maskW = loadedMask instanceof HTMLImageElement ? loadedMask.naturalWidth : (loadedMask?.width ?? 0);
+    const maskH = loadedMask instanceof HTMLImageElement ? loadedMask.naturalHeight : (loadedMask?.height ?? 0);
+    if (loadedMask && maskW > 0 && maskH > 0) {
       const mCropped = document.createElement("canvas");
       mCropped.width = Math.max(32, Math.round(canvas.width * 0.25));
       mCropped.height = Math.max(32, Math.round(canvas.height * 0.25));
@@ -393,10 +419,10 @@ async function renderDevelopedTile(
       if (mctx) {
         mctx.drawImage(
           loadedMask,
-          (sx / srcW) * loadedMask.naturalWidth,
-          (sy / srcH) * loadedMask.naturalHeight,
-          (cropW / srcW) * loadedMask.naturalWidth,
-          (cropH / srcH) * loadedMask.naturalHeight,
+          (sx / srcW) * maskW,
+          (sy / srcH) * maskH,
+          (cropW / srcW) * maskW,
+          (cropH / srcH) * maskH,
           0,
           0,
           mCropped.width,
@@ -409,6 +435,7 @@ async function renderDevelopedTile(
   renderFilmFrameToCanvas(canvas, source, photo.recipe, {
     targetWidth: canvas.width,
     targetHeight: canvas.height,
+    originalResolution: true,
     dateText: formatFilmDateStamp(photo.createdAt, photo.recipe.dateStyle),
     subjectMask: maskSource,
   });
@@ -8861,37 +8888,25 @@ async function drawFramePreset(
   drawCreditMark(ctx, W / 2, cinema ? H - 46 : H - top * .44, creditsText, cinema ? "#f3ebdb" : paper ? "#4c463e" : "#f3ebdb");
 }
 
-async function rotateDataUrlCCW(dataUrl: string, degreesCCW: 90 | 270, quality = 0.95): Promise<string> {
-  const img = new Image();
-  img.crossOrigin = "anonymous";
-  await new Promise<void>((resolve, reject) => {
-    img.onload = () => resolve();
-    img.onerror = () => reject(new Error("Image rotation failed"));
-    img.src = dataUrl;
-  });
-  const w = img.naturalWidth || img.width;
-  const h = img.naturalHeight || img.height;
+function rotateSourceToCanvasCCW(
+  source: HTMLImageElement | HTMLCanvasElement,
+  degreesCCW: 90 | 270,
+): HTMLCanvasElement {
+  const w = source instanceof HTMLImageElement ? (source.naturalWidth || source.width) : source.width;
+  const h = source instanceof HTMLImageElement ? (source.naturalHeight || source.height) : source.height;
   const out = document.createElement("canvas");
-  out.width = h;
-  out.height = w;
-  const ctx = out.getContext("2d");
-  if (!ctx) return dataUrl;
+  out.width = Math.max(1, h);
+  out.height = Math.max(1, w);
+  const ctx = getCanvas2DContext(out, { preferP3: true });
+  if (!ctx) return out;
   ctx.translate(out.width / 2, out.height / 2);
   ctx.rotate((-degreesCCW * Math.PI) / 180);
-  ctx.drawImage(img, -w / 2, -h / 2, w, h);
-  return out.toDataURL("image/jpeg", quality);
+  ctx.drawImage(source, -w / 2, -h / 2, w, h);
+  return out;
 }
 
 function rotateCanvasCCW(source: HTMLCanvasElement, degreesCCW: 90 | 270): HTMLCanvasElement {
-  const out = document.createElement("canvas");
-  out.width = source.height;
-  out.height = source.width;
-  const ctx = out.getContext("2d");
-  if (!ctx) return source;
-  ctx.translate(out.width / 2, out.height / 2);
-  ctx.rotate((-degreesCCW * Math.PI) / 180);
-  ctx.drawImage(source, -source.width / 2, -source.height / 2);
-  return out;
+  return rotateSourceToCanvasCCW(source, degreesCCW);
 }
 
 export async function renderComposedPieceToCanvas(
@@ -8899,7 +8914,8 @@ export async function renderComposedPieceToCanvas(
   options: ComposeRenderOptions,
   env?: Partial<RenderEnv>,
 ): Promise<{ width: number; height: number }> {
-  const scale = env?.scale ?? (options.highRes ? 2 : 1);
+  // 1440px Standard (scale = 4/3) / 3240px 3K Pro highResExport (scale = 3) over 1080 logical canvas
+  const scale = env?.scale ?? (options.highRes ? 3 : 4 / 3);
   const renderEnv: RenderEnv = {
     ...env,
     scale,
@@ -8908,14 +8924,14 @@ export async function renderComposedPieceToCanvas(
   const { layout, aspect, title, titleFont, logoDark, logoLight } = options;
   const framePreset = getCameraFramePreset(layout);
   let photos = options.photos;
-  let primary = photos[0];
+  const primary = photos[0];
   if (!primary) return { width: 0, height: 0 };
   const bounds = getPresetPhotoBounds(layout);
   if (photos.length < bounds.min) {
     return { width: 0, height: 0 };
   }
 
-  // Video-safe rotation: skip rotateDataUrlCCW when primary is a video
+  // Lossless canvas rotation for single-slot landscape captures (eliminates double-JPEG re-compression!)
   const landscapeRot: 90 | 270 | 0 =
     framePreset?.count === 1
     && primary.mediaType !== "video"
@@ -8924,18 +8940,18 @@ export async function renderComposedPieceToCanvas(
       : 0;
   if (landscapeRot !== 0) {
     const inverseRot: 90 | 270 = landscapeRot === 90 ? 270 : 90;
-    const rotatedOriginal = await rotateDataUrlCCW(primary.originalDataUrl, inverseRot, 0.95).catch(
-      () => primary.originalDataUrl,
-    );
-    const rotatedMask = primary.subjectMaskDataUrl
-      ? await rotateDataUrlCCW(primary.subjectMaskDataUrl, inverseRot, 0.9).catch(() => primary.subjectMaskDataUrl)
-      : undefined;
-    primary = {
-      ...primary,
-      originalDataUrl: rotatedOriginal,
-      ...(rotatedMask ? { subjectMaskDataUrl: rotatedMask } : {}),
-    };
-    photos = [primary, ...photos.slice(1)];
+    const [img, maskImg] = await Promise.all([
+      loadImage(primary.originalDataUrl, renderEnv.imageCache).catch(() => undefined),
+      loadSubjectMaskImage(primary.subjectMaskDataUrl),
+    ]);
+    if (img) {
+      renderEnv.preRotatedSources = new Map(renderEnv.preRotatedSources);
+      renderEnv.preRotatedSources.set(primary.id, rotateSourceToCanvasCCW(img, inverseRot));
+    }
+    if (maskImg) {
+      renderEnv.preRotatedMasks = new Map(renderEnv.preRotatedMasks);
+      renderEnv.preRotatedMasks.set(primary.id, rotateSourceToCanvasCCW(maskImg, inverseRot));
+    }
   }
   const effectiveTitle = options.showTitle === false ? "" : title.trim();
   const effectiveSubtitle = options.showTitle === false ? "" : (options.subtitle?.trim() ?? "");
@@ -8959,7 +8975,7 @@ export async function renderComposedPieceToCanvas(
   const drawTarget = landscapeRot !== 0 ? document.createElement("canvas") : canvas;
   if (drawTarget.width !== outW) drawTarget.width = outW;
   if (drawTarget.height !== outH) drawTarget.height = outH;
-  const ctx = drawTarget.getContext("2d");
+  const ctx = getCanvas2DContext(drawTarget, { preferP3: true });
   if (!ctx) return { width: 0, height: 0 };
 
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
@@ -9156,7 +9172,7 @@ export async function renderComposedPieceToCanvas(
     const rotH = alignEvenDimension(rotated.height);
     if (canvas.width !== rotW) canvas.width = rotW;
     if (canvas.height !== rotH) canvas.height = rotH;
-    const outCtx = canvas.getContext("2d");
+    const outCtx = getCanvas2DContext(canvas, { preferP3: true });
     if (outCtx) {
       outCtx.setTransform(1, 0, 0, 1, 0, 0);
       outCtx.clearRect(0, 0, rotW, rotH);
@@ -9174,5 +9190,5 @@ export async function renderComposedPieceToDataUrl(
   const canvas = document.createElement("canvas");
   const { width, height } = await renderComposedPieceToCanvas(canvas, options);
   if (!width || !height) return "";
-  return canvas.toDataURL("image/jpeg", options.highRes ? 0.95 : 0.92);
+  return canvas.toDataURL("image/jpeg", options.highRes ? 0.97 : 0.94);
 }

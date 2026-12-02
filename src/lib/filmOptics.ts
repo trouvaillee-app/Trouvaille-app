@@ -47,10 +47,7 @@ export const LEGACY_FILM_OPTIC_GROUPS = [
     { id: "scan-lines", name: "Scan Lines" },
   ] },
   { id: "lens", label: "Lenses", options: [
-    { id: "holga", name: "Plastic Lens" },
-    { id: "prism-lens", name: "Prism" },
     { id: "fisheye", name: "Wide 0.6x" },
-    { id: "dust-specks", name: "Neg Dust" },
     { id: "flash-gel-warm", name: "Warm Strobe" },
     { id: "flash-gel-party", name: "Party Gel" },
     { id: "flash-gel-cyber", name: "Cyber Gel" },
@@ -59,7 +56,7 @@ export const LEGACY_FILM_OPTIC_GROUPS = [
 
 /**
  * Active curated optics groups exposed in Camera & Develop UI.
- * Patina, Lenses & retired optics live in LEGACY_FILM_OPTIC_GROUPS
+ * Retired patina, flash gels & legacy optics live in LEGACY_FILM_OPTIC_GROUPS
  * so previously saved photos remain readable.
  */
 export const FILM_OPTIC_GROUPS = [
@@ -82,6 +79,11 @@ export const FILM_OPTIC_GROUPS = [
     { id: "bokeh-orbs", name: "Bokeh Orbs", detail: "Soft floating multi-color optical bokeh discs." },
     { id: "blue-streak", name: "Anamorphic", detail: "Cool horizontal anamorphic streak." },
     { id: "star-filter", name: "Star Filter", detail: "4-point diffraction rays on bright lights." },
+  ] },
+  { id: "lens", label: "Lenses", options: [
+    { id: "holga", name: "Plastic Lens", detail: "Vintage plastic-lens peripheral smear and chromatic edge." },
+    { id: "prism-lens", name: "Prism", detail: "Multi-facet refractive glass ghosting around bright edges." },
+    { id: "dust-specks", name: "Neg Dust", detail: "Sparse crisp negative dust specks and fine archival lint." },
   ] },
 ] as const;
 

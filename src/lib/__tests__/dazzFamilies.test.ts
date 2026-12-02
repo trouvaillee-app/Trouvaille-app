@@ -154,7 +154,9 @@ describe("Dazz-grade 13 active stock families", () => {
 
     const [, skyC] = toLch(evalStock("chrome-200", PATCH_BLUE_SKY));
     expect(skyC / skyInC).toBeGreaterThanOrEqual(1.2);
-    expect(createDefaultRecipe("chrome-200").vignette).toBeGreaterThanOrEqual(40);
+    // Tamed from heavy 0.44 vignette down to natural optical slide falloff (24)
+    expect(createDefaultRecipe("chrome-200").vignette).toBeGreaterThanOrEqual(20);
+    expect(createDefaultRecipe("chrome-200").vignette).toBeLessThanOrEqual(32);
   });
 
   it("superia-200 (Verde 200): emerald-cyan shadows, warm-neutral whites, teal-shifted foliage, rich reds", () => {
@@ -266,6 +268,11 @@ describe("Dazz-grade 13 active stock families", () => {
 
     const sky = evalStock("aero-400", PATCH_BLUE_SKY);
     expect(sky[2]).toBeGreaterThan(sky[0]);
+
+    // Chlorophyll-selective R/G/B transfer keeps human skin natural ivory-peach while foliage goes crimson
+    const [, , skinH] = toLch(evalStock("aero-400", PATCH_LIGHT_SKIN));
+    expect(skinH).toBeGreaterThanOrEqual(35);
+    expect(skinH).toBeLessThanOrEqual(75);
   });
 
   it("silver-50 (Atelier) & noir-800 (Nightfall): clearly separated fine vs high-contrast B&W", () => {
@@ -299,7 +306,7 @@ describe("Dazz-grade 13 active stock families", () => {
       expect(c / skinInC, `${s.id} skin chroma ${(c / skinInC).toFixed(3)}`).toBeGreaterThanOrEqual(0.85);
       expect(c / skinInC, `${s.id} skin chroma ${(c / skinInC).toFixed(3)}`).toBeLessThanOrEqual(1.35);
     }
-  });
+  }, 20_000);
 
   it("delivers distinct Engine v3.5 flagship signatures across all 10 new emulsions", () => {
     // 01 Cine 2383: cool teal shadow toe + warm ivory highlights

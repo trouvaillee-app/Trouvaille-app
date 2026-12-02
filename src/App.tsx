@@ -19,6 +19,7 @@ import {
   addComposedPoster,
   addSavedLook,
   addStudioRollPhotos,
+  attachPhotoMaskAndMetadata,
   deleteComposedPosters,
   deleteRollPhotos,
   deleteSavedLook,
@@ -33,15 +34,18 @@ import {
   importPhotoToRoll,
   loadAppState,
   saveAppState,
+  setAutoSaveToPhotosPreference,
   setCreatorProfile,
   setColophonPreference,
   setDualPresetPreference,
+  setExportFormatPreference,
   setExportQualityPreference,
   setFinderStylePreference,
   setHapticsPreference,
   setHistogramPreference,
   setMirrorPreference,
   setPreserveCameraSettingsPreference,
+  setPuristRollModePreference,
   setSavedCameraPrefs,
   setShowFocalTagPreference,
   setSoundPreference,
@@ -58,10 +62,12 @@ import { getProStatus } from "@/lib/proBilling";
 import { ProSheet } from "./components/ProSheet";
 import { RECIPE_SAMPLE_IMAGE, STUDIO_FRAME_TITLE } from "@/lib/samplePhotos";
 import { createFramePreviewPhotos, getCameraFramePreset, getDefaultTextFields, getPresetPhotoBounds } from "@/lib/framePresets";
-import { createDefaultRecipe } from "@/lib/filmStocks";
+import { createDefaultRecipe, getFilmStock } from "@/lib/filmStocks";
+import { renderPhotoForExport } from "@/lib/filmEngine";
+import { saveImageToGallery } from "@/lib/saveToGallery";
 import { trimLookLayersToSingle, type CameraLookLayer } from "@/lib/cameraLooks";
 import { playFilmAdvance, setCameraSoundEnabled } from "@/lib/soundEffects";
-import { setHapticsEnabled } from "@/lib/haptics";
+import { setHapticsEnabled, triggerShutterHaptic } from "@/lib/haptics";
 import { CaptureScreen } from "./components/CaptureScreen";
 import { RollScreen, type ImportedVideoPayload } from "./components/RollScreen";
 import { TemplatesScreen, type TemplateLaunchOptions } from "./components/TemplatesScreen";
@@ -236,6 +242,9 @@ export default function App() {
   const hasPro = Boolean(ownerId && proStatus?.ownerId === ownerId && proStatus.active);
   const dualPreset = hasPro && Boolean(state.dualPreset);
   const exportQuality = hasPro && state.exportQuality === "high" ? "high" : "standard";
+  const exportFormat = state.exportFormat ?? "heic";
+  const puristRollMode = Boolean(state.puristRollMode);
+  const autoSaveToPhotos = Boolean(state.autoSaveToPhotos);
   const website = "https://trouvaille-web.trouvaillee-app.workers.dev";
   const privacyUrl = import.meta.env.VITE_PRIVACY_POLICY_URL?.startsWith("https://")
     ? import.meta.env.VITE_PRIVACY_POLICY_URL : `${website}/privacy`;
@@ -342,18 +351,46 @@ export default function App() {
     originalDataUrl: string,
     recipe: RecipeValues,
     previewDataUrl?: string,
-    meta?: { rotation?: 0 | 90 | 180 | 270; maskDataUrl?: string },
+    meta?: {
+      rotation?: 0 | 90 | 180 | 270;
+      maskDataUrl?: string;
+      photoFileUri?: string;
+      maskFileUri?: string;
+      onPhotoCreated?: (photoId: string) => void;
+    },
   ) => {
     const snapshot = latestState.current;
     const roll = getActiveRoll(snapshot);
-    if (roll.frameIds.length >= roll.frameLimit) return;
+    // Only lock shutter on Frame 24 when opt-in Purist 24-Roll Mode is enabled;
+    // Zero-Friction default seamlessly advances to a fresh roll on Frame 25!
+    if (snapshot.puristRollMode && roll.frameIds.length >= roll.frameLimit) return;
     const res = captureFrameToActiveRoll(snapshot, originalDataUrl, recipe, {
       previewDataUrl,
       captureRotation: meta?.rotation,
       subjectMaskDataUrl: meta?.maskDataUrl,
+      photoFileUri: meta?.photoFileUri,
+      maskFileUri: meta?.maskFileUri,
     });
     void updateState(() => res.nextState);
     setActivePhotoId(res.photo.id);
+    meta?.onPhotoCreated?.(res.photo.id);
+
+    if (snapshot.autoSaveToPhotos) {
+      const capturedPhoto = res.photo;
+      const fmt = snapshot.exportFormat ?? "heic";
+      const quality = hasPro && snapshot.exportQuality === "high" ? "high" : "standard";
+      void renderPhotoForExport(capturedPhoto, quality)
+        .then((rendered) => {
+          const ext = fmt === "png" ? "png" : fmt === "heic" ? "heic" : "jpg";
+          return saveImageToGallery(rendered, `trouvaille-${capturedPhoto.id}.${ext}`, {
+            format: fmt,
+            stockName: getFilmStock(capturedPhoto.recipe.stock).name,
+            sourceFileUri: capturedPhoto.photoFileUri,
+          });
+        })
+        .catch(() => undefined);
+    }
+
     const preset = frameSession.preset && getCameraFramePreset(frameSession.preset);
     if (preset) {
       const available = new Map(res.nextState.photos.map((photo) => [photo.id, photo]));
@@ -372,8 +409,25 @@ export default function App() {
     }
     if (res.rollCompleted) {
       playFilmAdvance();
-      setContactSheetRollId(res.photo.rollId ?? activeRoll.id);
+      void triggerShutterHaptic("filmAdvance");
+      if (snapshot.puristRollMode) {
+        setContactSheetRollId(res.photo.rollId ?? activeRoll.id);
+      } else {
+        setNotice(`Roll complete (24/24) · Fresh ${getFilmStock(res.photo.recipe.stock).name} roll loaded`);
+      }
     }
+  };
+
+  const handleAttachCaptureMetadata = (
+    photoId: string,
+    patch: {
+      subjectMaskDataUrl?: string;
+      maskFileUri?: string;
+      previewDataUrl?: string;
+      autoTone?: RollPhotoItem["autoTone"];
+    },
+  ) => {
+    void updateState((prev) => attachPhotoMaskAndMetadata(prev, photoId, patch));
   };
 
   const segmentImportedPhotoBestEffort = (photoId: string, dataUrl: string) => {
@@ -408,7 +462,12 @@ export default function App() {
     setActivePhotoId(res.photo.id);
     if (res.rollCompleted) {
       playFilmAdvance();
-      setContactSheetRollId(res.photo.rollId ?? activeRoll.id);
+      void triggerShutterHaptic("filmAdvance");
+      if (latestState.current.puristRollMode) {
+        setContactSheetRollId(res.photo.rollId ?? activeRoll.id);
+      } else {
+        setNotice(`Roll complete (24/24) · Fresh ${getFilmStock(res.photo.recipe.stock).name} roll loaded`);
+      }
     }
     return res.photo;
   };
@@ -705,6 +764,7 @@ export default function App() {
           resumeCamera={resumeCamera}
           onCameraConnected={setResumeCamera}
           onCaptureFrame={handleCaptureFrame}
+          onAttachCaptureMetadata={handleAttachCaptureMetadata}
           onCaptureVideo={handleCaptureVideo}
           onDevelopPhoto={handleOpenPhotoInDevelop}
           onOpenVideoInCompose={handleOpenVideoInCompose}
@@ -737,6 +797,12 @@ export default function App() {
             if (enabled && !hasPro) { setProOpen(true); return; }
             void updateState((prev) => setExportQualityPreference(prev, enabled ? "high" : "standard"));
           }}
+          exportFormat={exportFormat}
+          onChangeExportFormat={(fmt) => void updateState((prev) => setExportFormatPreference(prev, fmt))}
+          puristRollMode={puristRollMode}
+          onTogglePuristRollMode={(val) => void updateState((prev) => setPuristRollModePreference(prev, val))}
+          autoSaveToPhotos={autoSaveToPhotos}
+          onToggleAutoSaveToPhotos={(val) => void updateState((prev) => setAutoSaveToPhotosPreference(prev, val))}
           mirrorCamera={state.mirrorCamera !== false}
           preserveCameraSettings={preserveCameraSettings}
           onTogglePreserveCameraSettings={(val) => void updateState((prev) => setPreserveCameraSettingsPreference(prev, val))}
@@ -851,6 +917,7 @@ export default function App() {
             photo={activePhoto}
             dualPreset={dualPreset}
             canExportFullResolution={hasPro}
+            exportFormat={exportFormat}
             savedLooks={state.savedLooks ?? []}
             onSaveLook={(name, recipe) => void updateState((prev) => addSavedLook(prev, name, recipe), true)}
             onOpenPro={() => setProOpen(true)}
@@ -890,6 +957,7 @@ export default function App() {
           savedPreview={composeFrom === "share" ? sharePiece?.renderedDataUrl : undefined}
           rollPhotos={state.photos}
           highResExport={exportQuality === "high"}
+          exportFormat={exportFormat}
           authorHandle={colophonEnabled ? state.profile?.handle : undefined}
           onDraftChange={(changes) => setDraft((current) => current && { ...current, ...changes })}
           onAddPhoto={addDraftPhoto}
@@ -920,6 +988,7 @@ export default function App() {
           <ShareScreen
             key={`${sharePiece.id}-${sharePiece.createdAt}-${sharePiece.videoUri ?? ""}`}
             piece={sharePiece}
+            exportFormat={exportFormat}
             onBack={() => setScreen(draft && composeFrom !== "share" ? "compose" : "roll")}
             onEditInCompose={() => {
               if (draft?.id === sharePiece.id) {
@@ -941,6 +1010,8 @@ export default function App() {
                 paperTone: sharePiece.paperTone,
                 showCredits: sharePiece.showCredits,
                 stockOverride: sharePiece.stockOverride,
+                moodOverride: sharePiece.moodOverride,
+                toneOverride: sharePiece.toneOverride,
                 photoOffsets: sharePiece.photoOffsets,
                 photoIds: sharePiece.photoIds,
                 mediaType: sharePiece.mediaType,

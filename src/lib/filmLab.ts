@@ -39,6 +39,10 @@ export interface FilmLabParams {
   shoulder: number;
   black: number;
   white: number;
+  /** Optional channel-selective physical spectral transfer (e.g., Aerochrome chlorophyll IR). */
+  spectralTransfer?: "aerochrome";
+  /** Opt-in white-point anchoring for stocks that require lifting neutral white >= 0.955. */
+  anchorWhite?: boolean;
   saturation: number;
   skinProtect: number;
   hue: FilmLabHueBand[];
@@ -188,16 +192,17 @@ function getNeutralScalar(p: FilmLabParams): number {
 interface RangeFit {
   lo: number;
   hi: number;
+  tm: number;
   gamma: number;
 }
 
 const rangeFitCache = new WeakMap<FilmLabParams, RangeFit>();
 
 /**
- * Density model output on the neutral axis never reaches true black/white (toe/shoulder asymptotes:
- * 0 -> ~0.06, 1 -> ~0.79 for a typical negative+print). Left alone this flattens every look
- * (grey highlights, milky blacks). We re-anchor the neutral axis so 0 -> black and 1 -> white while
- * pinning mid-gray exactly where the stock put it (levels with a mid-tone gamma).
+ * Re-anchor the density model's black/white endpoints while preserving the analog `tanh` highlight
+ * shoulder roll-off: mid-gray (0.18 linear) is pinned via lower-tone gamma, and upper highlights
+ * smoothly transition to a concave shoulder exponent (<= 0.90) so highlights roll off softly
+ * instead of accelerating linearly to a hard clip.
  */
 function getRangeFit(p: FilmLabParams): RangeFit {
   const cached = rangeFitCache.get(p);
@@ -213,7 +218,7 @@ function getRangeFit(p: FilmLabParams): RangeFit {
   const span = Math.max(1e-4, hi - lo);
   const tm = Math.min(0.98, Math.max(0.02, (mid - lo) / span));
   const gamma = Math.min(2.2, Math.max(0.55, Math.log(Math.max(1e-4, mid)) / Math.log(tm)));
-  const fit: RangeFit = { lo, hi, gamma };
+  const fit: RangeFit = { lo, hi, tm, gamma };
   rangeFitCache.set(p, fit);
   return fit;
 }
@@ -230,12 +235,18 @@ function evaluateDensityStage(p: FilmLabParams, rgb: readonly number[]): [number
   }
 
   const k = getNeutralScalar(p);
-  const { lo, hi, gamma } = getRangeFit(p);
+  const { lo, hi, tm, gamma } = getRangeFit(p);
   const span = Math.max(1e-4, hi - lo);
+  // Ease any convex range-fit exponent (gamma > 1) back to concave <= 0.94 in the upper highlight
+  // shoulder (above L ~ 0.68) so the physical tanh highlight shoulder survives without altering midtones.
+  const shoulderCap = Math.min(0.94, 0.84 + clamp01(p.shoulder) * 0.10);
+  const hiStart = Math.max(tm + 0.14, 0.68);
   const raw = runDensityStage(p, lin);
   const shape = (c: number): number => {
     const t = clamp01((srgbEncode(raw[c] * k) - lo) / span);
-    return p.black + (p.white - p.black) * t ** gamma;
+    const hiBlend = smoothstep(hiStart, 1.0, t);
+    const effGamma = gamma > shoulderCap ? gamma + (shoulderCap - gamma) * hiBlend : gamma;
+    return p.black + (p.white - p.black) * t ** effGamma;
   };
   return [shape(0), shape(1), shape(2)];
 }
@@ -246,6 +257,40 @@ function evaluateGradeStage(
   origRgb: readonly number[],
 ): [number, number, number] {
   let d = dInput;
+
+  // Chlorophyll-selective R/G/B Aerochrome infrared transfer: maps foliage greens -> vivid crimson
+  // while keeping human skin tones natural ivory-peach and skies deep cerulean blue.
+  if (p.spectralTransfer === "aerochrome") {
+    const r0 = clamp01(origRgb[0]);
+    const g0 = clamp01(origRgb[1]);
+    const b0 = clamp01(origRgb[2]);
+    const origLum = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0;
+    const [inL, inA, inB] = srgbToOklab(r0, g0, b0);
+    const [, inC, inH] = oklabToOklch(inL, inA, inB);
+    const skinHue = 1 - smoothstep(14, 30, circularDegDist(inH, 55));
+    const skinL = smoothstep(0.36, 0.48, inL) * (1 - smoothstep(0.84, 0.94, inL));
+    const skinC = smoothstep(0.018, 0.05, inC);
+    const skinMask = skinHue * skinL * skinC;
+
+    const gDom = clamp01((g0 - Math.max(r0, b0) - 0.012) / 0.20);
+    const ygDom = clamp01((g0 - b0 - 0.045) / 0.30) * clamp01((g0 - r0 + 0.075) / 0.20);
+    const irWeight = clamp01(Math.max(gDom, ygDom * 0.76) * (1 - skinMask * 0.88));
+    const rCrimson = clamp01(origLum * 1.24 + 0.30 * gDom);
+    const gCrimson = clamp01(origLum * 0.30);
+    const bCrimson = clamp01(origLum * 0.40 + 0.05 * gDom);
+    d = [
+      d[0] + (rCrimson - d[0]) * irWeight,
+      d[1] + (gCrimson - d[1]) * irWeight,
+      d[2] + (bCrimson - d[2]) * irWeight,
+    ];
+
+    const blueDom = clamp01((b0 - Math.max(r0, g0)) / 0.24) * (1 - irWeight);
+    d = [
+      clamp01(d[0] - 0.03 * blueDom),
+      clamp01(d[1] + 0.035 * blueDom),
+      clamp01(d[2] + 0.065 * blueDom),
+    ];
+  }
 
   const hasDensity = Math.abs(p.colorDensity ?? 0) > 1e-4;
   if (!p.mono && (p.hue.length > 0 || Math.abs(p.saturation - 1) > 1e-4 || hasDensity)) {
@@ -417,6 +462,8 @@ function stockParams(overrides: FilmLabOverride): FilmLabParams {
     shoulder: overrides.shoulder ?? 1.0,
     black: overrides.black ?? 0.012,
     white: overrides.white ?? 0.985,
+    spectralTransfer: overrides.spectralTransfer,
+    anchorWhite: overrides.anchorWhite,
     saturation: overrides.saturation ?? 1.0,
     skinProtect: overrides.skinProtect ?? 0.5,
     hue: overrides.hue ?? [],
@@ -469,82 +516,88 @@ function toneParams(overrides: FilmLabOverride): FilmLabParams {
 }
 
 export const FILM_LAB_STOCKS: Partial<Record<FilmStockId, FilmLabParams>> = {
-  "aster-400": stockParams({  // fitted
-    exposure: 0.113,
-    cast: [0.015, -0.013, -0.039],
-    negGamma: [0.52, 0.533, 0.541],
-    crosstalk: 0.011,
-    printContrast: 1.242,
-    printBalance: [-0.031, -0.022, 0.006],
-    toe: 0.986,
-    shoulder: 0.823,
-    black: 0.034,
-    white: 0.9802,
-    saturation: 1.08,
-    skinProtect: 0.835,
-    split: { shadow: [-0.012, -0.008, 0.004], highlight: [-0.006, -0.011, -0.043] },
-    hue: [
-      { at: 25, width: 28, shift: -7.4, chroma: 1.18, light: -0.015 },
-      { at: 55, width: 28, shift: 10.4, chroma: 0.92, light: 0.008 },
-      { at: 90, width: 28, shift: -5.2, chroma: 1.19 },
-      { at: 140, width: 28, shift: 1.0, chroma: 0.84, light: 0.006 },
-      { at: 195, width: 28, shift: 32.1, chroma: 1.72, light: 0.011 },
-      { at: 250, width: 28, chroma: 1.04 },
-      { at: 305, width: 28, shift: -17.8, chroma: 0.86, light: 0.005 },
-      { at: 350, width: 28, shift: 18.7, chroma: 0.94 },
-    ],
-  }),
-  "portrait-400": stockParams({  // fitted
-    exposure: -0.35,
-    cast: [-0.038, -0.008, -0.05],
-    negGamma: [0.528, 0.527, 0.574],
-    crosstalk: 0.024,
+  // Recalibrated empirical 35mm cinema daylight (eliminated CMA-ES 195° cyan spike)
+  "aster-400": stockParams({
+    exposure: 0.08,
+    cast: [0.004, 0.002, -0.008],
+    negGamma: [0.58, 0.59, 0.60],
+    crosstalk: 0.08,
+    colorDensity: 0.16,
     printContrast: 1.18,
-    printBalance: [-0.011, -0.005, -0.005],
-    toe: 0.92,
-    shoulder: 0.72,
-    black: 0.072,
-    white: 0.998,
-    saturation: 1.08,
-    skinProtect: 0.8,
-    split: { shadow: [-0.026, -0.036, -0.038], highlight: [-0.014, -0.038, -0.048] },
+    printBalance: [-0.008, -0.004, 0.004],
+    toe: 0.96,
+    shoulder: 0.84,
+    black: 0.034,
+    white: 0.974,
+    saturation: 1.12,
+    skinProtect: 0.84,
+    splitCurve: "sculpted",
+    split: { shadow: [-0.014, -0.004, 0.012], highlight: [0.006, 0.004, -0.006] },
     hue: [
-      { at: 25, width: 28, shift: -6.9, chroma: 1.12, light: -0.013 },
-      { at: 55, width: 28, shift: 6.1, chroma: 1.16, light: 0.034 },
-      { at: 90, width: 28, shift: -8.9, light: 0.012 },
-      { at: 140, width: 28, shift: 6.4, chroma: 0.58, light: 0.018 },
-      { at: 195, width: 28, shift: 30.1, chroma: 1.48, light: 0.027 },
-      { at: 250, width: 28, shift: 4.9, chroma: 1.18, light: 0.026 },
-      { at: 305, width: 28, shift: -29.5, chroma: 0.84, light: 0.033 },
-      { at: 350, width: 28, shift: 4.8, chroma: 1.19, light: 0.017 },
+      { at: 25, width: 28, shift: -4, chroma: 1.18, light: -0.010, density: 0.10 },
+      { at: 55, width: 26, shift: 4, chroma: 0.98, light: 0.010 },
+      { at: 92, width: 28, shift: -5, chroma: 1.10 },
+      { at: 140, width: 30, shift: 6, chroma: 0.92, light: 0.006 },
+      { at: 195, width: 28, shift: 4, chroma: 1.08, light: 0.004 },
+      { at: 250, width: 30, shift: -4, chroma: 1.08, light: 0.004 },
+      { at: 305, width: 28, shift: -8, chroma: 0.94 },
     ],
   }),
-  "chrome-200": stockParams({  // fitted (print balance nudged cooler to keep neutrals clean)
-    exposure: -0.099,
-    cast: [0.036, 0.017, -0.056],
-    negGamma: [0.562, 0.582, 0.611],
-    crosstalk: 0.01,
-    printContrast: 1.59,
-    printBalance: [-0.02, -0.04, 0.06],
-    toe: 1.033,
-    shoulder: 1.189,
-    black: 0.0123,
-    white: 0.968,
-    saturation: 0.872,
-    skinProtect: 0.8,
-    split: { shadow: [-0.03, -0.046, -0.008], highlight: [0.006, 0.008, 0.002] },
+  // Recalibrated editorial portrait negative (calm olive-sage foliage, blush-ivory skin, slate-violet blues; zero cyan clip)
+  "portrait-400": stockParams({
+    exposure: -0.10,
+    cast: [0.009, 0.000, -0.008],
+    negGamma: [0.59, 0.60, 0.61],
+    crosstalk: 0.08,
+    colorDensity: 0.18,
+    printContrast: 1.24,
+    printBalance: [0.005, 0.001, -0.006],
+    toe: 1.00,
+    shoulder: 0.80,
+    black: 0.040,
+    white: 0.958,
+    saturation: 1.14,
+    skinProtect: 0.88,
+    splitCurve: "sculpted",
+    split: { shadow: [0.020, 0.000, -0.004], highlight: [0.012, 0.005, -0.008] },
     hue: [
-      { at: 25, width: 28, chroma: 1.18, light: -0.005 },
-      { at: 55, width: 28, shift: 1.6, chroma: 1.07, light: 0.029 },
-      { at: 90, width: 28, shift: 5.2, chroma: 1.18, light: 0.01 },
-      { at: 140, width: 28, shift: -6.2, chroma: 1.18, light: 0.047 },
-      { at: 195, width: 28, shift: 35, chroma: 1.88, light: 0.052 },
-      { at: 250, width: 28, shift: 5.3, chroma: 1.13, light: 0.036 },
-      { at: 305, width: 28, shift: -21.3, chroma: 0.93, light: 0.046 },
-      { at: 350, width: 28, shift: 3.2, chroma: 0.96, light: 0.049 },
+      { at: 22, width: 28, shift: 10, chroma: 1.28, light: -0.010 },
+      { at: 55, width: 26, shift: 2, chroma: 1.08, light: 0.012 },
+      { at: 88, width: 26, shift: 4, chroma: 0.92, light: 0.006 },
+      { at: 132, width: 38, shift: -10, chroma: 0.54, light: -0.016 },
+      { at: 195, width: 28, shift: -4, chroma: 0.96, light: 0.004 },
+      { at: 250, width: 34, shift: 16, chroma: 0.72, light: -0.022 },
+      { at: 315, width: 32, shift: 10, chroma: 1.22, light: 0.006 },
     ],
   }),
-  "vivid-100": stockParams({  // fitted
+  // Recalibrated crisp positive Ektachrome slide (lowered printContrast 1.59->1.30, eliminated 195° +35°/1.88x clip)
+  "chrome-200": stockParams({
+    exposure: 0.08,
+    cast: [-0.014, 0.005, 0.020],
+    negGamma: [0.58, 0.60, 0.62],
+    crosstalk: 0.10,
+    colorDensity: 0.12,
+    printContrast: 1.30,
+    printBalance: [-0.010, 0.002, 0.014],
+    toe: 1.08,
+    shoulder: 0.94,
+    black: 0.006,
+    white: 0.984,
+    saturation: 1.24,
+    skinProtect: 0.84,
+    splitCurve: "sculpted",
+    split: { shadow: [-0.024, 0.002, 0.022], highlight: [-0.010, 0.006, 0.014] },
+    hue: [
+      { at: 25, width: 28, shift: -6, chroma: 1.32, light: -0.004, density: 0.06 },
+      { at: 55, width: 26, shift: 2, chroma: 1.02, light: 0.014 },
+      { at: 92, width: 28, shift: 6, chroma: 1.20, light: 0.012 },
+      { at: 140, width: 30, shift: -10, chroma: 1.28, light: 0.016 },
+      { at: 195, width: 28, shift: -4, chroma: 1.04, light: 0.014 },
+      { at: 245, width: 30, shift: -6, chroma: 1.32, light: -0.006, density: 0.08 },
+      { at: 305, width: 28, shift: -8, chroma: 1.04, light: 0.010 },
+    ],
+  }),
+  "vivid-100": stockParams({  // legacy fitted
     exposure: 0.0,
     cast: [-0.012, -0.044, -0.025],
     negGamma: [0.486, 0.543, 0.498],
@@ -563,85 +616,91 @@ export const FILM_LAB_STOCKS: Partial<Record<FilmStockId, FilmLabParams>> = {
       { at: 55, width: 28, shift: -14.9, chroma: 1.16, light: -0.05 },
       { at: 90, width: 28, shift: -7, chroma: 1.08, light: 0.052 },
       { at: 140, width: 28, shift: -8.7, chroma: 0.88, light: -0.042 },
-      { at: 195, width: 28, shift: 29.3, chroma: 1.87, light: -0.021 },
+      { at: 195, width: 28, shift: 8.0, chroma: 1.15, light: -0.01 },
       { at: 250, width: 28, shift: -17.5, chroma: 0.79 },
       { at: 305, width: 28, shift: -24.6, chroma: 0.61, light: -0.023 },
       { at: 350, width: 28, shift: -0.8, chroma: 0.88, light: -0.03 },
     ],
   }),
-  "deepblue-200": stockParams({  // fitted
-    exposure: -0.28,
-    cast: [-0.054, 0.06, 0.032],
-    negGamma: [0.642, 0.602, 0.571],
-    crosstalk: 0.223,
-    printContrast: 1.571,
-    printBalance: [-0.047, 0.017, 0.031],
-    toe: 1.246,
-    shoulder: 0.91,
-    black: 0.0369,
-    white: 0.958,
-    saturation: 1.01,
+  // Recalibrated twilight sapphire landscape film (restored exposure -0.28->+0.02, contrast 1.57->1.22, zero cyan clip)
+  "deepblue-200": stockParams({
+    exposure: 0.02,
+    cast: [-0.026, -0.004, 0.044],
+    negGamma: [0.58, 0.60, 0.63],
+    crosstalk: 0.12,
+    colorDensity: 0.14,
+    printContrast: 1.22,
+    printBalance: [-0.016, -0.002, 0.028],
+    toe: 1.04,
+    shoulder: 0.88,
+    black: 0.016,
+    white: 0.976,
+    saturation: 1.28,
     skinProtect: 0.88,
-    split: { shadow: [-0.01, -0.044, 0.051], highlight: [-0.042, -0.043, -0.045] },
+    splitCurve: "sculpted",
+    split: { shadow: [-0.024, -0.012, 0.056], highlight: [-0.006, 0.002, 0.016] },
     hue: [
-      { at: 25, width: 28, shift: 15.9, chroma: 1.27, light: -0.028 },
-      { at: 55, width: 28, shift: 8.5, chroma: 1.22, light: -0.037 },
-      { at: 90, width: 28, shift: -21.3, chroma: 1.48, light: -0.022 },
-      { at: 140, width: 28, shift: -20.5, chroma: 0.65, light: -0.038 },
-      { at: 195, width: 28, shift: 31.5, chroma: 1.12, light: -0.035 },
-      { at: 250, width: 28, shift: 1.1, chroma: 1.22, light: -0.011 },
-      { at: 305, width: 28, shift: -32.7, chroma: 0.62, light: 0.037 },
-      { at: 350, width: 28, shift: 12.9, light: -0.022 },
+      { at: 25, width: 28, shift: 6, chroma: 1.32, light: -0.004 },
+      { at: 55, width: 26, shift: 4, chroma: 1.10, light: -0.004 },
+      { at: 90, width: 28, shift: -10, chroma: 1.28, light: -0.004 },
+      { at: 140, width: 30, shift: -10, chroma: 1.08, light: -0.006 },
+      { at: 222, width: 26, shift: 0, chroma: 0.68, light: 0.004 },
+      { at: 264, width: 22, shift: 10, chroma: 1.46, light: -0.020, density: 0.10 },
+      { at: 305, width: 28, shift: -12, chroma: 1.08, light: 0.012 },
     ],
   }),
-  "gold-100": stockParams({  // fitted
-    exposure: 0.057,
-    cast: [0.029, -0.022, -0.052],
-    negGamma: [0.685, 0.627, 0.641],
-    crosstalk: 0.011,
-    printContrast: 1.618,
-    printBalance: [-0.027, 0.011, 0.021],
-    toe: 0.932,
-    shoulder: 1.208,
-    black: 0.082,
-    white: 0.980,
-    saturation: 1.171,
+  // Recalibrated golden-hour ISO 100 daylight film (contrast 1.62->1.22, clean golden shadows & honey whites, zero cyan clip)
+  "gold-100": stockParams({
+    exposure: 0.10,
+    cast: [0.026, 0.004, -0.032],
+    negGamma: [0.62, 0.60, 0.57],
+    crosstalk: 0.08,
+    colorDensity: 0.16,
+    printContrast: 1.22,
+    printBalance: [0.013, 0.004, -0.018],
+    toe: 0.94,
+    shoulder: 0.90,
+    black: 0.030,
+    white: 0.958,
+    saturation: 1.22,
     skinProtect: 0.86,
-    split: { shadow: [-0.024, -0.036, -0.054], highlight: [0.008, -0.016, -0.058] },
+    splitCurve: "sculpted",
+    split: { shadow: [0.016, -0.002, -0.022], highlight: [0.024, 0.009, -0.023] },
     hue: [
-      { at: 25, width: 28, shift: 2.7, chroma: 1.10, light: -0.015 },
-      { at: 55, width: 28, chroma: 1.26, light: 0.098 },
-      { at: 90, width: 28, shift: -12.8, chroma: 1.55 },
-      { at: 140, width: 28, shift: -12.2, chroma: 0.91, light: 0.055 },
-      { at: 195, width: 28, shift: 33.2, chroma: 1.59, light: 0.073 },
-      { at: 250, width: 28, shift: -3.6, chroma: 0.9, light: 0.077 },
-      { at: 305, width: 28, shift: -31.1, chroma: 0.67, light: 0.097 },
-      { at: 350, width: 28, chroma: 0.79, light: 0.069 },
+      { at: 25, width: 28, shift: 2, chroma: 1.24, light: -0.006 },
+      { at: 55, width: 26, shift: 0, chroma: 1.14, light: 0.018 },
+      { at: 90, width: 28, shift: -10, chroma: 1.32, light: 0.010 },
+      { at: 140, width: 30, shift: -10, chroma: 1.00, light: 0.014 },
+      { at: 195, width: 28, shift: -4, chroma: 1.08, light: 0.014 },
+      { at: 245, width: 30, shift: -8, chroma: 1.28, light: 0.012 },
+      { at: 305, width: 28, shift: -10, chroma: 0.92, light: 0.016 },
     ],
   }),
-  "teal-200": stockParams({  // fitted
-    exposure: -0.35,
-    cast: [-0.026, -0.03, -0.056],
-    negGamma: [0.578, 0.555, 0.584],
-    crosstalk: 0.078,
-    printContrast: 1.462,
-    printBalance: [-0.028, 0, -0.034],
-    toe: 1.021,
-    shoulder: 0.986,
-    black: 0.024,
-    white: 0.958,
-    saturation: 1.18,
+  // Recalibrated teal-shadow / warm-amber cinema print (exposure -0.35->-0.10, contrast 1.46->1.24, zero cyan sky banding)
+  "teal-200": stockParams({
+    exposure: -0.10,
+    cast: [-0.016, 0.008, 0.006],
+    negGamma: [0.61, 0.60, 0.59],
+    crosstalk: 0.10,
+    colorDensity: 0.14,
+    printContrast: 1.24,
+    printBalance: [0.002, 0.002, -0.004],
+    toe: 1.06,
+    shoulder: 0.88,
+    black: 0.014,
+    white: 0.970,
+    saturation: 1.22,
     skinProtect: 0.88,
-    split: { shadow: [-0.034, 0.012, 0.048], highlight: [0.012, -0.012, -0.004] },
+    splitCurve: "sculpted",
+    split: { shadow: [-0.056, 0.030, 0.062], highlight: [0.020, 0.008, -0.012] },
     hue: [
-      { at: 25, width: 28, chroma: 1.46, light: 0.066 },
-      { at: 55, width: 28, shift: -11.2, chroma: 1.22, light: -0.01 },
-      { at: 90, width: 28, shift: -8.3, chroma: 1.12, light: 0.006 },
-      { at: 140, width: 28, shift: -0.8, chroma: 1.21, light: -0.006 },
-      { at: 195, width: 28, shift: 33.3, light: -0.062 },
-      { at: 250, width: 28, shift: -0.7, chroma: 0.62, light: -0.099 },
-      { at: 305, width: 28, shift: -19.3, chroma: 0.95, light: -0.048 },
-      { at: 350, width: 28, shift: 2.6, chroma: 1.44, light: 0.006 },
+      { at: 25, width: 28, shift: 8, chroma: 1.30, light: 0.012 },
+      { at: 55, width: 26, shift: -4, chroma: 1.10, light: 0.004 },
+      { at: 90, width: 28, shift: -8, chroma: 1.12, light: 0.004 },
+      { at: 140, width: 30, shift: 30, chroma: 1.28, light: -0.010 },
+      { at: 195, width: 28, shift: -10, chroma: 1.18, light: -0.014 },
+      { at: 250, width: 30, shift: -18, chroma: 1.24, light: -0.032 },
+      { at: 350, width: 28, shift: 4, chroma: 1.24, light: 0.008 },
     ],
   }),
   "indigo-400": stockParams({  // fitted
@@ -865,22 +924,23 @@ export const FILM_LAB_STOCKS: Partial<Record<FilmStockId, FilmLabParams>> = {
     toe: 0.76,
     black: 0,
     white: 0.992,
-    cast: [-0.014, 0.006, 0.020],
-    saturation: 1.10,
+    cast: [-0.018, 0.006, 0.026],
+    saturation: 1.18,
     skinProtect: 0.78,
-    split: { shadow: [-0.012, 0.004, 0.018], highlight: [-0.006, 0.008, 0.022] },
+    split: { shadow: [-0.016, 0.004, 0.024], highlight: [-0.010, 0.008, 0.026] },
     hue: [
-      { at: 140, shift: 8, chroma: 1.06, light: 0.01 },
-      { at: 230, shift: -4, chroma: 1.04, light: 0.02 },
-      { at: 340, shift: 8, chroma: 1.18 },
+      { at: 140, shift: 10, chroma: 1.14, light: 0.01 },
+      { at: 230, shift: -6, chroma: 1.16, light: 0.02 },
+      { at: 340, shift: 8, chroma: 1.24 },
     ],
   }),
   "inst-c": stockParams({
     exposure: 0.04,
-    printContrast: 0.66,
-    toe: 0.68,
-    shoulder: 0.64,
-    black: 0.112,
+    negGamma: [0.46, 0.46, 0.46],
+    printContrast: 0.56,
+    toe: 0.56,
+    shoulder: 0.62,
+    black: 0.116,
     white: 0.930,
     cast: [0.008, -0.004, 0.016],
     saturation: 0.94,
@@ -1004,24 +1064,28 @@ export const FILM_LAB_STOCKS: Partial<Record<FilmStockId, FilmLabParams>> = {
       { at: 140, shift: 28, chroma: 1.26 },
     ],
   }),
+  // Chlorophyll-selective R/G/B Aerochrome infrared: foliage turns vivid crimson while skin stays natural & skies cerulean
   "aero-400": stockParams({
-    printContrast: 1.24,
-    toe: 1.25,
+    printContrast: 1.22,
+    toe: 1.18,
+    shoulder: 0.88,
     black: 0.028,
-    skinProtect: 0.40,
+    white: 0.982,
+    saturation: 1.08,
+    skinProtect: 0.72,
+    spectralTransfer: "aerochrome",
     hue: [
-      { at: 138, width: 34, shift: -115, chroma: 1.32, light: -0.02 },
-      { at: 248, width: 40, shift: -6, chroma: 1.16, light: 0.02 },
+      { at: 248, width: 40, shift: -4, chroma: 1.18, light: 0.01 },
     ],
   }),
   "silver-50": stockParams({
     mono: [0.30, 0.59, 0.11],
-    exposure: 0.18,
-    printContrast: 1.0,
-    toe: 0.9,
+    exposure: 0.28,
+    printContrast: 0.94,
+    toe: 0.84,
     shoulder: 0.8,
     black: 0.022,
-    white: 0.968,
+    white: 0.974,
   }),
   "noir-800": stockParams({
     mono: [0.46, 0.46, 0.08],
@@ -1117,7 +1181,7 @@ export const FILM_LAB_STOCKS: Partial<Record<FilmStockId, FilmLabParams>> = {
     splitCurve: "sculpted",
     split: {
       shadow: [-0.006, 0.004, 0.008],
-      midtone: [0.015, 0.006, -0.009],
+      midtone: [0.013, 0.005, -0.008],
       highlight: [0.012, 0.008, -0.005],
     },
     hue: [
@@ -1292,27 +1356,27 @@ export const FILM_LAB_STOCKS: Partial<Record<FilmStockId, FilmLabParams>> = {
     ],
   }),
   "silver-bleach": stockParams({
-    exposure: -0.02,
-    cast: [-0.010, 0.0, 0.010],
+    exposure: -0.04,
+    cast: [-0.014, -0.002, 0.016],
     negGamma: [0.64, 0.64, 0.65],
     dyeMatrix: [
       1.03, -0.02, -0.01,
       -0.01, 1.02, -0.01,
       -0.02, 0.0, 1.02,
     ],
-    colorDensity: 0.52,
-    printContrast: 1.38,
-    printBalance: [-0.006, 0.0, 0.006],
-    toe: 1.16,
-    shoulder: 0.94,
+    colorDensity: 0.46,
+    printContrast: 1.34,
+    printBalance: [-0.008, 0.0, 0.008],
+    toe: 1.14,
+    shoulder: 0.90,
     black: 0.008,
     white: 0.990,
-    saturation: 0.52,
+    saturation: 0.48,
     skinProtect: 0.62,
     splitCurve: "sculpted",
     split: {
-      shadow: [-0.020, -0.005, 0.022],
-      midtone: [-0.005, 0.0, 0.005],
+      shadow: [-0.026, -0.006, 0.028],
+      midtone: [-0.006, 0.0, 0.006],
       highlight: [0.010, 0.008, -0.002],
     },
     hue: [
@@ -1329,10 +1393,10 @@ export const FILM_LAB_STOCKS: Partial<Record<FilmStockId, FilmLabParams>> = {
       mid: [0.502, 0.496, 0.486],
       highlight: [0.986, 0.970, 0.942],
     },
-    exposure: 0.03,
+    exposure: -0.04,
     negGamma: [0.61, 0.61, 0.61],
-    printContrast: 1.26,
-    toe: 1.06,
+    printContrast: 1.30,
+    toe: 1.10,
     shoulder: 0.92,
     black: 0.010,
     white: 0.986,
@@ -1343,54 +1407,54 @@ export const FILM_LAB_STOCKS: Partial<Record<FilmStockId, FilmLabParams>> = {
 };
 
 export const FILM_LAB_MOODS: Partial<Record<FilmMoodId, FilmLabParams>> = {
-  "magic-hour": stockParams({  // fitted
-    exposure: 0.24,
-    cast: [0.027, -0.031, -0.018],
-    negGamma: [0.53, 0.517, 0.499],
-    crosstalk: 0.174,
-    printContrast: 1.074,
-    printBalance: [0.007, -0.033, -0.006],
-    toe: 0.975,
-    shoulder: 0.732,
-    black: 0.0043,
-    white: 0.9541,
-    saturation: 1.215,
-    skinProtect: 0.296,
-    split: { shadow: [-0.029, -0.012, -0.024], highlight: [-0.048, -0.034, -0.046] },
+  "magic-hour": stockParams({
+    exposure: 0.30,
+    cast: [0.036, -0.008, -0.020],
+    negGamma: [0.56, 0.57, 0.56],
+    crosstalk: 0.12,
+    printContrast: 1.02,
+    printBalance: [0.020, -0.004, -0.010],
+    toe: 0.82,
+    shoulder: 0.74,
+    black: 0.014,
+    white: 0.982,
+    saturation: 1.28,
+    skinProtect: 0.52,
+    splitCurve: "sculpted",
+    split: { shadow: [0.018, -0.022, 0.044], highlight: [0.072, 0.022, -0.056] },
     hue: [
-      { at: 25, width: 28, chroma: 0.97, light: -0.017 },
-      { at: 55, width: 28, shift: 4.2, chroma: 1.18, light: -0.009 },
-      { at: 90, width: 28, shift: -7.6, chroma: 1.05 },
-      { at: 140, width: 28, shift: 3.9, chroma: 0.87, light: -0.007 },
-      { at: 195, width: 28, shift: 28.5, chroma: 1.85, light: -0.016 },
-      { at: 250, width: 28, shift: -3.5, chroma: 0.87, light: -0.022 },
-      { at: 305, width: 28, shift: -5.8, chroma: 0.83, light: -0.049 },
-      { at: 350, width: 28, shift: 17.5, chroma: 0.61, light: -0.057 },
+      { at: 25, width: 28, shift: -4, chroma: 1.22, light: -0.006 },
+      { at: 55, width: 28, shift: 6, chroma: 1.26, light: 0.012 },
+      { at: 90, width: 28, shift: -8, chroma: 1.20 },
+      { at: 140, width: 28, shift: 6, chroma: 0.86 },
+      { at: 195, width: 28, shift: -4, chroma: 1.06, light: -0.004 },
+      { at: 250, width: 28, shift: 18, chroma: 1.18, light: -0.010 },
+      { at: 320, width: 32, shift: 8, chroma: 1.42, light: 0.008 },
     ],
   }),
-  "steel-blue": stockParams({  // fitted
-    exposure: -0.35,
-    cast: [-0.04, -0.032, -0.02],
-    negGamma: [0.535, 0.546, 0.524],
-    crosstalk: 0.03,
-    printContrast: 0.889,
-    printBalance: [-0.045, -0.027, 0.044],
-    toe: 0.616,
-    shoulder: 0.764,
-    black: 0.0002,
-    white: 0.9894,
-    saturation: 0.874,
-    skinProtect: 0.465,
-    split: { shadow: [-0.057, -0.06, -0.05], highlight: [-0.019, -0.046, 0.015] },
+  "steel-blue": stockParams({
+    exposure: -0.06,
+    cast: [-0.028, -0.008, 0.024],
+    negGamma: [0.56, 0.58, 0.59],
+    crosstalk: 0.06,
+    printContrast: 1.08,
+    printBalance: [-0.016, -0.004, 0.028],
+    toe: 0.86,
+    shoulder: 0.84,
+    black: 0.008,
+    white: 0.986,
+    saturation: 0.94,
+    skinProtect: 0.64,
+    splitCurve: "sculpted",
+    split: { shadow: [-0.024, -0.012, 0.024], highlight: [-0.006, -0.004, 0.014] },
     hue: [
-      { at: 25, width: 28, shift: -2.5, chroma: 1.11, light: -0.007 },
-      { at: 55, width: 28, shift: 5, chroma: 0.87, light: 0.012 },
-      { at: 90, width: 28, shift: -10.6, chroma: 1.05, light: -0.016 },
-      { at: 140, width: 28, shift: 4.6, chroma: 0.93 },
-      { at: 195, width: 28, shift: 29.5, chroma: 1.85, light: -0.007 },
-      { at: 250, width: 28, shift: 3, chroma: 1.23 },
-      { at: 305, width: 28, shift: -23, chroma: 1.03, light: 0.01 },
-      { at: 350, width: 28, shift: 14.1, chroma: 1.02, light: 0.013 },
+      { at: 25, width: 28, shift: -2, chroma: 1.08 },
+      { at: 55, width: 28, shift: 4, chroma: 0.92, light: 0.008 },
+      { at: 90, width: 28, shift: -8, chroma: 1.02 },
+      { at: 140, width: 28, shift: 4, chroma: 0.94 },
+      { at: 195, width: 28, shift: -2, chroma: 1.06 },
+      { at: 250, width: 28, shift: 3, chroma: 1.20 },
+      { at: 305, width: 28, shift: -10, chroma: 1.00 },
     ],
   }),
   "after-hours": stockParams({
@@ -1415,22 +1479,38 @@ export const FILM_LAB_MOODS: Partial<Record<FilmMoodId, FilmLabParams>> = {
     hue: [{ at: 140, shift: -8, chroma: 1.12 }],
   }),
   "amber-room": stockParams({
-    cast: [0.056, 0.014, -0.068],
-    printContrast: 1.24,
+    exposure: -0.18,
+    cast: [0.068, 0.012, -0.088],
+    negGamma: [0.66, 0.60, 0.50],
+    printContrast: 1.26,
     shoulder: 0.84,
-    saturation: 1.06,
+    black: 0.008,
+    white: 0.974,
+    saturation: 1.12,
     skinProtect: 0.84,
-    split: { shadow: [0.010, 0.010, -0.026], highlight: [0.058, 0.022, -0.058] },
-    hue: [{ at: 80, shift: -12, chroma: 1.22 }],
+    splitCurve: "sculpted",
+    split: {
+      shadow: [0.042, 0.008, -0.054],
+      midtone: [0.052, 0.016, -0.064],
+      highlight: [0.090, 0.030, -0.090],
+    },
+    hue: [
+      { at: 55, shift: -8, chroma: 1.32 },
+      { at: 90, shift: -18, chroma: 1.34 },
+      { at: 140, shift: -26, chroma: 0.72 },
+      { at: 250, shift: -10, chroma: 0.50, light: -0.06 },
+    ],
   }),
   "sunset-flash": stockParams({
-    exposure: 0.12,
+    exposure: 0.14,
+    cast: [0.018, 0.004, -0.018],
     saturation: 1.42,
     printContrast: 1.24,
     toe: 1.25,
     skinProtect: 0.76,
+    split: { shadow: [0.008, -0.004, -0.012], highlight: [0.024, 0.008, -0.016] },
     hue: [
-      { at: 25, chroma: 1.30 },
+      { at: 25, chroma: 1.32 },
       { at: 245, shift: -16, chroma: 1.25, light: 0.02 },
       { at: 140, shift: -6, chroma: 1.15 },
     ],
@@ -1500,18 +1580,19 @@ export const FILM_LAB_MOODS: Partial<Record<FilmMoodId, FilmLabParams>> = {
     hue: [{ at: 350, chroma: 1.10 }],
   }),
   rainlight: stockParams({
-    exposure: -0.14,
-    cast: [-0.050, 0, 0.068],
+    exposure: -0.25,
+    cast: [-0.056, 0.006, 0.074],
     negGamma: [0.54, 0.58, 0.68],
-    printContrast: 1.24,
-    toe: 1.26,
-    saturation: 1.28,
+    printContrast: 1.28,
+    toe: 1.28,
+    saturation: 1.36,
     skinProtect: 0.90,
-    split: { shadow: [-0.052, -0.004, 0.088], highlight: [-0.010, 0.020, 0.034] },
+    split: { shadow: [-0.062, 0.008, 0.098], highlight: [-0.012, 0.024, 0.038] },
     hue: [
-      { at: 25, chroma: 1.32 },
-      { at: 250, chroma: 1.44, light: -0.04 },
-      { at: 60, chroma: 0.98 },
+      { at: 25, chroma: 1.46 },
+      { at: 140, shift: 32, chroma: 0.88 },
+      { at: 250, chroma: 1.50, light: -0.04 },
+      { at: 60, chroma: 1.02 },
     ],
   }),
   "bleach-bypass": stockParams({
@@ -1575,13 +1656,14 @@ export const FILM_LAB_TONES: Partial<Record<FilmToneId, FilmLabParams>> = {
     split: { shadow: [0.004, 0.006, 0.016], highlight: [0.012, 0.014, 0.024] },
   }),
   "soft-rain": toneParams({
-    cast: [-0.042, 0.046, 0.026],
-    printBalance: [0.002, 0.036, 0.024],
-    printContrast: 1.02,
+    exposure: 0.10,
+    cast: [-0.044, 0.050, 0.028],
+    printBalance: [0.002, 0.040, 0.026],
+    printContrast: 1.00,
     black: 0.020,
-    saturation: 1.24,
-    split: { shadow: [-0.044, 0.068, 0.044], highlight: [-0.016, 0.042, 0.024] },
-    hue: [{ at: 140, shift: 26, chroma: 1.32, light: 0.04 }],
+    saturation: 1.28,
+    split: { shadow: [-0.046, 0.072, 0.046], highlight: [-0.020, 0.050, 0.030] },
+    hue: [{ at: 140, shift: 28, chroma: 1.38, light: 0.05 }],
   }),
   "rose-dusk": toneParams({
     cast: [0.048, -0.032, 0.028],
@@ -1639,13 +1721,15 @@ export const FILM_LAB_TONES: Partial<Record<FilmToneId, FilmLabParams>> = {
     ],
   }),
   azure: toneParams({
-    cast: [-0.054, 0.014, 0.072],
-    printBalance: [-0.016, 0.018, 0.052],
-    saturation: 1.78,
-    split: { shadow: [-0.048, 0.026, 0.088], highlight: [-0.016, 0.022, 0.062] },
+    exposure: 0.26,
+    cast: [-0.064, 0.022, 0.088],
+    printBalance: [-0.022, 0.030, 0.074],
+    printContrast: 0.96,
+    saturation: 1.84,
+    split: { shadow: [-0.048, 0.032, 0.102], highlight: [-0.028, 0.036, 0.088] },
     hue: [
-      { at: 245, shift: -14, chroma: 1.66, light: 0.05 },
-      { at: 200, chroma: 1.52, light: 0.03 },
+      { at: 245, shift: -16, chroma: 1.74, light: 0.08 },
+      { at: 200, chroma: 1.58, light: 0.05 },
     ],
   }),
   cyanotype: toneParams({
@@ -1656,11 +1740,11 @@ export const FILM_LAB_TONES: Partial<Record<FilmToneId, FilmLabParams>> = {
 };
 
 /**
- * Guarantees a look never greys out the highlights: raises the white point until a neutral 1.0 lands at
- * >= minWhite (split-tone/print-balance terms, esp. in fitted looks, can otherwise pull pure white to ~215-230).
+ * Opt-in white point anchor: only lifts white when a stock explicitly sets `anchorWhite: true`,
+ * preserving intentional warm/creamy paper white ceilings (e.g., Saudade 0.930, Solace 0.974).
  */
 function anchorWhite(p: FilmLabParams, minWhite = 0.955): FilmLabParams {
-  if (p.mono) return p;
+  if (p.mono || !p.anchorWhite) return p;
   let out = p;
   for (let i = 0; i < 5; i++) {
     const w = evaluateFilmLab(out, [1, 1, 1]);

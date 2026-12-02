@@ -1,8 +1,10 @@
+import { Capacitor } from "@capacitor/core";
 import type {
   AppStorageState,
   CameraPreservedSettings,
   ComposedPosterItem,
   CreatorProfile,
+  ExportFormat,
   ExportQuality,
   FilmRollSession,
   FilmStockId,
@@ -19,6 +21,21 @@ import type {
 import { createDefaultRecipe } from "./filmStocks";
 import { STUDIO_ROLL_PHOTOS } from "./samplePhotos";
 import { deleteStoredVideo } from "./videoStorage";
+
+export function resolveRollFileUri(fileUri?: string): string {
+  if (!fileUri) return "";
+  if (
+    fileUri.startsWith("data:") ||
+    fileUri.startsWith("blob:") ||
+    fileUri.startsWith("http://") ||
+    fileUri.startsWith("https://") ||
+    fileUri.startsWith("capacitor://") ||
+    fileUri.startsWith("trouvaille-cam://")
+  ) {
+    return fileUri;
+  }
+  return Capacitor.isNativePlatform() ? Capacitor.convertFileSrc(fileUri) : fileUri;
+}
 
 const STORAGE_KEY = "trouvaille_app_state_v2";
 
@@ -125,6 +142,9 @@ export function createInitialAppState(): AppStorageState {
     dualPreset: false,
     pinnedStocks: [],
     exportQuality: "standard",
+    exportFormat: "heic",
+    puristRollMode: false,
+    autoSaveToPhotos: false,
     soundEnabled: true,
     hapticsEnabled: true,
     showFocalTag: true,
@@ -158,6 +178,12 @@ function loadLegacyAppState(): AppStorageState {
       dualPreset: Boolean(parsed.dualPreset),
       pinnedStocks: Array.isArray(parsed.pinnedStocks) ? parsed.pinnedStocks : [],
       exportQuality: parsed.exportQuality === "high" ? "high" : "standard",
+      exportFormat:
+        parsed.exportFormat === "jpeg" || parsed.exportFormat === "png" || parsed.exportFormat === "heic"
+          ? parsed.exportFormat
+          : "heic",
+      puristRollMode: Boolean(parsed.puristRollMode),
+      autoSaveToPhotos: Boolean(parsed.autoSaveToPhotos),
       soundEnabled: parsed.soundEnabled !== false,
       hapticsEnabled: parsed.hapticsEnabled !== false,
       showFocalTag: parsed.showFocalTag !== false,
@@ -297,9 +323,14 @@ function splitAssetsForStorage(state: AppStorageState): {
   };
 
   const photos = state.photos.map((photo) => {
-    const originalDataUrl = stageAsset(`photo:${photo.id}`, photo.originalDataUrl) ?? photo.originalDataUrl;
+    // Disk-backed native captures persist lightweight file URIs instead of bloating IndexedDB with multi-MB Base64 strings.
+    const originalDataUrl = photo.photoFileUri
+      ? (photo.originalDataUrl.startsWith("data:image/") ? resolveRollFileUri(photo.photoFileUri) : photo.originalDataUrl)
+      : (stageAsset(`photo:${photo.id}`, photo.originalDataUrl) ?? photo.originalDataUrl);
     const previewDataUrl = stageAsset(`thumb:${photo.id}`, photo.previewDataUrl);
-    const subjectMaskDataUrl = stageAsset(`mask:${photo.id}`, photo.subjectMaskDataUrl);
+    const subjectMaskDataUrl = photo.maskFileUri
+      ? (photo.subjectMaskDataUrl?.startsWith("data:image/") ? resolveRollFileUri(photo.maskFileUri) : photo.subjectMaskDataUrl)
+      : stageAsset(`mask:${photo.id}`, photo.subjectMaskDataUrl);
     return {
       ...photo,
       originalDataUrl,
@@ -321,7 +352,20 @@ function splitAssetsForStorage(state: AppStorageState): {
 }
 
 async function hydrateAssetsFromDb(database: IDBDatabase, state: AppStorageState): Promise<AppStorageState> {
-  if (!database.objectStoreNames.contains("assets")) return state;
+  const resolveDiskPhoto = (photo: RollPhotoItem): RollPhotoItem => {
+    const diskOriginal = photo.photoFileUri ? resolveRollFileUri(photo.photoFileUri) : undefined;
+    const diskMask = photo.maskFileUri ? resolveRollFileUri(photo.maskFileUri) : undefined;
+    if (!diskOriginal && !diskMask) return photo;
+    return {
+      ...photo,
+      ...(diskOriginal ? { originalDataUrl: diskOriginal } : {}),
+      ...(diskMask ? { subjectMaskDataUrl: diskMask } : {}),
+    };
+  };
+
+  if (!database.objectStoreNames.contains("assets")) {
+    return { ...state, photos: state.photos.map(resolveDiskPhoto) };
+  }
   const neededKeys = new Set<string>();
   const collectRef = (value: string | undefined) => {
     if (typeof value === "string" && value.startsWith(ASSET_REF_PREFIX)) {
@@ -329,14 +373,16 @@ async function hydrateAssetsFromDb(database: IDBDatabase, state: AppStorageState
     }
   };
   for (const photo of state.photos) {
-    collectRef(photo.originalDataUrl);
+    if (!photo.photoFileUri) collectRef(photo.originalDataUrl);
     collectRef(photo.previewDataUrl);
-    collectRef(photo.subjectMaskDataUrl);
+    if (!photo.maskFileUri) collectRef(photo.subjectMaskDataUrl);
   }
   for (const poster of state.posters) {
     collectRef(poster.renderedDataUrl);
   }
-  if (neededKeys.size === 0) return state;
+  if (neededKeys.size === 0) {
+    return { ...state, photos: state.photos.map(resolveDiskPhoto) };
+  }
 
   const resolved = new Map<string, string>();
   await new Promise<void>((resolve, reject) => {
@@ -363,12 +409,23 @@ async function hydrateAssetsFromDb(database: IDBDatabase, state: AppStorageState
 
   return {
     ...state,
-    photos: state.photos.map((photo) => ({
-      ...photo,
-      originalDataUrl: resolveRef(photo.originalDataUrl) ?? photo.originalDataUrl,
-      ...(photo.previewDataUrl ? { previewDataUrl: resolveRef(photo.previewDataUrl) } : {}),
-      ...(photo.subjectMaskDataUrl ? { subjectMaskDataUrl: resolveRef(photo.subjectMaskDataUrl) } : {}),
-    })),
+    photos: state.photos.map((photo) => {
+      const withDisk = resolveDiskPhoto(photo);
+      return {
+        ...withDisk,
+        originalDataUrl: photo.photoFileUri
+          ? withDisk.originalDataUrl
+          : (resolveRef(withDisk.originalDataUrl) ?? withDisk.originalDataUrl),
+        ...(withDisk.previewDataUrl ? { previewDataUrl: resolveRef(withDisk.previewDataUrl) } : {}),
+        ...(withDisk.subjectMaskDataUrl
+          ? {
+              subjectMaskDataUrl: photo.maskFileUri
+                ? withDisk.subjectMaskDataUrl
+                : resolveRef(withDisk.subjectMaskDataUrl),
+            }
+          : {}),
+      };
+    }),
     posters: state.posters.map((poster) => ({
       ...poster,
       renderedDataUrl: resolveRef(poster.renderedDataUrl) ?? poster.renderedDataUrl,
@@ -555,8 +612,10 @@ export function switchRollStock(
     };
   }
 
-  // Mid-roll stock change requires explicit park confirmation so a roll stays single-stock
+  // Mid-roll stock confirmation applies only when opt-in Purist 24-Roll Mode is enabled;
+  // Zero-Friction default switches stocks immediately with 1 tap while still parking rolls cleanly.
   if (
+    state.puristRollMode === true &&
     active.status === "active" &&
     active.frameIds.length > 0 &&
     active.frameIds.length < active.frameLimit
@@ -678,10 +737,12 @@ export function captureFrameToActiveRoll(
     | string
     | {
         caption?: string;
+        photoFileUri?: string;
         previewDataUrl?: string;
         flashFired?: boolean;
         captureRotation?: 0 | 90 | 180 | 270;
         subjectMaskDataUrl?: string;
+        maskFileUri?: string;
         mediaType?: MediaKind;
         videoUri?: string;
         videoFilePath?: string;
@@ -706,10 +767,13 @@ export function captureFrameToActiveRoll(
     .reduce((max, p) => Math.max(max, p.frameNumber ?? 0), 0);
   const frameNumber = Math.max(currentRoll.frameIds.length + 1, maxExisting + 1);
   const baseRecipe = createDefaultRecipe(currentRoll.stock, true);
+  const resolvedOriginal = originalDataUrl || resolveRollFileUri(meta.photoFileUri);
+  const resolvedMask = meta.subjectMaskDataUrl || (meta.maskFileUri ? resolveRollFileUri(meta.maskFileUri) : undefined);
 
   const photo: RollPhotoItem = {
     id: uid("ph"),
-    originalDataUrl,
+    originalDataUrl: resolvedOriginal,
+    ...(meta.photoFileUri ? { photoFileUri: meta.photoFileUri } : {}),
     ...(meta.previewDataUrl ? { previewDataUrl: meta.previewDataUrl } : {}),
     ...(meta.mediaType ? { mediaType: meta.mediaType } : {}),
     ...(meta.videoUri ? { videoUri: meta.videoUri } : {}),
@@ -718,7 +782,8 @@ export function captureFrameToActiveRoll(
     ...(flashFired ? { flashFired: true } : {}),
     ...(autoTone ? { autoTone } : {}),
     ...(meta.captureRotation ? { captureRotation: meta.captureRotation } : {}),
-    ...(meta.subjectMaskDataUrl ? { subjectMaskDataUrl: meta.subjectMaskDataUrl } : {}),
+    ...(resolvedMask ? { subjectMaskDataUrl: resolvedMask } : {}),
+    ...(meta.maskFileUri ? { maskFileUri: meta.maskFileUri } : {}),
     caption: meta.caption ?? `Frame ${String(frameNumber).padStart(2, "0")}`,
     createdAt: now,
     source: "capture",
@@ -1095,4 +1160,51 @@ export function setColophonPreference(
   colophonEnabled: boolean,
 ): AppStorageState {
   return { ...state, colophonEnabled };
+}
+
+export function setPuristRollModePreference(
+  state: AppStorageState,
+  puristRollMode: boolean,
+): AppStorageState {
+  return { ...state, puristRollMode };
+}
+
+export function setAutoSaveToPhotosPreference(
+  state: AppStorageState,
+  autoSaveToPhotos: boolean,
+): AppStorageState {
+  return { ...state, autoSaveToPhotos };
+}
+
+export function setExportFormatPreference(
+  state: AppStorageState,
+  exportFormat: ExportFormat,
+): AppStorageState {
+  return { ...state, exportFormat };
+}
+
+export function attachPhotoMaskAndMetadata(
+  state: AppStorageState,
+  photoId: string,
+  patch: {
+    subjectMaskDataUrl?: string;
+    maskFileUri?: string;
+    previewDataUrl?: string;
+    autoTone?: RollPhotoItem["autoTone"];
+  },
+): AppStorageState {
+  return {
+    ...state,
+    photos: state.photos.map((photo) => {
+      if (photo.id !== photoId) return photo;
+      const nextMask = patch.subjectMaskDataUrl ?? (patch.maskFileUri ? resolveRollFileUri(patch.maskFileUri) : photo.subjectMaskDataUrl);
+      return {
+        ...photo,
+        ...(nextMask ? { subjectMaskDataUrl: nextMask } : {}),
+        ...(patch.maskFileUri ? { maskFileUri: patch.maskFileUri } : {}),
+        ...(patch.previewDataUrl ? { previewDataUrl: patch.previewDataUrl } : {}),
+        ...(patch.autoTone ? { autoTone: patch.autoTone, recipe: { ...photo.recipe, autoTone: patch.autoTone } } : {}),
+      };
+    }),
+  };
 }

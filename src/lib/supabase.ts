@@ -466,3 +466,129 @@ export async function deleteUserAccount(profile: CreatorProfile): Promise<boolea
   await signOutCreator(profile, linkedToApple).catch(() => undefined);
   return linkedToApple;
 }
+
+const APP_CONFIG_STORAGE_KEY = "trouvaille_app_config_v1";
+const APP_CONFIG_TTL_MS = 12 * 60 * 60 * 1000;
+const APP_CONFIG_TIMEOUT_MS = 3000;
+
+export interface RemoteAppConfigEntry {
+  key: string;
+  value: unknown;
+  updatedAt: string;
+}
+
+export type RemoteAppConfig = Record<string, RemoteAppConfigEntry>;
+
+interface CachedRemoteAppConfig {
+  syncedAt: number;
+  config: RemoteAppConfig;
+}
+
+let inFlightAppConfigSync: Promise<RemoteAppConfig | null> | null = null;
+
+function readCachedRemoteAppConfig(): CachedRemoteAppConfig | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    const raw = localStorage.getItem(APP_CONFIG_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedRemoteAppConfig>;
+    if (
+      typeof parsed?.syncedAt !== "number"
+      || !Number.isFinite(parsed.syncedAt)
+      || !parsed.config
+      || typeof parsed.config !== "object"
+    ) {
+      return null;
+    }
+    return { syncedAt: parsed.syncedAt, config: parsed.config as RemoteAppConfig };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedRemoteAppConfig(entry: CachedRemoteAppConfig): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(APP_CONFIG_STORAGE_KEY, JSON.stringify(entry));
+  } catch {
+    // Ignore storage quota or private-mode failures.
+  }
+}
+
+function createTimeoutSignal(ms: number): { signal: AbortSignal; cleanup: () => void } {
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    return { signal: AbortSignal.timeout(ms), cleanup: () => undefined };
+  }
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), ms);
+  return { signal: controller.signal, cleanup: () => globalThis.clearTimeout(timer) };
+}
+
+export function getCachedRemoteAppConfig(): RemoteAppConfig | null {
+  return readCachedRemoteAppConfig()?.config ?? null;
+}
+
+/**
+ * Lightweight, privacy-safe Layer-1 public config sync.
+ * Sends zero PII or auth tokens, throttles to at most once per 12h via localStorage,
+ * enforces a 3s timeout, and never throws.
+ */
+export function syncRemoteAppConfig(): Promise<RemoteAppConfig | null> {
+  const cached = readCachedRemoteAppConfig();
+  if (!isSupabaseConfigured || !SUPABASE_URL || !SUPABASE_ANON_KEY) {
+    return Promise.resolve(cached?.config ?? null);
+  }
+  const now = Date.now();
+  if (cached && now >= cached.syncedAt && now - cached.syncedAt < APP_CONFIG_TTL_MS) {
+    return Promise.resolve(cached.config);
+  }
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return Promise.resolve(cached?.config ?? null);
+  }
+  if (inFlightAppConfigSync) {
+    return inFlightAppConfigSync;
+  }
+
+  const baseUrl = SUPABASE_URL.replace(/\/+$/, "");
+  const anonKey = SUPABASE_ANON_KEY;
+  const run = (async (): Promise<RemoteAppConfig | null> => {
+    const { signal, cleanup } = createTimeoutSignal(APP_CONFIG_TIMEOUT_MS);
+    try {
+      const response = await fetch(`${baseUrl}/rest/v1/app_config?select=key,value,updated_at`, {
+        method: "GET",
+        headers: {
+          apikey: anonKey,
+          Authorization: `Bearer ${anonKey}`,
+          Accept: "application/json",
+        },
+        cache: "no-store",
+        signal,
+      });
+      if (!response.ok) return cached?.config ?? null;
+      const rows = (await response.json()) as unknown;
+      if (!Array.isArray(rows)) return cached?.config ?? null;
+      const config: RemoteAppConfig = {};
+      for (const row of rows) {
+        if (!row || typeof row !== "object") continue;
+        const { key, value, updated_at: updatedAt } = row as {
+          key?: unknown;
+          value?: unknown;
+          updated_at?: unknown;
+        };
+        if (typeof key !== "string" || !key || typeof updatedAt !== "string") continue;
+        config[key] = { key, value, updatedAt };
+      }
+      writeCachedRemoteAppConfig({ syncedAt: Date.now(), config });
+      return config;
+    } catch {
+      return cached?.config ?? null;
+    } finally {
+      cleanup();
+    }
+  })();
+
+  inFlightAppConfigSync = run.finally(() => {
+    inFlightAppConfigSync = null;
+  });
+  return inFlightAppConfigSync;
+}

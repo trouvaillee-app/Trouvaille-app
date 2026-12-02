@@ -3,7 +3,7 @@ import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
 import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, CircleDot, Contrast, Crop, Download, Droplet, Focus, Layers2, Maximize2, Minimize2, Palette, Pause, Play, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload, Volume2, VolumeX, X } from "lucide-react";
-import type { FilmStockId, RecipeCrop, RecipeValues, RollPhotoItem, SavedLookPreset, VideoMediaMeta } from "@/types";
+import type { ExportFormat, FilmMoodId, FilmStockId, FilmToneId, RecipeCrop, RecipeValues, RollPhotoItem, SavedLookPreset, VideoMediaMeta } from "@/types";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock, getStocksForTab } from "@/lib/filmStocks";
 import { FILM_MOODS, getFilmMood } from "@/lib/filmMoods";
 import { FILM_TONES } from "@/lib/filmTones";
@@ -16,18 +16,18 @@ import {
   updateLookLayers,
   type CameraLook,
 } from "@/lib/cameraLooks";
-import { formatFilmDateStamp, getEffectiveCropDimensions, isFullCropRect, renderFilmFrameToCanvas, renderPhotoForExport, STANDARD_PHOTO_EXPORT_EDGE } from "@/lib/filmEngine";
+import { bakeNativePreviewLook, formatFilmDateStamp, getEffectiveCropDimensions, isFullCropRect, renderFilmFrameToCanvas, renderPhotoForExport, STANDARD_PHOTO_EXPORT_EDGE } from "@/lib/filmEngine";
 import { saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
 import { captureAudioStreamFromVideo, getSupportedVideoMimeTypes, VIDEO_RECORDING_BITRATE_BPS } from "@/lib/cameraRecording";
 import { compositeVideoFrame, formatVideoDuration, videoRaster } from "@/lib/videoExposure";
 import { resolveVideoPlaybackUrl } from "@/lib/videoStorage";
-import { appendFrame, beginExport, cancelExport, finishExport, isNativeVideoExportAvailable } from "@/lib/nativeVideoExport";
+import { appendFrame, beginExport, cancelExport, exportGradedVideoNative, finishExport, isNativeSinglePassVideoExportAvailable, isNativeVideoExportAvailable } from "@/lib/nativeVideoExport";
 import { encodeLut33ToBase64, parseCubeLutFile } from "@/lib/cubeLutParser";
 import { DEFAULT_OPTICS_INTENSITY, FILM_OPTIC_GROUPS, getOpticsSeed, NEW_OPTICS_INTENSITY, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
-import { triggerSelectionHaptic } from "@/lib/haptics";
+import { triggerMechanicalDetent, triggerSelectionHaptic } from "@/lib/haptics";
 import { playDialTick } from "@/lib/soundEffects";
 import { FilmCanvas } from "./FilmCanvas";
-import { FilmVideoCanvas } from "./FilmVideoCanvas";
+import { FilmVideoCanvas, type FilmVideoCanvasHandle } from "./FilmVideoCanvas";
 import { OpticPresetPicker } from "./OpticPresetPicker";
 import { GlassSheet } from "./GlassSheet";
 import { DateStampSheet } from "./DateStampControls";
@@ -77,6 +77,7 @@ export function DevelopScreen({
   photo,
   dualPreset = false,
   canExportFullResolution,
+  exportFormat = "heic",
   savedLooks = [],
   onSaveLook,
   onOpenPro,
@@ -90,6 +91,7 @@ export function DevelopScreen({
   photo: RollPhotoItem;
   dualPreset?: boolean;
   canExportFullResolution: boolean;
+  exportFormat?: ExportFormat;
   savedLooks?: SavedLookPreset[];
   onSaveLook?: (name: string, recipe: RecipeValues) => void;
   onOpenPro: () => void;
@@ -110,13 +112,15 @@ export function DevelopScreen({
   const [exportError, setExportError] = useState("");
   const [videoExportProgress, setVideoExportProgress] = useState<number | null>(null);
   const videoExportAbortRef = useRef<AbortController | null>(null);
+  const videoCanvasRef = useRef<FilmVideoCanvasHandle>(null);
   const [videoPlaying, setVideoPlaying] = useState(true);
-  const [videoTime, setVideoTime] = useState(0);
+  const [videoTime, setVideoTime] = useState(() => photo.videoMeta?.trimStart ?? 0);
   const [videoDuration, setVideoDuration] = useState(() => photo.videoMeta?.durationSec ?? 0);
   const [videoSeekTime, setVideoSeekTime] = useState<number | null>(null);
   const [localVideoMeta, setLocalVideoMeta] = useState<Partial<VideoMediaMeta>>({});
   const [hudMinimized, setHudMinimized] = useState(false);
   const [customStampDate, setCustomStampDate] = useState<string>();
+  const [washGroup, setWashGroup] = useState<"mood" | "tone">(() => (photo.recipe.tone && !photo.recipe.mood ? "tone" : "mood"));
   const [past, setPast] = useState<RecipeValues[]>([]);
   const [future, setFuture] = useState<RecipeValues[]>([]);
   const filmstripRef = useRef<HTMLDivElement>(null);
@@ -135,14 +139,14 @@ export function DevelopScreen({
       setHudMinimized(false);
       setCustomStampDate(undefined);
       setVideoPlaying(true);
-      setVideoTime(0);
+      setVideoTime(photo.videoMeta?.trimStart ?? 0);
       setVideoDuration(photo.videoMeta?.durationSec ?? 0);
       setVideoSeekTime(null);
       setLocalVideoMeta({});
       setVideoExportProgress(null);
       sliderBatchRef.current = false;
     }
-  }, [photo.id, photo.videoMeta?.durationSec]);
+  }, [photo.id, photo.videoMeta?.durationSec, photo.videoMeta?.trimStart]);
 
   useEffect(() => () => {
     videoExportAbortRef.current?.abort();
@@ -336,6 +340,65 @@ export function DevelopScreen({
           video.currentTime = clamped;
         });
 
+      const audioSources =
+        !effectiveMuted && photo.videoMeta?.hasAudio && photo.videoFilePath
+          ? [{ filePath: photo.videoFilePath, trimStart: start, trimEnd: end, loop: false, volume: 1 }]
+          : [];
+
+      // Single-pass native GPU Metal export (10-bit HEVC Display P3) when available
+      if (
+        isNativeSinglePassVideoExportAvailable() &&
+        photo.videoFilePath &&
+        !photo.recipe.dateStamp &&
+        !hasActiveCrop &&
+        !hasActiveOptics
+      ) {
+        try {
+          const baked = bakeNativePreviewLook(photo.recipe);
+          const linear = photo.recipe.base === "original" && !photo.recipe.mood && !photo.recipe.tone && !photo.recipe.customLutData;
+          const halation = typeof photo.recipe.halation === "number" ? photo.recipe.halation / 100 : linear ? 0 : stockSpec.halation;
+          const bloom = typeof photo.recipe.bloom === "number" ? photo.recipe.bloom / 100 : linear ? 0 : (stockSpec.bloom ?? 0.14);
+          const grain = Math.max(0, Math.min(1, photo.recipe.grain / 100));
+          setVideoExportProgress(0.25);
+          const nativeFinished = await exportGradedVideoNative({
+            sourceFilePath: photo.videoFilePath,
+            outputName: `graded-${Date.now()}`,
+            width: outW,
+            height: outH,
+            fps,
+            trimStart: start,
+            trimEnd: end,
+            codec: "hevc10",
+            saveToPhotos: mode === "save",
+            cubeBase64: baked.cubeBase64,
+            vignette: baked.vignette,
+            halation,
+            bloom,
+            grain,
+            gateWeave: effectiveGateWeave,
+            shutterFlicker: effectiveShutterFlicker,
+            muteAudio: effectiveMuted || !photo.videoMeta?.hasAudio,
+            audioSources,
+          });
+          setVideoExportProgress(1);
+          if (mode === "share") {
+            const uri = nativeFinished.filePath.startsWith("file://")
+              ? nativeFinished.filePath
+              : `file://${nativeFinished.filePath}`;
+            await Share.share({ files: [uri] });
+          } else {
+            setSavedDirectNotice(nativeFinished.savedToPhotos ? "Saved to Photos" : "Saved");
+            window.clearTimeout(directSaveTimer.current);
+            directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2600);
+          }
+          return;
+        } catch (nativeErr) {
+          if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+          // Fall back gracefully to frame bridge when native single-pass is unavailable.
+          void nativeErr;
+        }
+      }
+
       if (isNativeVideoExportAvailable()) {
         const totalFrames = Math.max(1, Math.round(totalDurationSec * fps));
         const { jobId } = await beginExport({
@@ -360,10 +423,6 @@ export function DevelopScreen({
           setVideoExportProgress((i + 1) / totalFrames);
         }
 
-        const audioSources =
-          !effectiveMuted && photo.videoMeta?.hasAudio && photo.videoFilePath
-            ? [{ filePath: photo.videoFilePath, trimStart: start, trimEnd: end, loop: false, volume: 1 }]
-            : [];
         const finished = await finishExport({
           jobId,
           totalDurationSec,
@@ -496,7 +555,12 @@ export function DevelopScreen({
     try {
       const quality = canExportFullResolution ? "high" : "standard";
       const jpeg = await renderPhotoForExport({ ...photo, createdAt: effectiveStampDate }, quality);
-      const result = await saveImageToGallery(jpeg, "trouvaille-photo.jpg");
+      const ext = exportFormat === "png" ? "png" : exportFormat === "heic" ? "heic" : "jpg";
+      const result = await saveImageToGallery(jpeg, `trouvaille-photo.${ext}`, {
+        format: exportFormat,
+        stockName: stockSpec.name,
+        sourceFileUri: photo.photoFileUri,
+      });
       setSavedDirectNotice(result.target === "photos" ? "Saved to Photos" : "Saved");
       window.clearTimeout(directSaveTimer.current);
       directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2400);
@@ -756,28 +820,63 @@ export function DevelopScreen({
     void triggerSelectionHaptic();
   };
 
-  const moodPreviewRecipes = useMemo(
-    () =>
-      FILM_MOODS.map((mood) => ({
-        ...createLookRecipe(recipe.stock, { kind: "mood", id: mood.id }, false),
-        flashFired: recipe.flashFired,
-      })),
-    [recipe.stock, recipe.flashFired],
-  );
-
-  const tonePreviewRecipes = useMemo(
-    () => FILM_TONES.map((tone) => createLookRecipe(recipe.stock, { kind: "tone", id: tone.id }, false)),
-    [recipe.stock],
-  );
-
   const openStockPicker = () => {
     if (recipe.customLutData) setFilmSection("LUTs");
-    else if (!stockLook && recipe.mood) setFilmSection("Mood");
-    else if (!stockLook && recipe.tone) setFilmSection("Tones");
     else if (stockLook && moodTabStocks.some((s) => s.id === recipe.stock)) setFilmSection("Mood");
     else if (stockLook && toneTabStocks.some((s) => s.id === recipe.stock)) setFilmSection("Tones");
     else setFilmSection("Film");
+    if (recipe.tone && !recipe.mood) setWashGroup("tone");
+    else if (recipe.mood) setWashGroup("mood");
     setStockPicker(true);
+  };
+
+  const applyFinishingWash = (wash: { kind: "none" } | { kind: "mood"; id: FilmMoodId } | { kind: "tone"; id: FilmToneId }) => {
+    setOriginal(false);
+    if (wash.kind === "none") {
+      const next: RecipeValues = { ...recipe };
+      delete next.mood;
+      delete next.tone;
+      commitRecipe(next);
+      void triggerSelectionHaptic();
+      return;
+    }
+    if (wash.kind === "mood") {
+      const togglingOff = recipe.mood === wash.id;
+      if (stockLook) {
+        const next: RecipeValues = { ...recipe, engineVersion: 3 };
+        if (togglingOff) delete next.mood;
+        else {
+          next.mood = wash.id;
+          if (!dualPreset) delete next.tone;
+        }
+        commitRecipe(next);
+      } else {
+        commitRecipe(withPreservedMetadata(
+          togglingOff
+            ? createLookRecipe(recipe.stock, { kind: "original" }, recipe.dateStamp)
+            : createLookRecipe(recipe.stock, { kind: "mood", id: wash.id }, recipe.dateStamp),
+        ));
+      }
+      void triggerSelectionHaptic();
+      return;
+    }
+    const togglingOff = recipe.tone === wash.id;
+    if (stockLook) {
+      const next: RecipeValues = { ...recipe, engineVersion: 3 };
+      if (togglingOff) delete next.tone;
+      else {
+        next.tone = wash.id;
+        if (!dualPreset) delete next.mood;
+      }
+      commitRecipe(next);
+    } else {
+      commitRecipe(withPreservedMetadata(
+        togglingOff
+          ? createLookRecipe(recipe.stock, { kind: "original" }, recipe.dateStamp)
+          : createLookRecipe(recipe.stock, { kind: "tone", id: wash.id }, recipe.dateStamp),
+      ));
+    }
+    void triggerSelectionHaptic();
   };
 
   const changeLook = (look: CameraLook) => {
@@ -854,6 +953,7 @@ export function DevelopScreen({
         <img className="develop-backdrop" src={photo.originalDataUrl} alt="" />
         {isVideo ? (
           <FilmVideoCanvas
+            ref={videoCanvasRef}
             photo={videoPhoto}
             recipe={recipe}
             showOriginal={original}
@@ -870,6 +970,7 @@ export function DevelopScreen({
               setVideoTime(timeSec);
               if (dur > 0 && Math.abs(dur - videoDuration) > 0.05) setVideoDuration(dur);
             }}
+            onPlayingChange={setVideoPlaying}
             onReady={({ durationSec }) => {
               if (durationSec > 0) setVideoDuration(durationSec);
             }}
@@ -901,7 +1002,8 @@ export function DevelopScreen({
             const dt = Date.now() - start.time;
             if (Math.hypot(dx, dy) < 12 && dt < 320) {
               if (isVideo) {
-                setVideoPlaying((prev) => !prev);
+                const next = videoCanvasRef.current ? videoCanvasRef.current.togglePlay() : !videoPlaying;
+                setVideoPlaying(next);
               } else {
                 setHudMinimized((prev) => !prev);
               }
@@ -1076,7 +1178,9 @@ export function DevelopScreen({
                 aria-label={effectiveMuted ? "Unmute sound" : "Mute sound"}
                 aria-pressed={!effectiveMuted}
                 onClick={() => {
-                  patchVideoMeta({ muted: !effectiveMuted });
+                  const nextMuted = !effectiveMuted;
+                  videoCanvasRef.current?.setMuted(nextMuted);
+                  patchVideoMeta({ muted: nextMuted });
                   void triggerSelectionHaptic();
                 }}
               >
@@ -1098,7 +1202,8 @@ export function DevelopScreen({
                   className="develop-scrub-play"
                   aria-label={videoPlaying ? "Pause video" : "Play video"}
                   onClick={() => {
-                    setVideoPlaying((prev) => !prev);
+                    const next = videoCanvasRef.current ? videoCanvasRef.current.togglePlay() : !videoPlaying;
+                    setVideoPlaying(next);
                     void triggerSelectionHaptic();
                   }}
                 >
@@ -1117,16 +1222,22 @@ export function DevelopScreen({
                   activeScrubModeRef.current = "scrub";
                   event.currentTarget.setPointerCapture(event.pointerId);
                   const maxT = effectiveTrimEnd > effectiveTrimStart ? effectiveTrimEnd : safeDur;
-                  setVideoSeekTime(Math.max(effectiveTrimStart, Math.min(maxT, timeFromClientX(event.clientX))));
+                  const target = Math.max(effectiveTrimStart, Math.min(maxT, timeFromClientX(event.clientX)));
+                  setVideoTime(target);
+                  setVideoSeekTime(target);
+                  videoCanvasRef.current?.seek(target);
                 }}
                 onPointerMove={(event) => {
                   if (activeScrubModeRef.current !== "scrub") return;
                   const maxT = effectiveTrimEnd > effectiveTrimStart ? effectiveTrimEnd : safeDur;
-                  setVideoSeekTime(Math.max(effectiveTrimStart, Math.min(maxT, timeFromClientX(event.clientX))));
+                  const target = Math.max(effectiveTrimStart, Math.min(maxT, timeFromClientX(event.clientX)));
+                  setVideoTime(target);
+                  setVideoSeekTime(target);
+                  videoCanvasRef.current?.seek(target);
                 }}
-                onPointerUp={() => { activeScrubModeRef.current = null; }}
-                onPointerCancel={() => { activeScrubModeRef.current = null; }}
-                onLostPointerCapture={() => { activeScrubModeRef.current = null; }}
+                onPointerUp={() => { activeScrubModeRef.current = null; setVideoSeekTime(null); }}
+                onPointerCancel={() => { activeScrubModeRef.current = null; setVideoSeekTime(null); }}
+                onLostPointerCapture={() => { activeScrubModeRef.current = null; setVideoSeekTime(null); }}
               >
                 <div className="develop-filmstrip-frames" aria-hidden="true">
                   {[16, 28, 40, 50, 60, 72, 84].map((pos) => (
@@ -1163,11 +1274,13 @@ export function DevelopScreen({
                       const maxIn = Math.max(0, (effectiveTrimEnd || safeDur) - 0.25);
                       const nextStart = Math.max(0, Math.min(maxIn, timeFromClientX(event.clientX)));
                       patchVideoMeta({ trimStart: nextStart });
+                      setVideoTime(nextStart);
                       setVideoSeekTime(nextStart);
+                      videoCanvasRef.current?.seek(nextStart);
                     }}
-                    onPointerUp={() => { activeScrubModeRef.current = null; }}
-                    onPointerCancel={() => { activeScrubModeRef.current = null; }}
-                    onLostPointerCapture={() => { activeScrubModeRef.current = null; }}
+                    onPointerUp={() => { activeScrubModeRef.current = null; setVideoSeekTime(null); }}
+                    onPointerCancel={() => { activeScrubModeRef.current = null; setVideoSeekTime(null); }}
+                    onLostPointerCapture={() => { activeScrubModeRef.current = null; setVideoSeekTime(null); }}
                     onKeyDown={(event) => {
                       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                       event.preventDefault();
@@ -1175,7 +1288,8 @@ export function DevelopScreen({
                       const maxIn = Math.max(0, (effectiveTrimEnd || safeDur) - 0.25);
                       const nextStart = Number(Math.max(0, Math.min(maxIn, effectiveTrimStart + delta)).toFixed(2));
                       patchVideoMeta({ trimStart: nextStart });
-                      setVideoSeekTime(nextStart);
+                      setVideoTime(nextStart);
+                      videoCanvasRef.current?.seek(nextStart);
                     }}
                   />
                   <button
@@ -1195,12 +1309,15 @@ export function DevelopScreen({
                       if (activeScrubModeRef.current !== "out") return;
                       const minOut = Math.min(safeDur, effectiveTrimStart + 0.25);
                       const nextEnd = Math.min(safeDur, Math.max(minOut, timeFromClientX(event.clientX)));
+                      const previewAt = Math.max(effectiveTrimStart, nextEnd - 0.04);
                       patchVideoMeta({ trimEnd: nextEnd });
-                      setVideoSeekTime(Math.max(effectiveTrimStart, nextEnd - 0.04));
+                      setVideoTime(previewAt);
+                      setVideoSeekTime(previewAt);
+                      videoCanvasRef.current?.seek(previewAt);
                     }}
-                    onPointerUp={() => { activeScrubModeRef.current = null; }}
-                    onPointerCancel={() => { activeScrubModeRef.current = null; }}
-                    onLostPointerCapture={() => { activeScrubModeRef.current = null; }}
+                    onPointerUp={() => { activeScrubModeRef.current = null; setVideoSeekTime(null); }}
+                    onPointerCancel={() => { activeScrubModeRef.current = null; setVideoSeekTime(null); }}
+                    onLostPointerCapture={() => { activeScrubModeRef.current = null; setVideoSeekTime(null); }}
                     onKeyDown={(event) => {
                       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                       event.preventDefault();
@@ -1208,8 +1325,10 @@ export function DevelopScreen({
                       const minOut = Math.min(safeDur, effectiveTrimStart + 0.25);
                       const curOut = effectiveTrimEnd || safeDur;
                       const nextEnd = Number(Math.min(safeDur, Math.max(minOut, curOut + delta)).toFixed(2));
+                      const previewAt = Math.max(effectiveTrimStart, nextEnd - 0.04);
                       patchVideoMeta({ trimEnd: nextEnd });
-                      setVideoSeekTime(Math.max(effectiveTrimStart, nextEnd - 0.04));
+                      setVideoTime(previewAt);
+                      videoCanvasRef.current?.seek(previewAt);
                     }}
                   />
                 </div>
@@ -1316,7 +1435,13 @@ export function DevelopScreen({
                     (currentToolValue !== currentToolDefault && value === currentToolDefault) ||
                     (currentToolValue < currentToolDefault && value > currentToolDefault) ||
                     (currentToolValue > currentToolDefault && value < currentToolDefault);
-                  if (crossedDetent) { void triggerSelectionHaptic(); playDialTick(); }
+                  if (crossedDetent) {
+                    void triggerMechanicalDetent(0.85);
+                    playDialTick();
+                  } else if (Math.floor(value / 4) !== Math.floor(currentToolValue / 4)) {
+                    void triggerMechanicalDetent(0.32);
+                    playDialTick();
+                  }
                   setOriginal(false);
                   applyToolValue(tool, value);
                 }}
@@ -1479,7 +1604,7 @@ export function DevelopScreen({
           )}
 
           {filmSection === "Mood" && (
-            <div key="mood" className="capture-film-picker capture-stock-strip" role="group" aria-label="Mood presets">
+            <div key="mood" className="capture-film-picker capture-stock-strip" role="group" aria-label="Mood film stocks">
               <button type="button" aria-pressed={originalLook} onClick={() => changeLook({ kind: "original" })}>
                 <span className="capture-film-thumbnail">
                   <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={originalPreview} targetWidth={126} targetHeight={160} />
@@ -1507,29 +1632,11 @@ export function DevelopScreen({
                   </button>
                 );
               })}
-              {FILM_MOODS.map((mood, idx) => {
-                const active = recipe.mood === mood.id;
-                const badge = active ? getLayerBadge((layer) => layer.kind === "mood") : undefined;
-                return (
-                  <button
-                    key={mood.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => changeLook({ kind: "mood", id: mood.id })}
-                  >
-                    <span className="capture-film-thumbnail">
-                      <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={moodPreviewRecipes[idx]} targetWidth={126} targetHeight={160} />
-                      {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
-                    </span>
-                    <span>{mood.name}</span>
-                  </button>
-                );
-              })}
             </div>
           )}
 
           {filmSection === "Tones" && (
-            <div key="tone" className="capture-film-picker capture-stock-strip" role="group" aria-label="Film tones">
+            <div key="tone" className="capture-film-picker capture-stock-strip" role="group" aria-label="Tone film stocks">
               <button type="button" aria-pressed={originalLook} onClick={() => changeLook({ kind: "original" })}>
                 <span className="capture-film-thumbnail">
                   <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={originalPreview} targetWidth={126} targetHeight={160} />
@@ -1557,24 +1664,68 @@ export function DevelopScreen({
                   </button>
                 );
               })}
-              {FILM_TONES.map((tone, idx) => {
-                const active = recipe.tone === tone.id;
-                const badge = active ? getLayerBadge((layer) => layer.kind === "tone") : undefined;
-                return (
+            </div>
+          )}
+
+          {filmSection !== "LUTs" && (
+            <div className="finishing-wash-section" role="region" aria-label="Finishing Wash optional modifier">
+              <div className="finishing-wash-head">
+                <div className="finishing-wash-title">
+                  <span>Finishing Wash</span>
+                  <small>Optional layer</small>
+                </div>
+                <div className="finishing-wash-tabs" role="group" aria-label="Finishing wash type">
                   <button
-                    key={tone.id}
                     type="button"
-                    aria-pressed={active}
-                    onClick={() => changeLook({ kind: "tone", id: tone.id })}
+                    aria-pressed={washGroup === "mood"}
+                    data-active-layer={recipe.mood ? "" : undefined}
+                    onClick={() => { setWashGroup("mood"); void triggerSelectionHaptic(); }}
                   >
-                    <span className="capture-film-thumbnail">
-                      <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={tonePreviewRecipes[idx]} targetWidth={126} targetHeight={160} />
-                      {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
-                    </span>
-                    <span>{tone.name}</span>
+                    Moods
                   </button>
-                );
-              })}
+                  <button
+                    type="button"
+                    aria-pressed={washGroup === "tone"}
+                    data-active-layer={recipe.tone ? "" : undefined}
+                    onClick={() => { setWashGroup("tone"); void triggerSelectionHaptic(); }}
+                  >
+                    Tints
+                  </button>
+                </div>
+              </div>
+              <div className="finishing-wash-strip" role="group" aria-label={washGroup === "mood" ? "Atmosphere moods" : "Finishing tints"}>
+                <button
+                  type="button"
+                  className="finishing-wash-pill"
+                  aria-pressed={!recipe.mood && !recipe.tone}
+                  onClick={() => applyFinishingWash({ kind: "none" })}
+                >
+                  None
+                </button>
+                {washGroup === "mood"
+                  ? FILM_MOODS.map((mood) => (
+                      <button
+                        key={mood.id}
+                        type="button"
+                        className="finishing-wash-pill"
+                        aria-pressed={recipe.mood === mood.id}
+                        onClick={() => applyFinishingWash({ kind: "mood", id: mood.id })}
+                      >
+                        {mood.name}
+                      </button>
+                    ))
+                  : FILM_TONES.map((tone) => (
+                      <button
+                        key={tone.id}
+                        type="button"
+                        className="finishing-wash-pill"
+                        aria-pressed={recipe.tone === tone.id}
+                        onClick={() => applyFinishingWash({ kind: "tone", id: tone.id })}
+                      >
+                        {tone.name}
+                      </button>
+                    ))}
+              </div>
             </div>
           )}
 

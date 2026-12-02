@@ -1,10 +1,23 @@
-import { isNativeIosCameraSupported, saveNativeVideoToLibrary, TrouvailleCamera } from "./nativeCamera";
+import {
+  isNativeIosCameraSupported,
+  saveNativeVideoToLibrary,
+  TrouvailleCamera,
+  type NativePhotoFormat,
+} from "./nativeCamera";
 import { triggerSuccessHaptic } from "./haptics";
 import { resolveVideoPlaybackUrl } from "./videoStorage";
+
+export interface SaveImageToGalleryOptions {
+  format?: NativePhotoFormat;
+  quality?: number;
+  stockName?: string;
+  sourceFileUri?: string;
+}
 
 export interface SaveToGalleryResult {
   saved: boolean;
   target: "photos" | "download";
+  format?: NativePhotoFormat;
 }
 
 export interface SaveVideoToLibraryOptions {
@@ -19,28 +32,45 @@ export interface SaveVideoToLibraryResult {
   destination: "photos" | "download";
 }
 
+function normalizeDownloadFilename(fileName: string, format?: NativePhotoFormat): string {
+  if (!format) return fileName;
+  const ext = format === "png" ? ".png" : format === "heic" ? ".heic" : ".jpg";
+  if (/\.(jpe?g|png|heic|heif)$/i.test(fileName)) {
+    return fileName.replace(/\.(jpe?g|png|heic|heif)$/i, ext);
+  }
+  return `${fileName}${ext}`;
+}
+
 /**
- * Saves a rendered JPEG data URL directly into Apple Photos on native iOS
- * (via PHPhotoLibrary .addOnly without re-compression), or triggers a browser download on web.
+ * Saves a rendered image data URL directly into Apple Photos on native iOS
+ * (supporting Display P3 HEIC / JPEG / PNG + EXIF/TIFF/GPS preservation when sourceFileUri is supplied),
+ * or triggers a browser download on web.
  */
 export async function saveImageToGallery(
   dataUrl: string,
   fileName = "trouvaille-photo.jpg",
+  options?: SaveImageToGalleryOptions,
 ): Promise<SaveToGalleryResult> {
   if (!dataUrl || !dataUrl.includes(",")) {
     throw new Error("Invalid image data");
   }
   if (isNativeIosCameraSupported()) {
-    await TrouvailleCamera.saveImageToLibrary({ base64Jpeg: dataUrl });
+    const res = await TrouvailleCamera.saveImageToLibrary({
+      base64Jpeg: dataUrl,
+      ...(options?.format ? { format: options.format } : {}),
+      ...(typeof options?.quality === "number" ? { quality: options.quality } : {}),
+      ...(options?.stockName ? { stockName: options.stockName } : {}),
+      ...(options?.sourceFileUri ? { sourceFileUri: options.sourceFileUri } : {}),
+    });
     void triggerSuccessHaptic();
-    return { saved: true, target: "photos" };
+    return { saved: true, target: "photos", format: res.format ?? options?.format };
   }
   const link = document.createElement("a");
   link.href = dataUrl;
-  link.download = fileName;
+  link.download = normalizeDownloadFilename(fileName, options?.format);
   link.click();
   void triggerSuccessHaptic();
-  return { saved: true, target: "download" };
+  return { saved: true, target: "download", format: options?.format };
 }
 
 /**

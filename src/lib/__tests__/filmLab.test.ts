@@ -208,4 +208,52 @@ describe("Trouvaille Film Lab (23 active stocks)", () => {
     expect(dark[2]).toBeGreaterThan(dark[0]);
     expect(bright[0]).toBeGreaterThan(bright[2]);
   });
+
+  it("eliminates radioactive 195° cyan-band clipping across all 23 active stocks", () => {
+    const cyanPatch = COLORCHECKER_PATCHES[17].map((c) => c / 255); // [8, 133, 161]
+    const coastalWater: [number, number, number] = [0.24, 0.62, 0.72];
+    const [inL, inA, inB] = srgbToOklab(coastalWater[0], coastalWater[1], coastalWater[2]);
+    const [, inC, inH] = oklabToOklch(inL, inA, inB);
+
+    for (const stock of FILM_STOCKS) {
+      const params = getFilmLabParams(stock.id)!;
+      // No active stock carries the legacy CMA-ES 195° parameter-ceiling spike (+30..+35° / 1.48-1.88x)
+      for (const band of params.hue) {
+        if (Math.abs(band.at - 195) <= 15) {
+          expect(Math.abs(band.shift ?? 0), `${stock.id} 195° hue shift`).toBeLessThanOrEqual(16);
+          expect(band.chroma ?? 1, `${stock.id} 195° chroma mult`).toBeLessThanOrEqual(1.25);
+        }
+      }
+      if (stock.monochrome) continue;
+      // Smooth coastal water & cyan patch should not clip to neon-turquoise
+      for (const patch of [cyanPatch, coastalWater]) {
+        const out = evaluateFilmLab(params, patch);
+        const [oL, oA, oB] = srgbToOklab(out[0], out[1], out[2]);
+        const [, oC, oH] = oklabToOklch(oL, oA, oB);
+        if (patch === coastalWater) {
+          const rawDelta = Math.abs(oH - inH);
+          const dH = rawDelta > 180 ? 360 - rawDelta : rawDelta;
+          expect(dH, `${stock.id} coastal cyan hue shift ${dH.toFixed(1)}°`).toBeLessThan(26);
+          expect(oC / inC, `${stock.id} coastal cyan chroma ratio`).toBeLessThan(1.42);
+        }
+      }
+    }
+  });
+
+  it("preserves filmic highlight shoulder roll-off and opt-in vintage paper white ceilings (Saudade 0.930)", () => {
+    for (const stock of FILM_STOCKS) {
+      const params = getFilmLabParams(stock.id)!;
+      const lum = (v: number): number => displayLuma(evaluateFilmLab(params, [v, v, v]));
+      const midSlope = (lum(0.65) - lum(0.35)) / 0.30;
+      const hiSlope = (lum(1.0) - lum(0.85)) / 0.15;
+      // Upper highlight shoulder rolls off softer than midtone slope on every stock
+      expect(hiSlope, `${stock.id} hiSlope ${hiSlope.toFixed(3)} vs midSlope ${midSlope.toFixed(3)}`).toBeLessThan(midSlope * 0.8);
+    }
+
+    // Saudade (inst-c) keeps its creamy warm paper white ceiling (< 243/255) instead of forced anchorWhite >= 243.5
+    const saudadeWhite = evaluateFilmLab(getFilmLabParams("inst-c")!, [1, 1, 1]);
+    const saudadeLuma = displayLuma(saudadeWhite) * 255;
+    expect(saudadeLuma).toBeGreaterThanOrEqual(232);
+    expect(saudadeLuma).toBeLessThanOrEqual(242);
+  });
 });

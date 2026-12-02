@@ -73,11 +73,14 @@ export type FilmMoodId =
 
 export type WhiteBalancePreset = "auto" | "tungsten" | "fluorescent" | "daylight" | "cloudy" | "shade";
 
-export type CaptureAspect = "full" | "3:4" | "4:5" | "1:1" | "9:16" | "16:9" | "2.39:1";
+export type CaptureAspect = "full" | "3:4" | "4:5" | "1:1" | "3:2" | "9:16" | "16:9" | "2.39:1" | "65:24";
 export type MediaKind = "photo" | "video";
-export type VideoFps = 18 | 24 | 30;
+export type VideoFps = 18 | 24 | 30 | 60;
 export type VideoAudioMode = "primary" | "slot" | "mix" | "mute";
 export type VideoDurationMode = "longest" | "shortest";
+export type CaptureProfileMode = "natural" | "raw" | "superraw" | "proraw";
+export type ExportFormat = "heic" | "jpeg" | "png";
+export type FlashMode = "off" | "auto" | "on";
 
 export interface VideoMediaMeta {
   durationSec: number;
@@ -93,7 +96,7 @@ export interface VideoMediaMeta {
 }
 
 export interface CameraPreservedSettings {
-  ratio?: "full" | "3:4" | "4:5" | "1:1" | "9:16";
+  ratio?: "full" | "3:4" | "4:5" | "1:1" | "3:2" | "9:16" | "65:24";
   guide?: "off" | "grid" | "center";
   levelEnabled?: boolean;
   showFocalTag?: boolean;
@@ -104,7 +107,10 @@ export interface CameraPreservedSettings {
   doubleExposure?: boolean;
   histogramEnabled?: boolean;
   zebraEnabled?: boolean;
-  captureProfile?: "natural" | "raw";
+  captureProfile?: CaptureProfileMode;
+  autoMotion180?: boolean;
+  focusPeaking?: boolean;
+  flashMode?: FlashMode;
 }
 
 export type FilmToneId =
@@ -258,6 +264,7 @@ export interface SharedRecipeRecord {
 export interface RollPhotoItem {
   id: string;
   originalDataUrl: string;
+  photoFileUri?: string;
   previewDataUrl?: string;
   mediaType?: MediaKind;
   videoUri?: string;
@@ -267,6 +274,7 @@ export interface RollPhotoItem {
   autoTone?: AutoTone;
   captureRotation?: 0 | 90 | 180 | 270;
   subjectMaskDataUrl?: string;
+  maskFileUri?: string;
   caption?: string;
   createdAt: string;
   source: "capture" | "import";
@@ -401,6 +409,8 @@ export interface ComposeDraft {
   paperTone?: TemplatePaperTone;
   showCredits?: boolean;
   stockOverride?: FilmStockId;
+  moodOverride?: FilmMoodId;
+  toneOverride?: FilmToneId;
   photoOffsets?: Record<string, PhotoCropOffset>;
   photoIds: string[];
   mediaType?: MediaKind;
@@ -425,6 +435,8 @@ export interface ComposedPosterItem {
   paperTone?: TemplatePaperTone;
   showCredits?: boolean;
   stockOverride?: FilmStockId;
+  moodOverride?: FilmMoodId;
+  toneOverride?: FilmToneId;
   photoOffsets?: Record<string, PhotoCropOffset>;
   sampleSources?: RollPhotoItem[];
   photoIds: string[];
@@ -483,6 +495,9 @@ export interface AppStorageState {
   dualPreset?: boolean;
   pinnedStocks?: FilmStockId[];
   exportQuality?: ExportQuality;
+  exportFormat?: ExportFormat;
+  puristRollMode?: boolean;
+  autoSaveToPhotos?: boolean;
   soundEnabled?: boolean;
   hapticsEnabled?: boolean;
   showFocalTag?: boolean;

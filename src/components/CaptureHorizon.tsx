@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { isNativeIosCameraSupported, TrouvailleCamera } from "@/lib/nativeCamera";
 
 const radians = Math.PI / 180;
 
@@ -6,6 +7,23 @@ export function CaptureHorizon() {
   const [roll, setRoll] = useState<number>();
 
   useEffect(() => {
+    if (isNativeIosCameraSupported()) {
+      let active = true;
+      let handle: { remove: () => Promise<void> } | undefined;
+      void TrouvailleCamera.addListener("deviceOrientation", ({ rollDeg }) => {
+        if (!active || !Number.isFinite(rollDeg)) return;
+        const normalized = ((rollDeg + 90) % 180 + 180) % 180 - 90;
+        setRoll(Math.round(normalized * 2) / 2);
+      }).then((listener) => {
+        if (!active) void listener.remove();
+        else handle = listener;
+      }).catch(() => undefined);
+      return () => {
+        active = false;
+        void handle?.remove();
+      };
+    }
+
     const measure = ({ beta, gamma }: DeviceOrientationEvent) => {
       if (beta === null || gamma === null) {
         setRoll(undefined);

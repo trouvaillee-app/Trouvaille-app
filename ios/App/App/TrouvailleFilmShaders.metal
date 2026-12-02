@@ -1,0 +1,310 @@
+#include <metal_stdlib>
+using namespace metal;
+
+struct TrouvailleFilmUniforms {
+    float2 srcSize;
+    float2 dstSize;
+    float4 cropTransform;   // x = scaleX, y = scaleY, z = offsetX, w = offsetY (in source UV space)
+    float4 effectsA;        // x = vignette, y = halation, z = bloom, w = grain
+    float4 effectsB;        // x = preGrainSoften, y = focusPeaking, z = focusPeakingThreshold, w = shutterFlickerEv
+    float4 motionAndFlags;  // x = weaveX, y = weaveY, z = mirror (0/1), w = hasLut (0/1)
+    float4 extra;           // x = frameSeed, y = lutSize (33), z = blurRadiusPx, w = ccdMode (0/1)
+};
+
+// Display P3 / sRGB piecewise transfer functions preserving unclamped HDR headroom (> 1.0).
+static inline float srgbToLinearChan(float c) {
+    float ac = abs(c);
+    float lin = (ac <= 0.04045f) ? (ac / 12.92f) : pow((ac + 0.055f) / 1.055f, 2.4f);
+    return copysign(lin, c);
+}
+
+static inline float3 srgbToLinear(float3 rgb) {
+    return float3(srgbToLinearChan(rgb.r), srgbToLinearChan(rgb.g), srgbToLinearChan(rgb.b));
+}
+
+static inline float linearToSrgbChan(float c) {
+    float ac = max(0.0f, c);
+    return (ac <= 0.0031308f) ? (ac * 12.92f) : (1.055f * pow(ac, 1.0f / 2.4f) - 0.055f);
+}
+
+static inline float3 linearToSrgb(float3 rgb) {
+    return float3(linearToSrgbChan(rgb.r), linearToSrgbChan(rgb.g), linearToSrgbChan(rgb.b));
+}
+
+// Fast, artifact-free spatial hash for organic silver-halide film grain.
+static inline float hash12(float2 p) {
+    float3 p3 = fract(float3(p.xyx) * 0.1031f);
+    p3 += dot(p3, p3.yzx + 33.33f);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+static inline float valueNoise2D(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f * f * (3.0f - 2.0f * f);
+    float a = hash12(i);
+    float b = hash12(i + float2(1.0f, 0.0f));
+    float c = hash12(i + float2(0.0f, 1.0f));
+    float d = hash12(i + float2(1.0f, 1.0f));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// Dual-octave organic grain approximating scanned 35mm dye-cloud clumping.
+static inline float organicFilmGrain(float2 px, float seed) {
+    float2 jitter = float2(fract(seed * 0.3183099f) * 257.0f, fract(seed * 0.7548777f) * 313.0f);
+    float fine = valueNoise2D(px * 0.85f + jitter);
+    float clump = valueNoise2D(px * 0.38f - jitter * 0.63f);
+    return (fine * 0.62f + clump * 0.38f) * 2.0f - 1.0f;
+}
+
+// Soft filmic shoulder keeping warm specular halation roll-off instead of hard clipping.
+static inline float3 softHighlightShoulder(float3 rgb) {
+    float3 over = max(rgb - float3(0.92f), float3(0.0f));
+    return min(rgb, float3(0.92f)) + over / (1.0f + over * 1.15f);
+}
+
+// MARK: - Pass 1: Crop/Scale/Mirror/Weave + Unclamped 3D LUT in rgba16Float
+kernel void trouvaille_base_grade(
+    texture2d<half, access::sample> srcTex [[texture(0)]],
+    texture3d<half, access::sample> lutTex [[texture(1)]],
+    texture2d<half, access::write> dstTex [[texture(2)]],
+    constant TrouvailleFilmUniforms& u [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint outW = dstTex.get_width();
+    uint outH = dstTex.get_height();
+    if (gid.x >= outW || gid.y >= outH) return;
+
+    constexpr sampler linearClamp(coord::normalized, address::clamp_to_edge, filter::linear);
+
+    float2 uv = (float2(gid) + 0.5f) / float2(outW, outH);
+    if (u.motionAndFlags.z > 0.5f) {
+        uv.x = 1.0f - uv.x;
+    }
+
+    // Apply aspect-fill crop, residual zoom, and subtle analog gate weave.
+    float2 srcUV = uv * u.cropTransform.xy + u.cropTransform.zw + u.motionAndFlags.xy;
+    srcUV = clamp(srcUV, float2(0.0005f), float2(0.9995f));
+
+    float3 rgb = float3(srcTex.sample(linearClamp, srcUV).rgb);
+
+    // Optional shutter flicker exposure modulation (linear space).
+    if (abs(u.effectsB.w) > 0.0001f) {
+        float3 lin = srgbToLinear(rgb) * exp2(u.effectsB.w);
+        rgb = linearToSrgb(lin);
+    }
+
+    // Sample 33^3 hardware 3D LUT with half-texel alignment while preserving unclamped specular energy > 1.0.
+    if (u.motionAndFlags.w > 0.5f) {
+        float lutSize = max(2.0f, u.extra.y);
+        float3 baseClamped = clamp(rgb, float3(0.0f), float3(1.0f));
+        float3 excess = max(rgb - float3(1.0f), float3(0.0f));
+        float3 lutCoord = (baseClamped * (lutSize - 1.0f) + 0.5f) / lutSize;
+        float3 graded = float3(lutTex.sample(linearClamp, lutCoord).rgb);
+        // Carry linear HDR excess above 1.0 smoothly into Pass 2 halation/bloom.
+        rgb = graded + excess * 0.75f;
+    }
+
+    dstTex.write(half4(half3(rgb), half(1.0h)), gid);
+}
+
+// MARK: - Pass 2A: Quarter-Res Unclamped Red-Weighted Halation + Bloom Extraction
+kernel void trouvaille_extract_glow(
+    texture2d<half, access::sample> baseTex [[texture(0)]],
+    texture2d<half, access::write> glowTex [[texture(1)]],
+    constant TrouvailleFilmUniforms& u [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint outW = glowTex.get_width();
+    uint outH = glowTex.get_height();
+    if (gid.x >= outW || gid.y >= outH) return;
+
+    constexpr sampler linearClamp(coord::normalized, address::clamp_to_edge, filter::linear);
+    float2 invSize = 1.0f / float2(outW, outH);
+    float2 uv = (float2(gid) + 0.5f) * invSize;
+    float2 o = invSize * 0.25f;
+
+    // 4-tap box downsample prevents sub-pixel highlight aliasing.
+    float3 c0 = float3(baseTex.sample(linearClamp, uv + float2(-o.x, -o.y)).rgb);
+    float3 c1 = float3(baseTex.sample(linearClamp, uv + float2( o.x, -o.y)).rgb);
+    float3 c2 = float3(baseTex.sample(linearClamp, uv + float2(-o.x,  o.y)).rgb);
+    float3 c3 = float3(baseTex.sample(linearClamp, uv + float2( o.x,  o.y)).rgb);
+    float3 srgb = (c0 + c1 + c2 + c3) * 0.25f;
+    float3 lin = max(srgbToLinear(srgb), float3(0.0f));
+
+    float halationAmt = clamp(u.effectsA.y, 0.0f, 1.0f);
+    float bloomAmt = clamp(u.effectsA.z, 0.0f, 1.0f);
+
+    float3 glowLin = float3(0.0f);
+
+    // Physical red-weighted linear halation (red neon [1,0,0] scores 0.62 -> triggers authentic glow).
+    if (halationAmt > 0.005f) {
+        float redRad = dot(lin, float3(0.62f, 0.28f, 0.10f));
+        float redPeak = max(redRad, lin.r * 0.85f);
+        float knee = smoothstep(0.48f, 0.92f, redPeak);
+        float excess = max(redPeak - 0.52f, 0.0f);
+        float energy = (knee * 0.55f + excess * 0.95f) * halationAmt;
+        // Red-orange scatter through film base into red & partial green emulsion layers.
+        glowLin += float3(1.00f, 0.27f, 0.06f) * energy * 0.72f;
+    }
+
+    // Pearlescent optical specular bloom.
+    if (bloomAmt > 0.005f) {
+        float luma = dot(lin, float3(0.2126f, 0.7152f, 0.0722f));
+        float peak = max(luma, max(lin.r, max(lin.g, lin.b)) * 0.85f);
+        float bloomKnee = smoothstep(0.62f, 1.05f, peak) + max(peak - 0.95f, 0.0f) * 0.75f;
+        glowLin += lin * bloomKnee * bloomAmt * 0.45f;
+    }
+
+    glowTex.write(half4(half3(glowLin), half(1.0h)), gid);
+}
+
+// MARK: - Pass 2B: Horizontal Separable 9-Tap Gaussian Blur
+kernel void trouvaille_blur_h(
+    texture2d<half, access::sample> srcTex [[texture(0)]],
+    texture2d<half, access::write> dstTex [[texture(1)]],
+    constant TrouvailleFilmUniforms& u [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint outW = dstTex.get_width();
+    uint outH = dstTex.get_height();
+    if (gid.x >= outW || gid.y >= outH) return;
+
+    constexpr sampler linearClamp(coord::normalized, address::clamp_to_edge, filter::linear);
+    float2 uv = (float2(gid) + 0.5f) / float2(outW, outH);
+    float stepX = max(1.0f, u.extra.z) / float(outW);
+
+    const float weights[5] = { 0.227027f, 0.1945946f, 0.1216216f, 0.054054f, 0.016216f };
+    float3 acc = float3(srcTex.sample(linearClamp, uv).rgb) * weights[0];
+    for (int i = 1; i < 5; ++i) {
+        float dx = stepX * float(i) * 1.35f;
+        acc += float3(srcTex.sample(linearClamp, uv + float2( dx, 0.0f)).rgb) * weights[i];
+        acc += float3(srcTex.sample(linearClamp, uv + float2(-dx, 0.0f)).rgb) * weights[i];
+    }
+    dstTex.write(half4(half3(acc), half(1.0h)), gid);
+}
+
+// MARK: - Pass 2C: Vertical Separable 9-Tap Gaussian Blur
+kernel void trouvaille_blur_v(
+    texture2d<half, access::sample> srcTex [[texture(0)]],
+    texture2d<half, access::write> dstTex [[texture(1)]],
+    constant TrouvailleFilmUniforms& u [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint outW = dstTex.get_width();
+    uint outH = dstTex.get_height();
+    if (gid.x >= outW || gid.y >= outH) return;
+
+    constexpr sampler linearClamp(coord::normalized, address::clamp_to_edge, filter::linear);
+    float2 uv = (float2(gid) + 0.5f) / float2(outW, outH);
+    float stepY = max(1.0f, u.extra.z) / float(outH);
+
+    const float weights[5] = { 0.227027f, 0.1945946f, 0.1216216f, 0.054054f, 0.016216f };
+    float3 acc = float3(srcTex.sample(linearClamp, uv).rgb) * weights[0];
+    for (int i = 1; i < 5; ++i) {
+        float dy = stepY * float(i) * 1.35f;
+        acc += float3(srcTex.sample(linearClamp, uv + float2(0.0f,  dy)).rgb) * weights[i];
+        acc += float3(srcTex.sample(linearClamp, uv + float2(0.0f, -dy)).rgb) * weights[i];
+    }
+    dstTex.write(half4(half3(acc), half(1.0h)), gid);
+}
+
+// MARK: - Pass 3: Pre-Grain 0.45px Softening + Halation/Bloom + Log-Density Grain + Vignette + Focus Peaking
+kernel void trouvaille_composite_finish(
+    texture2d<half, access::sample> baseTex [[texture(0)]],
+    texture2d<half, access::sample> glowTex [[texture(1)]],
+    texture2d<half, access::write> dstTex [[texture(2)]],
+    constant TrouvailleFilmUniforms& u [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint outW = dstTex.get_width();
+    uint outH = dstTex.get_height();
+    if (gid.x >= outW || gid.y >= outH) return;
+
+    constexpr sampler linearClamp(coord::normalized, address::clamp_to_edge, filter::linear);
+    float2 texel = 1.0f / float2(outW, outH);
+    float2 uv = (float2(gid) + 0.5f) * texel;
+
+    float3 base = float3(baseTex.sample(linearClamp, uv).rgb);
+
+    // Subtle pre-grain digital ISP edge softening (~0.45px kernel) so grain constitutes image structure.
+    float soften = clamp(u.effectsB.x, 0.0f, 1.0f);
+    if (soften > 0.01f) {
+        float2 off = texel * (0.45f * soften);
+        float3 n = float3(baseTex.sample(linearClamp, uv + float2(0.0f, -off.y)).rgb);
+        float3 s = float3(baseTex.sample(linearClamp, uv + float2(0.0f,  off.y)).rgb);
+        float3 e = float3(baseTex.sample(linearClamp, uv + float2( off.x, 0.0f)).rgb);
+        float3 w = float3(baseTex.sample(linearClamp, uv + float2(-off.x, 0.0f)).rgb);
+        float3 avg = (n + s + e + w) * 0.25f;
+        base = mix(base, avg, soften * 0.32f);
+    }
+
+    // Composite linear halation + bloom energy before returning to Display P3 gamma.
+    float3 lin = max(srgbToLinear(base), float3(0.0f));
+    if (u.effectsA.y > 0.005f || u.effectsA.z > 0.005f) {
+        float3 glow = max(float3(glowTex.sample(linearClamp, uv).rgb), float3(0.0f));
+        lin += glow;
+    }
+
+    // Optional CCD sensor micro-optics (vertical specular smear + peripheral purple/cyan fringe).
+    if (u.extra.w > 0.5f) {
+        float3 up = srgbToLinear(float3(baseTex.sample(linearClamp, uv + float2(0.0f, -texel.y * 5.0f)).rgb));
+        float3 dn = srgbToLinear(float3(baseTex.sample(linearClamp, uv + float2(0.0f,  texel.y * 5.0f)).rgb));
+        float smear = max(0.0f, max(dot(up, float3(0.33f)), dot(dn, float3(0.33f))) - 0.86f);
+        lin += float3(0.85f, 0.90f, 1.0f) * smear * 0.35f;
+    }
+
+    float3 rgb = softHighlightShoulder(linearToSrgb(lin));
+
+    // Organic log-density silver-halide grain (strongest in midtones/shadows, gentle in pure blacks/highlights).
+    float grainAmt = clamp(u.effectsA.w, 0.0f, 1.0f);
+    if (grainAmt > 0.005f) {
+        float shortEdge = max(1.0f, min(float(outW), float(outH)));
+        float2 grainCoord = float2(gid) * (1080.0f / shortEdge);
+        float seed = u.extra.x;
+        float gL = organicFilmGrain(grainCoord, seed);
+        float gR = organicFilmGrain(grainCoord + float2(1.7f, 0.9f), seed + 17.0f);
+        float gB = organicFilmGrain(grainCoord - float2(1.3f, 2.1f), seed + 31.0f);
+        float3 dyeGrain = float3(
+            gL * 0.76f + gR * 0.24f,
+            gL * 0.86f + (gR + gB) * 0.07f,
+            gL * 0.74f + gB * 0.26f
+        );
+        float lum = clamp(dot(rgb, float3(0.2126f, 0.7152f, 0.0722f)), 0.0f, 1.0f);
+        float densityWeight = (0.32f + 0.68f * (4.0f * lum * (1.0f - lum)));
+        float strength = grainAmt * 0.095f * densityWeight;
+        rgb = clamp(rgb + dyeGrain * strength, float3(0.0f), float3(1.0f));
+    }
+
+    // Smooth radial optical vignette.
+    float vigAmt = clamp(u.effectsA.x, 0.0f, 1.0f);
+    if (vigAmt > 0.001f) {
+        float2 d = (uv - 0.5f) * 2.0f;
+        float r2 = dot(d, d);
+        float falloff = clamp(1.0f - vigAmt * 0.42f * r2 * (0.65f + 0.35f * r2), 0.18f, 1.0f);
+        rgb *= falloff;
+    }
+
+    // Optional Sobel Amber Focus Peaking overlay (live viewfinder only).
+    if (u.effectsB.y > 0.5f) {
+        float3 lumaW = float3(0.2126f, 0.7152f, 0.0722f);
+        float tl = dot(float3(baseTex.sample(linearClamp, uv + float2(-texel.x, -texel.y)).rgb), lumaW);
+        float tc = dot(float3(baseTex.sample(linearClamp, uv + float2(    0.0f, -texel.y)).rgb), lumaW);
+        float tr = dot(float3(baseTex.sample(linearClamp, uv + float2( texel.x, -texel.y)).rgb), lumaW);
+        float ml = dot(float3(baseTex.sample(linearClamp, uv + float2(-texel.x,     0.0f)).rgb), lumaW);
+        float mr = dot(float3(baseTex.sample(linearClamp, uv + float2( texel.x,     0.0f)).rgb), lumaW);
+        float bl = dot(float3(baseTex.sample(linearClamp, uv + float2(-texel.x,  texel.y)).rgb), lumaW);
+        float bc = dot(float3(baseTex.sample(linearClamp, uv + float2(    0.0f,  texel.y)).rgb), lumaW);
+        float br = dot(float3(baseTex.sample(linearClamp, uv + float2( texel.x,  texel.y)).rgb), lumaW);
+
+        float gx = -tl - 2.0f * ml - bl + tr + 2.0f * mr + br;
+        float gy = -tl - 2.0f * tc - tr + bl + 2.0f * bc + br;
+        float edge = sqrt(gx * gx + gy * gy);
+        float thresh = max(0.06f, u.effectsB.z);
+        float peakAlpha = smoothstep(thresh, thresh * 1.9f, edge) * 0.88f;
+        float3 amber = float3(1.0f, 0.62f, 0.11f);
+        rgb = mix(rgb, amber, peakAlpha);
+    }
+
+    dstTex.write(half4(half3(clamp(rgb, float3(0.0f), float3(1.0f))), half(1.0h)), gid);
+}

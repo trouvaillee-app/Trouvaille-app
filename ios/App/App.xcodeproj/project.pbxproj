@@ -18,6 +18,7 @@
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
 		AFA100022FEA000100000002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AFA100012FEA000100000001 /* PrivacyInfo.xcprivacy */; };
 		AFA100052FEA000100000005 /* TrouvailleCameraPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFA100042FEA000100000004 /* TrouvailleCameraPlugin.swift */; };
+		AFA100072FEA000100000007 /* TrouvailleFilmShaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = AFA100062FEA000100000006 /* TrouvailleFilmShaders.metal */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -35,6 +36,7 @@
 		AFA100012FEA000100000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		AFA100032FEA000100000003 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		AFA100042FEA000100000004 /* TrouvailleCameraPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrouvailleCameraPlugin.swift; sourceTree = "<group>"; };
+		AFA100062FEA000100000006 /* TrouvailleFilmShaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = TrouvailleFilmShaders.metal; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -71,6 +73,7 @@
 			children = (
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				AFA100042FEA000100000004 /* TrouvailleCameraPlugin.swift */,
+				AFA100062FEA000100000006 /* TrouvailleFilmShaders.metal */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -170,6 +173,7 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				AFA100052FEA000100000005 /* TrouvailleCameraPlugin.swift in Sources */,
+				AFA100072FEA000100000007 /* TrouvailleFilmShaders.metal in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

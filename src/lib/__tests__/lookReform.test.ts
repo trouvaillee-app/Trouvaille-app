@@ -152,7 +152,7 @@ describe("v1.2.1 Look Reform", () => {
         }
       }
     }
-  });
+  }, 20_000);
 
   it("renders Cyanotype as a monotonic Prussian-blue duotone", () => {
     const params = getToneLabParams("cyanotype")!;

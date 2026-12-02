@@ -1,5 +1,26 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
+export type NativeCaptureProfile = "natural" | "raw" | "superraw" | "proraw";
+export type NativePhotoFormat = "heic" | "jpeg" | "png";
+export type NativeVideoCodec = "hevc10" | "h264";
+export type NativeMechanicalHapticKind =
+  | "detent"
+  | "shutter"
+  | "filmAdvance"
+  | "heavy"
+  | "medium"
+  | "light"
+  | "success";
+
+export interface NativeCameraStartOptions {
+  facing: "environment" | "user";
+  captureProfile?: NativeCaptureProfile;
+  highResExport?: boolean;
+  videoMode?: boolean;
+  withAudio?: boolean;
+  focalStop?: number;
+}
+
 export interface NativeCameraStartResult {
   ultraWideAvailable: boolean;
   maxZoom: number;
@@ -11,6 +32,21 @@ export interface NativeCameraStartResult {
   photoWidth?: number;
   photoHeight?: number;
   rawAvailable?: boolean;
+  bayerRawAvailable?: boolean;
+  proRawAvailable?: boolean;
+  activeCaptureProfile?: NativeCaptureProfile;
+  maxPhotoMegapixels?: number;
+  lensFocalLength35mm?: number;
+  minIso?: number;
+  maxIso?: number;
+  minExposureDurationSec?: number;
+  maxExposureDurationSec?: number;
+  supportsCameraControl?: boolean;
+  supportsShutterSoundSuppression?: boolean;
+  lowLightBoostSupported?: boolean;
+  continuousFocusSupported?: boolean;
+  continuousExposureSupported?: boolean;
+  continuousWhiteBalanceSupported?: boolean;
 }
 
 export interface NativeNormalizedCrop {
@@ -20,22 +56,56 @@ export interface NativeNormalizedCrop {
   height: number;
 }
 
+export interface NativePhotoExifSummary {
+  focalLength35mm?: number;
+  iso?: number;
+  exposureDurationSec?: number;
+  fNumber?: number;
+  lensModel?: string;
+}
+
+export interface NativeCameraCaptureOptions {
+  flashMode: "off" | "on" | "auto";
+  maxEdge: number;
+  quality: number;
+  crop?: NativeNormalizedCrop;
+  mirror?: boolean;
+  highResExport?: boolean;
+  stockName?: string;
+  format?: "heic" | "jpeg";
+  suppressShutterSound?: boolean;
+  asyncMask?: boolean;
+  captureId?: string;
+}
+
 export interface NativeCameraCaptureResult {
   photoUrl: string;
+  photoFileUri?: string;
+  photoWebPath?: string;
+  captureId?: string;
   width: number;
   height: number;
   flashFired: boolean;
   frontCamera: boolean;
   rotation?: 0 | 90 | 180 | 270;
   maskUrl?: string;
+  maskFileUri?: string;
   faceCount?: number;
+  format?: "heic" | "jpeg";
+  isRaw?: boolean;
+  exif?: NativePhotoExifSummary;
 }
 
 export interface NativeVideoRecordingOptions {
-  fps?: 18 | 24 | 30;
+  fps?: 18 | 24 | 30 | 60;
   withAudio?: boolean;
   aspect?: string;
   mirrored?: boolean;
+  residualZoom?: number;
+  autoMotion180?: boolean;
+  codec?: NativeVideoCodec;
+  highResExport?: boolean;
+  bakeFilmLook?: boolean;
 }
 
 export interface NativeVideoEffectsOptions {
@@ -44,6 +114,10 @@ export interface NativeVideoEffectsOptions {
   grain?: number;
   gateWeave?: boolean;
   shutterFlicker?: boolean;
+  focusPeaking?: boolean;
+  focusPeakingThreshold?: number;
+  preGrainSoften?: number;
+  ccdMode?: boolean;
 }
 
 export interface NativeVideoCaptureResult {
@@ -53,8 +127,9 @@ export interface NativeVideoCaptureResult {
   durationSec: number;
   width: number;
   height: number;
-  fps: 18 | 24 | 30;
+  fps: 18 | 24 | 30 | 60;
   hasAudio: boolean;
+  codec?: NativeVideoCodec;
 }
 
 export interface NativePickedVideoResult {
@@ -65,23 +140,93 @@ export interface NativePickedVideoResult {
   durationSec?: number;
   width?: number;
   height?: number;
-  fps?: 18 | 24 | 30;
+  fps?: 18 | 24 | 30 | 60;
   hasAudio?: boolean;
 }
 
+export interface NativeSaveImageOptions {
+  base64Jpeg: string;
+  format?: NativePhotoFormat;
+  quality?: number;
+  stockName?: string;
+  sourceFileUri?: string;
+}
+
+export interface NativeCameraTelemetryEvent {
+  iso: number;
+  exposureDurationSec: number;
+  focalLength35mm: number;
+  lensPosition: number;
+  zoom: number;
+  evBias: number;
+  kelvin: number;
+}
+
+export interface NativeDeviceOrientationEvent {
+  rotation: 0 | 90 | 180 | 270;
+  rollDeg: number;
+  pitchDeg: number;
+}
+
+export interface NativeHardwareShutterEvent {
+  source: "volume" | "cameraControl";
+  phase: "began" | "ended" | "cancelled";
+  isSecondary?: boolean;
+}
+
+export interface NativeCameraControlEvent {
+  control: "zoom" | "ev" | "state";
+  value?: number;
+  fullscreen?: boolean;
+  active?: boolean;
+}
+
+export interface NativeSubjectMaskReadyEvent {
+  captureId: string;
+  maskFileUri: string;
+  maskUrl: string;
+  faceCount: number;
+}
+
 export interface TrouvailleCameraPluginInterface {
-  start(options: { facing: "environment" | "user"; captureProfile?: "natural" | "raw" }): Promise<NativeCameraStartResult>;
+  start(options: NativeCameraStartOptions): Promise<NativeCameraStartResult>;
   stop(): Promise<void>;
-  setZoom(options: { zoom: number }): Promise<{ zoom: number }>;
-  setFocusPoint(options: { x: number; y: number; lock?: boolean }): Promise<{ focused: boolean }>;
+  setZoom(options: {
+    zoom: number;
+    smooth?: boolean;
+    rate?: number;
+    rebindPrimeLens?: boolean;
+  }): Promise<{
+    zoom: number;
+    lensFocalLength35mm?: number;
+    rawAvailable?: boolean;
+    bayerRawAvailable?: boolean;
+  }>;
+  setFocusPoint(options: { x: number; y: number; lock?: boolean; reset?: boolean }): Promise<{ focused: boolean }>;
   setExposureBias(options: { ev: number }): Promise<{ ev: number }>;
-  capturePhoto(options: {
-    flashMode: "off" | "on" | "auto";
-    maxEdge: number;
-    quality: number;
-    crop?: NativeNormalizedCrop;
-    mirror?: boolean;
-  }): Promise<NativeCameraCaptureResult>;
+  setWhiteBalanceKelvin(options: {
+    kelvin?: number;
+    tint?: number;
+    auto?: boolean;
+  }): Promise<{ kelvin: number; tint: number; locked: boolean }>;
+  setManualFocus(options: {
+    lensPosition?: number;
+    auto?: boolean;
+    focusPeaking?: boolean;
+  }): Promise<{ lensPosition: number; locked: boolean; focusPeaking: boolean }>;
+  setExposureManual(options: {
+    iso?: number;
+    exposureDurationSec?: number;
+    auto?: boolean;
+  }): Promise<{ iso: number; exposureDurationSec: number; locked: boolean }>;
+  setFocusPeaking(options: { enabled: boolean; threshold?: number }): Promise<{ enabled: boolean }>;
+  prepareVideoMode(options: {
+    enabled: boolean;
+    withAudio?: boolean;
+    fps?: 18 | 24 | 30 | 60;
+    autoMotion180?: boolean;
+  }): Promise<{ ready: boolean; hasAudio: boolean }>;
+  capturePhoto(options: NativeCameraCaptureOptions): Promise<NativeCameraCaptureResult>;
   segmentImage(options: { base64Jpeg: string }): Promise<{ maskBase64?: string; faceCount: number }>;
   setNativePreview(options: {
     enabled: boolean;
@@ -91,18 +236,50 @@ export interface TrouvailleCameraPluginInterface {
     height?: number;
     mirror?: boolean;
     zoom?: number;
-  }): Promise<{ active: boolean }>;
-  setNativePreviewLook(options: { cubeBase64: string; vignette: number }): Promise<void>;
-  saveImageToLibrary(options: { base64Jpeg: string }): Promise<{ saved: boolean }>;
+  }): Promise<{ active: boolean; metalPipeline?: boolean }>;
+  setNativePreviewLook(options: {
+    cubeBase64: string;
+    vignette: number;
+    halation?: number;
+    bloom?: number;
+    grain?: number;
+    preGrainSoften?: number;
+  }): Promise<void>;
+  saveImageToLibrary(options: NativeSaveImageOptions): Promise<{ saved: boolean; format?: NativePhotoFormat }>;
   startVideoRecording(options: NativeVideoRecordingOptions): Promise<{ started: boolean }>;
   stopVideoRecording(): Promise<NativeVideoCaptureResult>;
   setTorch(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
   setVideoEffects(options: NativeVideoEffectsOptions): Promise<void>;
   pickVideo(): Promise<NativePickedVideoResult>;
   saveVideoToLibrary(options: { filePath: string }): Promise<{ saved: boolean }>;
+  triggerMechanicalHaptic(options: {
+    kind: NativeMechanicalHapticKind;
+    intensity?: number;
+    sharpness?: number;
+  }): Promise<void>;
   addListener(
     eventName: "cameraInterrupted",
     listenerFunc: (info: { interrupted: boolean }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: "hardwareShutter",
+    listenerFunc: (info: NativeHardwareShutterEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: "cameraControlChanged",
+    listenerFunc: (info: NativeCameraControlEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: "cameraTelemetry",
+    listenerFunc: (info: NativeCameraTelemetryEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: "deviceOrientation",
+    listenerFunc: (info: NativeDeviceOrientationEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: "subjectMaskReady",
+    listenerFunc: (info: NativeSubjectMaskReadyEvent) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -110,6 +287,15 @@ export const TrouvailleCamera = registerPlugin<TrouvailleCameraPluginInterface>(
 
 export function isNativeIosCameraSupported(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios";
+}
+
+export function prepareNativeVideoMode(opts: {
+  enabled: boolean;
+  withAudio?: boolean;
+  fps?: 18 | 24 | 30 | 60;
+  autoMotion180?: boolean;
+}): Promise<{ ready: boolean; hasAudio: boolean }> {
+  return TrouvailleCamera.prepareVideoMode(opts);
 }
 
 export function startNativeVideoRecording(
@@ -130,12 +316,58 @@ export function setNativeVideoEffects(opts: NativeVideoEffectsOptions): Promise<
   return TrouvailleCamera.setVideoEffects(opts);
 }
 
+export function setNativeWhiteBalanceKelvin(opts: {
+  kelvin?: number;
+  tint?: number;
+  auto?: boolean;
+}): Promise<{ kelvin: number; tint: number; locked: boolean }> {
+  return TrouvailleCamera.setWhiteBalanceKelvin(opts);
+}
+
+export function setNativeManualFocus(opts: {
+  lensPosition?: number;
+  auto?: boolean;
+  focusPeaking?: boolean;
+}): Promise<{ lensPosition: number; locked: boolean; focusPeaking: boolean }> {
+  return TrouvailleCamera.setManualFocus(opts);
+}
+
+export function setNativeExposureManual(opts: {
+  iso?: number;
+  exposureDurationSec?: number;
+  auto?: boolean;
+}): Promise<{ iso: number; exposureDurationSec: number; locked: boolean }> {
+  return TrouvailleCamera.setExposureManual(opts);
+}
+
+export function setNativeFocusPeaking(
+  enabled: boolean,
+  threshold?: number,
+): Promise<{ enabled: boolean }> {
+  return TrouvailleCamera.setFocusPeaking({ enabled, threshold });
+}
+
 export function pickNativeVideo(): Promise<NativePickedVideoResult> {
   return TrouvailleCamera.pickVideo();
 }
 
 export function saveNativeVideoToLibrary(filePath: string): Promise<{ saved: boolean }> {
   return TrouvailleCamera.saveVideoToLibrary({ filePath });
+}
+
+export function resolveNativeFileSrc(fileUriOrPath: string): string {
+  if (!fileUriOrPath) return "";
+  if (
+    fileUriOrPath.startsWith("data:") ||
+    fileUriOrPath.startsWith("blob:") ||
+    fileUriOrPath.startsWith("http://") ||
+    fileUriOrPath.startsWith("https://") ||
+    fileUriOrPath.startsWith("trouvaille-cam://") ||
+    fileUriOrPath.startsWith("capacitor://")
+  ) {
+    return fileUriOrPath;
+  }
+  return Capacitor.convertFileSrc(fileUriOrPath);
 }
 
 export async function fetchNativeFrameBitmap(
@@ -174,7 +406,8 @@ export async function fetchNativeFrameBitmap(
 }
 
 export async function fetchNativeAsDataUrl(url: string, signal?: AbortSignal): Promise<string> {
-  const res = await fetch(url, { cache: "no-store", signal });
+  const resolved = resolveNativeFileSrc(url);
+  const res = await fetch(resolved, { cache: "no-store", signal });
   if (!res.ok) throw new Error("Failed to read captured asset");
   const blob = await res.blob();
   return new Promise<string>((resolve, reject) => {
@@ -189,7 +422,8 @@ export async function fetchNativeAsDataUrl(url: string, signal?: AbortSignal): P
 }
 
 export async function fetchNativeCapturedImage(photoUrl: string, signal?: AbortSignal): Promise<HTMLImageElement> {
-  const res = await fetch(photoUrl, { cache: "no-store", signal });
+  const resolved = resolveNativeFileSrc(photoUrl);
+  const res = await fetch(resolved, { cache: "no-store", signal });
   if (!res.ok) throw new Error("Failed to read captured photo");
   const url = URL.createObjectURL(await res.blob());
   try {

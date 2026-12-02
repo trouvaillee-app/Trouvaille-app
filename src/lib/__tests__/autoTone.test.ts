@@ -30,7 +30,7 @@ describe("computeAutoTone", () => {
     expect(tone.ev).toBeLessThan(-0.2);
     expect(tone.vibrance).toBeGreaterThanOrEqual(0.12);
     expect(tone.shadows).toBe(0);
-    expect(tone.detail).toBe(0.10);
+    expect(tone.detail).toBe(0);
   });
 
   it("leaves well-exposed ambient mid-grey near neutral EV", () => {
@@ -81,11 +81,34 @@ describe("computeAutoTone", () => {
     expect(p99Linear * 2 ** tone.ev).toBeLessThanOrEqual(1);
   });
 
-  it("applies gentle micro-detail sharpening with softer front camera tuning", () => {
+  it("disables artificial digital sharpening so film grain constitutes analog edges naturally", () => {
     const rgba = makeSolidBuffer(64, 64, 128, 120, 112);
     const front = computeAutoTone(rgba, 64, 64, { flashFired: false, frontCamera: true });
     const rear = computeAutoTone(rgba, 64, 64, { flashFired: false, frontCamera: false });
-    expect(front.detail).toBe(0.08);
-    expect(rear.detail).toBe(0.10);
+    expect(front.detail).toBe(0);
+    expect(rear.detail).toBe(0);
+  });
+
+  it("skips automatic EV and shadow lift when manual EV override or non-zero lightOffset is active", () => {
+    const darkRgba = makeSolidBuffer(64, 64, 30, 30, 30);
+    const auto = computeAutoTone(darkRgba, 64, 64, { flashFired: false, frontCamera: false });
+    expect(auto.ev).toBeGreaterThan(0);
+
+    const manualFlag = computeAutoTone(darkRgba, 64, 64, {
+      flashFired: false,
+      frontCamera: false,
+      manualEvActive: true,
+    });
+    expect(manualFlag.ev).toBe(0);
+    expect(manualFlag.shadows).toBe(0);
+    expect(manualFlag.detail).toBe(0);
+
+    const manualOffset = computeAutoTone(darkRgba, 64, 64, {
+      flashFired: false,
+      frontCamera: false,
+      lightOffset: -0.7,
+    });
+    expect(manualOffset.ev).toBe(0);
+    expect(manualOffset.shadows).toBe(0);
   });
 });

@@ -1,16 +1,13 @@
 /**
- * Organic 3D Film Grain + Chromatic Dye-Cloud Grain (MIT-style Martins Upitis / glsl-film-grain approach).
- * - Multi-scale value noise (fine halide + coarse clump) eliminates modulo tiling artifacts.
- * - Luminance-weighted response: stronger in shadows & lower-midtones, gently tapering in highlights.
- * - Color stocks receive ~25–30% subtle RGB dye-cloud chromatic grain; monochrome receives pure luma grain.
- * - Animated via time/frame seed in live viewfinder; deterministic via photo seed on export.
+ * Organic Multi-Scale Log-Density Silver-Halide Film Grain + CCD Sensor Noise.
+ * - Rotated multi-octave clumping (fine halide crystal + mid dye cloud + coarse organic cluster)
+ *   eliminates axis-aligned digital grid artifacts and modulo tiling.
+ * - Optical log-density modulation: grain constitutes emulsion texture across midtones and
+ *   shadows while tapering softly at pure D-min highlights and D-max blacks.
+ * - Resolution-invariant across preview & full-res export (normalized to shortEdge).
+ * - Dedicated CCD sensor readout mode for early-2000s compact digicams (fine electronic chroma noise).
  */
 
-/**
- * Peak grain amplitude at intensity 1.0 (display-referred 0..1). The previous 0.145 produced
- * sigma < 1/255 at stock defaults, i.e. effectively no visible grain. 0.50 yields a clearly visible,
- * Dazz/35mm-style texture at the per-stock default (~sigma 5-8/255 in mid-tones).
- */
 export const GRAIN_AMPLITUDE = 0.38;
 
 export const GRAIN_GLSL = `
@@ -54,33 +51,71 @@ vec3 applyOrganicFilmGrain(
   float seed
 ) {
   if (intensity <= 0.001) return color;
-  float scale = max(0.55, grainSize);
+  float scale = max(0.50, grainSize);
   // Normalize grain density to the short edge so preview and full-res export match identically
   float shortEdge = max(1.0, min(resolution.x, resolution.y));
   vec2 p = (uv * resolution / shortEdge) * (900.0 / scale);
 
+  // Non-axis-aligned irrational rotations break up grid lines into natural silver-halide clumps
+  mat2 rotA = mat2(0.80, 0.60, -0.60, 0.80);
+  mat2 rotB = mat2(0.54, -0.84, 0.84, 0.54);
   float z = mod(seed, 997.0) * 0.37;
-  float halide = valueNoise3D(vec3(p * 1.9, z + 5.0));
+
+  float halide = valueNoise3D(vec3(rotA * p * 2.15, z + 5.0));
   float fine = valueNoise3D(vec3(p, z));
-  float coarse = valueNoise3D(vec3(p * 0.48 + vec2(17.3, 9.1), z + 11.7));
-  float lumaGrain = halide * 0.46 + fine * 0.34 + coarse * 0.20;
+  float coarse = valueNoise3D(vec3(rotB * p * 0.46 + vec2(17.3, 9.1), z + 11.7));
+  // Subtle nonlinear clumping modulation mimics overlapping developed silver grains
+  float clumpMod = 0.82 + 0.36 * abs(coarse);
+  float lumaGrain = (halide * 0.44 + fine * 0.34 + coarse * 0.22) * clumpMod;
 
   vec3 grain = vec3(lumaGrain);
   if (colorGrainRatio > 0.001) {
-    float rChroma = valueNoise3D(vec3(p * 0.78 + vec2(31.7, 5.4), z + 3.1));
-    float gChroma = valueNoise3D(vec3(p * 0.78 + vec2(12.2, 41.9), z + 7.3));
-    float bChroma = valueNoise3D(vec3(p * 0.78 + vec2(53.1, 22.8), z + 13.9));
+    vec2 pc = rotA * p * 0.74;
+    float rChroma = valueNoise3D(vec3(pc + vec2(31.7, 5.4), z + 3.1));
+    float gChroma = valueNoise3D(vec3(pc + vec2(12.2, 41.9), z + 7.3));
+    float bChroma = valueNoise3D(vec3(pc + vec2(53.1, 22.8), z + 13.9));
     vec3 dyeCloud = vec3(rChroma, gChroma, bChroma);
     grain = mix(vec3(lumaGrain), dyeCloud, clamp(colorGrainRatio, 0.0, 0.45));
   }
 
-  // Real film grain peaks in midtones and tapers near pure blacks and highlights
+  // Optical log-density response: stronger constituent texture in midtones & upper shadows,
+  // smooth photographic taper in deep D-max toe and clean D-min highlights.
   float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
   float mid = clamp(4.0 * luma * (1.0 - luma), 0.0, 1.0);
-  float w = 0.15 + 0.85 * pow(mid, 0.8);
+  float shadowBias = 1.0 + 0.16 * (1.0 - smoothstep(0.10, 0.55, luma));
+  float w = (0.14 + 0.86 * pow(mid, 0.78)) * shadowBias;
   float amp = intensity * ${GRAIN_AMPLITUDE.toFixed(4)} * w;
 
-  return clamp(color + grain * amp, 0.0, 1.0);
+  // Blend log-density multiplicative response with gentle additive grain near shadow toe
+  vec3 densityMod = color * (1.0 + grain * amp * 1.45);
+  vec3 additive = color + grain * amp;
+  vec3 outCol = mix(additive, densityMod, smoothstep(0.06, 0.40, luma) * 0.52);
+  return clamp(outCol, 0.0, 1.0);
+}
+
+/**
+ * Early-2000s compact CCD electronic readout noise: fine high-frequency chroma/luma grain
+ * peaking in darker shadow regions (distinct from clumped analog silver-halide emulsion).
+ */
+vec3 applyCcdSensorNoise(
+  vec3 color,
+  vec2 uv,
+  vec2 resolution,
+  float intensity,
+  float seed
+) {
+  if (intensity <= 0.001) return color;
+  float shortEdge = max(1.0, min(resolution.x, resolution.y));
+  vec2 cell = floor((uv * resolution / shortEdge) * 1120.0);
+  float z = mod(seed, 997.0) * 0.41;
+  vec3 rnd = hash33(vec3(cell, z)) * 2.0 - 1.0;
+  float lumaN = dot(rnd, vec3(0.30, 0.55, 0.15));
+  // CCD read noise carries noticeable blue/red shadow chroma speckle
+  vec3 ccdNoise = mix(vec3(lumaN), rnd * vec3(1.08, 0.82, 1.24), 0.48);
+  float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+  float shadowWeight = 0.42 + 0.58 * (1.0 - smoothstep(0.08, 0.78, luma));
+  float amp = intensity * 0.14 * shadowWeight;
+  return clamp(color + ccdNoise * amp, 0.0, 1.0);
 }
 `;
 
@@ -121,11 +156,16 @@ function valueNoise3DCPU(x: number, y: number, z: number): number {
 }
 
 export function grainCellsAcrossShortEdge(grainSize: number): number {
-  return 900 / Math.max(0.55, grainSize);
+  return 900 / Math.max(0.50, grainSize);
+}
+
+function smoothstep(e0: number, e1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
 }
 
 /**
- * CPU parity organic film grain (fine + coarse + optional dye-cloud chroma).
+ * CPU parity multi-scale log-density organic film grain (fine halide + mid + clumped coarse + dye-cloud chroma).
  */
 export function applyOrganicFilmGrainCPU(
   rgb: [number, number, number],
@@ -145,28 +185,49 @@ export function applyOrganicFilmGrainCPU(
   const py = (v * height / shortEdge) * cells;
   const z = (seed % 997) * 0.37;
 
-  const halide = valueNoise3DCPU(px * 1.9, py * 1.9, z + 5.0);
+  // Match GLSL non-axis-aligned rotation matrices
+  const rxA = 0.80 * px - 0.60 * py;
+  const ryA = 0.60 * px + 0.80 * py;
+  const rxB = 0.54 * px + 0.84 * py;
+  const ryB = -0.84 * px + 0.54 * py;
+
+  const halide = valueNoise3DCPU(rxA * 2.15, ryA * 2.15, z + 5.0);
   const fine = valueNoise3DCPU(px, py, z);
-  const coarse = valueNoise3DCPU(px * 0.48 + 17.3, py * 0.48 + 9.1, z + 11.7);
-  const lumaGrain = halide * 0.46 + fine * 0.34 + coarse * 0.20;
+  const coarse = valueNoise3DCPU(rxB * 0.46 + 17.3, ryB * 0.46 + 9.1, z + 11.7);
+  const clumpMod = 0.82 + 0.36 * Math.abs(coarse);
+  const lumaGrain = (halide * 0.44 + fine * 0.34 + coarse * 0.22) * clumpMod;
 
-  const luma = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+  const r01 = rgb[0] / 255;
+  const g01 = rgb[1] / 255;
+  const b01 = rgb[2] / 255;
+  const luma = 0.2126 * r01 + 0.7152 * g01 + 0.0722 * b01;
   const mid = Math.min(1, Math.max(0, 4 * luma * (1 - luma)));
-  const w = 0.15 + 0.85 * mid ** 0.8;
-  const amp = intensity * GRAIN_AMPLITUDE * w * 255;
+  const shadowBias = 1 + 0.16 * (1 - smoothstep(0.10, 0.55, luma));
+  const w = (0.14 + 0.86 * mid ** 0.78) * shadowBias;
+  const amp = intensity * GRAIN_AMPLITUDE * w;
+  const densityMix = smoothstep(0.06, 0.40, luma) * 0.52;
 
+  let gr = lumaGrain;
+  let gg = lumaGrain;
+  let gb = lumaGrain;
   if (colorGrainRatio > 0.001) {
     const ratio = Math.min(0.45, colorGrainRatio);
-    const cr = valueNoise3DCPU(px * 0.78 + 31.7, py * 0.78 + 5.4, z + 3.1);
-    const cg = valueNoise3DCPU(px * 0.78 + 12.2, py * 0.78 + 41.9, z + 7.3);
-    const cb = valueNoise3DCPU(px * 0.78 + 53.1, py * 0.78 + 22.8, z + 13.9);
-    rgb[0] = Math.min(255, Math.max(0, rgb[0] + (lumaGrain * (1 - ratio) + cr * ratio) * amp));
-    rgb[1] = Math.min(255, Math.max(0, rgb[1] + (lumaGrain * (1 - ratio) + cg * ratio) * amp));
-    rgb[2] = Math.min(255, Math.max(0, rgb[2] + (lumaGrain * (1 - ratio) + cb * ratio) * amp));
-  } else {
-    const delta = lumaGrain * amp;
-    rgb[0] = Math.min(255, Math.max(0, rgb[0] + delta));
-    rgb[1] = Math.min(255, Math.max(0, rgb[1] + delta));
-    rgb[2] = Math.min(255, Math.max(0, rgb[2] + delta));
+    const cr = valueNoise3DCPU(rxA * 0.74 + 31.7, ryA * 0.74 + 5.4, z + 3.1);
+    const cg = valueNoise3DCPU(rxA * 0.74 + 12.2, ryA * 0.74 + 41.9, z + 7.3);
+    const cb = valueNoise3DCPU(rxA * 0.74 + 53.1, ryA * 0.74 + 22.8, z + 13.9);
+    gr = lumaGrain * (1 - ratio) + cr * ratio;
+    gg = lumaGrain * (1 - ratio) + cg * ratio;
+    gb = lumaGrain * (1 - ratio) + cb * ratio;
   }
+
+  const applyCh = (ch: number, gVal: number) => {
+    const addVal = ch + gVal * amp;
+    const mulVal = ch * (1 + gVal * amp * 1.45);
+    const out = addVal + (mulVal - addVal) * densityMix;
+    return Math.min(255, Math.max(0, out * 255));
+  };
+
+  rgb[0] = applyCh(r01, gr);
+  rgb[1] = applyCh(g01, gg);
+  rgb[2] = applyCh(b01, gb);
 }

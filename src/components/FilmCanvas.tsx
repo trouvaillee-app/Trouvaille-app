@@ -69,8 +69,21 @@ export function FilmCanvas({
     ? getEffectiveCropDimensions(image.naturalWidth, image.naturalHeight, showOriginal ? undefined : recipe.crop)
     : undefined;
   const ratio = effDims?.ratio;
+  const retinaMaxEdge =
+    typeof window !== "undefined"
+      ? Math.max(
+          900,
+          Math.min(
+            1600,
+            Math.round(
+              Math.max(window.innerWidth || 0, window.innerHeight || 0) *
+                Math.min(window.devicePixelRatio || 2, 3),
+            ),
+          ),
+        )
+      : 1200;
   const width = effDims
-    ? Math.max(1, Math.round(Math.min(900, Math.max(effDims.width, effDims.height)) * (effDims.width >= effDims.height ? 1 : effDims.ratio)))
+    ? Math.max(1, Math.round(Math.min(retinaMaxEdge, Math.max(effDims.width, effDims.height)) * (effDims.width >= effDims.height ? 1 : effDims.ratio)))
     : targetWidth;
   const height = ratio ? Math.max(1, Math.round(width / ratio)) : targetHeight;
 

@@ -4,14 +4,14 @@ import { applyFilmMood } from "./filmMoods";
 import { applyFilmTone } from "./filmTones";
 import { DEFAULT_OPTICS_INTENSITY, type FilmOptics } from "./filmOptics";
 import { drawFilmOptics, type OpticsFrame } from "./filmOpticsRenderer";
-import { CUBE_SIZE, getPrintLut, getV3PrintLut, samplePrintLut } from "./printLut";
-import { decodeLut33FromBase64 } from "./cubeLutParser";
-import { getFlashExposureGain, getFlashHighlightChroma } from "./flashGrade";
+import { CUBE_SIZE, getPrintLut, getV3PrintLut, getV3PrintLutFloat, getV3PrintLutHalfFloat, samplePrintLut, samplePrintLutFloat, V3_EXPORT_LUT_SIZE, V3_LUT_SIZE } from "./printLut";
+import { decodeCustomLut } from "./cubeLutParser";
+import { getFlashExposureGain, getFlashHighlightChroma, XENON_COMPACT_FALLOFF_EV, XENON_DEFAULT_FALLOFF_EV } from "./flashGrade";
 import { makePrintLightField, finishPrintPixel, PRINT_SHADER } from "./printFinish";
 import { agxToneMapRGB, linearToSrgbChannel, srgbToLinearChannel } from "./shaders/agxToneMap";
 import { applyOrganicFilmGrainCPU } from "./shaders/filmGrain";
-import { getFilmGL, type FilmGLContext } from "./shaders/glContext";
-import { mapFlareIdToGpuMode, mapLeakIdToGpuMode, mapLensIdToGpuMode, renderV3WebGL, skinHueWeightCPU } from "./shaders/v3Pipeline";
+import { getCanvas2DContext, getFilmGL, type FilmGLContext } from "./shaders/glContext";
+import { encodeQuartzDateStamp, mapFlareIdToGpuMode, mapLeakIdToGpuMode, mapLensIdToGpuMode, renderV3WebGL, skinHueWeightCPU } from "./shaders/v3Pipeline";
 
 const neutralStock: FilmStockSpec = {
   ...getFilmStock("aster-400"),
@@ -127,16 +127,23 @@ export function computeFilmPixelTransform(
       ? agxToneMapRGB(lr, lg, lb, effectiveStock.agxPunch ?? 0.32, whitePoint)
       : [linearToSrgbChannel(lr), linearToSrgbChannel(lg), linearToSrgbChannel(lb)];
 
-    const out = [sr * 255, sg * 255, sb * 255];
     if (!linear) {
-      const customLut = recipe.customLutData ? decodeLut33FromBase64(recipe.customLutData) : undefined;
-      const lut = customLut ?? getV3PrintLut(recipe, effectiveStock);
-      samplePrintLut(lut, out[0], out[1], out[2], out);
+      const custom = recipe.customLutData ? decodeCustomLut(recipe.customLutData) : undefined;
+      if (custom) {
+        const outFloat = [sr, sg, sb];
+        samplePrintLutFloat(custom.floatLut, custom.size, sr, sg, sb, outFloat);
+        sr = outFloat[0];
+        sg = outFloat[1];
+        sb = outFloat[2];
+      } else {
+        const floatLut = getV3PrintLutFloat(recipe, effectiveStock, V3_LUT_SIZE);
+        const outFloat = [sr, sg, sb];
+        samplePrintLutFloat(floatLut, V3_LUT_SIZE, sr, sg, sb, outFloat);
+        sr = outFloat[0];
+        sg = outFloat[1];
+        sb = outFloat[2];
+      }
     }
-
-    sr = out[0] / 255;
-    sg = out[1] / 255;
-    sb = out[2] / 255;
 
     const userSat = ((recipe.color - 50) / 50) * 0.48;
     if (Math.abs(userSat) > 0.001) {
@@ -194,7 +201,7 @@ export function computeFilmPixelTransform(
     }
 
     const rgbTuple: [number, number, number] = [sr * 255, sg * 255, sb * 255];
-    const grainSizeScale = recipe.grainSize !== undefined ? 0.55 + (recipe.grainSize / 100) * 1.35 : effectiveStock.grainSize;
+    const grainSizeScale = recipe.grainSize !== undefined ? 0.50 + (recipe.grainSize / 100) * 1.35 : effectiveStock.grainSize;
     applyOrganicFilmGrainCPU(
       rgbTuple,
       u,
@@ -520,6 +527,7 @@ let filmScratch: HTMLCanvasElement | undefined;
 let v3Scratch: HTMLCanvasElement | undefined;
 let printInput: HTMLCanvasElement | undefined;
 let maskInput: HTMLCanvasElement | undefined;
+let cpuFallbackScratch: HTMLCanvasElement | undefined;
 const glCache = new WeakMap<HTMLCanvasElement, WebGLRendererState>();
 
 const MASK_CACHE_MAX = 32;
@@ -846,7 +854,8 @@ export function renderFilmFrameToCanvas(
   if (canvas.width !== w) canvas.width = w;
   if (canvas.height !== h) canvas.height = h;
 
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  // Keep primary output canvas GPU-backed in Display P3 (NEVER set willReadFrequently unconditionally!)
+  const ctx = getCanvas2DContext(canvas, { preferP3: true });
   if (!ctx) return;
 
   const srcRatio = effSrcW / effSrcH;
@@ -877,8 +886,8 @@ export function renderFilmFrameToCanvas(
     ctx.restore();
   };
 
-  const finishFrame = (activeOptics?: FilmOptics) => {
-    blendLookIntensity();
+  const finishFrame = (activeOptics?: FilmOptics, skipLookBlend = false, skipDateStamp = false) => {
+    if (!skipLookBlend) blendLookIntensity();
     if (activeOptics && Object.keys(activeOptics).length > 0) {
       const frame = options.opticsFrame ?? { x: 0, y: 0, width: w, height: h };
       drawFilmOptics(ctx, frame, activeOptics, recipe.opticsIntensity, {
@@ -889,12 +898,12 @@ export function renderFilmFrameToCanvas(
         height: cropHeight * (frame.height / h),
       }, recipe.opticsSeed);
     }
-    if (dateText) drawDiegeticDateStamp(ctx, w, h, dateText, recipe);
+    if (dateText && !skipDateStamp) drawDiegeticDateStamp(ctx, w, h, dateText, recipe);
   };
 
   ctx.clearRect(0, 0, w, h);
 
-  // --- ENGINE V3: Multi-Pass WebGL FBO Pipeline (AgX -> 33³ LUT -> GPU Halation/Bloom/Flare -> 3D Grain -> FBM Leak) ---
+  // --- ENGINE V3/V4: Display P3 Half-Float Multi-Pass WebGL2/WebGL1 Pipeline ---
   if (recipe.engineVersion === 3 && needsFilmProcessing) {
     v3Scratch ??= canvas.ownerDocument.createElement("canvas");
     let textureSource: FilmSourceImage = effectiveSource;
@@ -904,7 +913,7 @@ export function renderFilmFrameToCanvas(
       printInput ??= canvas.ownerDocument.createElement("canvas");
       if (printInput.width !== w) printInput.width = w;
       if (printInput.height !== h) printInput.height = h;
-      const inputCtx = printInput.getContext("2d", { willReadFrequently: true })!;
+      const inputCtx = getCanvas2DContext(printInput, { preferP3: true })!;
       inputCtx.imageSmoothingEnabled = true;
       inputCtx.imageSmoothingQuality = "high";
       inputCtx.clearRect(0, 0, w, h);
@@ -933,8 +942,12 @@ export function renderFilmFrameToCanvas(
       }
     }
 
-    const customLut = recipe.customLutData ? decodeLut33FromBase64(recipe.customLutData) : undefined;
-    const lut33 = customLut ?? (!linear ? getV3PrintLut(recipe, stockSpec) : undefined);
+    const custom = recipe.customLutData ? decodeCustomLut(recipe.customLutData) : undefined;
+    const desiredLutSize = options.originalResolution && !custom ? V3_EXPORT_LUT_SIZE : V3_LUT_SIZE;
+    const lut33 = custom?.lut33 ?? (!linear ? getV3PrintLut(recipe, stockSpec) : undefined);
+    const lutFloat = custom?.floatLut;
+    const lutHalf = !custom && !linear ? getV3PrintLutHalfFloat(recipe, stockSpec, desiredLutSize) : undefined;
+    const lutSize = custom ? custom.size : desiredLutSize;
     const opticsAlpha = clamp01((recipe.opticsIntensity ?? DEFAULT_OPTICS_INTENSITY) / 100);
     const leakMode = mapLeakIdToGpuMode(recipe.optics?.leak);
     const flareMode = mapFlareIdToGpuMode(recipe.optics?.flare);
@@ -947,12 +960,32 @@ export function renderFilmFrameToCanvas(
           options.opticsFrame.height / h,
         ]
       : undefined;
-    const halationVal = typeof recipe.halation === "number" ? clamp01(recipe.halation / 100) : linear ? 0 : stockSpec.halation;
-    const bloomVal = typeof recipe.bloom === "number" ? clamp01(recipe.bloom / 100) : linear ? 0 : (stockSpec.bloom ?? 0.14);
-    const caVal = typeof recipe.chromaticAberration === "number" ? clamp01(recipe.chromaticAberration / 100) : linear ? 0 : (stockSpec.chromaticAberration ?? 0.10);
-    const vigVal = typeof recipe.vignette === "number" ? clamp01(recipe.vignette / 100) : linear ? 0 : (stockSpec.vignette ?? 0.22);
-    const grainSizeVal = recipe.grainSize !== undefined ? 0.55 + (recipe.grainSize / 100) * 1.35 : stockSpec.grainSize;
+    const halationVal = (typeof recipe.halation === "number" ? clamp01(recipe.halation / 100) : linear ? 0 : stockSpec.halation) * lookIntensity;
+    const bloomVal = (typeof recipe.bloom === "number" ? clamp01(recipe.bloom / 100) : linear ? 0 : (stockSpec.bloom ?? 0.14)) * lookIntensity;
+    const caVal = (typeof recipe.chromaticAberration === "number" ? clamp01(recipe.chromaticAberration / 100) : linear ? 0 : (stockSpec.chromaticAberration ?? 0.10)) * lookIntensity;
+    const vigVal = (typeof recipe.vignette === "number" ? clamp01(recipe.vignette / 100) : linear ? 0 : (stockSpec.vignette ?? 0.22)) * lookIntensity;
+    const grainVal = clamp01(recipe.grain / 100) * lookIntensity;
+    const grainSizeVal = recipe.grainSize !== undefined ? 0.50 + (recipe.grainSize / 100) * 1.35 : stockSpec.grainSize;
 
+    const isCcdStock = !linear && stockSpec.id === "ccd-200";
+    const cornerSoftness =
+      linear
+        ? 0
+        : stockSpec.id === "inst-c"
+          ? 0.36 * lookIntensity
+          : stockSpec.id === "flash-35"
+            ? 0.32 * lookIntensity
+            : stockSpec.id === "tokyo-neg"
+              ? 0.22 * lookIntensity
+              : 0;
+    const userSharpen = clamp01((recipe.sharpen ?? 0) / 100);
+    // Subtle ~0.45px pre-grain ISP edge softening on analog film stocks (skipped on CCD/Original)
+    const preGrainSoften =
+      !linear && !isCcdStock && grainVal > 0.04
+        ? clamp01((0.78 - userSharpen * 0.7) * lookIntensity)
+        : 0;
+
+    const canBurnQuartzStamp = Boolean(dateText && encodeQuartzDateStamp(dateText));
     const at = recipe.autoTone;
     const exposureEV = (recipe.light - 50) / 46 + (at?.ev ?? 0);
     const whitePoint = Math.max(1, 2 ** Math.max(0, exposureEV));
@@ -964,8 +997,11 @@ export function renderFilmFrameToCanvas(
       cropY: downsample ? 1 : cropY,
       frameRect,
       lut: lut33,
+      lutFloat,
+      lutHalf,
+      lutSize,
       useLut: !linear,
-      agxPunch: linear ? 0 : (stockSpec.agxPunch ?? 0.34),
+      agxPunch: linear ? 0 : (stockSpec.agxPunch ?? 0.30),
       whitePoint,
       exposure: exposureEV,
       temp: ((recipe.temp ?? 50) - 50) / 50,
@@ -977,9 +1013,9 @@ export function renderFilmFrameToCanvas(
       halation: halationVal,
       bloom: bloomVal,
       ca: caVal,
-      grain: clamp01(recipe.grain / 100),
+      grain: grainVal,
       grainSize: grainSizeVal,
-      colorGrain: stockSpec.monochrome ? 0 : (stockSpec.colorGrain ?? 0.26),
+      colorGrain: stockSpec.monochrome ? 0 : (stockSpec.colorGrain ?? 0.14),
       vignette: vigVal,
       mono: stockSpec.monochrome,
       seed: options.seed ?? recipe.opticsSeed ?? 73,
@@ -991,18 +1027,26 @@ export function renderFilmFrameToCanvas(
       lensStrength: lensMode > 0 ? opticsAlpha : 0,
       flashFired: Boolean(recipe.flashFired),
       subjectMask: maskSource,
-      flashFalloffEV: stockSpec.id === "flash-35" ? 0.35 : 0.25,
+      flashFalloffEV: stockSpec.id === "flash-35" ? XENON_COMPACT_FALLOFF_EV : XENON_DEFAULT_FALLOFF_EV,
       skinFinish: clamp01((recipe.skinFinish ?? 0) / 100),
       saturation: ((recipe.color - 50) / 50) * 0.48,
       vibrance: (at?.vibrance ?? 0) + clamp01((recipe.vibrance ?? 0) / 100) * 0.6,
-      detail: (at?.detail ?? 0) + (linear ? 0 : (stockSpec.detail ?? 0)) + clamp01((recipe.sharpen ?? 0) / 100) * 0.5,
+      detail: (at?.detail ?? 0) + (linear ? 0 : (stockSpec.detail ?? 0)) + userSharpen * 0.5,
+      lookIntensity,
+      preGrainSoften,
+      cornerSoftness,
+      ccdMode: isCcdStock,
+      dateStampText: canBurnQuartzStamp ? dateText : undefined,
+      dateStampColor: recipe.dateColor,
+      dateStampPosition: recipe.datePosition,
+      dateStampStyle: recipe.dateStyle,
     });
 
     if (ok) {
       ctx.drawImage(v3Scratch, 0, 0);
       const patina = recipe.optics?.patina;
       const flare = flareMode === 0 ? recipe.optics?.flare : undefined;
-      finishFrame(patina || flare ? { patina, flare } : undefined);
+      finishFrame(patina || flare ? { patina, flare } : undefined, true, canBurnQuartzStamp);
       return;
     }
   }
@@ -1035,7 +1079,7 @@ export function renderFilmFrameToCanvas(
       printInput ??= canvas.ownerDocument.createElement("canvas");
       if (printInput.width !== w) printInput.width = w;
       if (printInput.height !== h) printInput.height = h;
-      const inputCtx = printInput.getContext("2d", { willReadFrequently: true })!;
+      const inputCtx = getCanvas2DContext(printInput, { preferP3: true })!;
       inputCtx.imageSmoothingEnabled = true;
       inputCtx.imageSmoothingQuality = "high";
       inputCtx.clearRect(0, 0, w, h);
@@ -1088,32 +1132,45 @@ export function renderFilmFrameToCanvas(
   }
 
   // --- CPU Fallback (v1, v2, and v3 when WebGL unavailable) ---
-  ctx.drawImage(effectiveSource, (effSrcW - cropWidth) / 2, (effSrcH - cropHeight) / 2, cropWidth, cropHeight, 0, 0, w, h);
+  // Allocate a dedicated software-readback canvas ONLY when WebGL fails so GPU-backed canvases never stall.
   if (needsFilmProcessing) {
-    const imgData = ctx.getImageData(0, 0, w, h);
-    const data = imgData.data;
-    const seed = options.seed ?? 1.37;
-    const rgb = [0, 0, 0];
-    for (let y = 0; y < h; y++) {
-      const v = y / h;
-      for (let x = 0; x < w; x++) {
-        const idx = (y * w + x) * 4;
-        if (lut) {
-          samplePrintLut(lut, data[idx], data[idx + 1], data[idx + 2], rgb);
-          finishPrintPixel(rgb, (x + 0.5) / w, (y + 0.5) / h, w * grainScale, h * grainScale, printSeed, recipe.grain / 100, halation, stockSpec.monochrome, !linear, lightField);
-          data[idx] = rgb[0];
-          data[idx + 1] = rgb[1];
-          data[idx + 2] = rgb[2];
-          continue;
+    cpuFallbackScratch ??= canvas.ownerDocument.createElement("canvas");
+    if (cpuFallbackScratch.width !== w) cpuFallbackScratch.width = w;
+    if (cpuFallbackScratch.height !== h) cpuFallbackScratch.height = h;
+    const cpuCtx = getCanvas2DContext(cpuFallbackScratch, { willReadFrequently: true, preferP3: true });
+    if (cpuCtx) {
+      cpuCtx.clearRect(0, 0, w, h);
+      cpuCtx.drawImage(effectiveSource, (effSrcW - cropWidth) / 2, (effSrcH - cropHeight) / 2, cropWidth, cropHeight, 0, 0, w, h);
+      const imgData = cpuCtx.getImageData(0, 0, w, h);
+      const data = imgData.data;
+      const seed = options.seed ?? 1.37;
+      const rgb = [0, 0, 0];
+      for (let y = 0; y < h; y++) {
+        const v = y / h;
+        for (let x = 0; x < w; x++) {
+          const idx = (y * w + x) * 4;
+          if (lut) {
+            samplePrintLut(lut, data[idx], data[idx + 1], data[idx + 2], rgb);
+            finishPrintPixel(rgb, (x + 0.5) / w, (y + 0.5) / h, w * grainScale, h * grainScale, printSeed, recipe.grain / 100, halation, stockSpec.monochrome, !linear, lightField);
+            data[idx] = rgb[0];
+            data[idx + 1] = rgb[1];
+            data[idx + 2] = rgb[2];
+            continue;
+          }
+          const fullStrengthRecipe = lookIntensity < 0.999 ? { ...recipe, lookIntensity: 100 } : recipe;
+          const [nr, ng, nb] = computeFilmPixelTransform(data[idx], data[idx + 1], data[idx + 2], x / w, v, fullStrengthRecipe, stockSpec, seed, false);
+          data[idx] = nr;
+          data[idx + 1] = ng;
+          data[idx + 2] = nb;
         }
-        const fullStrengthRecipe = lookIntensity < 0.999 ? { ...recipe, lookIntensity: 100 } : recipe;
-        const [nr, ng, nb] = computeFilmPixelTransform(data[idx], data[idx + 1], data[idx + 2], x / w, v, fullStrengthRecipe, stockSpec, seed, false);
-        data[idx] = nr;
-        data[idx + 1] = ng;
-        data[idx + 2] = nb;
       }
+      cpuCtx.putImageData(imgData, 0, 0);
+      ctx.drawImage(cpuFallbackScratch, 0, 0);
+    } else {
+      ctx.drawImage(effectiveSource, (effSrcW - cropWidth) / 2, (effSrcH - cropHeight) / 2, cropWidth, cropHeight, 0, 0, w, h);
     }
-    ctx.putImageData(imgData, 0, 0);
+  } else {
+    ctx.drawImage(effectiveSource, (effSrcW - cropWidth) / 2, (effSrcH - cropHeight) / 2, cropWidth, cropHeight, 0, 0, w, h);
   }
   if (!showOriginal) finishFrame(recipe.optics);
 }
@@ -1162,7 +1219,7 @@ export async function renderPhotoForExport(
     dateText: formatFilmDateStamp(photo.createdAt, photo.recipe.dateStyle),
     subjectMask,
   });
-  const jpeg = canvas.toDataURL("image/jpeg", 0.95);
+  const jpeg = canvas.toDataURL("image/jpeg", quality === "high" ? 0.97 : 0.95);
   if (!jpeg.startsWith("data:image/jpeg;base64,")) throw new Error("This image is too large to export on this device.");
   return jpeg;
 }
@@ -1211,8 +1268,9 @@ export function bakeNativePreviewLook(recipe: RecipeValues): {
     vignette.toFixed(4),
   ].join("|");
 
-  const customLut = recipe.customLutData ? decodeLut33FromBase64(recipe.customLutData) : undefined;
-  const lut33 = customLut ?? (!linear ? getV3PrintLut(recipe, stockSpec) : undefined);
+  const custom = recipe.customLutData ? decodeCustomLut(recipe.customLutData) : undefined;
+  const floatLut = custom?.floatLut ?? (!linear ? getV3PrintLutFloat(recipe, stockSpec, V3_LUT_SIZE) : undefined);
+  const floatLutSize = custom ? custom.size : V3_LUT_SIZE;
 
   const exposure = (recipe.light - 50) / 46;
   const whitePoint = Math.max(1, 2 ** Math.max(0, exposure));
@@ -1264,11 +1322,11 @@ export function bakeNativePreviewLook(recipe: RecipeValues): {
           ? agxToneMapRGB(lr, lg, lb, punch, whitePoint)
           : [linearToSrgbChannel(lr), linearToSrgbChannel(lg), linearToSrgbChannel(lb)];
 
-        if (!linear && lut33) {
-          samplePrintLut(lut33, sr * 255, sg * 255, sb * 255, sampled);
-          sr = sampled[0] / 255;
-          sg = sampled[1] / 255;
-          sb = sampled[2] / 255;
+        if (!linear && floatLut) {
+          samplePrintLutFloat(floatLut, floatLutSize, sr, sg, sb, sampled);
+          sr = sampled[0];
+          sg = sampled[1];
+          sb = sampled[2];
         }
 
         if (hasSat) {

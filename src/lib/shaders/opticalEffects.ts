@@ -28,27 +28,74 @@ void main() {
 `;
 
 /**
- * Pass 2: Extract highlight energy from the graded base pass.
- * - RGB holds smooth specular energy for Bloom/Pro-Mist diffusion (threshold ~0.58)
- * - Alpha holds extreme specular energy for red-orange Film Halation (threshold ~0.76)
+ * Pass 2: Extract highlight energy from the unclamped RGBA16F graded base pass.
+ * - RGB holds smooth specular energy for Bloom/Pro-Mist diffusion (includes >1.0 HDR excess)
+ * - Alpha holds physical red-weighted linear halation energy:
+ *     `dot(max(lin, 0.0), vec3(0.62, 0.28, 0.10))` combined with long-wavelength red emitter
+ *     penetration + HDR excess above 1.0, so red/amber neon signs & quartz LED digits glow
+ *     authentically while normal sunlit skin and mid-tones stay completely clean.
  */
 export const HIGHLIGHT_EXTRACT_FRAG = `
 precision highp float;
 uniform sampler2D u_baseTex;
 varying vec2 v_uv;
 
+vec3 decodeLinearUnclamped(vec3 c) {
+  vec3 v = max(c, vec3(0.0));
+  vec3 base = min(v, vec3(1.0));
+  vec3 low = base / 12.92;
+  vec3 high = pow(max((base + 0.055) / 1.055, vec3(0.0)), vec3(2.4));
+  vec3 linBase = mix(low, high, step(vec3(0.04045), base));
+  // Preserve >1.0 HDR specular & emissive LED energy linearly above 1.0
+  vec3 hdrTail = max(v - vec3(1.0), vec3(0.0)) * 2.2;
+  return linBase + hdrTail;
+}
+
 void main() {
-  vec3 c = texture2D(u_baseTex, v_uv).rgb;
-  float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  // Soft knee for lens bloom / Pro-Mist diffusion
-  float bloomKnee = smoothstep(0.60, 0.98, luma);
-  vec3 bloomColor = c * bloomKnee * bloomKnee;
-  // Tighter physical threshold for anti-halation backing reflection (speculars & bright sky edges, not diffuse mid-highs)
-  float halKnee = smoothstep(0.84, 0.99, luma);
-  float halEnergy = halKnee * halKnee;
+  vec3 c = max(texture2D(u_baseTex, v_uv).rgb, vec3(0.0));
+  vec3 lin = decodeLinearUnclamped(c);
+  float luma = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+  float peak = max(lin.r, max(lin.g, lin.b));
+
+  // Soft knee for lens bloom / Pro-Mist diffusion (responds to HDR & bright speculars)
+  float bloomSignal = max(luma, peak * 0.85);
+  float bloomKnee = smoothstep(0.52, 1.05, bloomSignal) + max(0.0, bloomSignal - 1.0) * 0.65;
+  vec3 bloomColor = min(c, vec3(2.5)) * bloomKnee * min(bloomKnee, 1.6);
+
+  // Physical red-layer emulsion scatter: long-wavelength red light penetrates to film backing
+  float redWeighted = dot(max(lin, vec3(0.0)), vec3(0.62, 0.28, 0.10));
+  float redEmitter = max(lin.r - max(lin.g, lin.b) * 0.65, 0.0);
+  float halSignal = max(redWeighted, lin.r * 0.82 + redEmitter * 0.28);
+  float hdrExcess = max(0.0, redWeighted - 1.0) * 0.85;
+  float halKnee = smoothstep(0.72, 1.05, halSignal);
+  float halEnergy = halKnee * halKnee + hdrExcess;
   gl_FragColor = vec4(bloomColor, halEnergy);
 }
 `;
+
+function decodeLinearUnclampedCPU(v: number): number {
+  const c = Math.max(0, v);
+  const base = Math.min(c, 1);
+  const linBase = base <= 0.04045 ? base / 12.92 : ((base + 0.055) / 1.055) ** 2.4;
+  return linBase + Math.max(0, c - 1) * 2.2;
+}
+
+/**
+ * Pure TypeScript twin of `HIGHLIGHT_EXTRACT_FRAG` red-weighted halation energy extraction.
+ * Accepts graded RGB in `[0, ∞)` (where values >1 represent RGBA16F HDR/emissive energy).
+ */
+export function computeHalationEnergyCPU(r: number, g: number, b: number): number {
+  const lr = decodeLinearUnclampedCPU(r);
+  const lg = decodeLinearUnclampedCPU(g);
+  const lb = decodeLinearUnclampedCPU(b);
+  const redWeighted = Math.max(0, lr) * 0.62 + Math.max(0, lg) * 0.28 + Math.max(0, lb) * 0.10;
+  const redEmitter = Math.max(0, lr - Math.max(lg, lb) * 0.65);
+  const halSignal = Math.max(redWeighted, lr * 0.82 + redEmitter * 0.28);
+  const hdrExcess = Math.max(0, redWeighted - 1.0) * 0.85;
+  const t = Math.max(0, Math.min(1, (halSignal - 0.72) / (1.05 - 0.72)));
+  const halKnee = t * t * (3 - 2 * t);
+  return halKnee * halKnee + hdrExcess;
+}
 
 /**
  * Pass 3 & 4: Separable 9-tap Gaussian blur (run H then V for Halation & Bloom).

@@ -51,7 +51,7 @@ describe("Trouvaille Engine v3", () => {
     expect(out[0]).toBeLessThanOrEqual(255);
   });
 
-  it("curates 23 rich active stocks (10 Engine v3.5 flagship + 13 Dazz-grade), each with visible 35mm grain", () => {
+  it("curates 23 rich active stocks (10 Engine v3.5 flagship + 13 Dazz-grade), each with physical ISO-scaled grain", () => {
     expect(FILM_STOCKS).toHaveLength(23);
     const retiredIds = ["linen-160", "natsu-400", "amber-400", "moss-250", "sirocco-200"] as const;
     for (const id of retiredIds) {
@@ -65,7 +65,7 @@ describe("Trouvaille Engine v3", () => {
       expect(stock).toBeDefined();
       expect(stock?.bloom).toBeGreaterThan(0);
       expect(stock?.agxPunch).toBeGreaterThan(0);
-      expect(stock?.defaultGrain).toBeGreaterThanOrEqual(30);
+      expect(stock?.defaultGrain).toBeGreaterThanOrEqual(14);
       expect(stock?.defaultGrain).toBeLessThanOrEqual(60);
       const recipe = createDefaultRecipe(id, false);
       const lut = getV3PrintLut(recipe, stock!);
@@ -73,11 +73,20 @@ describe("Trouvaille Engine v3", () => {
       expect(getV3PrintLut(recipe, stock!)).toBe(lut);
     }
 
-    // Nightfall B&W carries the heaviest default grain but stays within a refined range
+    // Physical ISO grain progression: ISO 50 (Vellum) < ISO 100 (Apricity) < ISO 400 (Reverie) < ISO 800 (Umbra)
+    const vellum = getFilmStock("silver-50");
+    const heirloom = getFilmStock("koda-64");
+    const apricity = getFilmStock("gold-100");
+    const reverie = getFilmStock("aster-400");
+    const vesper = getFilmStock("halide-800t");
     const nightfall = getFilmStock("noir-800");
-    expect(nightfall.defaultGrain).toBeGreaterThanOrEqual(40);
+    expect(vellum.defaultGrain).toBeLessThan(apricity.defaultGrain);
+    expect(heirloom.defaultGrain).toBeLessThan(reverie.defaultGrain);
+    expect(reverie.defaultGrain).toBeLessThan(vesper.defaultGrain);
+    expect(vesper.defaultGrain).toBeLessThanOrEqual(nightfall.defaultGrain);
+    expect(nightfall.defaultGrain).toBeGreaterThanOrEqual(46);
     expect(nightfall.defaultGrain).toBeLessThanOrEqual(62);
-    expect(nightfall.grainSize).toBeLessThanOrEqual(1.0);
+    expect(nightfall.grainSize).toBeGreaterThanOrEqual(1.1);
   });
 
   it("produces distinct warm sunset-orange on sunset-400 and cool sapphire blue on cobalt-200", () => {

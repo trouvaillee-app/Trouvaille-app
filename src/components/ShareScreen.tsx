@@ -3,13 +3,15 @@ import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
 import { Check, ChevronLeft, Download, Share2 } from "lucide-react";
-import type { ComposedPosterItem } from "@/types";
+import type { ComposedPosterItem, ExportFormat } from "@/types";
+import { getFilmStock } from "@/lib/filmStocks";
 import { getPosterRatio } from "@/lib/framePresets";
 import { saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
 import { getWebVideoBlob, resolveVideoPlaybackUrl } from "@/lib/videoStorage";
 
-export function ShareScreen({ piece, onBack, onEditInCompose }: {
+export function ShareScreen({ piece, exportFormat = "heic", onBack, onEditInCompose }: {
   piece: ComposedPosterItem;
+  exportFormat?: ExportFormat;
   onBack: () => void;
   onEditInCompose?: () => void;
 }) {
@@ -24,7 +26,8 @@ export function ShareScreen({ piece, onBack, onEditInCompose }: {
 
   const slug = piece.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "trouvaille";
   const stamp = new Date(piece.createdAt || Date.now()).toISOString().replace(/[:.]/g, "").slice(0, 15);
-  const imageFileName = `${slug}-${stamp}.jpg`;
+  const imageExt = exportFormat === "png" ? "png" : exportFormat === "heic" ? "heic" : "jpg";
+  const imageFileName = `${slug}-${stamp}.${imageExt}`;
   const videoFileName = `${slug}-${stamp}.mp4`;
   const native = Capacitor.isNativePlatform();
   const artStyle = { "--art-ratio": getPosterRatio(piece.aspect) } as CSSProperties;
@@ -100,7 +103,10 @@ export function ShareScreen({ piece, onBack, onEditInCompose }: {
         setFeedback(result.destination === "photos" ? "Saved to Photos." : "Download started.");
         return;
       }
-      const result = await saveImageToGallery(piece.renderedDataUrl, imageFileName);
+      const result = await saveImageToGallery(piece.renderedDataUrl, imageFileName, {
+        format: exportFormat,
+        stockName: getFilmStock(piece.stock).name,
+      });
       setSavedToPhotos(true);
       setFeedback(result.target === "photos" ? "Saved to Photos." : "Download started.");
     } catch (err) {
