@@ -3,7 +3,6 @@ import {
   Activity,
   Aperture,
   BookmarkPlus,
-  CalendarDays,
   Cloud,
   Compass,
   Contrast,
@@ -34,20 +33,17 @@ import {
 } from "lucide-react";
 import type {
   CaptureProfileMode,
-  DateStampSettings,
   ExportFormat,
   FilmStockSpec,
   FinderStyle,
   RecipeValues,
   WhiteBalancePreset,
 } from "@/types";
-import { formatFilmDateStamp } from "@/lib/filmEngine";
 import { triggerMechanicalDetent, triggerSelectionHaptic } from "@/lib/haptics";
 import { playDialTick } from "@/lib/soundEffects";
 import { VIDEO_PRESETS, type VideoPreset } from "@/lib/videoPresets";
-import { DateStampControls } from "./DateStampControls";
 
-export type SettingsMode = "video" | "wb" | "ev" | "timer" | "guides" | "tune" | "stamp" | "prefs";
+export type SettingsMode = "video" | "wb" | "ev" | "timer" | "guides" | "tune" | "prefs";
 export type SettingsDial = "grain" | "fade" | "halation" | "bloom" | "vignette" | "contrast";
 export type FrameGuide = "off" | "grid" | "center";
 
@@ -125,11 +121,6 @@ interface CameraSettingsDeckProps {
   onChangeBloom: (value?: number) => void;
   onChangeVignette: (value?: number) => void;
   onChangeContrast: (value?: number) => void;
-  stampDate: string;
-  customStampDateActive?: boolean;
-  cameraDateStamp: DateStampSettings;
-  onChangeDateStamp: (changes: Partial<DateStampSettings>) => void;
-  onChangeStampDate?: (isoDate?: string) => void;
   mirrorCamera: boolean;
   onToggleMirror: (enabled: boolean) => void;
   doubleExposure: boolean;
@@ -248,11 +239,6 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     onChangeBloom,
     onChangeVignette,
     onChangeContrast,
-    stampDate,
-    customStampDateActive = false,
-    cameraDateStamp,
-    onChangeDateStamp,
-    onChangeStampDate,
     mirrorCamera,
     onToggleMirror,
     doubleExposure,
@@ -344,10 +330,6 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     return parts.length > 0 ? parts.join(" · ") : "OFF";
   })();
 
-  const stampDisplay = cameraDateStamp.dateStamp
-    ? formatFilmDateStamp(stampDate, cameraDateStamp.dateStyle)
-    : "OFF";
-
   const activeVideoPreset = VIDEO_PRESETS.find((p) => p.id === activeVideoPresetId);
   const videoDisplay = (() => {
     const parts: string[] = [];
@@ -375,7 +357,6 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
       resetLabel: "Turn guides, peaking and level off",
     },
     tune: { kicker: "LOOK FINE-TUNE", value: `${activeDial.label.toUpperCase()} · ${activeDial.value}`, modified: anyTuneCustom, resetLabel: "Reset all look adjustments" },
-    stamp: { kicker: "DATE STAMP", value: stampDisplay, modified: Boolean(cameraDateStamp.dateStamp), resetLabel: "Turn date stamp off" },
     prefs: { kicker: "CAMERA", value: "PREFERENCES", modified: false, resetLabel: "Save current look" },
   };
 
@@ -408,8 +389,6 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
       onChangeBloom(undefined);
       onChangeVignette(undefined);
       onChangeContrast(undefined);
-    } else if (mode === "stamp") {
-      onChangeDateStamp({ dateStamp: false });
     } else {
       onSaveLook();
     }
@@ -424,7 +403,6 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     { id: "timer", label: "Timer", Icon: Timer, dot: delay > 0 },
     { id: "guides", label: "Guides", Icon: Grid2x2, dot: modeMeta.guides.modified },
     { id: "tune", label: "Tune", Icon: SlidersHorizontal, dot: anyTuneCustom },
-    { id: "stamp", label: "Stamp", Icon: CalendarDays, dot: Boolean(cameraDateStamp.dateStamp) },
     { id: "prefs", label: "Prefs", Icon: Settings2, dot: mirrorCamera || doubleExposure || preserveCameraSettings || puristRollMode || autoSaveToPhotos },
   ];
 
@@ -878,17 +856,6 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
               <small>{dualPreset ? "On" : "Off"}</small>
             </button>
           </>
-        )}
-
-        {mode === "stamp" && (
-          <DateStampControls
-            embedded
-            date={stampDate}
-            customDateActive={customStampDateActive}
-            settings={cameraDateStamp}
-            onChange={onChangeDateStamp}
-            onDateChange={onChangeStampDate}
-          />
         )}
 
         {mode === "prefs" && (

@@ -357,6 +357,22 @@ export function saveNativeVideoToLibrary(filePath: string): Promise<{ saved: boo
 
 export function resolveNativeFileSrc(fileUriOrPath: string): string {
   if (!fileUriOrPath) return "";
+  if (isNativeIosCameraSupported()) {
+    let decoded = fileUriOrPath;
+    try {
+      decoded = decodeURIComponent(fileUriOrPath);
+    } catch {
+      decoded = fileUriOrPath;
+    }
+    const mediaMatch = decoded.match(/(?:^|\/)(?:Documents\/)?(photos|videos|pieces)\/([^/?#]+)(?:[?#].*)?$/i);
+    if (mediaMatch && !fileUriOrPath.startsWith("trouvaille-cam://")) {
+      const folder = mediaMatch[1].toLowerCase();
+      const name = mediaMatch[2];
+      if (name && name !== "." && name !== "..") {
+        return `trouvaille-cam://media/${folder}/${encodeURIComponent(name)}`;
+      }
+    }
+  }
   if (
     fileUriOrPath.startsWith("data:") ||
     fileUriOrPath.startsWith("blob:") ||

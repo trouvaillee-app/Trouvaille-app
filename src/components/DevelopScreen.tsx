@@ -250,7 +250,11 @@ export function DevelopScreen({
       video.playsInline = true;
       video.preload = "auto";
       video.muted = true;
-      if (resolved.url.startsWith("http://") || resolved.url.startsWith("https://")) {
+      if (
+        resolved.url.startsWith("http://") ||
+        resolved.url.startsWith("https://") ||
+        resolved.url.startsWith("trouvaille-cam://")
+      ) {
         video.crossOrigin = "anonymous";
       }
       video.src = resolved.url;

@@ -1,4 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type CSSProperties } from "react";
+import { Capacitor } from "@capacitor/core";
 import type { RecipeValues, RollPhotoItem } from "@/types";
 import {
   formatFilmDateStamp,
@@ -49,15 +50,17 @@ function getRetinaVideoCap(): number {
   return Math.max(900, Math.min(1440, Math.round(longest * dpr)));
 }
 
+// Keep decoded <video> inside viewport with non-zero dimensions so iOS WKWebView never
+// suspends AVPlayer decoding while the graded <canvas> paints cleanly on top.
 const HIDDEN_VIDEO_STYLE: CSSProperties = {
   position: "fixed",
   top: 0,
   left: 0,
-  width: 1,
-  height: 1,
-  opacity: 0.001,
+  width: 16,
+  height: 16,
+  opacity: 0.01,
   pointerEvents: "none",
-  zIndex: -1,
+  zIndex: 0,
 };
 
 export const FilmVideoCanvas = forwardRef<FilmVideoCanvasHandle, FilmVideoCanvasProps>(
@@ -244,6 +247,7 @@ export const FilmVideoCanvas = forwardRef<FilmVideoCanvasHandle, FilmVideoCanvas
       let hasDrawnVideoFrame = false;
       let playAttemptPending = false;
       let sourceLoaded = false;
+      let triedFallbackUrl = false;
       let pendingSeekTarget: number | null = null;
       let pendingSeekStartedAt = 0;
       let deferredSeekTarget: number | null = null;
@@ -686,6 +690,17 @@ export const FilmVideoCanvas = forwardRef<FilmVideoCanvasHandle, FilmVideoCanvas
       const onError = () => {
         if (cancelled) return;
         playAttemptPending = false;
+        if (!triedFallbackUrl && video.src.startsWith("trouvaille-cam://media/") && photo.videoFilePath) {
+          triedFallbackUrl = true;
+          const fallbackUrl = Capacitor.convertFileSrc(photo.videoFilePath);
+          if (fallbackUrl && fallbackUrl !== video.src) {
+            video.removeAttribute("crossorigin");
+            video.src = fallbackUrl;
+            video.load();
+            if (stateRef.current.playing) safePlay(false);
+            return;
+          }
+        }
         if (stateRef.current.playing) {
           stateRef.current.playing = false;
           stateRef.current.onPlayingChange?.(false);
@@ -727,7 +742,11 @@ export const FilmVideoCanvas = forwardRef<FilmVideoCanvasHandle, FilmVideoCanvas
           }
           return;
         }
-        if (resolved.url.startsWith("http://") || resolved.url.startsWith("https://")) {
+        if (
+          resolved.url.startsWith("http://") ||
+          resolved.url.startsWith("https://") ||
+          resolved.url.startsWith("trouvaille-cam://")
+        ) {
           video.crossOrigin = "anonymous";
         } else {
           video.removeAttribute("crossorigin");

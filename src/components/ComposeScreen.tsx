@@ -2331,24 +2331,25 @@ export function ComposeScreen({
         return (
           <GlassSheet
             title={missingCount > 0 ? "Replace media" : needed ? "Add media" : "Media"}
-            className={showDonePill ? "compose-photos-sheet compose-photos-has-done" : "compose-photos-sheet"}
+            className="compose-photos-sheet"
             onClose={() => { setSwapSourceIndex(null); setSheet(undefined); }}
+            headerAction={
+              showDonePill ? (
+                <button
+                  type="button"
+                  className="compose-photos-done-pill"
+                  onClick={() => {
+                    setSwapSourceIndex(null);
+                    setSheet(undefined);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <Check size={13} strokeWidth={2.4} aria-hidden="true" />
+                  <span>Done ({usedPhotos.length})</span>
+                </button>
+              ) : undefined
+            }
           >
-            {showDonePill && (
-              <button
-                type="button"
-                className="compose-photos-done-pill"
-                onClick={() => {
-                  setSwapSourceIndex(null);
-                  setSheet(undefined);
-                  void triggerSelectionHaptic();
-                }}
-              >
-                <Check size={13} strokeWidth={2.4} aria-hidden="true" />
-                <span>Done ({usedPhotos.length})</span>
-              </button>
-            )}
-
             <div className="compose-photos-sheet-body">
               {missingCount > 0 && <p className="editor-note mt-1">{missingMessage}</p>}
 

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { ArrowDownUp, Check, ChevronLeft, ClipboardPaste, Copy, Film, ImagePlus, Layers2, Play, Sparkles, Trash2, Video, X } from "lucide-react";
+import { ArrowDownUp, Check, ChevronLeft, ChevronRight, ClipboardPaste, Copy, Film, ImagePlus, Layers2, Play, Sparkles, Trash2, Video, X } from "lucide-react";
 import type { ComposeLayout, ComposedPosterItem, FilmRollSession, RecipeValues, RollPhotoItem, VideoMediaMeta } from "@/types";
 import { getRecipeLookName } from "@/lib/cameraLooks";
 import { getFilmStock } from "@/lib/filmStocks";
@@ -505,38 +505,144 @@ export function RollScreen({
       )}
 
       {options && (
-        <GlassSheet title="Roll options" appearance={dark ? "dark" : "light"} onClose={() => setOptions(false)}>
-          <div className="capture-option-list">
+        <GlassSheet
+          title="Roll options"
+          className="roll-options-sheet"
+          appearance={dark ? "dark" : "light"}
+          onClose={() => setOptions(false)}
+        >
+          <div className="roll-opt-stack">
             {showPhotos && (
-              <button type="button" onClick={() => {
-                setNewestFirst(!newestFirst);
-                setOptions(false);
-                library.current?.scrollTo(0, 0);
-              }} aria-label={newestFirst ? "Sort oldest first" : "Sort newest first"}>
-                <span>Sort photos</span><span>{newestFirst ? "Newest first" : "Oldest first"}</span>
-              </button>
+              <div className="roll-opt-segment" role="group" aria-label="Sort photos">
+                <button
+                  type="button"
+                  aria-pressed={newestFirst}
+                  onClick={() => {
+                    if (!newestFirst) {
+                      setNewestFirst(true);
+                      library.current?.scrollTo(0, 0);
+                    }
+                    setOptions(false);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  Newest
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={!newestFirst}
+                  onClick={() => {
+                    if (newestFirst) {
+                      setNewestFirst(false);
+                      library.current?.scrollTo(0, 0);
+                    }
+                    setOptions(false);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  Oldest
+                </button>
+              </div>
             )}
-            <button type="button" disabled={importing} onClick={() => { setOptions(false); fileInput.current?.click(); }}>
-              <span>{isNativeIos ? "Import photos" : "Import photos & videos"}</span><ImagePlus size={18} />
-            </button>
-            {isNativeIos && onImportVideos && (
-              <button type="button" disabled={importing} onClick={() => { setOptions(false); void handlePickNativeVideo(); }}>
-                <span>Import video</span><Video size={18} />
+
+            <div className="roll-opt-tiles" role="group" aria-label="Import media">
+              <button
+                type="button"
+                className="roll-opt-tile"
+                disabled={importing}
+                onClick={() => {
+                  setOptions(false);
+                  void triggerSelectionHaptic();
+                  fileInput.current?.click();
+                }}
+              >
+                <span className="roll-opt-tile-icon" aria-hidden="true">
+                  <ImagePlus size={18} strokeWidth={1.75} />
+                </span>
+                <span className="roll-opt-tile-label">{isNativeIos ? "Import Photos" : "Import Media"}</span>
               </button>
-            )}
-            {!hasSamplePhotos && (
-              <button type="button" onClick={() => { setOptions(false); cancelSelection(); setTab("photos"); onLoadSamplePhotos(); library.current?.scrollTo(0, 0); }}>
-                <span>Load sample photos</span><Sparkles size={16} />
+
+              {isNativeIos && onImportVideos && (
+                <button
+                  type="button"
+                  className="roll-opt-tile"
+                  disabled={importing}
+                  onClick={() => {
+                    setOptions(false);
+                    void triggerSelectionHaptic();
+                    void handlePickNativeVideo();
+                  }}
+                >
+                  <span className="roll-opt-tile-icon" aria-hidden="true">
+                    <Video size={18} strokeWidth={1.75} />
+                  </span>
+                  <span className="roll-opt-tile-label">Import Video</span>
+                </button>
+              )}
+
+              {!hasSamplePhotos && (
+                <button
+                  type="button"
+                  className="roll-opt-tile"
+                  onClick={() => {
+                    setOptions(false);
+                    cancelSelection();
+                    setTab("photos");
+                    onLoadSamplePhotos();
+                    library.current?.scrollTo(0, 0);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <span className="roll-opt-tile-icon" aria-hidden="true">
+                    <Sparkles size={17} strokeWidth={1.75} />
+                  </span>
+                  <span className="roll-opt-tile-label">Sample Roll</span>
+                </button>
+              )}
+            </div>
+
+            <div className="roll-opt-group" role="group" aria-label="Film rolls">
+              <button
+                type="button"
+                className="roll-opt-row"
+                onClick={() => {
+                  setOptions(false);
+                  void triggerSelectionHaptic();
+                  onOpenContactSheet();
+                }}
+              >
+                <span className="roll-opt-row-icon" aria-hidden="true">
+                  <Film size={16} strokeWidth={1.75} />
+                </span>
+                <span className="roll-opt-row-copy">
+                  <strong>Contact sheet</strong>
+                  <small>{stock.name} · {t.capture.frameCounter(activeRoll.frameIds.length, activeRoll.frameLimit)}</small>
+                </span>
+                <ChevronRight size={15} strokeWidth={1.85} className="roll-opt-chevron" aria-hidden="true" />
               </button>
-            )}
-            <button type="button" onClick={() => { setOptions(false); onOpenContactSheet(); }}>
-              <span>Contact sheet</span><span>{stock.name} · {t.capture.frameCounter(activeRoll.frameIds.length, activeRoll.frameLimit)}</span>
-            </button>
-            {parkedRolls.map((roll) => (
-              <button type="button" key={roll.id} onClick={() => { setOptions(false); onResumeParkedRoll(roll.stock); }}>
-                <span>Resume {getFilmStock(roll.stock).name}</span><span>{roll.frameIds.length}/{roll.frameLimit}</span>
-              </button>
-            ))}
+
+              {parkedRolls.map((roll) => (
+                <button
+                  type="button"
+                  key={roll.id}
+                  className="roll-opt-row"
+                  onClick={() => {
+                    setOptions(false);
+                    void triggerSelectionHaptic();
+                    onResumeParkedRoll(roll.stock);
+                  }}
+                >
+                  <span className="roll-opt-row-icon" aria-hidden="true">
+                    <Layers2 size={15} strokeWidth={1.75} />
+                  </span>
+                  <span className="roll-opt-row-copy">
+                    <strong>Resume {getFilmStock(roll.stock).name}</strong>
+                    <small>{roll.frameIds.length}/{roll.frameLimit} frames</small>
+                  </span>
+                  <ChevronRight size={15} strokeWidth={1.85} className="roll-opt-chevron" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
           </div>
         </GlassSheet>
       )}

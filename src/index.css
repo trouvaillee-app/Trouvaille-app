@@ -5179,47 +5179,274 @@ html.native-preview-active .capture-preview {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45);
 }
 
-/* Photos sheet header Done (N) pill & multi-photo selection badges */
+/* GlassSheet inline header actions (prevents Done/Close overlap) */
+.glass-sheet-header {
+  min-width: 0;
+}
+.glass-sheet-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* Compose Media Sheet — Solid Liquid Glass, clean header & spatial alignment */
+.compose-photos-sheet {
+  --glass-base: rgba(16, 20, 28, 0.92);
+  --glass-blur: 32px;
+  max-height: min(calc(100dvh - var(--top-inset) - var(--bottom-inset) - 48px), 680px);
+  border-radius: 28px;
+}
 .compose-photos-sheet .glass-sheet-content {
   position: relative;
   display: flex;
   flex-direction: column;
+  max-height: min(calc(100dvh - var(--top-inset) - var(--bottom-inset) - 48px), 680px);
   padding: 0;
   overflow: hidden;
 }
 .compose-photos-sheet .glass-sheet-content > header {
   flex: none;
-  padding: 16px 18px 10px;
-}
-.compose-photos-has-done .glass-sheet-content > header {
-  padding-right: 164px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 .compose-photos-done-pill {
-  position: absolute;
-  top: 19px;
-  right: 68px;
-  z-index: 3;
-  height: 38px;
-  padding: 0 15px;
+  height: 36px;
+  padding: 0 14px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
+  flex: none;
   background: linear-gradient(180deg, #ffffff 0%, #edeae3 100%);
   color: #0b0c0f;
-  font: 600 13px/1 var(--font-ui);
+  font: 620 13px/1 var(--font-ui);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
   white-space: nowrap;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34), inset 0 1px 0 #ffffff;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32), inset 0 1px 0 #ffffff;
 }
 .compose-photos-sheet-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 18px 18px;
+  padding: 12px 18px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.compose-photos-sheet-body > .mt-2,
+.compose-photos-sheet-body > .mt-3 {
+  margin-top: 0;
+}
+.compose-photos-sheet .compose-reframe-hint {
+  margin-top: 0;
+  padding: 9px 12px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.compose-photos-sheet .compose-import-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 0;
+}
+.compose-photos-sheet .compose-import-row > button {
+  min-height: 44px;
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.05) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  font: 550 13px/1 var(--font-ui);
+}
+.compose-photos-sheet .compose-roll-grid {
+  gap: 7px;
+}
+.compose-photos-sheet .compose-roll-grid button {
+  border-radius: 10px;
+}
+
+/* Gallery Roll Options — Spatial Apple Style & Solid Liquid Glass (Dark + Light) */
+.roll-options-sheet {
+  --glass-base: rgba(16, 20, 28, 0.93);
+  --glass-blur: 32px;
+  border-radius: 28px;
+}
+.roll-options-sheet.glass-sheet-light {
+  --glass-base: rgba(244, 246, 250, 0.94);
+  --glass-blur: 32px;
+}
+.roll-options-sheet .glass-sheet-content {
+  padding: 16px 18px 20px;
+}
+.roll-options-sheet .glass-sheet-content > header {
+  padding-bottom: 12px;
+}
+.roll-opt-stack {
+  display: grid;
+  gap: 12px;
+}
+.roll-opt-segment {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+.roll-opt-segment > button {
+  min-height: 36px;
+  border-radius: 12px;
+  font: 560 13px/1 var(--font-ui);
+  letter-spacing: -0.01em;
+  color: rgba(246, 245, 242, 0.68);
+  transition: background 160ms ease, color 160ms ease, box-shadow 160ms ease, transform 140ms var(--spring);
+}
+.roll-opt-segment > button[aria-pressed="true"] {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.13) 100%);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+.roll-opt-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 8px;
+}
+.roll-opt-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 78px;
+  padding: 12px 10px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.045) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  color: #fffdf8;
+  transition: transform 140ms var(--spring), background 150ms ease;
+}
+.roll-opt-tile:active {
+  transform: scale(0.96);
+}
+.roll-opt-tile-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.roll-opt-tile-label {
+  font: 550 12.5px/1.15 var(--font-ui);
+  letter-spacing: -0.01em;
+  text-align: center;
+}
+.roll-opt-group {
+  border-radius: 18px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+}
+.roll-opt-row {
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  color: #fffdf8;
+  transition: background 140ms ease;
+}
+.roll-opt-row + .roll-opt-row {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.roll-opt-row:active {
+  background: rgba(255, 255, 255, 0.08);
+}
+.roll-opt-row-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.roll-opt-row-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.roll-opt-row-copy strong {
+  font: 560 14px/1.2 var(--font-ui);
+  letter-spacing: -0.01em;
+}
+.roll-opt-row-copy small {
+  font: 500 11.5px/1.2 var(--font-ui);
+  color: rgba(246, 245, 242, 0.62);
+  font-variant-numeric: tabular-nums;
+}
+.roll-opt-chevron {
+  flex: none;
+  color: rgba(246, 245, 242, 0.45);
+}
+
+/* Light appearance overrides for Spatial Roll Options */
+.glass-sheet-light .roll-opt-segment {
+  background: rgba(15, 20, 32, 0.06);
+  border-color: rgba(15, 20, 32, 0.09);
+  box-shadow: inset 0 1px 2px rgba(15, 20, 32, 0.07);
+}
+.glass-sheet-light .roll-opt-segment > button {
+  color: rgba(18, 19, 22, 0.62);
+}
+.glass-sheet-light .roll-opt-segment > button[aria-pressed="true"] {
+  background: #ffffff;
+  color: #121316;
+  box-shadow: 0 2px 8px rgba(15, 20, 32, 0.10), inset 0 0 0 1px rgba(15, 20, 32, 0.06);
+}
+.glass-sheet-light .roll-opt-tile {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(240, 243, 248, 0.78) 100%);
+  border-color: rgba(15, 20, 32, 0.10);
+  box-shadow: 0 2px 8px rgba(15, 20, 32, 0.06), inset 0 1px 0 #ffffff;
+  color: #121316;
+}
+.glass-sheet-light .roll-opt-tile-icon,
+.glass-sheet-light .roll-opt-row-icon {
+  background: rgba(15, 20, 32, 0.06);
+  border-color: rgba(15, 20, 32, 0.08);
+  color: #121316;
+}
+.glass-sheet-light .roll-opt-group {
+  background: rgba(255, 255, 255, 0.76);
+  border-color: rgba(15, 20, 32, 0.10);
+}
+.glass-sheet-light .roll-opt-row {
+  color: #121316;
+}
+.glass-sheet-light .roll-opt-row + .roll-opt-row {
+  border-top-color: rgba(15, 20, 32, 0.08);
+}
+.glass-sheet-light .roll-opt-row-copy small {
+  color: rgba(18, 19, 22, 0.58);
+}
+.glass-sheet-light .roll-opt-chevron {
+  color: rgba(18, 19, 22, 0.40);
 }
 .compose-capacity-badge {
   display: inline-flex;

@@ -62,8 +62,33 @@ function isDirectUrl(value: string): boolean {
     value.startsWith("http://") ||
     value.startsWith("https://") ||
     value.startsWith("capacitor://") ||
+    value.startsWith("trouvaille-cam://") ||
     value.startsWith("data:")
   );
+}
+
+export function extractNativeMediaRelativePath(
+  raw?: string,
+): { folder: "videos" | "pieces"; filename: string } | null {
+  if (!raw) return null;
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    decoded = raw;
+  }
+  const match = decoded.match(/(?:^|\/)(?:Documents\/)?(videos|pieces)\/([^/?#]+)(?:[?#].*)?$/i);
+  if (!match) return null;
+  const folder = match[1].toLowerCase() as "videos" | "pieces";
+  const filename = match[2];
+  if (!filename || filename === "." || filename === "..") return null;
+  return { folder, filename };
+}
+
+export function toNativeIosMediaUrl(raw?: string): string | null {
+  const rel = extractNativeMediaRelativePath(raw);
+  if (!rel) return null;
+  return `trouvaille-cam://media/${rel.folder}/${encodeURIComponent(rel.filename)}`;
 }
 
 export async function saveWebVideoBlob(id: string, blob: Blob): Promise<string> {
@@ -99,6 +124,16 @@ export async function resolveVideoPlaybackUrl(
   videoFilePath?: string,
 ): Promise<{ url: string | null; revoke?: () => void }> {
   const isNative = Capacitor.isNativePlatform();
+  const isNativeIos = isNative && Capacitor.getPlatform() === "ios";
+
+  // On native iOS, serve Documents/(videos|pieces) through trouvaille-cam://media/ so
+  // WKURLSchemeHandler provides RFC-7233 206 byte ranges and survives TestFlight UUID rotation.
+  if (isNativeIos) {
+    const mediaUrl = toNativeIosMediaUrl(videoFilePath) ?? toNativeIosMediaUrl(videoUri);
+    if (mediaUrl) {
+      return { url: mediaUrl };
+    }
+  }
 
   if (isNative && videoFilePath) {
     return {
@@ -230,7 +265,11 @@ export async function extractVideoPosterAndMeta(
   video.muted = true;
   video.playsInline = true;
   video.preload = "auto";
-  if (url.startsWith("http://") || url.startsWith("https://")) {
+  if (
+    url.startsWith("http://") ||
+    url.startsWith("https://") ||
+    url.startsWith("trouvaille-cam://")
+  ) {
     video.crossOrigin = "anonymous";
   }
 

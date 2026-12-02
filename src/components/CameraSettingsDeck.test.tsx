@@ -55,9 +55,6 @@ function renderDeck(overrides: Partial<Parameters<typeof CameraSettingsDeck>[0]>
         onChangeBloom={vi.fn()}
         onChangeVignette={vi.fn()}
         onChangeContrast={vi.fn()}
-        stampDate="2026-12-02T00:00:00.000Z"
-        cameraDateStamp={{ dateStamp: true, dateStyle: "dot", dateColor: "amber", datePosition: "bottom-right" }}
-        onChangeDateStamp={vi.fn()}
         mirrorCamera
         onToggleMirror={vi.fn()}
         doubleExposure={false}
@@ -115,16 +112,14 @@ function clickButton(container: HTMLElement, matcher: RegExp | string) {
 }
 
 describe("CameraSettingsDeck", () => {
-  it("renders Stamp tab in embedded mode without duplicating the Date Stamp header", () => {
+  it("omits the redundant Stamp tab from the camera settings rail", () => {
     const host = renderDeck();
-    clickButton(host, "Stamp");
-
-    const stampDial = host.querySelector(".stamp-dial");
-    expect(stampDial).not.toBeNull();
-    expect(stampDial?.hasAttribute("data-embedded")).toBe(true);
-    expect(host.querySelector(".stamp-dial-header")).toBeNull();
-    expect(host.querySelector('[aria-label="Date stamp color"]')?.querySelectorAll("button")).toHaveLength(5);
-    expect(host.querySelector('[aria-label="Date stamp placement"]')?.querySelectorAll("button")).toHaveLength(5);
+    const railLabels = Array.from(host.querySelectorAll(".settings-mode-rail button")).map((b) =>
+      (b.textContent ?? "").trim(),
+    );
+    expect(railLabels).not.toContain("Stamp");
+    expect(railLabels).toEqual(["WB", "EV", "Timer", "Guides", "Tune", "Prefs"]);
+    expect(host.querySelector(".stamp-dial")).toBeNull();
   });
 
   it("exposes Zero-Friction Purist Roll, Auto-Save, Export Format, and SuperRAW controls in Prefs", () => {

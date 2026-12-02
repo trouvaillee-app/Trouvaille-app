@@ -540,7 +540,11 @@ private final class CameraFrameBufferStore {
   }
 
   private let lock = NSLock()
+  private let snapshotCIContext = CIContext(options: [.useSoftwareRenderer: false, .cacheIntermediates: false])
   private var latestJpeg: Data?
+  private var latestPixelBuffer: CVPixelBuffer?
+  private var latestPreviewMirror = false
+  private var latestPreviewZoom: CGFloat = 1.0
   private var latestSeq = 0
   private var latestWidth = 0
   private var latestHeight = 0
@@ -548,6 +552,62 @@ private final class CameraFrameBufferStore {
   private var latestFront = false
   private var photos: [String: StoredPhoto] = [:]
   private var photoOrder: [String] = []
+
+  func updateLivePixelBuffer(_ pixelBuffer: CVPixelBuffer, mirror: Bool, zoom: CGFloat) {
+    lock.lock()
+    latestPixelBuffer = pixelBuffer
+    latestPreviewMirror = mirror
+    latestPreviewZoom = zoom
+    lock.unlock()
+  }
+
+  func makeSnapshotJpeg(maxEdge: CGFloat = 360) -> Data? {
+    lock.lock()
+    let pb = latestPixelBuffer
+    let mirror = latestPreviewMirror
+    let zoom = latestPreviewZoom
+    let fallbackJpeg = latestJpeg
+    lock.unlock()
+
+    if let pb {
+      var img = CIImage(cvPixelBuffer: pb)
+      if mirror {
+        img = img.transformed(
+          by: CGAffineTransform(scaleX: -1, y: 1).translatedBy(x: -img.extent.width, y: 0)
+        )
+      }
+      if zoom > 1.01 {
+        let ext = img.extent
+        let cropW = ext.width / zoom
+        let cropH = ext.height / zoom
+        let cropRect = CGRect(
+          x: ext.minX + (ext.width - cropW) * 0.5,
+          y: ext.minY + (ext.height - cropH) * 0.5,
+          width: cropW,
+          height: cropH
+        )
+        img = img.cropped(to: cropRect)
+          .transformed(by: CGAffineTransform(translationX: -cropRect.minX, y: -cropRect.minY))
+      }
+      let ext = img.extent
+      let maxDim = max(ext.width, ext.height)
+      if maxDim > maxEdge, maxDim > 1 {
+        let scale = maxEdge / maxDim
+        img = img.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+      }
+      let cs = CGColorSpace(name: CGColorSpace.displayP3)
+        ?? CGColorSpace(name: CGColorSpace.sRGB)
+        ?? CGColorSpaceCreateDeviceRGB()
+      if let data = snapshotCIContext.jpegRepresentation(
+        of: img,
+        colorSpace: cs,
+        options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.84]
+      ) {
+        return data
+      }
+    }
+    return fallbackJpeg
+  }
 
   func updateFrame(jpeg: Data, width: Int, height: Int, zoom: Double, front: Bool) {
     lock.lock()
@@ -564,6 +624,7 @@ private final class CameraFrameBufferStore {
     lock.lock()
     defer { lock.unlock() }
     latestJpeg = nil
+    latestPixelBuffer = nil
     latestSeq &+= 1
     latestWidth = 0
     latestHeight = 0
@@ -604,6 +665,198 @@ private final class CameraFrameBufferStore {
 }
 
 final class TrouvailleCameraFrameSchemeHandler: NSObject, WKURLSchemeHandler {
+  private let mediaQueue = DispatchQueue(label: "com.trouvaille.media-scheme", qos: .userInitiated, attributes: .concurrent)
+  private let taskLock = NSLock()
+  private var stoppedTaskIds = Set<ObjectIdentifier>()
+
+  private func isTaskStopped(_ task: WKURLSchemeTask) -> Bool {
+    taskLock.lock()
+    defer { taskLock.unlock() }
+    return stoppedTaskIds.contains(ObjectIdentifier(task))
+  }
+
+  private func clearTaskStopped(_ task: WKURLSchemeTask) {
+    taskLock.lock()
+    stoppedTaskIds.remove(ObjectIdentifier(task))
+    taskLock.unlock()
+  }
+
+  private func mediaMimeType(for ext: String) -> String {
+    switch ext.lowercased() {
+    case "mp4", "m4v": return "video/mp4"
+    case "mov": return "video/quicktime"
+    case "webm": return "video/webm"
+    case "heic", "heif": return "image/heic"
+    case "png": return "image/png"
+    case "jpg", "jpeg": return "image/jpeg"
+    default:
+      if let uti = UTType(filenameExtension: ext), let mime = uti.preferredMIMEType {
+        return mime
+      }
+      return "application/octet-stream"
+    }
+  }
+
+  private func handleMediaRequest(_ urlSchemeTask: WKURLSchemeTask, url: URL) {
+    let segments = url.pathComponents.filter { $0 != "/" }
+    guard segments.count == 2 else {
+      respondEmpty(urlSchemeTask, url: url, statusCode: 400)
+      return
+    }
+    let folder = segments[0].lowercased()
+    guard folder == "videos" || folder == "pieces" || folder == "photos" else {
+      respondEmpty(urlSchemeTask, url: url, statusCode: 403)
+      return
+    }
+    let rawName = segments[1].removingPercentEncoding ?? segments[1]
+    let safeName = URL(fileURLWithPath: rawName).lastPathComponent
+    guard !safeName.isEmpty, safeName != ".", safeName != "..", safeName == rawName else {
+      respondEmpty(urlSchemeTask, url: url, statusCode: 400)
+      return
+    }
+    guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+      respondEmpty(urlSchemeTask, url: url, statusCode: 500)
+      return
+    }
+    let fileURL = docs.appendingPathComponent(folder, isDirectory: true).appendingPathComponent(safeName)
+    let method = (urlSchemeTask.request.httpMethod ?? "GET").uppercased()
+    let rangeHeader = urlSchemeTask.request.value(forHTTPHeaderField: "Range")
+
+    mediaQueue.async { [weak self] in
+      guard let self else { return }
+      if self.isTaskStopped(urlSchemeTask) {
+        self.clearTaskStopped(urlSchemeTask)
+        return
+      }
+      guard FileManager.default.fileExists(atPath: fileURL.path),
+            let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+            let fileSizeNum = attrs[.size] as? NSNumber else {
+        DispatchQueue.main.async {
+          defer { self.clearTaskStopped(urlSchemeTask) }
+          guard !self.isTaskStopped(urlSchemeTask) else { return }
+          self.respondEmpty(urlSchemeTask, url: url, statusCode: 404)
+        }
+        return
+      }
+
+      let totalSize = fileSizeNum.int64Value
+      let mimeType = self.mediaMimeType(for: fileURL.pathExtension)
+      var headers: [String: String] = [
+        "Content-Type": mimeType,
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "no-cache",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+        "Access-Control-Allow-Headers": "Range, If-None-Match",
+        "Access-Control-Expose-Headers": "Content-Range, Accept-Ranges, Content-Length",
+      ]
+
+      if method == "HEAD" {
+        headers["Content-Length"] = String(totalSize)
+        DispatchQueue.main.async {
+          defer { self.clearTaskStopped(urlSchemeTask) }
+          guard !self.isTaskStopped(urlSchemeTask) else { return }
+          if let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) {
+            urlSchemeTask.didReceive(resp)
+            urlSchemeTask.didFinish()
+          }
+        }
+        return
+      }
+
+      if totalSize <= 0 {
+        headers["Content-Length"] = "0"
+        DispatchQueue.main.async {
+          defer { self.clearTaskStopped(urlSchemeTask) }
+          guard !self.isTaskStopped(urlSchemeTask) else { return }
+          if let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) {
+            urlSchemeTask.didReceive(resp)
+            urlSchemeTask.didFinish()
+          }
+        }
+        return
+      }
+
+      var statusCode = 200
+      var fromRange: Int64 = 0
+      var toRange: Int64 = totalSize - 1
+
+      if let rangeHeader, rangeHeader.lowercased().hasPrefix("bytes=") {
+        let spec = String(rangeHeader.dropFirst(6)).split(separator: ",").first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
+        let parts = spec.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+        if parts.count == 2 {
+          if parts[0].isEmpty, let suffixLen = Int64(parts[1]), suffixLen > 0 {
+            fromRange = max(0, totalSize - suffixLen)
+            toRange = totalSize - 1
+            statusCode = 206
+          } else if let parsedFrom = Int64(parts[0]) {
+            fromRange = parsedFrom
+            if !parts[1].isEmpty, let parsedTo = Int64(parts[1]) {
+              toRange = min(parsedTo, totalSize - 1)
+            } else {
+              // Cap open-ended Range reads to 2 MB so AVPlayer streams smoothly without large RAM spikes.
+              toRange = min(totalSize - 1, fromRange + 2_097_151)
+            }
+            statusCode = 206
+          }
+        }
+        if statusCode == 206 && (fromRange < 0 || fromRange >= totalSize || toRange < fromRange) {
+          headers["Content-Range"] = "bytes */\(totalSize)"
+          headers["Content-Length"] = "0"
+          DispatchQueue.main.async {
+            defer { self.clearTaskStopped(urlSchemeTask) }
+            guard !self.isTaskStopped(urlSchemeTask) else { return }
+            if let resp = HTTPURLResponse(url: url, statusCode: 416, httpVersion: "HTTP/1.1", headerFields: headers) {
+              urlSchemeTask.didReceive(resp)
+              urlSchemeTask.didFinish()
+            }
+          }
+          return
+        }
+      }
+
+      let length = Int(toRange - fromRange + 1)
+      do {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(fromRange))
+        let chunk = handle.readData(ofLength: length)
+        let actualEnd = fromRange + Int64(max(0, chunk.count - 1))
+        headers["Content-Length"] = String(chunk.count)
+        if statusCode == 206 {
+          headers["Content-Range"] = "bytes \(fromRange)-\(actualEnd)/\(totalSize)"
+        }
+        DispatchQueue.main.async {
+          defer { self.clearTaskStopped(urlSchemeTask) }
+          guard !self.isTaskStopped(urlSchemeTask) else { return }
+          if let resp = HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: "HTTP/1.1", headerFields: headers) {
+            urlSchemeTask.didReceive(resp)
+            if !chunk.isEmpty {
+              urlSchemeTask.didReceive(chunk)
+            }
+            urlSchemeTask.didFinish()
+          }
+        }
+      } catch {
+        DispatchQueue.main.async {
+          defer { self.clearTaskStopped(urlSchemeTask) }
+          guard !self.isTaskStopped(urlSchemeTask) else { return }
+          urlSchemeTask.didFailWithError(error)
+        }
+      }
+    }
+  }
+
+  private func respondEmpty(_ urlSchemeTask: WKURLSchemeTask, url: URL, statusCode: Int) {
+    let headers = ["Access-Control-Allow-Origin": "*", "Cache-Control": "no-store"]
+    if let resp = HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: "HTTP/1.1", headerFields: headers) {
+      urlSchemeTask.didReceive(resp)
+      urlSchemeTask.didFinish()
+    } else {
+      urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
+    }
+  }
+
   func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
     guard let url = urlSchemeTask.request.url else {
       urlSchemeTask.didFailWithError(URLError(.badURL))
@@ -613,8 +866,9 @@ final class TrouvailleCameraFrameSchemeHandler: NSObject, WKURLSchemeHandler {
     if urlSchemeTask.request.httpMethod?.uppercased() == "OPTIONS" {
       let headers = [
         "Access-Control-Allow-Origin": "*",
-        "Access-Control-Methods": "GET, OPTIONS",
-        "Access-Control-Headers": "If-None-Match",
+        "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+        "Access-Control-Allow-Headers": "Range, If-None-Match",
+        "Access-Control-Expose-Headers": "Content-Range, Accept-Ranges, Content-Length",
       ]
       if let resp = HTTPURLResponse(url: url, statusCode: 204, httpVersion: "HTTP/1.1", headerFields: headers) {
         urlSchemeTask.didReceive(resp)
@@ -625,15 +879,15 @@ final class TrouvailleCameraFrameSchemeHandler: NSObject, WKURLSchemeHandler {
       return
     }
 
+    if url.host == "media" {
+      handleMediaRequest(urlSchemeTask, url: url)
+      return
+    }
+
     if url.host == "photo" {
       let id = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
       guard let stored = CameraFrameBufferStore.shared.takePhoto(id: id) else {
-        if let resp = HTTPURLResponse(url: url, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: ["Access-Control-Allow-Origin": "*"]) {
-          urlSchemeTask.didReceive(resp)
-          urlSchemeTask.didFinish()
-        } else {
-          urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
-        }
+        respondEmpty(urlSchemeTask, url: url, statusCode: 404)
         return
       }
       let headers = [
@@ -645,6 +899,25 @@ final class TrouvailleCameraFrameSchemeHandler: NSObject, WKURLSchemeHandler {
       if let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) {
         urlSchemeTask.didReceive(resp)
         urlSchemeTask.didReceive(stored.data)
+        urlSchemeTask.didFinish()
+      }
+      return
+    }
+
+    if url.host == "frame", url.path == "/snapshot" {
+      guard let jpeg = CameraFrameBufferStore.shared.makeSnapshotJpeg(maxEdge: 360) else {
+        respondEmpty(urlSchemeTask, url: url, statusCode: 204)
+        return
+      }
+      let headers = [
+        "Content-Type": "image/jpeg",
+        "Content-Length": String(jpeg.count),
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*",
+      ]
+      if let resp = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) {
+        urlSchemeTask.didReceive(resp)
+        urlSchemeTask.didReceive(jpeg)
         urlSchemeTask.didFinish()
       }
       return
@@ -690,7 +963,9 @@ final class TrouvailleCameraFrameSchemeHandler: NSObject, WKURLSchemeHandler {
   }
 
   func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
-    // Synchronous in-memory responses finish immediately.
+    taskLock.lock()
+    stoppedTaskIds.insert(ObjectIdentifier(urlSchemeTask))
+    taskLock.unlock()
   }
 }
 
@@ -2558,6 +2833,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
     if let layer, pixelSize.width > 1, pixelSize.height > 1 {
       guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+      CameraFrameBufferStore.shared.updateLivePixelBuffer(pixelBuffer, mirror: mirror, zoom: zoom)
 
       // Primary 60fps Zero-Copy Metal Compute Pipeline (Display P3 / rgba16Float)
       if let pipeline = metalFilmPipeline,
@@ -4417,18 +4693,53 @@ private func trouvailleDocumentsSubdir(_ name: String) throws -> URL {
   return dir
 }
 
+private func trouvailleRebaseDocumentsURLIfStale(_ url: URL) -> URL {
+  if FileManager.default.fileExists(atPath: url.path) {
+    return url
+  }
+  guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+    return url
+  }
+  let comps = url.pathComponents
+  for folder in ["videos", "pieces", "photos"] {
+    if let idx = comps.lastIndex(of: folder), idx + 1 < comps.count {
+      let name = comps[idx + 1]
+      if !name.isEmpty, name != ".", name != ".." {
+        let rebased = docs.appendingPathComponent(folder, isDirectory: true).appendingPathComponent(name)
+        if FileManager.default.fileExists(atPath: rebased.path) {
+          return rebased
+        }
+      }
+    }
+  }
+  return url
+}
+
 private func trouvailleResolveLocalFileURL(_ raw: String) -> URL? {
   let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
   guard !trimmed.isEmpty else { return nil }
+  if trimmed.hasPrefix("trouvaille-cam://media/"),
+     let parsed = URL(string: trimmed),
+     let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+    let segs = parsed.pathComponents.filter { $0 != "/" }
+    if segs.count == 2 {
+      let folder = segs[0].lowercased()
+      let name = (segs[1].removingPercentEncoding ?? segs[1])
+      let safe = URL(fileURLWithPath: name).lastPathComponent
+      if (folder == "videos" || folder == "pieces" || folder == "photos"), safe == name, !safe.isEmpty {
+        return docs.appendingPathComponent(folder, isDirectory: true).appendingPathComponent(safe)
+      }
+    }
+  }
   if let range = trimmed.range(of: "/_capacitor_file_") {
     let encodedPath = String(trimmed[range.upperBound...])
     let decoded = encodedPath.removingPercentEncoding ?? encodedPath
-    return URL(fileURLWithPath: decoded)
+    return trouvailleRebaseDocumentsURLIfStale(URL(fileURLWithPath: decoded))
   }
   if trimmed.hasPrefix("file://"), let url = URL(string: trimmed) {
-    return url
+    return trouvailleRebaseDocumentsURLIfStale(url)
   }
-  return URL(fileURLWithPath: trimmed)
+  return trouvailleRebaseDocumentsURLIfStale(URL(fileURLWithPath: trimmed))
 }
 
 private func trouvailleSnapCadenceFps(_ rawFps: Double) -> Int {

@@ -1204,9 +1204,24 @@ export function CaptureScreen({
     }
   }, [videoMode, usingNative]);
 
-  const snapshotLookScene = () => {
+  const snapshotInFlightRef = useRef(false);
+  const snapshotLookScene = useCallback(() => {
+    if (!live) return;
+    if (nativePreviewActiveRef.current) {
+      if (snapshotInFlightRef.current) return;
+      snapshotInFlightRef.current = true;
+      void fetchNativeAsDataUrl(`trouvaille-cam://frame/snapshot?t=${Date.now()}`)
+        .then((url) => {
+          if (url) setOpticPreviewUrl(url);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          snapshotInFlightRef.current = false;
+        });
+      return;
+    }
     const scene = rawViewfinder.current;
-    if (!live || !scene) return;
+    if (!scene) return;
     const { canvas, frame } = scene;
     const thumbnail = document.createElement("canvas");
     const scale = Math.min(1, 360 / Math.max(frame.width, frame.height));
@@ -1216,7 +1231,16 @@ export function CaptureScreen({
     if (!ctx) return;
     ctx.drawImage(canvas, frame.x, frame.y, frame.width, frame.height, 0, 0, thumbnail.width, thumbnail.height);
     setOpticPreviewUrl(thumbnail.toDataURL("image/jpeg", .86));
-  };
+  }, [live]);
+
+  useEffect(() => {
+    if (!live) return;
+    const delayMs = panel === "film" ? 90 : 320;
+    const timer = window.setTimeout(() => {
+      snapshotLookScene();
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [live, nativePreviewActive, facing, panel, snapshotLookScene]);
 
   const cancelCountdown = useCallback(() => {
     window.clearInterval(shutterTimer.current);
@@ -2557,11 +2581,6 @@ export function CaptureScreen({
               onChangeBloom={setBloomOverride}
               onChangeVignette={setVignetteOverride}
               onChangeContrast={setContrastOverride}
-              stampDate={stampDate}
-              customStampDateActive={Boolean(customStampDate)}
-              cameraDateStamp={cameraDateStamp}
-              onChangeDateStamp={onChangeDateStamp}
-              onChangeStampDate={setCustomStampDate}
               mirrorCamera={mirrorCamera}
               onToggleMirror={(val) => onToggleMirror?.(val)}
               doubleExposure={doubleExposure}

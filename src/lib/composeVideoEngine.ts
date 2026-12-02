@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import type {
   PhotoCropOffset,
   RollPhotoItem,
@@ -237,13 +238,50 @@ async function seekVideoSafely(
   await seeked;
 }
 
+let decoderHostEl: HTMLDivElement | null = null;
+
+function mountDecoderVideo(video: HTMLVideoElement): void {
+  if (typeof document === "undefined" || !document.body) return;
+  if (!decoderHostEl || !decoderHostEl.isConnected) {
+    const host = document.createElement("div");
+    host.setAttribute("aria-hidden", "true");
+    host.setAttribute("data-compose-video-host", "");
+    Object.assign(host.style, {
+      position: "fixed",
+      top: "0",
+      left: "0",
+      width: "16px",
+      height: "16px",
+      opacity: "0.01",
+      pointerEvents: "none",
+      overflow: "hidden",
+      zIndex: "0",
+    });
+    document.body.appendChild(host);
+    decoderHostEl = host;
+  }
+  Object.assign(video.style, {
+    width: "16px",
+    height: "16px",
+    display: "block",
+  });
+  video.tabIndex = -1;
+  video.setAttribute("aria-hidden", "true");
+  decoderHostEl.appendChild(video);
+}
+
 function disposeVideoElement(video: HTMLVideoElement, revoke?: () => void): void {
   try {
     video.pause();
     video.removeAttribute("src");
     video.load();
+    video.remove();
   } catch {
     // Ignore teardown errors on detached elements.
+  }
+  if (decoderHostEl && decoderHostEl.childElementCount === 0) {
+    decoderHostEl.remove();
+    decoderHostEl = null;
   }
   revoke?.();
 }
@@ -590,9 +628,14 @@ export class ComposeVideoSession {
         video.setAttribute("webkit-playsinline", "");
         video.preload = "auto";
         video.loop = false;
-        if (resolved.url.startsWith("http://") || resolved.url.startsWith("https://")) {
+        if (
+          resolved.url.startsWith("http://") ||
+          resolved.url.startsWith("https://") ||
+          resolved.url.startsWith("trouvaille-cam://")
+        ) {
           video.crossOrigin = "anonymous";
         }
+        mountDecoderVideo(video);
 
         const entry: DecoderEntry = {
           photoId: photo.id,
@@ -604,8 +647,11 @@ export class ComposeVideoSession {
         };
         this.decoders.set(photo.id, entry);
 
+        let triedFallback = false;
+        let initialized = false;
         const onLoaded = () => {
-          if (this.disposed || this.decoders.get(photo.id) !== entry) return;
+          if (initialized || this.disposed || this.decoders.get(photo.id) !== entry) return;
+          initialized = true;
           entry.ready = true;
           const { trimStart, trimEnd } = getClipTrimBounds(photo);
           const target = loopTimeForClip(this.currentTime, trimStart, trimEnd);
@@ -615,7 +661,21 @@ export class ComposeVideoSession {
             void this.renderTickNow();
           });
         };
+        const onError = () => {
+          if (this.disposed || this.decoders.get(photo.id) !== entry) return;
+          if (!triedFallback && video.src.startsWith("trouvaille-cam://media/") && photo.videoFilePath) {
+            triedFallback = true;
+            const fallbackUrl = Capacitor.convertFileSrc(photo.videoFilePath);
+            if (fallbackUrl && fallbackUrl !== video.src) {
+              video.removeAttribute("crossorigin");
+              video.src = fallbackUrl;
+              video.load();
+            }
+          }
+        };
         video.addEventListener("loadeddata", onLoaded, { once: true });
+        video.addEventListener("canplay", onLoaded, { once: true });
+        video.addEventListener("error", onError);
         video.src = resolved.url;
         video.load();
       }),
@@ -916,7 +976,11 @@ export async function exportComposedVideo(
         video.muted = true;
         video.playsInline = true;
         video.preload = "auto";
-        if (resolved.url.startsWith("http://") || resolved.url.startsWith("https://")) {
+        if (
+          resolved.url.startsWith("http://") ||
+          resolved.url.startsWith("https://") ||
+          resolved.url.startsWith("trouvaille-cam://")
+        ) {
           video.crossOrigin = "anonymous";
         }
         decoders.set(photo.id, {

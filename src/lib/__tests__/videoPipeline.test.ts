@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RollPhotoItem } from "@/types";
 import { createDefaultRecipe } from "../filmStocks";
@@ -5,12 +6,18 @@ import { CAMERA_FRAME_PRESETS, getAllowedAspects } from "../framePresets";
 import {
   buildAudioPlan,
   collectUniqueVideos,
+  ComposeVideoSession,
   computeComposedDuration,
   getClipTrimBounds,
   loopTimeForClip,
   MAX_COMPOSED_VIDEO_DURATION_SEC,
   MAX_UNIQUE_VIDEOS_PER_PIECE,
 } from "../composeVideoEngine";
+import {
+  extractNativeMediaRelativePath,
+  resolveVideoPlaybackUrl,
+  toNativeIosMediaUrl,
+} from "../videoStorage";
 import {
   alignEvenDimension,
   computeComposedDimensions,
@@ -554,5 +561,67 @@ describe("videoPresets, videoExposure & cameraRecording cinema specs", () => {
       mimeType: "video/mp4;codecs=avc1.640028,mp4a.40.2",
       videoBitsPerSecond: 12_000_000,
     });
+  });
+
+  it("rebases stale iOS sandbox container video paths to trouvaille-cam://media/ for 206 Range streaming", async () => {
+    const staleAbs = "/var/mobile/Containers/Data/Application/OLD-BUILD-33-UUID/Documents/videos/clip-river.mp4";
+    const staleCap = "capacitor://localhost/_capacitor_file_/var/mobile/Containers/Data/Application/OLD-UUID/Documents/pieces/export%201.mp4";
+
+    expect(extractNativeMediaRelativePath(staleAbs)).toEqual({
+      folder: "videos",
+      filename: "clip-river.mp4",
+    });
+    expect(toNativeIosMediaUrl(staleCap)).toBe("trouvaille-cam://media/pieces/export%201.mp4");
+    expect(extractNativeMediaRelativePath("/etc/passwd")).toBeNull();
+
+    vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+    vi.spyOn(Capacitor, "getPlatform").mockReturnValue("ios");
+
+    const resolved = await resolveVideoPlaybackUrl(staleCap, staleAbs);
+    expect(resolved.url).toBe("trouvaille-cam://media/videos/clip-river.mp4");
+  });
+
+  it("mounts ComposeVideoSession <video> decoders inside DOM with crossOrigin for trouvaille-cam:// and cleans up on dispose", async () => {
+    vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+    vi.spyOn(Capacitor, "getPlatform").mockReturnValue("ios");
+
+    const canvas = document.createElement("canvas");
+    const vidPhoto = makeVideo("v_ios", { durationSec: 5 });
+    vidPhoto.videoFilePath = "/var/mobile/Containers/Data/Application/OLD-UUID/Documents/videos/river.mp4";
+    vidPhoto.videoUri = undefined;
+
+    const loadSpy = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+
+    const session = new ComposeVideoSession(
+      canvas,
+      {
+        layout: "sprocket-135",
+        aspect: "4:5",
+        photos: [vidPhoto],
+        title: "",
+        subtitle: "",
+        titleFont: "instrument-italic",
+        paperTone: "black",
+        showTitle: false,
+        showCredits: false,
+      },
+      { autoPlay: false },
+    );
+
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const host = document.querySelector("[data-compose-video-host]");
+    const videoEl = host?.querySelector("video");
+    expect(host).not.toBeNull();
+    expect(videoEl).not.toBeNull();
+    expect(videoEl?.crossOrigin).toBe("anonymous");
+    expect(videoEl?.getAttribute("src")).toBe("trouvaille-cam://media/videos/river.mp4");
+    expect(loadSpy).toHaveBeenCalled();
+
+    session.dispose();
+    expect(pauseSpy).toHaveBeenCalled();
+    expect(document.querySelector("[data-compose-video-host]")).toBeNull();
   });
 });

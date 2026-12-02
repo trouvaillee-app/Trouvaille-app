@@ -7,6 +7,7 @@ export function GlassSheet({
   children,
   placement = "bottom",
   appearance = "dark",
+  headerAction,
   footer,
   className = "",
 }: {
@@ -15,6 +16,7 @@ export function GlassSheet({
   children: ReactNode;
   placement?: "top" | "bottom";
   appearance?: "dark" | "light";
+  headerAction?: ReactNode;
   footer?: ReactNode;
   className?: string;
 }) {
@@ -40,16 +42,19 @@ export function GlassSheet({
       }}
     >
       <div className="glass-sheet-content">
-        <header className="flex items-center justify-between gap-3">
-          <h2 id={titleId} className="font-serif-title text-3xl">{title}</h2>
-          <button
-            type="button"
-            className={`${isLight ? "liquid-glass-light" : "liquid-glass"} liquid-circle`}
-            aria-label="Close"
-            onClick={onClose}
-          >
-            <X size={18} />
-          </button>
+        <header className="glass-sheet-header flex items-center justify-between gap-3">
+          <h2 id={titleId} className="font-serif-title text-3xl min-w-0 truncate">{title}</h2>
+          <div className="glass-sheet-header-actions">
+            {headerAction}
+            <button
+              type="button"
+              className={`${isLight ? "liquid-glass-light" : "liquid-glass"} liquid-circle`}
+              aria-label="Close"
+              onClick={onClose}
+            >
+              <X size={18} />
+            </button>
+          </div>
         </header>
         {footer ? <div className="glass-sheet-scroll">{children}</div> : children}
         {footer && <footer className="glass-sheet-footer">{footer}</footer>}
