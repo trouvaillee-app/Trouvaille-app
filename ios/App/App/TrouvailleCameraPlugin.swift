@@ -12,6 +12,7 @@ import Metal
 import MetalKit
 import Photos
 import PhotosUI
+import Security
 import simd
 import UIKit
 import UniformTypeIdentifiers
@@ -1267,6 +1268,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "pickVideo", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "saveVideoToLibrary", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "triggerMechanicalHaptic", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "getKeychainItem", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "setKeychainItem", returnType: CAPPluginReturnPromise),
   ]
 
   // Concurrency queues
@@ -4985,6 +4988,67 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         call.reject(errorMessage ?? "Failed to save video to Photos", "SAVE_FAILED")
       }
     }
+  }
+
+  // MARK: - Keychain Quota Ledger Persistence
+
+  private static let quotaKeychainService = "com.syntheticae.trouvaille.quota"
+
+  @objc func getKeychainItem(_ call: CAPPluginCall) {
+    guard let key = call.getString("key"), !key.isEmpty else {
+      call.reject("Missing key")
+      return
+    }
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: Self.quotaKeychainService,
+      kSecAttrAccount as String: key,
+      kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitOne,
+    ]
+    var result: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    if status == errSecSuccess,
+       let data = result as? Data,
+       let str = String(data: data, encoding: .utf8) {
+      call.resolve(["value": str])
+    } else {
+      call.resolve(["value": NSNull()])
+    }
+  }
+
+  @objc func setKeychainItem(_ call: CAPPluginCall) {
+    guard let key = call.getString("key"), !key.isEmpty else {
+      call.reject("Missing key")
+      return
+    }
+    let baseQuery: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: Self.quotaKeychainService,
+      kSecAttrAccount as String: key,
+    ]
+    let rawValue = call.getString("value") ?? ""
+    if rawValue.isEmpty {
+      SecItemDelete(baseQuery as CFDictionary)
+      call.resolve(["saved": true])
+      return
+    }
+    guard let data = rawValue.data(using: .utf8) else {
+      call.resolve(["saved": false])
+      return
+    }
+    let updateAttrs: [String: Any] = [
+      kSecValueData as String: data,
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+    ]
+    var status = SecItemUpdate(baseQuery as CFDictionary, updateAttrs as CFDictionary)
+    if status == errSecItemNotFound {
+      var addQuery = baseQuery
+      addQuery[kSecValueData as String] = data
+      addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+      status = SecItemAdd(addQuery as CFDictionary, nil)
+    }
+    call.resolve(["saved": status == errSecSuccess])
   }
 }
 

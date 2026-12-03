@@ -468,8 +468,10 @@ export async function deleteUserAccount(profile: CreatorProfile): Promise<boolea
 }
 
 const APP_CONFIG_STORAGE_KEY = "trouvaille_app_config_v1";
-const APP_CONFIG_TTL_MS = 12 * 60 * 60 * 1000;
+const APP_CONFIG_TTL_MS = 60 * 60 * 1000;
 const APP_CONFIG_TIMEOUT_MS = 3000;
+const ANON_DEVICE_STORAGE_KEY = "trouvaille_anon_device_v1";
+const FUNNEL_ONCE_STORAGE_KEY = "trouvaille_funnel_once_v1";
 
 export interface RemoteAppConfigEntry {
   key: string;
@@ -479,12 +481,211 @@ export interface RemoteAppConfigEntry {
 
 export type RemoteAppConfig = Record<string, RemoteAppConfigEntry>;
 
+export interface MonetizationPolicy {
+  mode: "open" | "metered";
+  exportQuotaEnabled: boolean;
+  guestDailyFreeExports: number;
+  initialFreeExports: number;
+  monthlyFreeExports: number;
+  foundingFreeExports: number;
+  foundingMaxBuild: number;
+}
+
+export const DEFAULT_MONETIZATION_POLICY: MonetizationPolicy = {
+  mode: "open",
+  exportQuotaEnabled: false,
+  guestDailyFreeExports: 3,
+  initialFreeExports: 5,
+  monthlyFreeExports: 2,
+  foundingFreeExports: 20,
+  foundingMaxBuild: 45,
+};
+
+export type FunnelEventName =
+  | "install"
+  | "first_capture"
+  | "first_export"
+  | "paywall_view"
+  | "trial_start"
+  | "paid";
+
+const ONE_TIME_FUNNEL_EVENTS = new Set<FunnelEventName>([
+  "install",
+  "first_capture",
+  "first_export",
+]);
+const firedOneTimeEventsMemory = new Set<FunnelEventName>();
+
 interface CachedRemoteAppConfig {
   syncedAt: number;
   config: RemoteAppConfig;
 }
 
 let inFlightAppConfigSync: Promise<RemoteAppConfig | null> | null = null;
+
+function clampPolicyInt(value: unknown, fallback: number, min: number, max: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, Math.floor(value)));
+}
+
+export function getMonetizationPolicy(config?: RemoteAppConfig | null): MonetizationPolicy {
+  const raw = config?.monetization_policy?.value;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...DEFAULT_MONETIZATION_POLICY };
+  }
+  const record = raw as Record<string, unknown>;
+  const rawEnabled = record.export_quota_enabled ?? record.exportQuotaEnabled;
+  const exportQuotaEnabled = typeof rawEnabled === "boolean"
+    ? rawEnabled
+    : record.mode === "metered"
+      ? true
+      : record.mode === "open"
+        ? false
+        : DEFAULT_MONETIZATION_POLICY.exportQuotaEnabled;
+  const mode: "open" | "metered" = exportQuotaEnabled ? "metered" : "open";
+
+  return {
+    mode,
+    exportQuotaEnabled,
+    guestDailyFreeExports: clampPolicyInt(
+      record.guest_daily_free_exports ?? record.guestDailyFreeExports,
+      DEFAULT_MONETIZATION_POLICY.guestDailyFreeExports,
+      0,
+      100,
+    ),
+    initialFreeExports: clampPolicyInt(
+      record.initial_free_exports ?? record.initialFreeExports,
+      DEFAULT_MONETIZATION_POLICY.initialFreeExports,
+      0,
+      500,
+    ),
+    monthlyFreeExports: clampPolicyInt(
+      record.monthly_free_exports ?? record.monthlyFreeExports,
+      DEFAULT_MONETIZATION_POLICY.monthlyFreeExports,
+      0,
+      500,
+    ),
+    foundingFreeExports: clampPolicyInt(
+      record.founding_free_exports ?? record.foundingFreeExports,
+      DEFAULT_MONETIZATION_POLICY.foundingFreeExports,
+      0,
+      500,
+    ),
+    foundingMaxBuild: clampPolicyInt(
+      record.founding_max_build ?? record.foundingMaxBuild,
+      DEFAULT_MONETIZATION_POLICY.foundingMaxBuild,
+      0,
+      100000,
+    ),
+  };
+}
+
+function getOrCreateAnonDeviceHash(): string {
+  try {
+    if (typeof localStorage !== "undefined") {
+      const existing = localStorage.getItem(ANON_DEVICE_STORAGE_KEY)?.trim();
+      if (existing && existing.length >= 8 && existing.length <= 128) return existing;
+    }
+  } catch {
+    // Ignore storage read failures.
+  }
+
+  let generated = "";
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    generated = crypto.randomUUID().replace(/-/g, "");
+  } else if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    generated = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  } else {
+    generated = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+  }
+
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(ANON_DEVICE_STORAGE_KEY, generated);
+    }
+  } catch {
+    // Ignore storage write failures.
+  }
+  return generated;
+}
+
+function hasFiredOneTimeFunnelEvent(event: FunnelEventName): boolean {
+  if (firedOneTimeEventsMemory.has(event)) return true;
+  try {
+    if (typeof localStorage === "undefined") return false;
+    const raw = localStorage.getItem(FUNNEL_ONCE_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) && parsed.includes(event);
+  } catch {
+    return false;
+  }
+}
+
+function markOneTimeFunnelEventFired(event: FunnelEventName): void {
+  firedOneTimeEventsMemory.add(event);
+  try {
+    if (typeof localStorage === "undefined") return;
+    const raw = localStorage.getItem(FUNNEL_ONCE_STORAGE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    const list = Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+    if (!list.includes(event)) {
+      list.push(event);
+      localStorage.setItem(FUNNEL_ONCE_STORAGE_KEY, JSON.stringify(list));
+    }
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+/**
+ * Lightweight, privacy-safe fire-and-forget funnel event logger.
+ * Uses a local random device_hash (zero PII), deduplicates one-time install/activation events,
+ * enforces a 3s timeout, and never throws.
+ */
+export function trackFunnelEvent(event: FunnelEventName, meta?: Record<string, unknown>): void {
+  if (!isSupabaseConfigured || !SUPABASE_URL || !SUPABASE_ANON_KEY) return;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+  if (ONE_TIME_FUNNEL_EVENTS.has(event)) {
+    if (hasFiredOneTimeFunnelEvent(event)) return;
+    markOneTimeFunnelEventFired(event);
+  }
+
+  const baseUrl = SUPABASE_URL.replace(/\/+$/, "");
+  const anonKey = SUPABASE_ANON_KEY;
+  const deviceHash = getOrCreateAnonDeviceHash();
+  const safeMeta = meta && typeof meta === "object" && !Array.isArray(meta) ? meta : {};
+
+  void (async () => {
+    const { signal, cleanup } = createTimeoutSignal(APP_CONFIG_TIMEOUT_MS);
+    try {
+      await fetch(`${baseUrl}/rest/v1/funnel_events`, {
+        method: "POST",
+        headers: {
+          apikey: anonKey,
+          Authorization: `Bearer ${anonKey}`,
+          "Content-Type": "application/json",
+          Prefer: "return=minimal",
+        },
+        body: JSON.stringify({
+          device_hash: deviceHash,
+          event_name: event,
+          meta: safeMeta,
+        }),
+        cache: "no-store",
+        signal,
+      });
+    } catch {
+      // Never block or throw on analytics failure.
+    } finally {
+      cleanup();
+    }
+  })();
+}
 
 function readCachedRemoteAppConfig(): CachedRemoteAppConfig | null {
   try {
@@ -530,7 +731,7 @@ export function getCachedRemoteAppConfig(): RemoteAppConfig | null {
 
 /**
  * Lightweight, privacy-safe Layer-1 public config sync.
- * Sends zero PII or auth tokens, throttles to at most once per 12h via localStorage,
+ * Sends zero PII or auth tokens, throttles to at most once per 1h via localStorage,
  * enforces a 3s timeout, and never throws.
  */
 export function syncRemoteAppConfig(): Promise<RemoteAppConfig | null> {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { PURCHASES_ERROR_CODE, type PurchasesPackage } from "@revenuecat/purchases-capacitor";
-import { Aperture, ArrowUpRight, Check, Film, ImageUp, LayoutTemplate, LoaderCircle } from "lucide-react";
+import { Aperture, ArrowUpRight, Check, Film, ImageUp, LoaderCircle, ShieldCheck } from "lucide-react";
 import {
   ANONYMOUS_BILLING_OWNER,
   MANAGE_APP_STORE_SUBSCRIPTIONS_URL,
@@ -26,62 +26,28 @@ const PLAN_ORDER: readonly PlanId[] = [
 ];
 
 function getHeroCopy(context?: ProPaywallContext | null): { title: string; subtitle: string } {
-  const item = context?.itemName?.trim();
   switch (context?.source) {
-    case "stock":
+    case "guest-daily-quota": {
+      const limit = context.limit ?? 3;
       return {
-        title: item ? `Unlock ${item} & the Full Atelier` : "Unlock the Full Film Atelier",
-        subtitle: "Shoot and export with all 19 curated emulsions, editorial washes, and custom LUTs.",
+        title: `Today’s ${limit} Free Prints Used`,
+        subtitle: "Sign in free for unlimited standard exports, or unlock Trouvaille Pro for full 12–48MP resolution without signing in.",
       };
-    case "wash":
+    }
+    case "export-quota":
       return {
-        title: item ? `Unlock ${item} & Editorial Washes` : "Unlock Editorial Washes",
-        subtitle: "Layer subtle darkroom toning over any stock in Camera, Develop, and Compose.",
-      };
-    case "optic":
-      return {
-        title: item ? `Unlock ${item} & 9 Cinema Optics` : "Unlock 9 Cinema Optics",
-        subtitle: "Helios 58 swirl, red-layer Halation, Anamorphic streaks, and full optical craft.",
-      };
-    case "dual":
-      return {
-        title: "Stack Multi-Layer Optics & Looks",
-        subtitle: "Combine Leaks, Flare, and Lens optics simultaneously in Camera and Develop.",
-      };
-    case "frame":
-      return {
-        title: item ? `Unlock ${item} & All 70 Frames` : "Unlock All 70 Editorial Frames",
-        subtitle: "Export every editorial layout, contact sheet, journal, and cinema poster in Compose.",
-      };
-    case "video":
-      return {
-        title: item ? `Unlock ${item} & Analog Cinema` : "Unlock Analog Cinema Reels",
-        subtitle: "Record authentic Super-8, 16mm, Hi8, and 24fps Cinema reels with gate weave.",
-      };
-    case "lut":
-      return {
-        title: "Import Custom .cube LUTs",
-        subtitle: "Bring your own 3D color grades into live viewfinder, Develop, and video reels.",
-      };
-    case "superraw":
-      return {
-        title: "Shoot True Bayer SuperRAW",
-        subtitle: "Capture unsharpened 12–48MP native sensor data with zero phone-ISP over-processing.",
+        title: "Your Free Film Roll is Complete",
+        subtitle: "Unlock unlimited clean exports, full source resolution, and zero watermarks.",
       };
     case "highres":
       return {
         title: "Export Full Source Resolution",
-        subtitle: "Save full-resolution stills and 1080p graded cinema reels without downscaling.",
-      };
-    case "saved-looks":
-      return {
-        title: "Save Unlimited Custom Looks",
-        subtitle: "Build and organize an unlimited personal library of film recipes and .cube LUTs.",
+        subtitle: "Save photos at native 12–48MP and 1920px 10-bit HEVC cinema video.",
       };
     default:
       return {
         title: "The Complete Analog Atelier",
-        subtitle: "Every curated film stock, GPU optic, editorial frame, and full-res workflow.",
+        subtitle: "Support Trouvaille and unlock unlimited full-resolution prints across every film stock & frame.",
       };
   }
 }
@@ -93,7 +59,9 @@ export function ProSheet({
   appearance,
   privacyUrl,
   onClose,
+  onSignIn,
   onStatus,
+  onActivated,
 }: {
   ownerId: string | null;
   active: boolean;
@@ -101,7 +69,9 @@ export function ProSheet({
   appearance: "dark" | "light";
   privacyUrl: string;
   onClose: () => void;
+  onSignIn?: () => void;
   onStatus: (ownerKey: string, active: boolean) => void;
+  onActivated?: (info: { kind: "trial_start" | "paid"; productId: string }) => void;
 }) {
   const orderedPlans = [...PRO_PLANS].sort(
     (a, b) => PLAN_ORDER.indexOf(a.id) - PLAN_ORDER.indexOf(b.id),
@@ -155,6 +125,13 @@ export function ProSheet({
       onStatus(ownerKey, unlocked);
       if (unlocked) {
         setActivation(operation);
+        if (item) {
+          const isTrial = Boolean(formatIntroOffer(item));
+          onActivated?.({
+            kind: isTrial ? "trial_start" : "paid",
+            productId: item.product.identifier,
+          });
+        }
       } else {
         setMessage(
           item
@@ -185,6 +162,7 @@ export function ProSheet({
   const selectedPackage = packages.find((candidate) => candidate.product.identifier === selectedPlanId);
   const selectedIntro = selectedPlanId === "trouvaille_pro_yearly" ? formatIntroOffer(selectedPackage) : null;
   const selectedPrice = selectedPackage?.product.priceString;
+  const showGuestSignInOption = context?.source === "guest-daily-quota" && !ownerId && Boolean(onSignIn);
 
   const ctaLabel = (() => {
     if (busy === "purchase") return "Connecting to App Store…";
@@ -256,29 +234,29 @@ export function ProSheet({
           <li>
             <span className="pro-benefit-icon"><Film size={15} aria-hidden="true" /></span>
             <span>
-              <strong>19 Curated Stocks &amp; Washes</strong>
-              <small>Solis, Kyoto, Alabaster, Nocturne &amp; full atelier.</small>
-            </span>
-          </li>
-          <li>
-            <span className="pro-benefit-icon"><Aperture size={15} aria-hidden="true" /></span>
-            <span>
-              <strong>14 GPU Optics &amp; Layering</strong>
-              <small>Helios 58, Halation, Anamorphic &amp; multi-stacking.</small>
-            </span>
-          </li>
-          <li>
-            <span className="pro-benefit-icon"><LayoutTemplate size={15} aria-hidden="true" /></span>
-            <span>
-              <strong>70 Editorial Frames &amp; Cinema</strong>
-              <small>Super-8, 16mm, Hi8 reels &amp; full template archive.</small>
+              <strong>Unlimited Clean Prints</strong>
+              <small>Export photos, videos &amp; 70 editorial frames with zero watermarks.</small>
             </span>
           </li>
           <li>
             <span className="pro-benefit-icon"><ImageUp size={15} aria-hidden="true" /></span>
             <span>
-              <strong>SuperRAW, .cube &amp; Full-Res</strong>
-              <small>Native 12–48MP capture, custom LUTs &amp; unlimited looks.</small>
+              <strong>Full Source Resolution</strong>
+              <small>Save native 12–48MP photos &amp; 10-bit HEVC cinema reels.</small>
+            </span>
+          </li>
+          <li>
+            <span className="pro-benefit-icon"><Aperture size={15} aria-hidden="true" /></span>
+            <span>
+              <strong>Complete Analog Atelier</strong>
+              <small>All 19 emulsions, 14 GPU optics, SuperRAW &amp; custom .cube LUTs.</small>
+            </span>
+          </li>
+          <li>
+            <span className="pro-benefit-icon"><ShieldCheck size={15} aria-hidden="true" /></span>
+            <span>
+              <strong>Private &amp; Account-Free</strong>
+              <small>Works directly with your Apple Account; Lifetime option available.</small>
             </span>
           </li>
         </ul>
@@ -375,6 +353,19 @@ export function ProSheet({
                 <span>{ctaLabel}</span>
               </button>
               <p className="pro-cta-caption">{ctaCaption}</p>
+              {showGuestSignInOption && (
+                <button
+                  type="button"
+                  className="pro-signin-secondary"
+                  disabled={busy !== null}
+                  onClick={() => {
+                    void triggerSelectionHaptic();
+                    onSignIn?.();
+                  }}
+                >
+                  Sign in free — Unlimited standard exports
+                </button>
+              )}
             </div>
           </>
         )}

@@ -35,16 +35,21 @@ vi.mock("../supabase", () => ({
   getSupabaseClient: mocks.getSupabaseClient,
 }));
 
-const customerInfo = (active: object) => ({ entitlements: { active } }) as CustomerInfo;
-const activeProInfo = (expirationDateMillis: number | null = null) =>
+const customerInfo = (active: object, originalApplicationVersion: string | null = null) =>
+  ({ entitlements: { active }, originalApplicationVersion }) as unknown as CustomerInfo;
+const activeProInfo = (
+  expirationDateMillis: number | null = null,
+  originalApplicationVersion: string | null = "37",
+) =>
   customerInfo({
     trouvaille_pro: {
       isActive: true,
       productIdentifier: "trouvaille_pro_yearly",
       expirationDateMillis,
     },
-  });
-const inactiveProInfo = () => customerInfo({});
+  }, originalApplicationVersion);
+const inactiveProInfo = (originalApplicationVersion: string | null = null) =>
+  customerInfo({}, originalApplicationVersion);
 
 function makeSessionClient(getSession: ReturnType<typeof vi.fn>) {
   return { auth: { getSession } };
@@ -310,5 +315,31 @@ describe("Trouvaille Pro entitlement & billing", () => {
     expect(formatMonthlyEquivalent(makePkg({ identifier: "trouvaille_pro_yearly", price: 0, currencyCode: "USD" }))).toBeNull();
     expect(formatMonthlyEquivalent(makePkg({ identifier: "trouvaille_pro_yearly", price: 19.99, currencyCode: "INVALID" }))).toBeNull();
     expect(formatMonthlyEquivalent(undefined)).toBeNull();
+  });
+
+  it("returns originalApplicationVersion from getProStatusInfo online and preserves it across offline grace", async () => {
+    mocks.getSupabaseClient.mockReturnValue(null);
+    mocks.getAppUserID.mockResolvedValue({ appUserID: "$RCAnonymousID:guest-1" });
+    mocks.getCustomerInfo.mockResolvedValueOnce({ customerInfo: activeProInfo(null, "37") });
+    const billing = await loadBilling();
+
+    await expect(billing.getProStatusInfo(null)).resolves.toEqual({
+      active: true,
+      originalApplicationVersion: "37",
+    });
+
+    // Offline grace returns both active: true and cached originalApplicationVersion
+    mocks.getCustomerInfo.mockRejectedValueOnce(new Error("Offline"));
+    await expect(billing.getProStatusInfo(null)).resolves.toEqual({
+      active: true,
+      originalApplicationVersion: "37",
+    });
+
+    // Non-Pro v1.7 user still reports originalApplicationVersion cleanly
+    mocks.getCustomerInfo.mockResolvedValueOnce({ customerInfo: inactiveProInfo("37") });
+    await expect(billing.getProStatusInfo(null)).resolves.toEqual({
+      active: false,
+      originalApplicationVersion: "37",
+    });
   });
 });

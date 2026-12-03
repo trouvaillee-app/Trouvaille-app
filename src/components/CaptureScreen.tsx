@@ -5,8 +5,8 @@ import type { AutoTone, CameraFramePreset, CameraPreservedSettings, CaptureAspec
 import { analyzeAutoTone, getSmartLightScale } from "@/lib/autoTone";
 import { enableContinuousAutofocus, getFocusModes, type FocusMode } from "@/lib/cameraAutofocus";
 import { recordCameraClip } from "@/lib/cameraRecording";
-import { VIDEO_CADENCES, VIDEO_PRESETS, type VideoCadenceFps, type VideoPreset } from "@/lib/videoPresets";
-import { FREE_MAX_SAVED_LOOKS, FREE_PHOTO_MAX_EDGE, findProGateInLookState, isProStock, isProVideoPreset, isProWash, type ProPaywallContext } from "@/lib/proCatalog";
+import { VIDEO_CADENCES, type VideoCadenceFps, type VideoPreset } from "@/lib/videoPresets";
+import { FREE_PHOTO_MAX_EDGE } from "@/lib/proCatalog";
 import { compositeVideoFrame, drawVideoDateStamp, formatVideoDuration, PHOTO_ASPECT_CHOICES, VIDEO_ASPECT_CHOICES, VIDEO_ASPECT_RATIOS, videoRaster, videoSizeForAspect, type VideoTakeSize } from "@/lib/videoExposure";
 import { extractVideoPosterAndMeta, saveWebVideoBlob } from "@/lib/videoStorage";
 import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, clampCameraZoom, formatZoomFactor, getCaptureCrop, getFrameFocusPoint, normalizeFrameCrop } from "@/lib/captureFraming";
@@ -84,7 +84,6 @@ interface CaptureScreenProps {
   dualPreset: boolean;
   hasPro?: boolean;
   onToggleDualPreset: (enabled: boolean) => void;
-  onOpenPro?: (context?: ProPaywallContext) => void;
   smartLightEnabled?: boolean;
   onToggleSmartLight?: (enabled: boolean) => void;
   soundEnabled: boolean;
@@ -184,7 +183,7 @@ function getViewfinderFrame(
 export function CaptureScreen({
   activeRoll, lastPhoto, resumeCamera, onCameraConnected, onCaptureFrame, onAttachCaptureMetadata, onCaptureVideo, onDevelopPhoto, onOpenVideoInCompose: _onOpenVideoInCompose, onTryStudio, onImportPhoto, onRequestSwitchStock,
   onConfirmSwitchStock, onOpenContactSheet, onOpenRoll, onOpenTemplates,
-  framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, finishingWash: controlledFinishingWash, onChangeFinishingWash, dualPreset, hasPro = false, onToggleDualPreset, onOpenPro, smartLightEnabled = true, onToggleSmartLight, soundEnabled, onToggleSound, hapticsEnabled, onToggleHaptics, showFocalTag, onToggleShowFocalTag, histogramEnabled = false, onToggleHistogram, zebraEnabled = false, onToggleZebra, finderStyle = "glass", onChangeFinderStyle, mirrorCamera = true, cameraDateStamp = defaultDateStamp, onChangeDateStamp, onToggleMirror, highResExport, onToggleHighResExport, exportFormat = "heic", onChangeExportFormat, puristRollMode = false, onTogglePuristRollMode, autoSaveToPhotos = false, onToggleAutoSaveToPhotos, preserveCameraSettings, onTogglePreserveCameraSettings, savedCameraPrefs, onChangeSavedCameraPrefs, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
+  framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, finishingWash: controlledFinishingWash, onChangeFinishingWash, dualPreset, hasPro = false, onToggleDualPreset, smartLightEnabled = true, onToggleSmartLight, soundEnabled, onToggleSound, hapticsEnabled, onToggleHaptics, showFocalTag, onToggleShowFocalTag, histogramEnabled = false, onToggleHistogram, zebraEnabled = false, onToggleZebra, finderStyle = "glass", onChangeFinderStyle, mirrorCamera = true, cameraDateStamp = defaultDateStamp, onChangeDateStamp, onToggleMirror, highResExport, onToggleHighResExport, exportFormat = "heic", onChangeExportFormat, puristRollMode = false, onTogglePuristRollMode, autoSaveToPhotos = false, onToggleAutoSaveToPhotos, preserveCameraSettings, onTogglePreserveCameraSettings, savedCameraPrefs, onChangeSavedCameraPrefs, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
 }: CaptureScreenProps) {
   const { t } = useTranslation();
   const usingNative = isNativeIosCameraSupported();
@@ -269,16 +268,7 @@ export function CaptureScreen({
   const [doubleBlend, setDoubleBlend] = useState<"screen" | "lighten" | "soft-light">("screen");
   const [doubleOpacity, setDoubleOpacity] = useState<number>(0.65);
   const [firstExposure, setFirstExposure] = useState<string>();
-  const [captureProfile, setCaptureProfile] = useState<CaptureProfileMode>(() => {
-    const initial = initialPrefs?.captureProfile;
-    if (!hasPro) return "natural";
-    return initial ?? (usingNative ? "superraw" : "natural");
-  });
-  useEffect(() => {
-    if (!hasPro && captureProfile !== "natural") {
-      setCaptureProfile("natural");
-    }
-  }, [hasPro, captureProfile]);
+  const [captureProfile, setCaptureProfile] = useState<CaptureProfileMode>(() => initialPrefs?.captureProfile ?? (usingNative ? "superraw" : "natural"));
   const [rawAvailable, setRawAvailable] = useState(false);
   const [bayerRawAvailable, setBayerRawAvailable] = useState(false);
   const [proRawAvailable, setProRawAvailable] = useState(false);
@@ -1669,34 +1659,8 @@ export function CaptureScreen({
     });
   };
 
-  const getCaptureProGate = (isVideoTake = false): ProPaywallContext | null => {
-    if (hasPro) return null;
-    if (isVideoTake && isProVideoPreset(activeVideoPresetId)) {
-      const presetSpec = VIDEO_PRESETS.find((p) => p.id === activeVideoPresetId);
-      return { source: "video", itemName: presetSpec?.name ?? activeVideoPresetId };
-    }
-    if (customLut) {
-      return { source: "lut", itemName: customLut.name ?? "Custom .cube LUT" };
-    }
-    const washKey = activeMoodId
-      ? `mood:${activeMoodId}`
-      : activeToneId
-        ? `tone:${activeToneId}`
-        : undefined;
-    return findProGateInLookState({
-      stockId: hasStockLook ? stockId : undefined,
-      finishingWashKey: washKey,
-      optics: recipe.optics,
-    });
-  };
-
   const fireShutter = async () => {
     if (inFlightCapturesRef.current >= 4 || torchExposure.current || switchingLens || !live || rollLocked) return;
-    const proGate = getCaptureProGate(false);
-    if (proGate) {
-      onOpenPro?.(proGate);
-      return;
-    }
     inFlightCapturesRef.current += 1;
 
     // Feedback belongs to the accepted tap, not the later image processing callback.
@@ -2061,11 +2025,6 @@ export function CaptureScreen({
       return;
     }
     if (recorderSession.current || nativeRecordingRef.current || videoBusy || document.hidden) return;
-    const proGate = getCaptureProGate(true);
-    if (proGate) {
-      onOpenPro?.(proGate);
-      return;
-    }
     setFpsPopoverOpen(false);
     setJustSavedVideo(undefined);
     setVideoNotice("");
@@ -2217,11 +2176,6 @@ export function CaptureScreen({
     }
     if (!live) return openCamera();
     if (rollLocked) return openProof();
-    const proGate = getCaptureProGate(false);
-    if (proGate) {
-      onOpenPro?.(proGate);
-      return;
-    }
     if (!delay) { void fireShutter(); return; }
 
     const deadline = performance.now() + delay * 1000;
@@ -2287,9 +2241,6 @@ export function CaptureScreen({
               targetWidth={126}
               targetHeight={160}
             />
-            {!hasPro && isProStock(film.id) && (
-              <em className="pro-chip-badge is-thumb" aria-hidden="true">PRO</em>
-            )}
             {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
           </span>
           <span>{film.name}</span>
@@ -2764,13 +2715,6 @@ export function CaptureScreen({
               bayerRawAvailable={bayerRawAvailable}
               proRawAvailable={proRawAvailable}
               onToggleCaptureProfile={(nextProfile) => {
-                if (!hasPro && (nextProfile === "superraw" || nextProfile === "proraw" || nextProfile === "raw")) {
-                  onOpenPro?.({
-                    source: "superraw",
-                    itemName: nextProfile === "proraw" ? "Apple ProRAW" : "Bayer SuperRAW",
-                  });
-                  return;
-                }
                 if (nextProfile === "superraw" && !bayerRawAvailable && !rawAvailable) {
                   setCameraNotice("SuperRAW unavailable on this lens — using Natural");
                   window.clearTimeout(cameraNoticeTimer.current);
@@ -2813,10 +2757,6 @@ export function CaptureScreen({
               autoMotion180={autoMotion180}
               onToggleAutoMotion180={setAutoMotion180}
               onSaveLook={() => {
-                if (!hasPro && savedLooks.length >= FREE_MAX_SAVED_LOOKS) {
-                  onOpenPro?.({ source: "saved-looks" });
-                  return;
-                }
                 const label = getRecipeLookName(recipe, false);
                 onSaveLook(label, recipe);
                 setLookSavedNotice(true);
@@ -3020,10 +2960,7 @@ export function CaptureScreen({
                                 : { kind: "tone", id: wash.id as FilmToneId },
                             )}
                           >
-                            <span>{wash.name}</span>
-                            {!hasPro && isProWash(wash.key) && (
-                              <em className="pro-chip-badge is-inline" aria-hidden="true">PRO</em>
-                            )}
+                            {wash.name}
                           </button>
                         );
                       })}
@@ -3054,19 +2991,9 @@ export function CaptureScreen({
                       }
                     }}
                   />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!hasPro) {
-                        onOpenPro?.({ source: "lut", itemName: "Custom .cube LUT" });
-                        return;
-                      }
-                      cubeInputRef.current?.click();
-                    }}
-                  >
+                  <button type="button" onClick={() => cubeInputRef.current?.click()}>
                     <span className="capture-film-thumbnail grid place-content-center">
                       <Upload size={18} aria-hidden="true" />
-                      {!hasPro && <em className="pro-chip-badge is-thumb" aria-hidden="true">PRO</em>}
                     </span>
                     <span>Import .cube</span>
                   </button>
@@ -3086,7 +3013,6 @@ export function CaptureScreen({
                 </div>
               ) : (
                 <OpticPresetPicker category={activeOpticCat} selected={getActiveOpticId(activeOpticCat)}
-                  hasPro={hasPro}
                   source={live ? opticPreviewUrl : undefined}
                   strength={getActiveOpticId(activeOpticCat) ? opticsIntensity : undefined} onStrengthChange={setOpticsIntensity}
                   layerBadge={getLayerBadge((item) => item.kind === "optic" && item.category === activeOpticCat)}

@@ -57,10 +57,28 @@ import {
   updatePhotoRecipe,
   updatePhotoVideoMeta,
 } from "@/lib/rollStorage";
-import { getSupabaseClient, signOutCreator } from "@/lib/supabase";
+import {
+  getCachedRemoteAppConfig,
+  getMonetizationPolicy,
+  getSupabaseClient,
+  signOutCreator,
+  syncRemoteAppConfig,
+  trackFunnelEvent,
+  type MonetizationPolicy,
+} from "@/lib/supabase";
 import { AppleCredential } from "@/lib/appleCredential";
-import { ANONYMOUS_BILLING_OWNER, getProStatus } from "@/lib/proBilling";
-import { FREE_MAX_SAVED_LOOKS, type ProPaywallContext } from "@/lib/proCatalog";
+import { ANONYMOUS_BILLING_OWNER, getProStatusInfo } from "@/lib/proBilling";
+import type { ProPaywallContext } from "@/lib/proCatalog";
+import {
+  applyFoundingEligibility,
+  createEmptyLedger,
+  evaluateExportAccess,
+  loadExportQuotaLedger,
+  recordUniqueExport,
+  saveExportQuotaLedger,
+  type ExportAccessDecision,
+  type ExportQuotaLedger,
+} from "@/lib/exportQuota";
 import { ProSheet } from "./components/ProSheet";
 import { RECIPE_SAMPLE_IMAGE, STUDIO_FRAME_TITLE } from "@/lib/samplePhotos";
 import { createFramePreviewPhotos, getCameraFramePreset, getDefaultTextFields, getPresetPhotoBounds } from "@/lib/framePresets";
@@ -166,10 +184,39 @@ export default function App() {
   const [proOpen, setProOpen] = useState(false);
   const [proContext, setProContext] = useState<ProPaywallContext | null>(null);
   const [sessionOwnerId, setSessionOwnerId] = useState<string | null>(null);
-  const [proStatus, setProStatus] = useState<{ ownerKey: string; active: boolean }>();
+  const [proStatus, setProStatus] = useState<{
+    ownerKey: string;
+    active: boolean;
+    originalApplicationVersion: string | null;
+  }>();
+  const [monetizationPolicy, setMonetizationPolicy] = useState<MonetizationPolicy>(() =>
+    getMonetizationPolicy(getCachedRemoteAppConfig()),
+  );
+  const [exportQuotaLedger, setExportQuotaLedger] = useState<ExportQuotaLedger>(() => createEmptyLedger());
+  const [quotaLedgerLoaded, setQuotaLedgerLoaded] = useState(false);
+  const exportQuotaLedgerRef = useRef(exportQuotaLedger);
+  exportQuotaLedgerRef.current = exportQuotaLedger;
+
   const openPro = useCallback((ctx?: ProPaywallContext) => {
-    setProContext(ctx ?? { source: "profile" });
+    const resolved: ProPaywallContext = ctx ?? { source: "profile" };
+    setProContext(resolved);
     setProOpen(true);
+    trackFunnelEvent("paywall_view", { source: resolved.source });
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    trackFunnelEvent("install");
+    void syncRemoteAppConfig().then((cfg) => {
+      if (alive && cfg) setMonetizationPolicy(getMonetizationPolicy(cfg));
+    });
+    void loadExportQuotaLedger().then((loaded) => {
+      if (!alive) return;
+      exportQuotaLedgerRef.current = loaded;
+      setExportQuotaLedger(loaded);
+      setQuotaLedgerLoaded(true);
+    });
+    return () => { alive = false; };
   }, []);
   useEffect(() => {
     const client = getSupabaseClient();
@@ -302,7 +349,7 @@ export default function App() {
     ? sessionOwnerId : null;
   const activeBillingKey = ownerId ?? ANONYMOUS_BILLING_OWNER;
   const hasPro = Boolean(proStatus?.ownerKey === activeBillingKey && proStatus.active);
-  const dualPreset = hasPro && Boolean(state.dualPreset);
+  const dualPreset = Boolean(state.dualPreset);
   const exportQuality = hasPro && state.exportQuality === "high" ? "high" : "standard";
   const exportFormat = state.exportFormat ?? "heic";
   const puristRollMode = Boolean(state.puristRollMode);
@@ -313,14 +360,68 @@ export default function App() {
   useEffect(() => {
     setProStatus(undefined);
     let live = true;
-    const refresh = () => void getProStatus(ownerId).then((active) => {
-      if (live) setProStatus({ ownerKey: activeBillingKey, active });
+    const refresh = () => void getProStatusInfo(ownerId).then((info) => {
+      if (live) {
+        setProStatus({
+          ownerKey: activeBillingKey,
+          active: info.active,
+          originalApplicationVersion: info.originalApplicationVersion,
+        });
+      }
     }).catch(() => undefined);
     refresh();
     const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
     document.addEventListener("visibilitychange", onVisible);
     return () => { live = false; document.removeEventListener("visibilitychange", onVisible); };
   }, [ownerId, activeBillingKey]);
+
+  useEffect(() => {
+    if (!libraryReady || !quotaLedgerLoaded) return;
+    const hasExistingLocalRoll =
+      latestState.current.photos.length > 0 || latestState.current.posters.length > 0;
+    const nextLedger = applyFoundingEligibility(exportQuotaLedgerRef.current, {
+      originalAppVersion: proStatus?.originalApplicationVersion,
+      hasExistingLocalRoll,
+      policy: monetizationPolicy,
+    });
+    if (nextLedger !== exportQuotaLedgerRef.current) {
+      exportQuotaLedgerRef.current = nextLedger;
+      setExportQuotaLedger(nextLedger);
+      void saveExportQuotaLedger(nextLedger);
+    }
+  }, [libraryReady, quotaLedgerLoaded, proStatus?.originalApplicationVersion, monetizationPolicy]);
+
+  const getExportAccess = useCallback(
+    (itemId: string): ExportAccessDecision =>
+      evaluateExportAccess({
+        ledger: exportQuotaLedger,
+        policy: monetizationPolicy,
+        hasPro,
+        isSignedIn: Boolean(ownerId),
+        itemId,
+      }),
+    [exportQuotaLedger, monetizationPolicy, hasPro, ownerId],
+  );
+
+  const commitExport = useCallback(
+    (itemId: string) => {
+      trackFunnelEvent("first_export");
+      const nextLedger = recordUniqueExport({
+        ledger: exportQuotaLedgerRef.current,
+        policy: monetizationPolicy,
+        hasPro,
+        isSignedIn: Boolean(ownerId),
+        itemId,
+      });
+      if (nextLedger !== exportQuotaLedgerRef.current) {
+        exportQuotaLedgerRef.current = nextLedger;
+        setExportQuotaLedger(nextLedger);
+        void saveExportQuotaLedger(nextLedger);
+      }
+    },
+    [monetizationPolicy, hasPro, ownerId],
+  );
+
   useEffect(() => {
     if (!dualPreset) setCaptureLooks((current) => current.length > 1 ? trimLookLayersToSingle(current) : current);
   }, [dualPreset]);
@@ -348,7 +449,6 @@ export default function App() {
   }, [hapticsEnabled]);
 
   const handleToggleDualPreset = (enabled: boolean) => {
-    if (enabled && !hasPro) { openPro({ source: "dual" }); return; }
     void updateState((prev) => setDualPresetPreference(prev, enabled));
     if (!enabled) setCaptureLooks((current) => trimLookLayersToSingle(current));
   };
@@ -358,10 +458,6 @@ export default function App() {
     recipe: RecipeValues,
     customLut?: { data: string; name?: string },
   ) => {
-    if (!hasPro && (latestState.current.savedLooks?.length ?? 0) >= FREE_MAX_SAVED_LOOKS) {
-      openPro({ source: "saved-looks" });
-      return;
-    }
     void updateState((prev) => addSavedLook(prev, name, recipe, customLut), true);
   };
 
@@ -447,21 +543,38 @@ export default function App() {
     void updateState(() => res.nextState);
     setActivePhotoId(res.photo.id);
     meta?.onPhotoCreated?.(res.photo.id);
+    trackFunnelEvent("first_capture");
 
     if (snapshot.autoSaveToPhotos) {
       const capturedPhoto = res.photo;
-      const fmt = snapshot.exportFormat ?? "heic";
-      const quality = hasPro && snapshot.exportQuality === "high" ? "high" : "standard";
-      void renderPhotoForExport(capturedPhoto, quality)
-        .then((rendered) => {
-          const ext = fmt === "png" ? "png" : fmt === "heic" ? "heic" : "jpg";
-          return saveImageToGallery(rendered, `trouvaille-${capturedPhoto.id}.${ext}`, {
-            format: fmt,
-            stockName: getFilmStock(capturedPhoto.recipe.stock).name,
-            sourceFileUri: capturedPhoto.photoFileUri,
-          });
-        })
-        .catch(() => undefined);
+      const decision = evaluateExportAccess({
+        ledger: exportQuotaLedgerRef.current,
+        policy: monetizationPolicy,
+        hasPro,
+        isSignedIn: Boolean(ownerId),
+        itemId: capturedPhoto.id,
+      });
+      if (!decision.allowed) {
+        setNotice(
+          ownerId
+            ? "Saved to Roll · Upgrade to Pro for unlimited Auto-Save"
+            : "Saved to Roll · Sign in or upgrade for unlimited Auto-Save",
+        );
+      } else {
+        const fmt = snapshot.exportFormat ?? "heic";
+        const quality = hasPro && snapshot.exportQuality === "high" ? "high" : "standard";
+        void renderPhotoForExport(capturedPhoto, quality)
+          .then((rendered) => {
+            const ext = fmt === "png" ? "png" : fmt === "heic" ? "heic" : "jpg";
+            return saveImageToGallery(rendered, `trouvaille-${capturedPhoto.id}.${ext}`, {
+              format: fmt,
+              stockName: getFilmStock(capturedPhoto.recipe.stock).name,
+              sourceFileUri: capturedPhoto.photoFileUri,
+            });
+          })
+          .then(() => commitExport(capturedPhoto.id))
+          .catch(() => undefined);
+      }
     }
 
     const preset = frameSession.preset && getCameraFramePreset(frameSession.preset);
@@ -599,6 +712,7 @@ export default function App() {
     });
     void updateState(() => res.nextState, true);
     setActivePhotoId(res.photo.id);
+    trackFunnelEvent("first_capture");
     if (res.rollCompleted) {
       playFilmAdvance();
       void triggerShutterHaptic("filmAdvance");
@@ -918,13 +1032,12 @@ export default function App() {
             slots: current.slots.map((id, i) => (i === index ? null : id)),
           }))}
           looks={captureLooks}
-          onChangeLooks={(looks) => setCaptureLooks(hasPro ? looks : trimLookLayersToSingle(looks))}
+          onChangeLooks={(looks) => setCaptureLooks(dualPreset ? looks : trimLookLayersToSingle(looks))}
           finishingWash={finishingWash}
           onChangeFinishingWash={handleChangeFinishingWash}
           dualPreset={dualPreset}
           hasPro={hasPro}
           onToggleDualPreset={handleToggleDualPreset}
-          onOpenPro={openPro}
           smartLightEnabled={smartLightEnabled}
           onToggleSmartLight={handleToggleSmartLight}
           soundEnabled={soundEnabled}
@@ -1066,12 +1179,13 @@ export default function App() {
           <DevelopScreen
             photo={activePhoto}
             dualPreset={dualPreset}
-            hasPro={hasPro}
             canExportFullResolution={hasPro}
             exportFormat={exportFormat}
             savedLooks={state.savedLooks ?? []}
             onSaveLook={(name, recipe) => handleSaveLook(name, recipe)}
             onOpenPro={openPro}
+            getExportAccess={getExportAccess}
+            onCommitExport={commitExport}
             onCopyRecipe={(rec) => {
               setCopiedRecipe(rec);
               setNotice("Look copied. Paste onto multiple photos in Roll.");
@@ -1107,11 +1221,12 @@ export default function App() {
           photos={composePhotos}
           savedPreview={composeFrom === "share" ? sharePiece?.renderedDataUrl : undefined}
           rollPhotos={state.photos}
-          hasPro={hasPro}
           highResExport={exportQuality === "high"}
           exportFormat={exportFormat}
           authorHandle={colophonEnabled ? state.profile?.handle : undefined}
           onOpenPro={openPro}
+          getExportAccess={getExportAccess}
+          onCommitExport={commitExport}
           onDraftChange={(changes) => setDraft((current) => current && { ...current, ...changes })}
           onAddPhoto={addDraftPhoto}
           onReplacePhoto={replaceDraftPhoto}
@@ -1142,6 +1257,9 @@ export default function App() {
             key={`${sharePiece.id}-${sharePiece.createdAt}-${sharePiece.videoUri ?? ""}`}
             piece={sharePiece}
             exportFormat={exportFormat}
+            getExportAccess={getExportAccess}
+            onCommitExport={commitExport}
+            onOpenPro={openPro}
             onBack={() => setScreen(draft && composeFrom !== "share" ? "compose" : "roll")}
             onEditInCompose={() => {
               if (draft?.id === sharePiece.id) {
@@ -1278,8 +1396,21 @@ export default function App() {
           appearance={effectiveIsDark ? "dark" : "light"}
           privacyUrl={privacyUrl}
           onClose={() => setProOpen(false)}
+          onSignIn={() => {
+            setProOpen(false);
+            setAuthModalOpen(true);
+          }}
           onStatus={(ownerKey, active) => {
-            if (ownerKey === activeBillingKey) setProStatus({ ownerKey, active });
+            if (ownerKey === activeBillingKey) {
+              setProStatus((prev) => ({
+                ownerKey,
+                active,
+                originalApplicationVersion: prev?.originalApplicationVersion ?? null,
+              }));
+            }
+          }}
+          onActivated={(info) => {
+            trackFunnelEvent(info.kind, { productId: info.productId });
           }}
         />
       )}

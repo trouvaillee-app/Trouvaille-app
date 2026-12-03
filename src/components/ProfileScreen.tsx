@@ -505,16 +505,11 @@ export function ProfileScreen({
                     className="profile-looks-import-btn"
                     onClick={() => {
                       setRecipeCodeError("");
-                      if (!hasPro) {
-                        onOpenPro({ source: "lut", itemName: "Custom .cube LUT" });
-                        return;
-                      }
                       cubeInputRef.current?.click();
                     }}
                   >
                     <Upload size={14} aria-hidden="true" />
                     <span>Import .cube</span>
-                    {!hasPro && <em className="pro-chip-badge is-inline" aria-hidden="true">PRO</em>}
                   </button>
                   <button
                     type="button"

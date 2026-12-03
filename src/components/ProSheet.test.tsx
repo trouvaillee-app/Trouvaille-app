@@ -48,10 +48,11 @@ vi.mock("@/lib/proBilling", () => ({
   restorePro: vi.fn(),
 }));
 
-describe("Trouvaille Pro 2.0 Paywall", () => {
+describe("Trouvaille Pro Growth-First Paywall", () => {
   let host: HTMLDivElement;
   let root: ReturnType<typeof createRoot>;
   const onStatus = vi.fn();
+  const onActivated = vi.fn();
 
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -77,47 +78,53 @@ describe("Trouvaille Pro 2.0 Paywall", () => {
     return [...host.querySelectorAll("button")].find((element) => element.textContent?.includes(label))!;
   }
 
-  it("renders guest prices without a login wall, defaults to Yearly with 7-day trial CTA, and completes guest purchase", async () => {
+  it("shows BOTH live StoreKit plans AND optional free sign-in button on guest-daily-quota, and completes anonymous purchase", async () => {
     vi.mocked(purchasePro).mockResolvedValueOnce(true);
+    const onSignIn = vi.fn();
     await act(async () =>
       root.render(
         <ProSheet
           ownerId={null}
           active={false}
-          context={{ source: "stock", itemName: "Solis" }}
+          context={{ source: "guest-daily-quota", remaining: 0, limit: 3 }}
           appearance="dark"
           privacyUrl="/privacy"
           onClose={vi.fn()}
+          onSignIn={onSignIn}
           onStatus={onStatus}
+          onActivated={onActivated}
         />,
       ),
     );
 
     expect(getProPackages).toHaveBeenCalledWith(null);
     expect(host.textContent).not.toContain("Sign in to see prices");
-    expect(host.textContent).toContain("Unlock Solis & the Full Atelier");
+    expect(host.textContent).toContain("Today’s 3 Free Prints Used");
     expect(host.textContent).toContain("$19.99");
     expect(host.textContent).toContain("$1.67/mo");
     expect(host.textContent).toContain("7 DAYS FREE");
 
-    const radios = [...host.querySelectorAll<HTMLButtonElement>("[role=radio]")];
-    expect(radios).toHaveLength(3);
-    expect(radios[0].getAttribute("aria-checked")).toBe("true");
-    expect(radios[0].textContent).toContain("Yearly");
+    // Secondary optional sign-in button is present cleanly below StoreKit CTA
+    const signInSecondary = button("Sign in free — Unlimited standard exports");
+    expect(signInSecondary).toBeTruthy();
+    act(() => signInSecondary.click());
+    expect(onSignIn).toHaveBeenCalledOnce();
 
+    // Anonymous Apple ID purchase works directly without signing in
     const cta = button("Start 7-Day Free Trial");
     expect(cta).toBeTruthy();
     await act(async () => cta.click());
 
     expect(purchasePro).toHaveBeenCalledWith(null, mockYearlyPkg);
     expect(onStatus).toHaveBeenCalledWith(ANONYMOUS_BILLING_OWNER, true);
+    expect(onActivated).toHaveBeenCalledWith({
+      kind: "trial_start",
+      productId: "trouvaille_pro_yearly",
+    });
     expect(host.querySelector("h2")?.textContent).toBe("Welcome to Pro");
-    expect(host.querySelector("a[href='https://apps.apple.com/account/subscriptions']")?.textContent).toContain(
-      "Manage subscription",
-    );
   });
 
-  it("switches selected plan cleanly and restores purchases without login", async () => {
+  it("renders contextual export-quota and highres headlines cleanly and restores guest purchases", async () => {
     let rejectRestore!: (error: { code: string }) => void;
     const request = new Promise<boolean>((_resolve, reject) => {
       rejectRestore = reject;
@@ -127,9 +134,28 @@ describe("Trouvaille Pro 2.0 Paywall", () => {
     await act(async () =>
       root.render(
         <ProSheet
+          ownerId="signed-in-user"
+          active={false}
+          context={{ source: "export-quota", remaining: 0, limit: 5 }}
+          appearance="dark"
+          privacyUrl="/privacy"
+          onClose={vi.fn()}
+          onSignIn={vi.fn()}
+          onStatus={onStatus}
+        />,
+      ),
+    );
+
+    expect(host.textContent).toContain("Your Free Film Roll is Complete");
+    expect(host.textContent).not.toContain("Sign in free — Unlimited standard exports");
+
+    // Re-render for highres context
+    await act(async () =>
+      root.render(
+        <ProSheet
           ownerId={null}
           active={false}
-          context={{ source: "optic", itemName: "Helios 58" }}
+          context={{ source: "highres" }}
           appearance="dark"
           privacyUrl="/privacy"
           onClose={vi.fn()}
@@ -138,13 +164,10 @@ describe("Trouvaille Pro 2.0 Paywall", () => {
       ),
     );
 
-    expect(host.textContent).toContain("Unlock Helios 58 & 9 Cinema Optics");
-
-    // Switch to Lifetime and confirm CTA updates
+    expect(host.textContent).toContain("Export Full Source Resolution");
     act(() => button("Lifetime").click());
     expect(button("Unlock Forever — $49.99")).toBeTruthy();
 
-    // Restore works for guest (ownerId === null)
     act(() => button("Restore Purchases").click());
     expect(restorePro).toHaveBeenCalledWith(null);
     expect(host.querySelector("[role=status]")?.textContent).toContain("Checking your purchases");

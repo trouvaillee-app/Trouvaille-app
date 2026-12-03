@@ -259,6 +259,30 @@
   line-height: 1.35;
 }
 
+.pro-signin-secondary {
+  width: 100%;
+  min-height: 42px;
+  padding: 0 16px;
+  margin-top: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--pro-border);
+  background: var(--pro-surface);
+  color: inherit;
+  font: 590 13px/1 var(--font-ui);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 140ms ease, border-color 140ms ease, transform 140ms var(--spring);
+}
+
+.pro-signin-secondary:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.pro-signin-secondary:disabled {
+  opacity: 0.45;
+}
+
 .pro-progress,
 .pro-activation,
 .pro-feedback {

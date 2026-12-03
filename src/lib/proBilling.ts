@@ -11,6 +11,11 @@ export const PRO_PLANS = [
   { id: "trouvaille_pro_lifetime", label: "Lifetime", term: "One-time purchase" },
 ] as const;
 
+export interface ProStatusInfo {
+  active: boolean;
+  originalApplicationVersion: string | null;
+}
+
 const apiKey = import.meta.env.VITE_REVENUECAT_IOS_API_KEY?.trim();
 export const isStoreConfigured = Capacitor.getPlatform() === "ios" && Boolean(apiKey?.startsWith("appl_"));
 
@@ -81,11 +86,13 @@ export function formatMonthlyEquivalent(item?: PurchasesPackage): string | null 
 }
 
 const PRO_OFFLINE_GRACE_KEY = "trouvaille_pro_offline_grace_v1";
+const PRO_ORIGINAL_APP_VERSION_KEY = "trouvaille_original_app_version_v1";
 const PRO_OFFLINE_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface ProGraceRecord {
   verifiedAt: number;
   expiresAt: number | null;
+  originalApplicationVersion?: string | null;
 }
 
 type ProGraceMap = Record<string, ProGraceRecord>;
@@ -102,6 +109,31 @@ function isAnonymousRevenueCatId(appUserID: string): boolean {
   return appUserID.startsWith("$RCAnonymousID:");
 }
 
+function normalizeAppVersion(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function readCachedOriginalAppVersion(): string | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    return normalizeAppVersion(localStorage.getItem(PRO_ORIGINAL_APP_VERSION_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedOriginalAppVersion(version: string | null): void {
+  if (!version) return;
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(PRO_ORIGINAL_APP_VERSION_KEY, version);
+  } catch {
+    // Ignore storage quota or private-mode failures.
+  }
+}
+
 function readProGraceMap(): ProGraceMap {
   try {
     if (typeof localStorage === "undefined") return {};
@@ -112,12 +144,20 @@ function readProGraceMap(): ProGraceMap {
     const result: ProGraceMap = {};
     for (const [ownerId, entry] of Object.entries(parsed as Record<string, unknown>)) {
       if (!entry || typeof entry !== "object") continue;
-      const { verifiedAt, expiresAt } = entry as { verifiedAt?: unknown; expiresAt?: unknown };
+      const { verifiedAt, expiresAt, originalApplicationVersion } = entry as {
+        verifiedAt?: unknown;
+        expiresAt?: unknown;
+        originalApplicationVersion?: unknown;
+      };
       if (typeof verifiedAt !== "number" || !Number.isFinite(verifiedAt)) continue;
       const validExpiresAt = expiresAt === null
         ? null
         : (typeof expiresAt === "number" && Number.isFinite(expiresAt) ? expiresAt : null);
-      result[ownerId] = { verifiedAt, expiresAt: validExpiresAt };
+      result[ownerId] = {
+        verifiedAt,
+        expiresAt: validExpiresAt,
+        originalApplicationVersion: normalizeAppVersion(originalApplicationVersion),
+      };
     }
     return result;
   } catch {
@@ -158,31 +198,35 @@ function clearProGrace(ownerKey: string): void {
   writeProGraceMap(map);
 }
 
-function recordProGrace(ownerKey: string, active: boolean, info: CustomerInfo): void {
+function recordProGrace(ownerKey: string, active: boolean, info: CustomerInfo): string | null {
+  const originalAppVersion = normalizeAppVersion(info.originalApplicationVersion) ?? readCachedOriginalAppVersion();
+  if (originalAppVersion) writeCachedOriginalAppVersion(originalAppVersion);
   if (!active) {
     clearProGrace(ownerKey);
-    return;
+    return originalAppVersion;
   }
   const map = readProGraceMap();
   map[ownerKey] = {
     verifiedAt: Date.now(),
     expiresAt: extractExpirationMillis(info),
+    originalApplicationVersion: originalAppVersion,
   };
   writeProGraceMap(map);
+  return originalAppVersion;
 }
 
-function hasValidProGrace(ownerKey: string, now = Date.now()): boolean {
+function getValidProGrace(ownerKey: string, now = Date.now()): ProGraceRecord | null {
   const map = readProGraceMap();
   const entry = map[ownerKey];
-  if (!entry) return false;
+  if (!entry) return null;
   const expiredGraceWindow = now - entry.verifiedAt > PRO_OFFLINE_GRACE_MS;
   const expiredSubscription = entry.expiresAt !== null && now >= entry.expiresAt;
   if (expiredGraceWindow || expiredSubscription) {
     delete map[ownerKey];
     writeProGraceMap(map);
-    return false;
+    return null;
   }
-  return true;
+  return entry;
 }
 
 function isTransientAuthError(error: unknown): boolean {
@@ -231,7 +275,7 @@ async function verifyOwner(ownerId: string | null, allowOfflineGrace = false): P
     throw new Error("Sign in to your Trouvaille account again.");
   }
 
-  if (allowOfflineGrace && isTransientAuthError(authError) && hasValidProGrace(ownerId)) {
+  if (allowOfflineGrace && isTransientAuthError(authError) && getValidProGrace(ownerId) !== null) {
     return "offline-grace";
   }
 
@@ -289,7 +333,7 @@ function forAccount<T>(ownerId: string | null, operation: () => Promise<T>): Pro
   });
 }
 
-export async function getProStatus(ownerId: string | null): Promise<boolean> {
+export async function getProStatusInfo(ownerId: string | null): Promise<ProStatusInfo> {
   const graceKey = graceKeyFor(ownerId);
   return enqueue(async () => {
     if (!isStoreConfigured || !apiKey) throw new Error("App Store purchases are unavailable in this build.");
@@ -300,19 +344,32 @@ export async function getProStatus(ownerId: string | null): Promise<boolean> {
       customerInfo = (await Purchases.getCustomerInfo()).customerInfo;
     } catch (error) {
       await verifyOwner(ownerId, true);
-      if (hasValidProGrace(graceKey)) return true;
+      const grace = getValidProGrace(graceKey);
+      if (grace) {
+        return {
+          active: true,
+          originalApplicationVersion: grace.originalApplicationVersion ?? readCachedOriginalAppVersion(),
+        };
+      }
       throw error;
     }
     const postMode = await verifyOwner(ownerId, true);
     await assertRevenueCatUser(ownerId);
     const active = hasProEntitlement(customerInfo);
+    const liveVersion = normalizeAppVersion(customerInfo.originalApplicationVersion);
+    if (liveVersion) writeCachedOriginalAppVersion(liveVersion);
+    const originalApplicationVersion = liveVersion ?? readCachedOriginalAppVersion();
     if (mode === "online" && postMode === "online") {
       recordProGrace(graceKey, active, customerInfo);
     } else if (!active) {
       clearProGrace(graceKey);
     }
-    return active;
+    return { active, originalApplicationVersion };
   });
+}
+
+export async function getProStatus(ownerId: string | null): Promise<boolean> {
+  return (await getProStatusInfo(ownerId)).active;
 }
 
 export async function getProPackages(ownerId: string | null): Promise<PurchasesPackage[]> {

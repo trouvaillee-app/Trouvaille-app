@@ -117,7 +117,7 @@ it("renders the Spatial Glass 3-row group and exposes Appearance, Instrument, Le
     act(() => (rowButtons[0] as HTMLButtonElement).click());
     expect(onOpenContactSheet).toHaveBeenCalledOnce();
 
-    // Row 2 opens Saved Looks & LUTs sheet with .cube (Pro-gated) & TRV1 import actions
+    // Row 2 opens Saved Looks & LUTs sheet with free .cube & TRV1 import actions
     act(() => (rowButtons[1] as HTMLButtonElement).click());
     expect(host.querySelector("dialog h2")?.textContent).toBe("Saved Looks & LUTs");
     expect(host.querySelector("dialog")?.textContent).toContain("Import .cube");
@@ -125,8 +125,9 @@ it("renders the Spatial Glass 3-row group and exposes Appearance, Instrument, Le
     const importCubeBtn = [...host.querySelectorAll<HTMLButtonElement>("dialog button")].find((el) =>
       el.textContent?.includes("Import .cube"),
     )!;
+    expect(importCubeBtn.textContent).not.toContain("PRO");
     act(() => importCubeBtn.click());
-    expect(onOpenPro).toHaveBeenCalledWith({ source: "lut", itemName: "Custom .cube LUT" });
+    expect(onOpenPro).not.toHaveBeenCalled();
     act(() => host.querySelector<HTMLButtonElement>("dialog button[aria-label='Close']")!.click());
     expect(host.querySelector("dialog")).toBeNull();
 

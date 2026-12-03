@@ -8,12 +8,25 @@ import { getFilmStock } from "@/lib/filmStocks";
 import { getPosterRatio } from "@/lib/framePresets";
 import { saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
 import { getWebVideoBlob, resolveVideoPlaybackUrl } from "@/lib/videoStorage";
+import type { ExportAccessDecision } from "@/lib/exportQuota";
+import type { ProPaywallContext } from "@/lib/proCatalog";
 
-export function ShareScreen({ piece, exportFormat = "heic", onBack, onEditInCompose }: {
+export function ShareScreen({
+  piece,
+  exportFormat = "heic",
+  onBack,
+  onEditInCompose,
+  getExportAccess,
+  onCommitExport,
+  onOpenPro,
+}: {
   piece: ComposedPosterItem;
   exportFormat?: ExportFormat;
   onBack: () => void;
   onEditInCompose?: () => void;
+  getExportAccess?: (itemId: string) => ExportAccessDecision;
+  onCommitExport?: (itemId: string) => void;
+  onOpenPro?: (context?: ProPaywallContext) => void;
 }) {
   const isVideo = piece.mediaType === "video" && Boolean(piece.videoUri || piece.videoFilePath);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
@@ -31,6 +44,19 @@ export function ShareScreen({ piece, exportFormat = "heic", onBack, onEditInComp
   const videoFileName = `${slug}-${stamp}.mp4`;
   const native = Capacitor.isNativePlatform();
   const artStyle = { "--art-ratio": getPosterRatio(piece.aspect) } as CSSProperties;
+  const exportAccess = getExportAccess?.(piece.id);
+  const checkExportQuotaGate = (): boolean => {
+    const access = getExportAccess?.(piece.id);
+    if (access && !access.allowed) {
+      onOpenPro?.({
+        source: access.paywallSource ?? "export-quota",
+        remaining: 0,
+        limit: access.limit ?? undefined,
+      });
+      return true;
+    }
+    return false;
+  };
 
   useEffect(() => {
     if (!isVideo) {
@@ -89,6 +115,7 @@ export function ShareScreen({ piece, exportFormat = "heic", onBack, onEditInComp
 
   const saveToPhotos = async () => {
     if (savingToPhotos) return;
+    if (checkExportQuotaGate()) return;
     setError("");
     setFeedback("");
     setSavingToPhotos(true);
@@ -99,6 +126,7 @@ export function ShareScreen({ piece, exportFormat = "heic", onBack, onEditInComp
           videoUri: piece.videoUri,
           filename: videoFileName,
         });
+        onCommitExport?.(piece.id);
         setSavedToPhotos(true);
         setFeedback(result.destination === "photos" ? "Saved to Photos." : "Download started.");
         return;
@@ -107,6 +135,7 @@ export function ShareScreen({ piece, exportFormat = "heic", onBack, onEditInComp
         format: exportFormat,
         stockName: getFilmStock(piece.stock).name,
       });
+      onCommitExport?.(piece.id);
       setSavedToPhotos(true);
       setFeedback(result.target === "photos" ? "Saved to Photos." : "Download started.");
     } catch (err) {
@@ -123,6 +152,7 @@ export function ShareScreen({ piece, exportFormat = "heic", onBack, onEditInComp
 
   const sharePoster = async () => {
     if (sharing) return;
+    if (checkExportQuotaGate()) return;
     setError("");
     setFeedback("");
     setSharing(true);
@@ -138,6 +168,7 @@ export function ShareScreen({ piece, exportFormat = "heic", onBack, onEditInComp
               ? `file://${rawPath}`
               : rawPath;
           await Share.share({ title: piece.title || "Trouvaille", files: [shareUri] });
+          onCommitExport?.(piece.id);
           return;
         }
         // On Web, prefer native navigator.share with File when available, else clean download
@@ -148,6 +179,7 @@ export function ShareScreen({ piece, exportFormat = "heic", onBack, onEditInComp
             const file = new File([blob], `${slug}-${stamp}.${ext}`, { type: blob.type || "video/mp4" });
             if (navigator.canShare({ files: [file] })) {
               await navigator.share({ title: piece.title || "Trouvaille", files: [file] });
+              onCommitExport?.(piece.id);
               return;
             }
           }
@@ -157,6 +189,7 @@ export function ShareScreen({ piece, exportFormat = "heic", onBack, onEditInComp
           videoUri: piece.videoUri,
           filename: videoFileName,
         });
+        onCommitExport?.(piece.id);
         setFeedback("Download started.");
         return;
       }
@@ -168,12 +201,14 @@ export function ShareScreen({ piece, exportFormat = "heic", onBack, onEditInComp
         const { uri } = await Filesystem.writeFile({ path, data: encoded, directory: Directory.Cache, recursive: true });
         try {
           await Share.share({ title: piece.title, files: [uri] });
+          onCommitExport?.(piece.id);
         } finally {
           await Filesystem.deleteFile({ path, directory: Directory.Cache }).catch(() => undefined);
         }
         return;
       }
       await saveImageToGallery(piece.renderedDataUrl, imageFileName);
+      onCommitExport?.(piece.id);
       setFeedback("Download started.");
     } catch (err) {
       if (err instanceof Error && /abort|cancel/i.test(`${err.name} ${err.message}`)) return;
@@ -213,6 +248,26 @@ export function ShareScreen({ piece, exportFormat = "heic", onBack, onEditInComp
             <img className="editor-art share-paper" src={piece.renderedDataUrl} alt={piece.title || "Composed print"} style={artStyle} />
           )}
         </div>
+        {exportAccess?.showPill && exportAccess.pillText && (
+          <div className="share-quota-row">
+            <button
+              type="button"
+              className={`export-quota-pill${exportAccess.isLastFree || exportAccess.remaining === 0 ? " is-warn" : ""}`}
+              onClick={() =>
+                onOpenPro?.({
+                  source:
+                    exportAccess.paywallSource ??
+                    (exportAccess.cycle === "guest-daily" ? "guest-daily-quota" : "export-quota"),
+                  remaining: exportAccess.remaining ?? undefined,
+                  limit: exportAccess.limit ?? undefined,
+                })
+              }
+            >
+              <span className="export-quota-pill-dot" aria-hidden="true" />
+              <span>{exportAccess.pillText}</span>
+            </button>
+          </div>
+        )}
         <div className="editor-actions mb-3">
           <button type="button" className="control-primary" disabled={savingToPhotos} onClick={() => void saveToPhotos()}>
             {savedToPhotos ? <Check size={17} /> : <Download size={17} />}

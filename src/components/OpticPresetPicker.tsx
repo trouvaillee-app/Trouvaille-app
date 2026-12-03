@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { RecipeValues } from "@/types";
 import { FILM_OPTIC_GROUPS, getFilmOptic, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
-import { isProOptic } from "@/lib/proCatalog";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import { RECIPE_SAMPLE_IMAGE } from "@/lib/samplePhotos";
 import { FilmCanvas } from "./FilmCanvas";
@@ -13,12 +12,11 @@ const sampleSources: Record<string, string> = {
 };
 
 export function OpticPresetPicker({
-  category, selected, layerBadge, hasPro = true, source = sampleSources[category], strength, onStrengthChange, getPreviewRecipe, onSelect,
+  category, selected, layerBadge, source = sampleSources[category], strength, onStrengthChange, getPreviewRecipe, onSelect,
 }: {
   category: ActiveFilmOpticCategory;
   selected?: FilmOpticId;
   layerBadge?: number;
-  hasPro?: boolean;
   source?: string;
   strength?: number;
   onStrengthChange: (value: number) => void;
@@ -73,7 +71,6 @@ export function OpticPresetPicker({
                 {visible.has(key) || active ? (
                   <FilmCanvas sourceUrl={source} recipe={previewRecipe} targetWidth={126} targetHeight={160} />
                 ) : <img src={source} alt="" loading="lazy" />}
-                {!hasPro && id && isProOptic(id) && <em className="pro-chip-badge is-thumb" aria-hidden="true">PRO</em>}
                 {active && id && layerBadge ? <em className="capture-layer-badge" aria-hidden="true">{layerBadge}</em> : null}
               </span>
               <span>{name}</span>

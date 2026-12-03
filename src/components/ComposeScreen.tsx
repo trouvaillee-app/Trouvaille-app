@@ -59,7 +59,8 @@ import {
 } from "@/lib/framePresets";
 import { createDefaultRecipe, FILM_DRAWER_TABS, getFilmStock, getStocksForTab, type FilmDrawerTab } from "@/lib/filmStocks";
 import { ACTIVE_FINISHING_WASHES } from "@/lib/filmMoods";
-import { findProGateInLookState, isProFrame, isProStock, isProWash, type ProPaywallContext } from "@/lib/proCatalog";
+import type { ProPaywallContext } from "@/lib/proCatalog";
+import type { ExportAccessDecision } from "@/lib/exportQuota";
 import {
   renderComposedPieceToCanvas,
   renderComposedPieceToDataUrl,
@@ -220,11 +221,12 @@ export function ComposeScreen({
   photos,
   savedPreview,
   rollPhotos,
-  hasPro: hasProProp,
   highResExport = false,
   exportFormat = "heic",
   authorHandle,
   onOpenPro,
+  getExportAccess,
+  onCommitExport,
   onDraftChange,
   onAddPhoto,
   onReplacePhoto,
@@ -238,11 +240,12 @@ export function ComposeScreen({
   onContinueToShare,
 }: {
   draft: ComposeDraft;
-  hasPro?: boolean;
   highResExport?: boolean;
   exportFormat?: ExportFormat;
   authorHandle?: string;
   onOpenPro?: (context?: ProPaywallContext) => void;
+  getExportAccess?: (itemId: string) => ExportAccessDecision;
+  onCommitExport?: (itemId: string) => void;
   photos: RollPhotoItem[];
   savedPreview?: string;
   rollPhotos: RollPhotoItem[];
@@ -258,7 +261,7 @@ export function ComposeScreen({
   onSavePiece: (piece: ComposedPosterItem) => Promise<void>;
   onContinueToShare: (piece: ComposedPosterItem) => void;
 }) {
-  const hasPro = hasProProp ?? highResExport;
+  const exportAccess = getExportAccess?.(draft.id);
   const missingCount = draft.photoIds.length - photos.length;
   const [sheet, setSheet] = useState<ComposeSheet | undefined>(missingCount ? "photos" : undefined);
   const [lookTab, setLookTab] = useState<FilmDrawerTab>(() => (
@@ -903,24 +906,14 @@ export function ComposeScreen({
     const first = usedPhotos[0];
     if (!ready || !first || saving) return;
 
-    if (!hasPro) {
-      if (isProFrame(draft.layout)) {
-        onOpenPro?.({ source: "frame", itemName: framePreset?.name ?? draft.layout });
-        return;
-      }
-      const washKey = draft.moodOverride
-        ? `mood:${draft.moodOverride}`
-        : draft.toneOverride
-          ? `tone:${draft.toneOverride}`
-          : undefined;
-      const lookGate = findProGateInLookState({
-        stockId: draft.stockOverride,
-        finishingWashKey: washKey,
+    const access = getExportAccess?.(draft.id);
+    if (access && !access.allowed) {
+      onOpenPro?.({
+        source: access.paywallSource ?? "export-quota",
+        remaining: 0,
+        limit: access.limit ?? undefined,
       });
-      if (lookGate) {
-        onOpenPro?.(lookGate);
-        return;
-      }
+      return;
     }
 
     const filteredOffsets = draft.photoOffsets && Object.fromEntries(
@@ -985,10 +978,12 @@ export function ComposeScreen({
 
         await onSavePiece(piece);
         if (share) {
+          onCommitExport?.(draft.id);
           onContinueToShare(piece);
           return;
         }
         if (exported.savedToPhotos) {
+          onCommitExport?.(draft.id);
           void triggerSuccessHaptic();
           setSavedNotice("Saved to Photos");
         } else {
@@ -998,6 +993,7 @@ export function ComposeScreen({
             videoUri: exported.videoUri,
             filename: `${slug}-${draft.layout}.mp4`,
           });
+          onCommitExport?.(draft.id);
           setSavedNotice(res.destination === "photos" ? "Saved to Photos" : "Saved");
         }
         window.clearTimeout(savedNoticeTimer.current);
@@ -1056,6 +1052,7 @@ export function ComposeScreen({
       };
       await onSavePiece(piece);
       if (share) {
+        onCommitExport?.(draft.id);
         onContinueToShare(piece);
         return;
       }
@@ -1065,6 +1062,7 @@ export function ComposeScreen({
         format: exportFormat,
         stockName: getFilmStock(first.recipe.stock).name,
       });
+      onCommitExport?.(draft.id);
       setSavedNotice(result.target === "photos" ? "Saved to Photos" : "Saved");
       window.clearTimeout(savedNoticeTimer.current);
       savedNoticeTimer.current = window.setTimeout(() => setSavedNotice(""), 2400);
@@ -1804,6 +1802,27 @@ export function ComposeScreen({
         )}
 
         <div className="compose-tray-wrap" aria-hidden={hudMinimized || undefined}>
+          {!hudMinimized && exportAccess?.showPill && exportAccess.pillText && (
+            <div className="compose-quota-row">
+              <button
+                type="button"
+                className={`export-quota-pill${exportAccess.isLastFree || exportAccess.remaining === 0 ? " is-warn" : ""}`}
+                onClick={() => {
+                  onOpenPro?.({
+                    source:
+                      exportAccess.paywallSource ??
+                      (exportAccess.cycle === "guest-daily" ? "guest-daily-quota" : "export-quota"),
+                    remaining: exportAccess.remaining ?? undefined,
+                    limit: exportAccess.limit ?? undefined,
+                  });
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <span className="export-quota-pill-dot" aria-hidden="true" />
+                <span>{exportAccess.pillText}</span>
+              </button>
+            </div>
+          )}
           {categoryMenuOpen && !hudMinimized && (
             <div className="liquid-glass compose-category-popover" role="group" aria-label="Template categories">
               {TEMPLATE_CATEGORIES.map(({ id, label }) => (
@@ -1901,9 +1920,6 @@ export function ComposeScreen({
                           aspect={active ? draft.aspect : preset.aspect}
                           className="compose-template-thumb-art"
                         />
-                        {!hasPro && isProFrame(preset.id) && (
-                          <em className="pro-chip-badge is-thumb" aria-hidden="true">PRO</em>
-                        )}
                       </span>
                       <span className="compose-template-thumb-name">{preset.name}</span>
                     </button>
@@ -2318,10 +2334,7 @@ export function ComposeScreen({
                 aria-pressed={draft.stockOverride === film.id}
                 onClick={() => { update({ stockOverride: film.id as FilmStockId }); void triggerSelectionHaptic(); }}
               >
-                <span>{film.name} {film.iso}</span>
-                {!hasPro && isProStock(film.id) && (
-                  <em className="pro-chip-badge is-inline" aria-hidden="true">PRO</em>
-                )}
+                {film.name} {film.iso}
               </button>
             ))}
           </div>
@@ -2365,10 +2378,7 @@ export function ComposeScreen({
                       void triggerSelectionHaptic();
                     }}
                   >
-                    <span>{wash.name}</span>
-                    {!hasPro && isProWash(wash.key) && (
-                      <em className="pro-chip-badge is-inline" aria-hidden="true">PRO</em>
-                    )}
+                    {wash.name}
                   </button>
                 );
               })}

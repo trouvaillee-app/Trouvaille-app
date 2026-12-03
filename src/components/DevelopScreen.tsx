@@ -17,7 +17,8 @@ import {
   type CameraLook,
 } from "@/lib/cameraLooks";
 import { bakeNativePreviewLook, formatFilmDateStamp, getEffectiveCropDimensions, isFullCropRect, loadSubjectMaskImage, renderFilmFrameToCanvas, renderPhotoForExport } from "@/lib/filmEngine";
-import { FREE_PHOTO_MAX_EDGE, findProGateInLookState, isProStock, isProWash, type ProPaywallContext } from "@/lib/proCatalog";
+import { FREE_PHOTO_MAX_EDGE, type ProPaywallContext } from "@/lib/proCatalog";
+import type { ExportAccessDecision } from "@/lib/exportQuota";
 import { saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
 import { captureAudioStreamFromVideo, getSupportedVideoMimeTypes, VIDEO_RECORDING_BITRATE_BPS } from "@/lib/cameraRecording";
 import { compositeVideoFrame, formatVideoDuration, videoRaster } from "@/lib/videoExposure";
@@ -77,12 +78,13 @@ const MAX_HISTORY = 25;
 export function DevelopScreen({
   photo,
   dualPreset = false,
-  hasPro: hasProProp,
   canExportFullResolution,
   exportFormat = "heic",
   savedLooks = [],
   onSaveLook,
   onOpenPro,
+  getExportAccess,
+  onCommitExport,
   onUpdateRecipe,
   onUpdateVideoMeta,
   onBack,
@@ -92,12 +94,13 @@ export function DevelopScreen({
 }: {
   photo: RollPhotoItem;
   dualPreset?: boolean;
-  hasPro?: boolean;
   canExportFullResolution: boolean;
   exportFormat?: ExportFormat;
   savedLooks?: SavedLookPreset[];
   onSaveLook?: (name: string, recipe: RecipeValues) => void;
   onOpenPro: (context?: ProPaywallContext) => void;
+  getExportAccess?: (itemId: string) => ExportAccessDecision;
+  onCommitExport?: (itemId: string) => void;
   onCopyRecipe?: (recipe: RecipeValues) => void;
   onUpdateRecipe: (recipe: RecipeValues) => void;
   onUpdateVideoMeta?: (patch: Partial<VideoMediaMeta>) => void;
@@ -228,22 +231,19 @@ export function DevelopScreen({
     void triggerSelectionHaptic();
   };
 
-  const hasPro = hasProProp ?? canExportFullResolution;
-  const getRecipeProGate = (): ProPaywallContext | null => {
-    if (hasPro) return null;
-    if (photo.recipe.customLutData) {
-      return { source: "lut", itemName: photo.recipe.customLutName ?? "Custom .cube LUT" };
+  const exportAccess = getExportAccess?.(photo.id);
+  const checkExportQuotaGate = (): boolean => {
+    const access = getExportAccess?.(photo.id);
+    if (access && !access.allowed) {
+      setExportOpen(false);
+      onOpenPro({
+        source: access.paywallSource ?? "export-quota",
+        remaining: 0,
+        limit: access.limit ?? undefined,
+      });
+      return true;
     }
-    const washKey = photo.recipe.mood
-      ? `mood:${photo.recipe.mood}`
-      : photo.recipe.tone
-        ? `tone:${photo.recipe.tone}`
-        : undefined;
-    return findProGateInLookState({
-      stockId: photo.recipe.base === "original" ? undefined : photo.recipe.stock,
-      finishingWashKey: washKey,
-      optics: photo.recipe.optics,
-    });
+    return false;
   };
 
   const renderDevelopPhotoForExport = async (quality: "standard" | "high") => {
@@ -272,12 +272,7 @@ export function DevelopScreen({
 
   const exportGradedVideo = async (mode: "save" | "share") => {
     if (!isVideo || savingDirect || exporting) return;
-    const gate = getRecipeProGate();
-    if (gate) {
-      setExportOpen(false);
-      onOpenPro(gate);
-      return;
-    }
+    if (checkExportQuotaGate()) return;
     setExportOpen(false);
     setExportError("");
     if (mode === "save") setSavingDirect(true);
@@ -446,6 +441,7 @@ export function DevelopScreen({
             window.clearTimeout(directSaveTimer.current);
             directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2600);
           }
+          onCommitExport?.(photo.id);
           return;
         } catch (nativeErr) {
           if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
@@ -493,6 +489,7 @@ export function DevelopScreen({
           window.clearTimeout(directSaveTimer.current);
           directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2600);
         }
+        onCommitExport?.(photo.id);
         return;
       }
 
@@ -572,6 +569,7 @@ export function DevelopScreen({
         blob,
         filename: `trouvaille-video-${Date.now()}.${ext}`,
       });
+      onCommitExport?.(photo.id);
       setSavedDirectNotice(saved.destination === "photos" ? "Saved to Photos" : "Exported video");
       window.clearTimeout(directSaveTimer.current);
       directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2600);
@@ -605,11 +603,7 @@ export function DevelopScreen({
       return;
     }
     if (savingDirect || exporting) return;
-    const gate = getRecipeProGate();
-    if (gate) {
-      onOpenPro(gate);
-      return;
-    }
+    if (checkExportQuotaGate()) return;
     setSavingDirect(true);
     setExportError("");
     try {
@@ -621,6 +615,7 @@ export function DevelopScreen({
         stockName: stockSpec.name,
         sourceFileUri: photo.photoFileUri,
       });
+      onCommitExport?.(photo.id);
       setSavedDirectNotice(result.target === "photos" ? "Saved to Photos" : "Saved");
       window.clearTimeout(directSaveTimer.current);
       directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2400);
@@ -641,11 +636,7 @@ export function DevelopScreen({
       onOpenPro({ source: "highres", itemName: "Full Resolution Export" });
       return;
     }
-    const gate = getRecipeProGate();
-    if (gate) {
-      onOpenPro(gate);
-      return;
-    }
+    if (checkExportQuotaGate()) return;
     setExporting(true);
     setExportError("");
     try {
@@ -661,6 +652,7 @@ export function DevelopScreen({
         link.download = "trouvaille-photo.jpg";
         link.click();
       }
+      onCommitExport?.(photo.id);
     } catch (error) {
       if (!/cancel|abort/i.test(String(error))) setExportError("Couldn’t export the photo. Try again.");
     } finally {
@@ -1313,6 +1305,26 @@ export function DevelopScreen({
               )}
             </div>
 
+            {exportAccess?.showPill && exportAccess.pillText && (
+              <button
+                type="button"
+                className={`export-quota-pill${exportAccess.isLastFree || exportAccess.remaining === 0 ? " is-warn" : ""}`}
+                onClick={() => {
+                  onOpenPro({
+                    source:
+                      exportAccess.paywallSource ??
+                      (exportAccess.cycle === "guest-daily" ? "guest-daily-quota" : "export-quota"),
+                    remaining: exportAccess.remaining ?? undefined,
+                    limit: exportAccess.limit ?? undefined,
+                  });
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <span className="export-quota-pill-dot" aria-hidden="true" />
+                <span>{exportAccess.pillText}</span>
+              </button>
+            )}
+
             {isVideo && (
               <button
                 type="button"
@@ -1760,9 +1772,6 @@ export function DevelopScreen({
                     >
                       <span className="capture-film-thumbnail">
                         <FilmCanvas sourceUrl={photo.originalDataUrl} recipe={previewRecipe} targetWidth={126} targetHeight={160} />
-                        {!hasPro && isProStock(film.id) && (
-                          <em className="pro-chip-badge is-thumb" aria-hidden="true">PRO</em>
-                        )}
                         {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
                       </span>
                       <span>{film.name}</span>
@@ -1804,10 +1813,7 @@ export function DevelopScreen({
                             : { kind: "tone", id: wash.id as FilmToneId },
                         )}
                       >
-                        <span>{wash.name}</span>
-                        {!hasPro && isProWash(wash.key) && (
-                          <em className="pro-chip-badge is-inline" aria-hidden="true">PRO</em>
-                        )}
+                        {wash.name}
                       </button>
                     );
                   })}
@@ -1828,7 +1834,6 @@ export function DevelopScreen({
                 </div>
               </div>
               <OpticPresetPicker category={opticCategory} source={photo.originalDataUrl}
-                hasPro={hasPro}
                 selected={recipe.optics?.[opticCategory]}
                 strength={recipe.optics?.[opticCategory] ? opticsIntensity : undefined}
                 onStrengthChange={(value) => { setOriginal(false); commitRecipe({ ...recipe, opticsIntensity: value }, true); }}
@@ -1855,19 +1860,9 @@ export function DevelopScreen({
                   if (file) void handleImportCube(file);
                 }}
               />
-              <button
-                type="button"
-                onClick={() => {
-                  if (!hasPro) {
-                    onOpenPro({ source: "lut", itemName: "Custom .cube LUT" });
-                    return;
-                  }
-                  cubeInputRef.current?.click();
-                }}
-              >
+              <button type="button" onClick={() => cubeInputRef.current?.click()}>
                 <span className="capture-film-thumbnail grid place-content-center">
                   <Upload size={18} aria-hidden="true" />
-                  {!hasPro && <em className="pro-chip-badge is-thumb" aria-hidden="true">PRO</em>}
                 </span>
                 <span>Import .cube</span>
               </button>

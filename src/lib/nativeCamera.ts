@@ -261,6 +261,8 @@ export interface TrouvailleCameraPluginInterface {
     intensity?: number;
     sharpness?: number;
   }): Promise<void>;
+  getKeychainItem(options: { key: string }): Promise<{ value: string | null }>;
+  setKeychainItem(options: { key: string; value: string }): Promise<{ saved: boolean }>;
   addListener(
     eventName: "cameraInterrupted",
     listenerFunc: (info: { interrupted: boolean }) => void,
@@ -453,5 +455,54 @@ export async function fetchNativeCapturedImage(photoUrl: string, signal?: AbortS
     return image;
   } finally {
     URL.revokeObjectURL(url);
+  }
+}
+
+function safeReadLocalStorage(key: string): string | null {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeWriteLocalStorage(key: string, value: string): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (value) {
+      localStorage.setItem(key, value);
+    } else {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage quota or private-mode failures.
+  }
+}
+
+export async function readQuotaKeychain(key: string): Promise<string | null> {
+  if (!key) return null;
+  if (isNativeIosCameraSupported()) {
+    try {
+      const res = await TrouvailleCamera.getKeychainItem({ key });
+      if (typeof res?.value === "string") {
+        return res.value;
+      }
+    } catch {
+      // Fall back to localStorage below.
+    }
+  }
+  return safeReadLocalStorage(key);
+}
+
+export async function writeQuotaKeychain(key: string, value: string): Promise<void> {
+  if (!key) return;
+  safeWriteLocalStorage(key, value);
+  if (isNativeIosCameraSupported()) {
+    try {
+      await TrouvailleCamera.setKeychainItem({ key, value });
+    } catch {
+      // Never throw; localStorage mirror already holds the ledger.
+    }
   }
 }

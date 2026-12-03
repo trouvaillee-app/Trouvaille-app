@@ -41,7 +41,6 @@ import type {
 } from "@/types";
 import { triggerMechanicalDetent, triggerSelectionHaptic } from "@/lib/haptics";
 import { playDialTick } from "@/lib/soundEffects";
-import { isProVideoPreset } from "@/lib/proCatalog";
 import { VIDEO_PRESETS, type VideoPreset } from "@/lib/videoPresets";
 
 export type SettingsMode = "video" | "wb" | "ev" | "timer" | "guides" | "tune" | "prefs";
@@ -483,10 +482,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                     void triggerSelectionHaptic();
                   }}
                 >
-                  <span>{preset.shortName}</span>
-                  {!hasPro && isProVideoPreset(preset.id) && (
-                    <em className="pro-chip-badge is-inline" aria-hidden="true">PRO</em>
-                  )}
+                  {preset.shortName}
                 </button>
               ))}
             </div>
@@ -853,7 +849,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
               }}
             >
               <Layers2 size={15} strokeWidth={1.65} aria-hidden="true" />
-              <span>Dual Preset {!hasPro && <em className="capture-moat-badge">PRO</em>}</span>
+              <span>Dual Preset</span>
               <small>{dualPreset ? "On" : "Off"}</small>
             </button>
           </>
@@ -1136,9 +1132,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                     >
                       <span className="settings-pref-left">
                         <span className="settings-pref-icon"><Scan size={14} strokeWidth={1.75} aria-hidden="true" /></span>
-                        <span className="settings-pref-title">
-                          Capture Pipeline {!hasPro && <em className="pro-chip-badge is-inline" aria-hidden="true">PRO</em>}
-                        </span>
+                        <span className="settings-pref-title">Capture Pipeline</span>
                       </span>
                       <span
                         className="settings-pref-pill"
