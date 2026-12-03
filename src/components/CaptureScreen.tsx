@@ -84,7 +84,6 @@ interface CaptureScreenProps {
   hasPro?: boolean;
   onToggleDualPreset: (enabled: boolean) => void;
   smartLightEnabled?: boolean;
-  onToggleSmartLight?: (enabled: boolean) => void;
   soundEnabled: boolean;
   onToggleSound: (enabled: boolean) => void;
   hapticsEnabled: boolean;
@@ -102,7 +101,6 @@ interface CaptureScreenProps {
   onChangeDateStamp: (changes: Partial<DateStampSettings>) => void;
   onToggleMirror?: (enabled: boolean) => void;
   highResExport: boolean;
-  onToggleHighResExport: (enabled: boolean) => void;
   exportFormat?: ExportFormat;
   onChangeExportFormat?: (format: ExportFormat) => void;
   puristRollMode?: boolean;
@@ -182,7 +180,7 @@ function getViewfinderFrame(
 export function CaptureScreen({
   activeRoll, lastPhoto, resumeCamera, onCameraConnected, onCaptureFrame, onAttachCaptureMetadata, onCaptureVideo, onDevelopPhoto, onOpenVideoInCompose: _onOpenVideoInCompose, onTryStudio, onImportPhoto, onRequestSwitchStock,
   onConfirmSwitchStock, onOpenContactSheet, onOpenRoll, onOpenTemplates,
-  framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, finishingWash: controlledFinishingWash, onChangeFinishingWash, dualPreset, hasPro = false, onToggleDualPreset, smartLightEnabled = true, onToggleSmartLight, soundEnabled, onToggleSound, hapticsEnabled, onToggleHaptics, showFocalTag, onToggleShowFocalTag, histogramEnabled = false, onToggleHistogram, zebraEnabled = false, onToggleZebra, finderStyle = "glass", onChangeFinderStyle, mirrorCamera = true, cameraDateStamp = defaultDateStamp, onChangeDateStamp, onToggleMirror, highResExport, onToggleHighResExport, exportFormat = "heic", onChangeExportFormat, puristRollMode = false, onTogglePuristRollMode, autoSaveToPhotos = false, onToggleAutoSaveToPhotos, preserveCameraSettings, onTogglePreserveCameraSettings, savedCameraPrefs, onChangeSavedCameraPrefs, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
+  framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, finishingWash: controlledFinishingWash, onChangeFinishingWash, dualPreset, hasPro = false, onToggleDualPreset, smartLightEnabled = true, soundEnabled, onToggleSound, hapticsEnabled, onToggleHaptics, showFocalTag, onToggleShowFocalTag, histogramEnabled = false, onToggleHistogram, zebraEnabled = false, onToggleZebra, finderStyle = "glass", onChangeFinderStyle, mirrorCamera = true, cameraDateStamp = defaultDateStamp, onChangeDateStamp, onToggleMirror, highResExport, exportFormat = "heic", onChangeExportFormat, puristRollMode = false, onTogglePuristRollMode, autoSaveToPhotos = false, onToggleAutoSaveToPhotos, preserveCameraSettings, onTogglePreserveCameraSettings, savedCameraPrefs, onChangeSavedCameraPrefs, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
 }: CaptureScreenProps) {
   const { t } = useTranslation();
   const usingNative = isNativeIosCameraSupported();
@@ -268,10 +266,7 @@ export function CaptureScreen({
   const [doubleBlend, setDoubleBlend] = useState<"screen" | "lighten" | "soft-light">("screen");
   const [doubleOpacity, setDoubleOpacity] = useState<number>(0.65);
   const [firstExposure, setFirstExposure] = useState<string>();
-  const [captureProfile, setCaptureProfile] = useState<CaptureProfileMode>(() => initialPrefs?.captureProfile ?? "natural");
-  const [rawAvailable, setRawAvailable] = useState(false);
-  const [bayerRawAvailable, setBayerRawAvailable] = useState(false);
-  const [proRawAvailable, setProRawAvailable] = useState(false);
+  const captureProfile: CaptureProfileMode = "natural";
   const [lensFocalLength35mm, setLensFocalLength35mm] = useState<number>();
   const [focusPeaking, setFocusPeaking] = useState(() => Boolean(initialPrefs?.focusPeaking));
   const [manualFocus, setManualFocus] = useState<number | null>(null);
@@ -574,12 +569,6 @@ export function CaptureScreen({
           width: res.photoWidth || res.width || 3024,
           height: res.photoHeight || res.height || 4032,
         };
-        const hasBayerRaw = Boolean(res.bayerRawAvailable);
-        const hasProRaw = Boolean(res.proRawAvailable);
-        const hasRaw = Boolean(res.rawAvailable || hasBayerRaw || hasProRaw);
-        setRawAvailable(hasRaw);
-        setBayerRawAvailable(hasBayerRaw);
-        setProRawAvailable(hasProRaw);
         if (typeof res.lensFocalLength35mm === "number" && res.lensFocalLength35mm > 0) {
           setLensFocalLength35mm(res.lensFocalLength35mm);
         }
@@ -792,8 +781,6 @@ export function CaptureScreen({
             if (typeof res.lensFocalLength35mm === "number" && res.lensFocalLength35mm > 0) {
               setLensFocalLength35mm(res.lensFocalLength35mm);
             }
-            if (typeof res.rawAvailable === "boolean") setRawAvailable(res.rawAvailable);
-            if (typeof res.bayerRawAvailable === "boolean") setBayerRawAvailable(res.bayerRawAvailable);
           }
         } catch {
           // Hardware zoom unavailable; digital crop still handles residual zoom.
@@ -2715,8 +2702,6 @@ export function CaptureScreen({
               onToggleSound={onToggleSound}
               hapticsEnabled={hapticsEnabled}
               onToggleHaptics={onToggleHaptics}
-              highResExport={highResExport}
-              onToggleHighResExport={onToggleHighResExport}
               exportFormat={exportFormat}
               onChangeExportFormat={onChangeExportFormat}
               puristRollMode={puristRollMode}
@@ -2725,36 +2710,7 @@ export function CaptureScreen({
               onToggleAutoSaveToPhotos={onToggleAutoSaveToPhotos}
               preserveCameraSettings={preserveCameraSettings}
               onTogglePreserveCameraSettings={onTogglePreserveCameraSettings}
-              smartLightEnabled={smartLightEnabled}
-              onToggleSmartLight={onToggleSmartLight}
               usingNativeIos={usingNative}
-              captureProfile={captureProfile}
-              rawAvailable={rawAvailable}
-              bayerRawAvailable={bayerRawAvailable}
-              proRawAvailable={proRawAvailable}
-              onToggleCaptureProfile={(nextProfile) => {
-                if (nextProfile === "superraw" && !bayerRawAvailable && !rawAvailable) {
-                  setCameraNotice("SuperRAW unavailable on this lens — using Natural");
-                  window.clearTimeout(cameraNoticeTimer.current);
-                  cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 2600);
-                  return;
-                }
-                if (nextProfile === "proraw" && !proRawAvailable) {
-                  setCameraNotice("ProRAW requires a Pro iPhone lens");
-                  window.clearTimeout(cameraNoticeTimer.current);
-                  cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 2600);
-                  return;
-                }
-                if (nextProfile === "raw" && !rawAvailable) {
-                  setCameraNotice("RAW unavailable on this lens — using Natural");
-                  window.clearTimeout(cameraNoticeTimer.current);
-                  cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 2600);
-                  return;
-                }
-                setCaptureProfile(nextProfile);
-              }}
-              nativePreview={nativePreviewEnabled}
-              onToggleNativePreview={setNativePreviewEnabled}
               focusPeaking={focusPeaking}
               onToggleFocusPeaking={setFocusPeaking}
               manualFocus={manualFocus}

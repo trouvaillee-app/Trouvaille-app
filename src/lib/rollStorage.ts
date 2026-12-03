@@ -132,6 +132,8 @@ export const INITIAL_SHARED_RECIPES: SharedRecipeRecord[] = [
   },
 ];
 
+const CURRENT_PREFS_VERSION = 2;
+
 export function createInitialAppState(): AppStorageState {
   const rollId = "roll_aster_initial";
   const initialRoll: FilmRollSession = {
@@ -166,6 +168,21 @@ export function createInitialAppState(): AppStorageState {
     showFocalTag: true,
     mirrorCamera: true,
     preserveCameraSettings: false,
+    prefsVersion: CURRENT_PREFS_VERSION,
+  };
+}
+
+export function migrateCameraPrefsV2(state: AppStorageState): AppStorageState {
+  if ((state.prefsVersion ?? 0) >= CURRENT_PREFS_VERSION) return state;
+  const cleanedCameraPrefs = state.savedCameraPrefs
+    ? { ...state.savedCameraPrefs, captureProfile: "natural" as const }
+    : undefined;
+  return {
+    ...state,
+    prefsVersion: CURRENT_PREFS_VERSION,
+    exportFormat: getDefaultExportFormat(),
+    exportQuality: "high",
+    ...(cleanedCameraPrefs ? { savedCameraPrefs: cleanedCameraPrefs } : {}),
   };
 }
 
@@ -207,6 +224,7 @@ function loadLegacyAppState(): AppStorageState {
       preserveCameraSettings: Boolean(parsed.preserveCameraSettings),
       savedCameraPrefs: parsed.savedCameraPrefs,
       cameraDateStamp: parsed.cameraDateStamp,
+      prefsVersion: typeof parsed.prefsVersion === "number" ? parsed.prefsVersion : 0,
     };
   } catch {
     return createInitialAppState();
@@ -496,7 +514,7 @@ function migrateLegacyPhotos(state: AppStorageState): AppStorageState {
 export async function loadAppState(): Promise<AppStorageState> {
   if (typeof indexedDB === "undefined") {
     const previous = loadLegacyAppState();
-    const updated = migrateLegacyPhotos(previous);
+    const updated = migrateCameraPrefsV2(migrateLegacyPhotos(previous));
     syncPersistedVideos(updated, false);
     if (updated !== previous) await saveAppState(updated).catch(() => undefined);
     return updated;
@@ -517,12 +535,12 @@ export async function loadAppState(): Promise<AppStorageState> {
       transaction.onabort = () => reject(transaction.error);
     });
     const hydrated = await hydrateAssetsFromDb(database, rawState);
-    const updated = migrateLegacyPhotos({
+    const updated = migrateCameraPrefsV2(migrateLegacyPhotos({
       ...hydrated,
       finderStyle: hydrated.finderStyle ?? "glass",
       mirrorCamera: hydrated.mirrorCamera !== false,
       exportFormat: hydrated.exportFormat ?? getDefaultExportFormat(),
-    });
+    }));
     syncPersistedVideos(updated, false);
     const needsAssetMigration = updated.photos.some(
       (p) => isInlineImageData(p.originalDataUrl) || isInlineImageData(p.previewDataUrl) || isInlineImageData(p.subjectMaskDataUrl),
@@ -532,7 +550,7 @@ export async function loadAppState(): Promise<AppStorageState> {
     }
     return updated;
   } catch {
-    const fallback = loaded ?? migrateLegacyPhotos(loadLegacyAppState());
+    const fallback = migrateCameraPrefsV2(loaded ?? migrateLegacyPhotos(loadLegacyAppState()));
     syncPersistedVideos(fallback, false);
     return fallback;
   }

@@ -32,7 +32,6 @@ import {
   X,
 } from "lucide-react";
 import type {
-  CaptureProfileMode,
   ExportFormat,
   FilmStockSpec,
   FinderStyle,
@@ -84,7 +83,7 @@ interface CameraSettingsDeckProps {
   stock: FilmStockSpec;
   recipe: RecipeValues;
   live: boolean;
-  hasPro: boolean;
+  hasPro?: boolean;
   wbPreset: WhiteBalancePreset;
   tempOverride?: number;
   tintOverride?: number;
@@ -131,8 +130,6 @@ interface CameraSettingsDeckProps {
   onToggleSound: (enabled: boolean) => void;
   hapticsEnabled: boolean;
   onToggleHaptics: (enabled: boolean) => void;
-  highResExport: boolean;
-  onToggleHighResExport: (enabled: boolean) => void;
   exportFormat?: ExportFormat;
   onChangeExportFormat?: (format: ExportFormat) => void;
   puristRollMode?: boolean;
@@ -141,16 +138,7 @@ interface CameraSettingsDeckProps {
   onToggleAutoSaveToPhotos?: (enabled: boolean) => void;
   preserveCameraSettings: boolean;
   onTogglePreserveCameraSettings: (enabled: boolean) => void;
-  smartLightEnabled?: boolean;
-  onToggleSmartLight?: (enabled: boolean) => void;
   usingNativeIos?: boolean;
-  captureProfile?: CaptureProfileMode;
-  rawAvailable?: boolean;
-  bayerRawAvailable?: boolean;
-  proRawAvailable?: boolean;
-  onToggleCaptureProfile?: (profile: CaptureProfileMode) => void;
-  nativePreview?: boolean;
-  onToggleNativePreview?: (enabled: boolean) => void;
   focusPeaking?: boolean;
   onToggleFocusPeaking?: (enabled: boolean) => void;
   manualFocus?: number | null;
@@ -204,7 +192,6 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     stock,
     recipe,
     live,
-    hasPro,
     wbPreset,
     tempOverride,
     tintOverride,
@@ -251,8 +238,6 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     onToggleSound,
     hapticsEnabled,
     onToggleHaptics,
-    highResExport,
-    onToggleHighResExport,
     exportFormat = "heic",
     onChangeExportFormat,
     puristRollMode = false,
@@ -261,16 +246,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     onToggleAutoSaveToPhotos,
     preserveCameraSettings,
     onTogglePreserveCameraSettings,
-    smartLightEnabled = true,
-    onToggleSmartLight,
     usingNativeIos = false,
-    captureProfile = "natural",
-    rawAvailable = false,
-    bayerRawAvailable = false,
-    proRawAvailable = false,
-    onToggleCaptureProfile,
-    nativePreview = false,
-    onToggleNativePreview,
     focusPeaking = false,
     onToggleFocusPeaking,
     manualFocus = null,
@@ -410,38 +386,12 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     { id: "prefs", label: "Prefs", Icon: Settings2, dot: mirrorCamera || doubleExposure || preserveCameraSettings || puristRollMode || autoSaveToPhotos },
   ];
 
-  const cycleCaptureProfile = () => {
-    const available: CaptureProfileMode[] = ["natural"];
-    if (bayerRawAvailable || rawAvailable) available.unshift("superraw");
-    if (proRawAvailable) available.push("proraw");
-    const currentNormalized: CaptureProfileMode =
-      captureProfile === "raw" ? (bayerRawAvailable ? "superraw" : "natural") : captureProfile;
-    const idx = available.indexOf(currentNormalized);
-    const next = available[(idx + 1) % available.length] ?? "natural";
-    onToggleCaptureProfile?.(next);
-    void triggerSelectionHaptic();
-  };
-
-  const captureProfileLabel =
-    captureProfile === "superraw" || captureProfile === "raw"
-      ? "RAW"
-      : captureProfile === "proraw"
-        ? "ProRAW"
-        : "Natural (Default)";
-
-  const captureProfileHint =
-    captureProfile === "superraw" || captureProfile === "raw"
-      ? "Optional · Process Zero manual RAW"
-      : captureProfile === "proraw"
-        ? "Optional · Apple ProRAW"
-        : "iPhone Photonic Engine · Deep Fusion · Smart HDR";
-
   const exportFormatHint =
     exportFormat === "heic"
-      ? "Recommended · HDR"
+      ? "Best · HDR (~2.5 MB)"
       : exportFormat === "jpeg"
-        ? "Universal · Display P3"
-        : "Lossless · Larger file";
+        ? "Universal · HDR"
+        : "Lossless · No HDR (~15 MB)";
 
   return (
     <section
@@ -894,25 +844,6 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
             <div className="settings-prefs-section">
               <p className="settings-prefs-label">Capture</p>
               <div className="settings-prefs-card">
-                {onToggleSmartLight && (
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={smartLightEnabled}
-                    className="settings-pref-row"
-                    onClick={() => {
-                      onToggleSmartLight(!smartLightEnabled);
-                      void triggerSelectionHaptic();
-                    }}
-                  >
-                    <span className="settings-pref-left">
-                      <span className="settings-pref-icon"><Sparkles size={14} strokeWidth={1.75} aria-hidden="true" /></span>
-                      <span className="settings-pref-title">Smart Light</span>
-                    </span>
-                    <span className="settings-pref-switch" aria-hidden="true" />
-                  </button>
-                )}
-
                 <button
                   type="button"
                   role="switch"
@@ -1024,35 +955,6 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
             <div className="settings-prefs-section">
               <p className="settings-prefs-label">Roll &amp; Output</p>
               <div className="settings-prefs-card">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={highResExport}
-                  className="settings-pref-row"
-                  onClick={() => {
-                    onToggleHighResExport(!highResExport);
-                    void triggerSelectionHaptic();
-                  }}
-                >
-                  <span className="settings-pref-left">
-                    <span className="settings-pref-icon"><Sparkles size={14} strokeWidth={1.75} aria-hidden="true" /></span>
-                    <span className="settings-pref-copy">
-                      <span className="settings-pref-title">
-                        Photo Quality {!hasPro && <em className="capture-moat-badge">PRO</em>}
-                      </span>
-                      <span className="settings-pref-sub">
-                        {highResExport ? "24/48 MP Ultra-HD (Pro)" : "12 MP HD (Standard)"}
-                      </span>
-                    </span>
-                  </span>
-                  <span className="settings-pref-right">
-                    <span className="settings-pref-value" data-active={highResExport || undefined}>
-                      {highResExport ? "Ultra-HD" : "12 MP HD"}
-                    </span>
-                    <span className="settings-pref-switch" aria-hidden="true" />
-                  </span>
-                </button>
-
                 {onChangeExportFormat && (
                   <div className="settings-pref-row">
                     <span className="settings-pref-left">
@@ -1141,60 +1043,6 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                 )}
               </div>
             </div>
-
-            {usingNativeIos && (onToggleCaptureProfile || onToggleNativePreview) && (
-              <div className="settings-prefs-section">
-                <p className="settings-prefs-label">Engine</p>
-                <div className="settings-prefs-card">
-                  {onToggleCaptureProfile && (
-                    <button
-                      type="button"
-                      className="settings-pref-row"
-                      aria-pressed={captureProfile === "superraw" || captureProfile === "raw" || captureProfile === "proraw"}
-                      onClick={cycleCaptureProfile}
-                    >
-                      <span className="settings-pref-left">
-                        <span className="settings-pref-icon"><Scan size={14} strokeWidth={1.75} aria-hidden="true" /></span>
-                        <span className="settings-pref-copy">
-                          <span className="settings-pref-title">Capture Pipeline</span>
-                          <span className="settings-pref-sub">{captureProfileHint}</span>
-                        </span>
-                      </span>
-                      <span
-                        className="settings-pref-pill"
-                        data-active={captureProfile === "superraw" || captureProfile === "raw" || captureProfile === "proraw" || undefined}
-                      >
-                        {captureProfileLabel}
-                      </span>
-                    </button>
-                  )}
-
-                  {onToggleNativePreview && (
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={nativePreview}
-                      className="settings-pref-row"
-                      onClick={() => {
-                        onToggleNativePreview(!nativePreview);
-                        void triggerSelectionHaptic();
-                      }}
-                    >
-                      <span className="settings-pref-left">
-                        <span className="settings-pref-icon"><Aperture size={14} strokeWidth={1.75} aria-hidden="true" /></span>
-                        <span className="settings-pref-title">Metal Viewfinder</span>
-                      </span>
-                      <span className="settings-pref-right">
-                        <span className="settings-pref-value" data-active={nativePreview || undefined}>
-                          {nativePreview ? "60fps" : "Canvas"}
-                        </span>
-                        <span className="settings-pref-switch" aria-hidden="true" />
-                      </span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
           </div>
         )}
       </div>

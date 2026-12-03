@@ -327,9 +327,9 @@ const CURRENT_STOCK_SPECS: FilmStockSpec[] = [
   },
   {
     id: "flash-35",
-    name: "Candid",
+    name: "Kairos",
     iso: "400",
-    subtitle: "Direct-flash point-and-shoot punch with crisp skin & teal-slate falloff",
+    subtitle: "Decisive direct-flash street punch with crisp skin & teal-slate falloff",
     defaultLight: 57,
     defaultColor: 55,
     defaultGrain: 34,
@@ -1342,6 +1342,151 @@ const ENGINE_V35_STOCK_SPECS: FilmStockSpec[] = [
     vignette: 0.24,
     detail: 0.08,
   },
+  // --- v1.8.1 Dramatic Editorial & Expanded B&W Additions (6) ---
+  {
+    id: "dramatic-neutral",
+    name: "Nemesis",
+    iso: "200",
+    subtitle: "Dramatic sculpted contrast with deep obsidian shadows, clean skin & crisp highlights",
+    defaultLight: 50,
+    defaultColor: 50,
+    defaultGrain: 0,
+    defaultFade: 0,
+    monochrome: false,
+    warmth: -0.01,
+    contrast: 1.34,
+    saturation: 1.06,
+    halation: 0.04,
+    grainSize: 0.65,
+    shadowTint: [-0.010, -0.002, 0.014],
+    highlightTint: [0.006, 0.006, 0.003],
+    bloom: 0.04,
+    chromaticAberration: 0.0,
+    colorGrain: 0.08,
+    agxPunch: 0.36,
+    vignette: 0.14,
+    detail: 0.24,
+  },
+  {
+    id: "dramatic-warm",
+    name: "Metanoia",
+    iso: "200",
+    subtitle: "Dramatic warm contrast with golden-amber highlights, espresso shadows & radiant skin",
+    defaultLight: 50,
+    defaultColor: 50,
+    defaultGrain: 0,
+    defaultFade: 0,
+    monochrome: false,
+    warmth: 0.06,
+    contrast: 1.28,
+    saturation: 1.04,
+    halation: 0.06,
+    grainSize: 0.65,
+    shadowTint: [0.012, 0.003, -0.014],
+    highlightTint: [0.028, 0.014, -0.024],
+    bloom: 0.06,
+    chromaticAberration: 0.0,
+    colorGrain: 0.08,
+    agxPunch: 0.34,
+    vignette: 0.14,
+    detail: 0.22,
+  },
+  {
+    id: "dramatic-cool",
+    name: "Boreal",
+    iso: "200",
+    subtitle: "Dramatic cool contrast with slate-cyan shadows, steel highlights & moody clarity",
+    defaultLight: 50,
+    defaultColor: 50,
+    defaultGrain: 0,
+    defaultFade: 0,
+    monochrome: false,
+    warmth: -0.06,
+    contrast: 1.32,
+    saturation: 1.06,
+    halation: 0.04,
+    grainSize: 0.65,
+    shadowTint: [-0.032, 0.008, 0.046],
+    highlightTint: [-0.018, 0.008, 0.028],
+    bloom: 0.04,
+    chromaticAberration: 0.0,
+    colorGrain: 0.08,
+    agxPunch: 0.34,
+    vignette: 0.16,
+    detail: 0.24,
+  },
+  {
+    id: "mono-dramatic",
+    name: "Void",
+    iso: "100",
+    subtitle: "Deep Noir ink-black monochrome with sculpted contrast & dramatic panchromatic skies",
+    defaultLight: 50,
+    defaultColor: 50,
+    defaultGrain: 0,
+    defaultFade: 0,
+    monochrome: true,
+    warmth: 0.0,
+    contrast: 1.38,
+    saturation: 0.0,
+    halation: 0.04,
+    grainSize: 0.62,
+    shadowTint: [0.0, 0.0, 0.0],
+    highlightTint: [0.0, 0.0, 0.0],
+    bloom: 0.04,
+    chromaticAberration: 0.0,
+    colorGrain: 0.0,
+    agxPunch: 0.36,
+    vignette: 0.18,
+    detail: 0.26,
+  },
+  {
+    id: "silvertone-100",
+    name: "Lumen",
+    iso: "100",
+    subtitle: "Luminous silvertone monochrome with velvety platinum midtones & cool silver sheen",
+    defaultLight: 51,
+    defaultColor: 50,
+    defaultGrain: 0,
+    defaultFade: 0,
+    monochrome: true,
+    warmth: 0.0,
+    contrast: 1.16,
+    saturation: 0.0,
+    halation: 0.06,
+    grainSize: 0.58,
+    shadowTint: [-0.004, 0.0, 0.008],
+    highlightTint: [0.004, 0.006, 0.010],
+    bloom: 0.10,
+    chromaticAberration: 0.0,
+    colorGrain: 0.0,
+    agxPunch: 0.22,
+    vignette: 0.14,
+    detail: 0.20,
+  },
+  {
+    id: "tri-400",
+    name: "Verite",
+    iso: "400",
+    subtitle: "Classic 400-speed reportage monochrome with gritty silver grain & punchy midtones",
+    defaultLight: 50,
+    defaultColor: 50,
+    defaultGrain: 40,
+    defaultFade: 0,
+    monochrome: true,
+    warmth: 0.0,
+    contrast: 1.34,
+    saturation: 0.0,
+    halation: 0.08,
+    grainSize: 1.05,
+    shadowTint: [0.0, 0.0, 0.0],
+    highlightTint: [0.006, 0.005, 0.0],
+    bloom: 0.08,
+    chromaticAberration: 0.0,
+    colorGrain: 0.0,
+    agxPunch: 0.34,
+    vignette: 0.22,
+    detail: 0.22,
+  },
 ];
 
 const ALL_STOCK_SPECS: FilmStockSpec[] = [
@@ -1358,36 +1503,43 @@ export const FILM_DRAWER_TABS: readonly { id: FilmDrawerTab; label: string }[] =
   { id: "bw", label: "B&W" },
 ];
 
-/** Curated partition of the 19 active stocks across Film (12), Cinema (5), and B&W (2). */
+/** Curated partition of the 26 active poetic stocks across Film (12), Cinema (8), and B&W (6). */
 const DRAWER_TAB_STOCK_IDS: Record<FilmDrawerTab, readonly FilmStockId[]> = {
   film: [
     "portra-atelier",  // Aurelia 400
-    "gold-400",        // Solis 400 [BARU]
-    "classic-neg-200", // Kyoto 200 [BARU]
-    "reala-100",       // Alabaster 100 [BARU]
+    "gold-400",        // Solis 400
+    "classic-neg-200", // Kyoto 200
+    "reala-100",       // Alabaster 100
     "aster-400",       // Reverie 400
     "tokyo-neg",       // Flaneur 400
     "koda-64",         // Heirloom 64
     "pastel-400h",     // Ephemeral 400H
-    "flash-35",        // Candid 400
+    "flash-35",        // Kairos 400
     "gold-100",        // Apricity 100
     "ccd-200",         // Luster 200
     "aero-400",        // Vermilion 400
   ],
   cinema: [
-    "eterna-3513",     // Solace 250
-    "cine-2383",       // Meraki 250
-    "night-500t",      // Nocturne 500T [BARU]
-    "halide-800t",     // Vesper 800T
-    "teal-200",        // Mirage 200
+    "dramatic-neutral", // Nemesis 200 (Dramatic)
+    "dramatic-warm",    // Metanoia 200 (Dramatic Warm)
+    "dramatic-cool",    // Boreal 200 (Dramatic Cool)
+    "eterna-3513",      // Solace 250
+    "cine-2383",        // Meraki 250
+    "night-500t",       // Nocturne 500T
+    "halide-800t",      // Vesper 800T
+    "teal-200",         // Mirage 200
   ],
   bw: [
+    "mono-dramatic",   // Void 100 (Noir Contrast)
+    "silvertone-100",  // Lumen 100 (Silvertone)
     "silver-50",       // Vellum 50
+    "selenium-400",    // Elegy 400
+    "tri-400",         // Verite 400
     "noir-800",        // Umbra 800
   ],
 };
 
-/** Curated, ordered list of 19 active emulsions. Retired stocks remain resolvable in LEGACY_FILM_STOCKS. */
+/** Curated, ordered list of 26 active emulsions. Retired stocks remain resolvable in LEGACY_FILM_STOCKS. */
 const ACTIVE_STOCK_IDS: FilmStockId[] = [
   ...DRAWER_TAB_STOCK_IDS.film,
   ...DRAWER_TAB_STOCK_IDS.cinema,

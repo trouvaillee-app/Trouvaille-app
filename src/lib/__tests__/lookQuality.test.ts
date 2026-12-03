@@ -139,7 +139,7 @@ describe("anti-dull look quality gates", () => {
   });
 
   it("ships a curated catalog", () => {
-    expect(FILM_STOCKS.length).toBeLessThanOrEqual(24);
+    expect(FILM_STOCKS.length).toBeLessThanOrEqual(26);
     expect(FILM_MOODS.length).toBeLessThanOrEqual(9);
     expect(FILM_TONES.length).toBeLessThanOrEqual(9);
   });
@@ -161,10 +161,14 @@ describe("anti-dull look quality gates", () => {
     for (const s of FILM_STOCKS) {
       const sigma = sigmaFor(s.defaultGrain, s.grainSize, s.monochrome ? 0 : s.colorGrain ?? 0.2);
       sigmas.set(s.id, sigma);
-      // Fine-grain ISO 50/64/100 & CCD sit gently above 1.2/255 while ISO 400-800 scale up toward 13/255
-      const minSigma = s.defaultGrain <= 24 ? 1.2 : 3.2;
-      expect(sigma, `${s.id} grain sigma ${sigma.toFixed(2)}/255`).toBeGreaterThan(minSigma);
-      expect(sigma, `${s.id} grain sigma ${sigma.toFixed(2)}/255`).toBeLessThan(13);
+      // Clean editorial stocks (Dramatic trio, Void, Lumen) default to 0 grain; film stocks scale 1.2..13/255
+      if (s.defaultGrain === 0) {
+        expect(sigma, `${s.id} clean 0-grain sigma`).toBe(0);
+      } else {
+        const minSigma = s.defaultGrain <= 24 ? 1.2 : 3.2;
+        expect(sigma, `${s.id} grain sigma ${sigma.toFixed(2)}/255`).toBeGreaterThan(minSigma);
+        expect(sigma, `${s.id} grain sigma ${sigma.toFixed(2)}/255`).toBeLessThan(13);
+      }
     }
     // Real ISO differentiation: ISO 50 (Vellum) < ISO 100 (Apricity) < ISO 400 (Reverie) < ISO 800 (Umbra)
     expect(sigmas.get("silver-50")!).toBeLessThan(sigmas.get("gold-100")!);

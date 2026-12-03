@@ -43,7 +43,7 @@ describe("Dazz-grade 13 active stock families", () => {
   const [, orangeInC] = toLch(PATCH_ORANGE);
   const [, skinInC] = toLch(PATCH_LIGHT_SKIN);
 
-  it("exposes all 19 curated active stocks (12 Film, 5 Cinema, 2 B&W) with monochrome-dominant colorGrain", () => {
+  it("exposes all 26 curated active stocks (12 Film, 8 Cinema, 6 B&W) with monochrome-dominant colorGrain", () => {
     expect(FILM_STOCKS.map((s) => s.id)).toEqual([
       "portra-atelier",
       "gold-400",
@@ -57,12 +57,19 @@ describe("Dazz-grade 13 active stock families", () => {
       "gold-100",
       "ccd-200",
       "aero-400",
+      "dramatic-neutral",
+      "dramatic-warm",
+      "dramatic-cool",
       "eterna-3513",
       "cine-2383",
       "night-500t",
       "halide-800t",
       "teal-200",
+      "mono-dramatic",
+      "silvertone-100",
       "silver-50",
+      "selenium-400",
+      "tri-400",
       "noir-800",
     ]);
     for (const s of FILM_STOCKS) {

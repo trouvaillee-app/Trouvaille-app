@@ -23,8 +23,8 @@ function assertValidNormalizedRects(rects: TemplateSlotRect[], expectedLength: n
 }
 
 describe("v1.8 Polish: Poetic 1-Word Stocks, Dynamic Frame Slots & Real Template Previews", () => {
-  it("gives all 19 curated active FILM_STOCKS unique single-word poetic names with zero banned trademarks", () => {
-    expect(FILM_STOCKS).toHaveLength(19);
+  it("gives all 26 curated active FILM_STOCKS unique single-word poetic names with zero banned trademarks", () => {
+    expect(FILM_STOCKS).toHaveLength(26);
 
     const names = new Set<string>();
     const bannedTrademark = /\b(kodak|fuji|fujifilm|polaroid|pantone|netflix|eastman|kodachrome)\b/i;
@@ -59,21 +59,21 @@ describe("v1.8 Polish: Poetic 1-Word Stocks, Dynamic Frame Slots & Real Template
     expect(getFilmStock("inst-c").name).toBe("Saudade");
   });
 
-  it("partitions all 19 curated active stocks cleanly across Film (12), Cinema (5), and B&W (2) with 4 unified washes", () => {
+  it("partitions all 26 curated active stocks cleanly across Film (12), Cinema (8), and B&W (6) with 4 unified washes", () => {
     expect(FILM_DRAWER_TABS.map((t) => t.label)).toEqual(["Film", "Cinema", "B&W"]);
     const film = getStocksForTab("film");
     const cinema = getStocksForTab("cinema");
     const bw = getStocksForTab("bw");
 
     expect(film).toHaveLength(12);
-    expect(cinema).toHaveLength(5);
-    expect(bw).toHaveLength(2);
+    expect(cinema).toHaveLength(8);
+    expect(bw).toHaveLength(6);
 
     const combined = [...film, ...cinema, ...bw];
-    expect(combined).toHaveLength(19);
+    expect(combined).toHaveLength(26);
 
     const uniqueIds = new Set(combined.map((stock) => stock.id));
-    expect(uniqueIds.size).toBe(19);
+    expect(uniqueIds.size).toBe(26);
 
     const activeIds = new Set(FILM_STOCKS.map((stock) => stock.id));
     expect(uniqueIds).toEqual(activeIds);
@@ -81,8 +81,9 @@ describe("v1.8 Polish: Poetic 1-Word Stocks, Dynamic Frame Slots & Real Template
     expect(film.map((s) => s.name)).toContain("Solis");
     expect(film.map((s) => s.name)).toContain("Kyoto");
     expect(film.map((s) => s.name)).toContain("Alabaster");
-    expect(cinema.map((s) => s.name)).toEqual(["Solace", "Meraki", "Nocturne", "Vesper", "Mirage"]);
-    expect(bw.map((s) => s.name)).toEqual(["Vellum", "Umbra"]);
+    expect(film.map((s) => s.name)).toContain("Kairos");
+    expect(cinema.map((s) => s.name)).toEqual(["Nemesis", "Metanoia", "Boreal", "Solace", "Meraki", "Nocturne", "Vesper", "Mirage"]);
+    expect(bw.map((s) => s.name)).toEqual(["Void", "Lumen", "Vellum", "Elegy", "Verite", "Umbra"]);
     expect(ACTIVE_FINISHING_WASHES.map((w) => w.name)).toEqual(["Warm Ivory", "Magic Hour", "Rose", "Cyanotype"]);
   });
 

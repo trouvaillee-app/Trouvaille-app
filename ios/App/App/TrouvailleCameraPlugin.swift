@@ -37,7 +37,7 @@ struct TrouvailleFilmUniforms {
   var effectsB: SIMD4<Float>        // x = preGrainSoften, y = focusPeaking, z = focusPeakingThreshold, w = shutterFlickerEv
   var motionAndFlags: SIMD4<Float>  // x = weaveX, y = weaveY, z = mirror (0/1), w = hasLut (0/1)
   var extra: SIMD4<Float>           // x = frameSeed, y = lutSize, z = blurRadiusPx, w = ccdMode (0/1)
-  var smartLight: SIMD4<Float>      // x = smartEv, y = smartShadow, z = smartHighlight, w = reserved (0)
+  var smartLight: SIMD4<Float>      // x = smartEv, y = smartShadow, z = smartHighlight, w = organicClarity (still export)
 }
 
 // MARK: - Zero-Alloc Smart Scene-Aware Low-Light Analyzer (5 Hz Sample + Smooth EMA)
@@ -4608,6 +4608,50 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     return mat.outputImage?.cropped(to: gm.extent) ?? gm
   }
 
+  /// Injects genuine physical light-source headroom (>1.0) from Apple's auxiliary HDR Gain Map into
+  /// unclamped extended Display P3 space so Metal halation/bloom ignite only on true speculars.
+  private static func injectGainMapEdrHeadroom(base: CIImage, gainMap: CIImage) -> CIImage {
+    let baseW = base.extent.width
+    let baseH = base.extent.height
+    let gmW = gainMap.extent.width
+    let gmH = gainMap.extent.height
+    guard baseW >= 2, baseH >= 2, gmW >= 2, gmH >= 2 else { return base }
+
+    let alignedGm = gainMap
+      .transformed(by: CGAffineTransform(translationX: -gainMap.extent.origin.x, y: -gainMap.extent.origin.y))
+      .transformed(by: CGAffineTransform(scaleX: baseW / gmW, y: baseH / gmH))
+      .transformed(by: CGAffineTransform(translationX: base.extent.origin.x, y: base.extent.origin.y))
+      .cropped(to: base.extent)
+
+    // Isolate high-headroom speculars (gain > 0.35) so regular bright walls/shirts stay <= 1.0.
+    guard let mat = CIFilter(name: "CIColorMatrix"),
+          let clamp = CIFilter(name: "CIColorClamp"),
+          let mul = CIFilter(name: "CIMultiplyCompositing"),
+          let add = CIFilter(name: "CIAdditionCompositing") else {
+      return base
+    }
+    mat.setValue(alignedGm, forKey: kCIInputImageKey)
+    mat.setValue(CIVector(x: 1.55, y: 0, z: 0, w: 0), forKey: "inputRVector")
+    mat.setValue(CIVector(x: 0, y: 1.55, z: 0, w: 0), forKey: "inputGVector")
+    mat.setValue(CIVector(x: 0, y: 0, z: 1.55, w: 0), forKey: "inputBVector")
+    mat.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+    mat.setValue(CIVector(x: -0.54, y: -0.54, z: -0.54, w: 0), forKey: "inputBiasVector")
+    guard let biased = mat.outputImage else { return base }
+
+    clamp.setValue(biased, forKey: kCIInputImageKey)
+    clamp.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputMinComponents")
+    clamp.setValue(CIVector(x: 1.10, y: 1.10, z: 1.10, w: 1), forKey: "inputMaxComponents")
+    guard let excessMask = clamp.outputImage else { return base }
+
+    mul.setValue(excessMask, forKey: kCIInputImageKey)
+    mul.setValue(base, forKey: kCIInputBackgroundImageKey)
+    guard let coloredExcess = mul.outputImage else { return base }
+
+    add.setValue(coloredExcess, forKey: kCIInputImageKey)
+    add.setValue(base, forKey: kCIInputBackgroundImageKey)
+    return add.outputImage?.cropped(to: base.extent) ?? base
+  }
+
   private static func parseDateStampPalette(color: String?, style: String?) -> (ink: UIColor, glow: UIColor, isDot: Bool) {
     let isDot = (style?.lowercased() == "dot")
     let raw = (color ?? (isDot ? "amber" : "amber")).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -4925,11 +4969,20 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           if let ioTex = dev.makeTexture(descriptor: ioDesc),
              let cb = queue.makeCommandBuffer() {
             let bounds = CGRect(x: 0, y: 0, width: outW, height: outH)
-            metalCI.render(baseImg, to: ioTex, commandBuffer: cb, bounds: bounds, colorSpace: p3Space)
+            let extP3Space = CGColorSpace(name: CGColorSpace.extendedDisplayP3) ?? p3Space
+            let metalSourceImg: CIImage
+            if let gm = gainMap, (halation > 0.005 || bloom > 0.005) {
+              metalSourceImg = Self.injectGainMapEdrHeadroom(base: baseImg, gainMap: gm)
+            } else {
+              metalSourceImg = baseImg
+            }
+            metalCI.render(metalSourceImg, to: ioTex, commandBuffer: cb, bounds: bounds, colorSpace: extP3Space)
 
-            let smartLightUniform: SIMD4<Float> = smartLight
+            var smartLightUniform: SIMD4<Float> = smartLight
               ? TrouvailleSmartLightAnalyzer.analyzeStillImage(baseImg, ciContext: self.ciContext, shadowScale: Float(smartLightScale))
               : .zero
+            // Enable organic film micro-contrast + 1px ISP halo guard on styled still exports.
+            smartLightUniform.w = 0.22
 
             let shortEdge = max(1.0, min(Float(outW), Float(outH)))
             let blurRadiusPx = max(1.2, (shortEdge / 1080.0) * 3.2)

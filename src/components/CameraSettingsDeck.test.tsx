@@ -65,8 +65,6 @@ function renderDeck(overrides: Partial<Parameters<typeof CameraSettingsDeck>[0]>
         onToggleSound={vi.fn()}
         hapticsEnabled
         onToggleHaptics={vi.fn()}
-        highResExport={false}
-        onToggleHighResExport={vi.fn()}
         exportFormat="heic"
         onChangeExportFormat={vi.fn()}
         puristRollMode={false}
@@ -75,14 +73,7 @@ function renderDeck(overrides: Partial<Parameters<typeof CameraSettingsDeck>[0]>
         onToggleAutoSaveToPhotos={vi.fn()}
         preserveCameraSettings
         onTogglePreserveCameraSettings={vi.fn()}
-        smartLightEnabled
-        onToggleSmartLight={vi.fn()}
         usingNativeIos
-        captureProfile="superraw"
-        rawAvailable
-        bayerRawAvailable
-        proRawAvailable
-        onToggleCaptureProfile={vi.fn()}
         onSaveLook={vi.fn()}
         onImportPhoto={vi.fn()}
         onOpenTemplates={vi.fn()}
@@ -124,26 +115,24 @@ describe("CameraSettingsDeck", () => {
     expect(host.querySelector(".stamp-dial")).toBeNull();
   });
 
-  it("exposes Zero-Friction Purist Roll, Auto-Save, Export Format, and SuperRAW controls in Prefs", () => {
+  it("keeps Export Format, Auto-Save, and Purist Roll in Prefs while omitting downgrade switches", () => {
     const onTogglePuristRollMode = vi.fn();
     const onToggleAutoSaveToPhotos = vi.fn();
     const onChangeExportFormat = vi.fn();
-    const onToggleCaptureProfile = vi.fn();
-    const onToggleSmartLight = vi.fn();
 
     const host = renderDeck({
       onTogglePuristRollMode,
       onToggleAutoSaveToPhotos,
       onChangeExportFormat,
-      onToggleCaptureProfile,
-      smartLightEnabled: true,
-      onToggleSmartLight,
     });
 
     clickButton(host, "Prefs");
 
-    clickButton(host, /Smart Light/i);
-    expect(onToggleSmartLight).toHaveBeenCalledWith(false);
+    const allText = host.textContent ?? "";
+    expect(allText).not.toMatch(/Smart Light/i);
+    expect(allText).not.toMatch(/Photo Quality/i);
+    expect(allText).not.toMatch(/Capture Pipeline/i);
+    expect(allText).not.toMatch(/Metal Viewfinder/i);
 
     clickButton(host, /Purist 24-Roll/i);
     expect(onTogglePuristRollMode).toHaveBeenCalledWith(true);
@@ -153,9 +142,6 @@ describe("CameraSettingsDeck", () => {
 
     clickButton(host, /Export Format JPEG/i);
     expect(onChangeExportFormat).toHaveBeenCalledWith("jpeg");
-
-    clickButton(host, /Capture Pipeline/i);
-    expect(onToggleCaptureProfile).toHaveBeenCalledWith("natural");
   });
 
   it("shows Cinema presets, AutoMotion 180°, Gate Weave, and Flicker in video mode", () => {

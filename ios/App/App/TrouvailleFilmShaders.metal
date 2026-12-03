@@ -9,7 +9,7 @@ struct TrouvailleFilmUniforms {
     float4 effectsB;        // x = preGrainSoften, y = focusPeaking, z = focusPeakingThreshold, w = shutterFlickerEv
     float4 motionAndFlags;  // x = weaveX, y = weaveY, z = mirror (0/1), w = hasLut (0/1)
     float4 extra;           // x = frameSeed, y = lutSize (33), z = blurRadiusPx, w = ccdMode (0/1)
-    float4 smartLight;      // x = smartEv, y = smartShadow, z = smartHighlight, w = reserved (0)
+    float4 smartLight;      // x = smartEv, y = smartShadow, z = smartHighlight, w = organicClarity (0..0.45, still export)
 };
 
 // Display P3 / sRGB piecewise transfer functions preserving unclamped HDR headroom (> 1.0).
@@ -280,6 +280,36 @@ kernel void trouvaille_composite_finish(
         float3 w = float3(baseTex.sample(linearClamp, uv + float2(-off.x, 0.0f)).rgb);
         float3 avg = (n + s + e + w) * 0.25f;
         base = mix(base, avg, soften * 0.32f);
+    }
+
+    // Organic film micro-contrast (resolution-scaled 3px clarity + gentle 1px ISP halo guard) on styled still exports.
+    float clarityAmt = clamp(u.smartLight.w, 0.0f, 0.45f);
+    if (clarityAmt > 0.001f) {
+        float shortEdgeC = max(1.0f, min(float(outW), float(outH)));
+        float rMid = max(2.0f, (shortEdgeC / 1080.0f) * 2.6f);
+        float2 dMid = texel * rMid;
+        float3 m0 = float3(baseTex.sample(linearClamp, uv + float2(-dMid.x, -dMid.y)).rgb);
+        float3 m1 = float3(baseTex.sample(linearClamp, uv + float2( dMid.x, -dMid.y)).rgb);
+        float3 m2 = float3(baseTex.sample(linearClamp, uv + float2(-dMid.x,  dMid.y)).rgb);
+        float3 m3 = float3(baseTex.sample(linearClamp, uv + float2( dMid.x,  dMid.y)).rgb);
+        float3 midAvg = (m0 + m1 + m2 + m3) * 0.25f;
+
+        if (grainAmt <= 0.005f) {
+            float3 n1 = float3(baseTex.sample(linearClamp, uv + float2(0.0f, -texel.y)).rgb);
+            float3 s1 = float3(baseTex.sample(linearClamp, uv + float2(0.0f,  texel.y)).rgb);
+            float3 e1 = float3(baseTex.sample(linearClamp, uv + float2( texel.x, 0.0f)).rgb);
+            float3 w1 = float3(baseTex.sample(linearClamp, uv + float2(-texel.x, 0.0f)).rgb);
+            float3 avg1 = (n1 + s1 + e1 + w1) * 0.25f;
+            float haloW = smoothstep(0.035f, 0.14f, length(base - avg1)) * 0.14f;
+            base = mix(base, avg1, haloW);
+        }
+
+        float3 lumaWC = float3(0.2126f, 0.7152f, 0.0722f);
+        float lumC = clamp(dot(base, lumaWC), 0.0f, 1.0f);
+        float lumM = clamp(dot(midAvg, lumaWC), 0.0f, 1.0f);
+        float bell = 4.0f * lumC * (1.0f - lumC);
+        float delta = clamp(lumC - lumM, -0.10f, 0.10f) * clarityAmt * (0.35f + 0.65f * bell);
+        base = max(base + float3(delta), float3(0.0f));
     }
 
     // Composite linear halation + bloom energy before returning to Display P3 gamma.

@@ -69,7 +69,6 @@ interface ProfileScreenProps {
   onToggleSound?: (enabled: boolean) => void;
   onToggleHaptics?: (enabled: boolean) => void;
   onTogglePreserveCameraSettings?: (enabled: boolean) => void;
-  onToggleHighResExport?: (enabled: boolean) => void;
   onToggleColophon?: (enabled: boolean) => void;
   onImportLook?: (name: string, recipe: RecipeValues, customLut?: { data: string; name?: string }) => void;
   onResumeParkedRoll?: (stock: FilmStockId) => void;
@@ -107,14 +106,12 @@ export function ProfileScreen({
   soundEnabled = true,
   hapticsEnabled = true,
   preserveCameraSettings = false,
-  highResExport = false,
   colophonEnabled = true,
   onChangeFinderStyle,
   onToggleMirror,
   onToggleSound,
   onToggleHaptics,
   onTogglePreserveCameraSettings,
-  onToggleHighResExport,
   onToggleColophon,
   onImportLook,
   onResumeParkedRoll,
@@ -257,8 +254,7 @@ export function ProfileScreen({
       || onToggleMirror
       || onToggleSound
       || onToggleHaptics
-      || onTogglePreserveCameraSettings
-      || onToggleHighResExport,
+      || onTogglePreserveCameraSettings,
   );
 
   return (
@@ -764,25 +760,6 @@ export function ProfileScreen({
                       </span>
                       <span className="profile-sheet-row-value">
                         {preserveCameraSettings ? "On" : "Off"}
-                      </span>
-                    </button>
-                  )}
-                  {onToggleHighResExport && (
-                    <button
-                      type="button"
-                      className="profile-sheet-row"
-                      aria-pressed={highResExport}
-                      onClick={() => {
-                        onToggleHighResExport(!highResExport);
-                        void triggerSelectionHaptic();
-                      }}
-                    >
-                      <span className="profile-sheet-row-label">
-                        <Sparkles size={15} aria-hidden="true" />
-                        <strong>Full-res 3200px export</strong>
-                      </span>
-                      <span className="profile-sheet-row-value">
-                        {highResExport ? "On" : hasPro ? "Off" : "Pro"}
                       </span>
                     </button>
                   )}

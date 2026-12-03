@@ -42,7 +42,6 @@ import {
   setColophonPreference,
   setDualPresetPreference,
   setExportFormatPreference,
-  setExportQualityPreference,
   setFinderStylePreference,
   setHapticsPreference,
   setHistogramPreference,
@@ -102,18 +101,7 @@ import { BottomTabBar, type PrimaryTab } from "./components/BottomTabBar";
 import { ContactSheetModal } from "./components/ContactSheetModal";
 import { AuthPage } from "./components/AuthPage";
 
-const SMART_LIGHT_STORAGE_KEY = "trouvaille_smart_light_v1";
 const FINISHING_WASH_STORAGE_KEY = "trouvaille_finishing_wash_v1";
-
-function loadStoredSmartLight(): boolean {
-  try {
-    if (typeof window === "undefined") return true;
-    const raw = window.localStorage.getItem(SMART_LIGHT_STORAGE_KEY);
-    return raw === null ? true : raw !== "0";
-  } catch {
-    return true;
-  }
-}
 
 function loadStoredFinishingWash(): FinishingWashRef | null {
   try {
@@ -141,9 +129,7 @@ export default function App() {
   const [resumeCamera, setResumeCamera] = useState(false);
   const [captureLooks, setCaptureLooks] = useState<CameraLookLayer[]>([{ kind: "stock" }]);
   const [finishingWash, setFinishingWash] = useState<FinishingWashRef | null>(loadStoredFinishingWash);
-  const [smartLightEnabled, setSmartLightEnabled] = useState<boolean>(loadStoredSmartLight);
-  const smartLightEnabledRef = useRef(smartLightEnabled);
-  smartLightEnabledRef.current = smartLightEnabled;
+  const smartLightEnabled = true;
 
   const handleChangeFinishingWash = useCallback((next: FinishingWashRef | null) => {
     setFinishingWash(next);
@@ -151,17 +137,6 @@ export default function App() {
       if (typeof window !== "undefined") {
         if (next) window.localStorage.setItem(FINISHING_WASH_STORAGE_KEY, JSON.stringify(next));
         else window.localStorage.removeItem(FINISHING_WASH_STORAGE_KEY);
-      }
-    } catch {
-      // Ignore storage failures.
-    }
-  }, []);
-
-  const handleToggleSmartLight = useCallback((enabled: boolean) => {
-    setSmartLightEnabled(enabled);
-    try {
-      if (typeof window !== "undefined") {
-        window.localStorage.setItem(SMART_LIGHT_STORAGE_KEY, enabled ? "1" : "0");
       }
     } catch {
       // Ignore storage failures.
@@ -353,7 +328,8 @@ export default function App() {
   const hasPro = Boolean(proStatus?.ownerKey === activeBillingKey && proStatus.active);
   const dualPreset = Boolean(state.dualPreset);
   const defaultExportFormat = getDefaultExportFormat();
-  const exportQuality = hasPro ? (state.exportQuality ?? "high") : "standard";
+  // Always maximize native resolution automatically per tier (no downgrade toggle in Settings).
+  const exportQuality = hasPro ? "high" : "standard";
   const exportFormat = state.exportFormat ?? defaultExportFormat;
   const puristRollMode = Boolean(state.puristRollMode);
   const autoSaveToPhotos = Boolean(state.autoSaveToPhotos);
@@ -643,7 +619,7 @@ export default function App() {
     void updateState((prev) => {
       const nextState = attachPhotoMaskAndMetadata(prev, photoId, patch);
       if (patch.autoTone === undefined && patch.autoToneEnabled === undefined) return nextState;
-      const enabled = patch.autoToneEnabled ?? smartLightEnabledRef.current;
+      const enabled = patch.autoToneEnabled ?? smartLightEnabled;
       return {
         ...nextState,
         photos: nextState.photos.map((photo) =>
@@ -683,7 +659,7 @@ export default function App() {
           frontCamera: false,
         });
         if (!autoTone) return;
-        const enabled = smartLightEnabledRef.current;
+        const enabled = smartLightEnabled;
         void updateState((prev) => ({
           ...prev,
           photos: prev.photos.map((p) => {
@@ -1077,7 +1053,6 @@ export default function App() {
           hasPro={hasPro}
           onToggleDualPreset={handleToggleDualPreset}
           smartLightEnabled={smartLightEnabled}
-          onToggleSmartLight={handleToggleSmartLight}
           soundEnabled={soundEnabled}
           onToggleSound={(val) => void updateState((prev) => setSoundPreference(prev, val))}
           hapticsEnabled={hapticsEnabled}
@@ -1091,10 +1066,6 @@ export default function App() {
           finderStyle={finderStyle}
           onChangeFinderStyle={(style) => void updateState((prev) => setFinderStylePreference(prev, style))}
           highResExport={exportQuality === "high"}
-          onToggleHighResExport={(enabled) => {
-            if (enabled && !hasPro) { openPro({ source: "highres" }); return; }
-            void updateState((prev) => setExportQualityPreference(prev, enabled ? "high" : "standard"));
-          }}
           exportFormat={exportFormat}
           onChangeExportFormat={(fmt) => void updateState((prev) => setExportFormatPreference(prev, fmt))}
           puristRollMode={puristRollMode}
@@ -1371,10 +1342,6 @@ export default function App() {
           onToggleSound={(val) => void updateState((prev) => setSoundPreference(prev, val))}
           onToggleHaptics={(val) => void updateState((prev) => setHapticsPreference(prev, val))}
           onTogglePreserveCameraSettings={(val) => void updateState((prev) => setPreserveCameraSettingsPreference(prev, val))}
-          onToggleHighResExport={(enabled) => {
-            if (enabled && !hasPro) { openPro({ source: "highres" }); return; }
-            void updateState((prev) => setExportQualityPreference(prev, enabled ? "high" : "standard"));
-          }}
           onToggleColophon={(val) => void updateState((prev) => setColophonPreference(prev, val))}
           onImportLook={handleSaveLook}
           onResumeParkedRoll={(stock) => {

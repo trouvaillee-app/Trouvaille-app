@@ -9,7 +9,7 @@ import {
   STANDARD_PHOTO_EXPORT_EDGE,
 } from "./filmEngine";
 import { createLookRecipe } from "./cameraLooks";
-import { createDefaultRecipe, getFilmStock } from "./filmStocks";
+import { createDefaultRecipe, FILM_STOCKS, getFilmStock, getStocksForTab } from "./filmStocks";
 import { encodeLut33ToBase64 } from "./cubeLutParser";
 import { resolveV3EffectiveHalation } from "./shaders/v3Pipeline";
 import { extensionForImageDataUrl } from "./saveToGallery";
@@ -18,6 +18,7 @@ import {
   createInitialAppState,
   getPhotoMasterFileUri,
   importPhotoToRoll,
+  migrateCameraPrefsV2,
 } from "./rollStorage";
 
 function decodeBase64Bytes(b64: string): Uint8Array {
@@ -292,5 +293,63 @@ describe("Native 16-bit Photo Export & Pure Original Pass-Through", () => {
     );
     expect(getPhotoMasterFileUri(imported.photo)).toBe("file:///var/mobile/Documents/photos/imp-master.heic");
     expect(imported.photo.originalDataUrl).toBe("trouvaille-cam://media/photos/imp-preview.jpg");
+  });
+
+  it("exposes 26 unique poetic one-word stocks across Film (12), Cinema (8), and B&W (6) with clean Dramatic/B&W LUTs", () => {
+    expect(FILM_STOCKS).toHaveLength(26);
+    expect(getStocksForTab("film")).toHaveLength(12);
+    expect(getStocksForTab("cinema")).toHaveLength(8);
+    expect(getStocksForTab("bw")).toHaveLength(6);
+
+    // Candid renamed to Kairos; all 26 names are unique single poetic words
+    expect(getFilmStock("flash-35").name).toBe("Kairos");
+    const names = FILM_STOCKS.map((s) => s.name);
+    expect(names).not.toContain("Candid");
+    expect(new Set(names).size).toBe(26);
+    for (const name of names) {
+      expect(name.trim().split(/\s+/)).toHaveLength(1);
+    }
+
+    // Cinema leads with Dramatic trio (Nemesis, Metanoia, Boreal)
+    expect(getStocksForTab("cinema").slice(0, 3).map((s) => s.name)).toEqual(["Nemesis", "Metanoia", "Boreal"]);
+    // B&W contains all 6 poetic monochrome stocks including Void, Lumen, Elegy, Verite
+    expect(getStocksForTab("bw").map((s) => s.name)).toEqual(["Void", "Lumen", "Vellum", "Elegy", "Verite", "Umbra"]);
+    for (const bwStock of getStocksForTab("bw")) {
+      expect(bwStock.monochrome).toBe(true);
+    }
+
+    // Verify finite 33^3 Float32 LUTs and zero preGrainSoften on clean 0-grain stocks
+    for (const id of ["dramatic-neutral", "dramatic-warm", "dramatic-cool", "mono-dramatic", "silvertone-100"] as const) {
+      const recipe = createDefaultRecipe(id, false);
+      expect(recipe.grain).toBe(0);
+      const payload = bakeNativeExportPayload(recipe);
+      expect(payload.preGrainSoften).toBe(0);
+      expect(payload.lutFloat32Base64).toBeTruthy();
+      const raw = decodeBase64Bytes(payload.lutFloat32Base64!);
+      expect(raw.byteLength).toBe(574992);
+      const floats = new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
+      for (let i = 0; i < floats.length; i += 4096) {
+        expect(Number.isFinite(floats[i])).toBe(true);
+      }
+    }
+  });
+
+  it("migrates legacy downgrade-prone prefs once in migrateCameraPrefsV2 while preserving subsequent user choices", () => {
+    const legacy = {
+      ...createInitialAppState(),
+      prefsVersion: 0,
+      exportFormat: "png" as const,
+      exportQuality: "standard" as const,
+      savedCameraPrefs: { captureProfile: "superraw" as const, ratio: "3:4" as const },
+    };
+    const migrated = migrateCameraPrefsV2(legacy);
+    expect(migrated.prefsVersion).toBe(2);
+    expect(migrated.exportFormat).toBe("jpeg"); // web default in jsdom; "heic" on native iOS
+    expect(migrated.exportQuality).toBe("high");
+    expect(migrated.savedCameraPrefs?.captureProfile).toBe("natural");
+
+    // Once migrated (prefsVersion === 2), explicit user choice of PNG is preserved
+    const userPickedPng = { ...migrated, exportFormat: "png" as const };
+    expect(migrateCameraPrefsV2(userPickedPng).exportFormat).toBe("png");
   });
 });

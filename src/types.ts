@@ -57,7 +57,13 @@ export type FilmStockId =
   | "gold-400"
   | "classic-neg-200"
   | "reala-100"
-  | "night-500t";
+  | "night-500t"
+  | "dramatic-neutral"
+  | "dramatic-warm"
+  | "dramatic-cool"
+  | "mono-dramatic"
+  | "silvertone-100"
+  | "tri-400";
 
 export type FilmMoodId =
   | "after-hours"
@@ -546,4 +552,5 @@ export interface AppStorageState {
   cameraDateStamp?: DateStampSettings;
   smartLightEnabled?: boolean;
   finishingWash?: FinishingWashRef | null;
+  prefsVersion?: number;
 }

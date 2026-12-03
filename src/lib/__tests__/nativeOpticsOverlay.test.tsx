@@ -128,7 +128,6 @@ function Harness({
       onToggleShowFocalTag={() => undefined}
       onChangeDateStamp={() => undefined}
       highResExport={false}
-      onToggleHighResExport={() => undefined}
       preserveCameraSettings={false}
       onTogglePreserveCameraSettings={() => undefined}
       onChangeSavedCameraPrefs={() => undefined}

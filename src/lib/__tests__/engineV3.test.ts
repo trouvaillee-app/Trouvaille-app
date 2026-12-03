@@ -51,11 +51,11 @@ describe("Trouvaille Engine v3", () => {
     expect(out[0]).toBeLessThanOrEqual(255);
   });
 
-  it("curates 19 rich active stocks (12 Film, 5 Cinema, 2 B&W), each with physical ISO-scaled grain", () => {
-    expect(FILM_STOCKS).toHaveLength(19);
+  it("curates 26 rich active stocks (12 Film, 8 Cinema, 6 B&W), each with physical ISO-scaled grain", () => {
+    expect(FILM_STOCKS).toHaveLength(26);
     const retiredIds = [
       "linen-160", "natsu-400", "amber-400", "moss-250", "sirocco-200",
-      "portrait-400", "classic-chrome", "selenium-400", "superia-200", "inst-c",
+      "portrait-400", "classic-chrome", "superia-200", "inst-c",
       "silver-bleach", "chrome-200", "deepblue-200",
     ] as const;
     for (const id of retiredIds) {
@@ -151,7 +151,7 @@ describe("Trouvaille Engine v3", () => {
   });
 
   it("resolves every retired legacy stock, mood, and tone without breaking stored recipes", () => {
-    expect(LEGACY_FILM_STOCKS).toHaveLength(38);
+    expect(LEGACY_FILM_STOCKS).toHaveLength(37);
     for (const legacy of LEGACY_FILM_STOCKS) {
       expect(FILM_STOCKS.some((s) => s.id === legacy.id)).toBe(false);
       expect(getFilmStock(legacy.id).id).toBe(legacy.id);

@@ -23,7 +23,7 @@ const COLORCHECKER_PATCHES: readonly [number, number, number][] = [
 
 describe("v1.2.1 Look Reform", () => {
   it("keeps active color stocks free of orange bias by default (intentional warm heritage/print stocks excepted)", () => {
-    const warmAllowed = new Set(["gold-100", "gold-400", "sunset-400", "jade-800", "koda-64"]);
+    const warmAllowed = new Set(["gold-100", "gold-400", "sunset-400", "jade-800", "koda-64", "dramatic-warm"]);
     const warmIvoryPrint = new Set(["cine-2383", "tokyo-neg"]);
     const failures: string[] = [];
     for (const stock of FILM_STOCKS) {
