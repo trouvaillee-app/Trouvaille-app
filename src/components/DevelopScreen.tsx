@@ -16,17 +16,30 @@ import {
   updateLookLayers,
   type CameraLook,
 } from "@/lib/cameraLooks";
-import { bakeNativePreviewLook, formatFilmDateStamp, getEffectiveCropDimensions, isFullCropRect, loadSubjectMaskImage, renderFilmFrameToCanvas, renderPhotoForExport } from "@/lib/filmEngine";
+import {
+  bakeNativeExportPayload,
+  bakeNativePreviewLook,
+  canUseNativePhotoExport,
+  formatFilmDateStamp,
+  getEffectiveCropDimensions,
+  getFilmCropRatio,
+  isFullCropRect,
+  loadSubjectMaskImage,
+  renderFilmFrameToCanvas,
+  renderPhotoForExport,
+} from "@/lib/filmEngine";
+import { isNativeIosCameraSupported, TrouvailleCamera } from "@/lib/nativeCamera";
+import { getPhotoMasterFileUri } from "@/lib/rollStorage";
 import { FREE_PHOTO_MAX_EDGE, type ProPaywallContext } from "@/lib/proCatalog";
 import type { ExportAccessDecision } from "@/lib/exportQuota";
-import { saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
+import { extensionForImageDataUrl, saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
 import { captureAudioStreamFromVideo, getSupportedVideoMimeTypes, VIDEO_RECORDING_BITRATE_BPS } from "@/lib/cameraRecording";
 import { compositeVideoFrame, formatVideoDuration, videoRaster } from "@/lib/videoExposure";
 import { resolveVideoPlaybackUrl } from "@/lib/videoStorage";
 import { appendFrame, beginExport, cancelExport, exportGradedVideoNative, finishExport, isNativeSinglePassVideoExportAvailable, isNativeVideoExportAvailable } from "@/lib/nativeVideoExport";
 import { encodeLut33ToBase64, parseCubeLutFile } from "@/lib/cubeLutParser";
 import { DEFAULT_OPTICS_INTENSITY, FILM_OPTIC_GROUPS, getOpticDefaultIntensity, getOpticsSeed, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
-import { triggerMechanicalDetent, triggerSelectionHaptic } from "@/lib/haptics";
+import { triggerMechanicalDetent, triggerSelectionHaptic, triggerSuccessHaptic } from "@/lib/haptics";
 import { playDialTick } from "@/lib/soundEffects";
 import { FilmCanvas } from "./FilmCanvas";
 import { FilmVideoCanvas, type FilmVideoCanvasHandle } from "./FilmVideoCanvas";
@@ -246,9 +259,12 @@ export function DevelopScreen({
     return false;
   };
 
-  const renderDevelopPhotoForExport = async (quality: "standard" | "high") => {
+  const renderDevelopPhotoForExport = async (
+    quality: "standard" | "high",
+    format: ExportFormat = exportFormat,
+  ) => {
     if (quality === "high") {
-      return renderPhotoForExport({ ...photo, createdAt: effectiveStampDate }, "high");
+      return renderPhotoForExport({ ...photo, createdAt: effectiveStampDate }, "high", format);
     }
     const image = new Image();
     image.src = photo.originalDataUrl;
@@ -263,6 +279,13 @@ export function DevelopScreen({
       dateText: formatFilmDateStamp(effectiveStampDate, photo.recipe.dateStyle),
       subjectMask,
     });
+    if (format === "png") {
+      const png = canvas.toDataURL("image/png");
+      if (!png.startsWith("data:image/png;base64,")) {
+        throw new Error("This image is too large to export on this device.");
+      }
+      return png;
+    }
     const jpeg = canvas.toDataURL("image/jpeg", 0.95);
     if (!jpeg.startsWith("data:image/jpeg;base64,")) {
       throw new Error("This image is too large to export on this device.");
@@ -597,6 +620,16 @@ export function DevelopScreen({
     }
   };
 
+  const canExportPhotoViaNativeMetal = (masterUri?: string): masterUri is string => {
+    if (!isNativeIosCameraSupported() || !masterUri) return false;
+    if (!canUseNativePhotoExport(photo.recipe)) return false;
+    // Legacy aspect-only recipes without explicit normalized rect stay on WebGL crop math.
+    if (photo.recipe.crop?.aspect && getFilmCropRatio(photo.recipe.crop.aspect) && !photo.recipe.crop.rect) {
+      return false;
+    }
+    return true;
+  };
+
   const saveDirectToPhotos = async () => {
     if (isVideo) {
       await exportGradedVideo("save");
@@ -608,12 +641,33 @@ export function DevelopScreen({
     setExportError("");
     try {
       const quality = canExportFullResolution ? "high" : "standard";
-      const jpeg = await renderDevelopPhotoForExport(quality);
-      const ext = exportFormat === "png" ? "png" : exportFormat === "heic" ? "heic" : "jpg";
-      const result = await saveImageToGallery(jpeg, `trouvaille-photo.${ext}`, {
+      const masterUri = getPhotoMasterFileUri(photo);
+      if (canExportPhotoViaNativeMetal(masterUri)) {
+        const payload = bakeNativeExportPayload(photo.recipe, {
+          stampDate: new Date(effectiveStampDate),
+        });
+        const res = await TrouvailleCamera.exportPhotoNative({
+          sourceFileUri: masterUri,
+          saveToLibrary: true,
+          format: exportFormat,
+          maxEdge: quality === "high" ? 0 : FREE_PHOTO_MAX_EDGE,
+          ...payload,
+        });
+        if (!res.saved) throw new Error("Native photo save failed");
+        void triggerSuccessHaptic();
+        onCommitExport?.(photo.id);
+        setSavedDirectNotice("Saved to Photos");
+        window.clearTimeout(directSaveTimer.current);
+        directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2400);
+        return;
+      }
+
+      const dataUrl = await renderDevelopPhotoForExport(quality, exportFormat);
+      const ext = extensionForImageDataUrl(dataUrl, exportFormat);
+      const result = await saveImageToGallery(dataUrl, `trouvaille-photo${ext}`, {
         format: exportFormat,
-        stockName: stockSpec.name,
-        sourceFileUri: photo.photoFileUri,
+        stockName: photo.recipe.base === "original" ? undefined : stockSpec.name,
+        sourceFileUri: masterUri,
       });
       onCommitExport?.(photo.id);
       setSavedDirectNotice(result.target === "photos" ? "Saved to Photos" : "Saved");
@@ -640,16 +694,36 @@ export function DevelopScreen({
     setExporting(true);
     setExportError("");
     try {
-      const jpeg = await renderDevelopPhotoForExport(quality);
+      const masterUri = getPhotoMasterFileUri(photo);
+      if (canExportPhotoViaNativeMetal(masterUri)) {
+        const payload = bakeNativeExportPayload(photo.recipe, {
+          stampDate: new Date(effectiveStampDate),
+        });
+        const res = await TrouvailleCamera.exportPhotoNative({
+          sourceFileUri: masterUri,
+          saveToLibrary: false,
+          format: exportFormat,
+          maxEdge: quality === "high" ? 0 : FREE_PHOTO_MAX_EDGE,
+          ...payload,
+        });
+        if (!res.fileUri) throw new Error("Native export did not return a file URI");
+        await Share.share({ files: [res.fileUri] });
+        onCommitExport?.(photo.id);
+        return;
+      }
+
+      const webFormat: ExportFormat = exportFormat === "png" ? "png" : "jpeg";
+      const dataUrl = await renderDevelopPhotoForExport(quality, webFormat);
+      const ext = extensionForImageDataUrl(dataUrl, webFormat);
       if (Capacitor.isNativePlatform()) {
-        const path = "trouvaille-develop/" + crypto.randomUUID() + ".jpg";
-        const { uri } = await Filesystem.writeFile({ path, data: jpeg.split(",")[1], directory: Directory.Cache, recursive: true });
+        const path = `trouvaille-develop/${crypto.randomUUID()}${ext}`;
+        const { uri } = await Filesystem.writeFile({ path, data: dataUrl.split(",")[1], directory: Directory.Cache, recursive: true });
         try { await Share.share({ files: [uri] }); }
         finally { await Filesystem.deleteFile({ path, directory: Directory.Cache }).catch(() => undefined); }
       } else {
         const link = document.createElement("a");
-        link.href = jpeg;
-        link.download = "trouvaille-photo.jpg";
+        link.href = dataUrl;
+        link.download = `trouvaille-photo${ext}`;
         link.click();
       }
       onCommitExport?.(photo.id);
@@ -812,7 +886,8 @@ export function DevelopScreen({
     visibleTools.some((item) => getToolValue(item.id) !== getToolDefault(item.id));
   const resetAllEdits = () => {
     setOriginal(false);
-    const baseReset = recipe.base === "original"
+    const isOriginalBase = recipe.base === "original";
+    const baseReset = isOriginalBase
       ? createLookRecipe(recipe.stock, { kind: "original" }, recipe.dateStamp)
       : createDefaultRecipe(recipe.stock, recipe.dateStamp);
     commitRecipe({
@@ -823,7 +898,11 @@ export function DevelopScreen({
       datePosition: recipe.datePosition,
       flashFired: recipe.flashFired,
       autoTone: recipe.autoTone,
-      ...(recipe.autoToneEnabled !== undefined ? { autoToneEnabled: recipe.autoToneEnabled } : {}),
+      ...(isOriginalBase
+        ? { autoToneEnabled: false }
+        : recipe.autoToneEnabled !== undefined
+          ? { autoToneEnabled: recipe.autoToneEnabled }
+          : {}),
     });
     void triggerSelectionHaptic();
   };
@@ -996,12 +1075,17 @@ export function DevelopScreen({
 
   const changeLook = (look: CameraLook) => {
     setOriginal(false);
-    if (!dualPreset) {
-      commitRecipe(withPreservedMetadata(createLookRecipe(recipe.stock, look, recipe.dateStamp)));
-    } else {
-      const nextLayers = updateLookLayers(activeLayers, look, true);
-      commitRecipe(withPreservedMetadata(createLayeredLookRecipe(recipe.stock, nextLayers, recipe.dateStamp, opticsIntensity)));
-    }
+    const next = !dualPreset
+      ? withPreservedMetadata(createLookRecipe(recipe.stock, look, recipe.dateStamp))
+      : withPreservedMetadata(
+          createLayeredLookRecipe(
+            recipe.stock,
+            updateLookLayers(activeLayers, look, true),
+            recipe.dateStamp,
+            opticsIntensity,
+          ),
+        );
+    commitRecipe(look.kind === "original" ? { ...next, autoToneEnabled: false } : next);
     void triggerSelectionHaptic();
   };
 
@@ -1927,7 +2011,7 @@ export function DevelopScreen({
             </>
           ) : (
             <>
-              <p className="editor-note my-3">Save directly to Photos or share as a JPEG with your current edits and crop.</p>
+              <p className="editor-note my-3">Save directly to Photos or share in full quality with your current edits and crop.</p>
               <div className="grid gap-2">
                 <button
                   type="button"

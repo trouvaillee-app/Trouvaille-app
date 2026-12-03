@@ -424,12 +424,24 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
 
   const captureProfileLabel =
     captureProfile === "superraw" || captureProfile === "raw"
-      ? "SuperRAW"
+      ? "RAW"
       : captureProfile === "proraw"
         ? "ProRAW"
-        : bayerRawAvailable || rawAvailable
-          ? "Natural"
-          : "Natural (No RAW)";
+        : "Natural (Default)";
+
+  const captureProfileHint =
+    captureProfile === "superraw" || captureProfile === "raw"
+      ? "Optional · Process Zero manual RAW"
+      : captureProfile === "proraw"
+        ? "Optional · Apple ProRAW"
+        : "iPhone Photonic Engine · Deep Fusion · Smart HDR";
+
+  const exportFormatHint =
+    exportFormat === "heic"
+      ? "Recommended · HDR"
+      : exportFormat === "jpeg"
+        ? "Universal · Display P3"
+        : "Lossless · Larger file";
 
   return (
     <section
@@ -1024,12 +1036,19 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                 >
                   <span className="settings-pref-left">
                     <span className="settings-pref-icon"><Sparkles size={14} strokeWidth={1.75} aria-hidden="true" /></span>
-                    <span className="settings-pref-title">
-                      High-Res {!hasPro && <em className="capture-moat-badge">PRO</em>}
+                    <span className="settings-pref-copy">
+                      <span className="settings-pref-title">
+                        Photo Quality {!hasPro && <em className="capture-moat-badge">PRO</em>}
+                      </span>
+                      <span className="settings-pref-sub">
+                        {highResExport ? "24/48 MP Ultra-HD (Pro)" : "12 MP HD (Standard)"}
+                      </span>
                     </span>
                   </span>
                   <span className="settings-pref-right">
-                    <span className="settings-pref-value" data-active={highResExport || undefined}>{highResExport ? "Full" : "Std"}</span>
+                    <span className="settings-pref-value" data-active={highResExport || undefined}>
+                      {highResExport ? "Ultra-HD" : "12 MP HD"}
+                    </span>
                     <span className="settings-pref-switch" aria-hidden="true" />
                   </span>
                 </button>
@@ -1038,7 +1057,10 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                   <div className="settings-pref-row">
                     <span className="settings-pref-left">
                       <span className="settings-pref-icon"><Sparkles size={14} strokeWidth={1.75} aria-hidden="true" /></span>
-                      <span className="settings-pref-title">Export Format</span>
+                      <span className="settings-pref-copy">
+                        <span className="settings-pref-title">Export Format</span>
+                        <span className="settings-pref-sub">{exportFormatHint}</span>
+                      </span>
                     </span>
                     <div className="settings-pref-segment" role="group" aria-label="Export Format">
                       {(["heic", "jpeg", "png"] as const).map((fmt) => (
@@ -1047,6 +1069,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                           type="button"
                           aria-pressed={exportFormat === fmt}
                           aria-label={`Export Format ${fmt.toUpperCase()}`}
+                          title={fmt === "heic" ? "HEIC (Recommended · HDR)" : fmt.toUpperCase()}
                           onClick={() => {
                             if (exportFormat !== fmt) {
                               onChangeExportFormat(fmt);
@@ -1054,7 +1077,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                             }
                           }}
                         >
-                          {fmt === "jpeg" ? "JPG" : fmt.toUpperCase()}
+                          {fmt.toUpperCase()}
                         </button>
                       ))}
                     </div>
@@ -1132,7 +1155,10 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                     >
                       <span className="settings-pref-left">
                         <span className="settings-pref-icon"><Scan size={14} strokeWidth={1.75} aria-hidden="true" /></span>
-                        <span className="settings-pref-title">Capture Pipeline</span>
+                        <span className="settings-pref-copy">
+                          <span className="settings-pref-title">Capture Pipeline</span>
+                          <span className="settings-pref-sub">{captureProfileHint}</span>
+                        </span>
                       </span>
                       <span
                         className="settings-pref-pill"

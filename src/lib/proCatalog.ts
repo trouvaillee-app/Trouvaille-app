@@ -11,4 +11,4 @@ export interface ProPaywallContext {
   limit?: number;
 }
 
-export const FREE_PHOTO_MAX_EDGE = 2048;
+export const FREE_PHOTO_MAX_EDGE = 4032;

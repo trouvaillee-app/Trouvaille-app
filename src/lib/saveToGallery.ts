@@ -32,11 +32,28 @@ export interface SaveVideoToLibraryResult {
   destination: "photos" | "download";
 }
 
-function normalizeDownloadFilename(fileName: string, format?: NativePhotoFormat): string {
-  if (!format) return fileName;
-  const ext = format === "png" ? ".png" : format === "heic" ? ".heic" : ".jpg";
-  if (/\.(jpe?g|png|heic|heif)$/i.test(fileName)) {
-    return fileName.replace(/\.(jpe?g|png|heic|heif)$/i, ext);
+export function extensionForImageDataUrl(
+  dataUrl: string,
+  requestedFormat?: NativePhotoFormat,
+): ".png" | ".jpg" | ".heic" | ".webp" {
+  const header = dataUrl.slice(0, 48).toLowerCase();
+  if (header.startsWith("data:image/png")) return ".png";
+  if (header.startsWith("data:image/jpeg") || header.startsWith("data:image/jpg")) return ".jpg";
+  if (header.startsWith("data:image/heic") || header.startsWith("data:image/heif")) return ".heic";
+  if (header.startsWith("data:image/webp")) return ".webp";
+  if (requestedFormat === "png") return ".png";
+  if (requestedFormat === "heic") return ".heic";
+  return ".jpg";
+}
+
+function normalizeDownloadFilename(
+  fileName: string,
+  dataUrl: string,
+  format?: NativePhotoFormat,
+): string {
+  const ext = extensionForImageDataUrl(dataUrl, format);
+  if (/\.(jpe?g|png|heic|heif|webp)$/i.test(fileName)) {
+    return fileName.replace(/\.(jpe?g|png|heic|heif|webp)$/i, ext);
   }
   return `${fileName}${ext}`;
 }
@@ -65,12 +82,15 @@ export async function saveImageToGallery(
     void triggerSuccessHaptic();
     return { saved: true, target: "photos", format: res.format ?? options?.format };
   }
+  const actualExt = extensionForImageDataUrl(dataUrl, options?.format);
+  const actualFormat: NativePhotoFormat =
+    actualExt === ".png" ? "png" : actualExt === ".heic" ? "heic" : "jpeg";
   const link = document.createElement("a");
   link.href = dataUrl;
-  link.download = normalizeDownloadFilename(fileName, options?.format);
+  link.download = normalizeDownloadFilename(fileName, dataUrl, options?.format);
   link.click();
   void triggerSuccessHaptic();
-  return { saved: true, target: "download", format: options?.format };
+  return { saved: true, target: "download", format: actualFormat };
 }
 
 /**

@@ -1258,11 +1258,12 @@ export async function renderRecipePreviewToDataUrl(
   });
 }
 
-export const STANDARD_PHOTO_EXPORT_EDGE = 2560;
+export const STANDARD_PHOTO_EXPORT_EDGE = 4032;
 
 export async function renderPhotoForExport(
   photo: { originalDataUrl: string; subjectMaskDataUrl?: string; recipe: RecipeValues; createdAt: string },
   quality: "standard" | "high",
+  format: "heic" | "jpeg" | "png" = "jpeg",
 ) {
   const image = new Image();
   image.src = photo.originalDataUrl;
@@ -1277,6 +1278,13 @@ export async function renderPhotoForExport(
     dateText: formatFilmDateStamp(photo.createdAt, photo.recipe.dateStyle),
     subjectMask,
   });
+  if (format === "png") {
+    const png = canvas.toDataURL("image/png");
+    if (!png.startsWith("data:image/png;base64,")) {
+      throw new Error("This image is too large to export on this device.");
+    }
+    return png;
+  }
   const jpeg = canvas.toDataURL("image/jpeg", quality === "high" ? 0.97 : 0.95);
   if (!jpeg.startsWith("data:image/jpeg;base64,")) throw new Error("This image is too large to export on this device.");
   return jpeg;
@@ -1440,4 +1448,437 @@ export function bakeNativePreviewLook(recipe: RecipeValues): {
     bin += String.fromCharCode(...cube.subarray(i, Math.min(cube.length, i + 4096)));
   }
   return { key, cubeBase64: btoa(bin), vignette };
+}
+
+export interface PureOriginalCheckOptions {
+  crop?: { x: number; y: number; width: number; height: number } | null;
+  straighten?: number;
+  rotation?: number;
+  mirror?: boolean;
+}
+
+export interface NativeExportPayloadOptions {
+  stampDate?: Date | string;
+  crop?: { x: number; y: number; width: number; height: number } | null;
+  rotation?: number;
+  mirror?: boolean;
+}
+
+export interface NativeExportPayload {
+  isOriginalPassThrough: boolean;
+  stockName?: string;
+  crop?: { x: number; y: number; width: number; height: number };
+  rotation?: number;
+  mirror?: boolean;
+  lutDimension?: number;
+  lutFloat32Base64?: string;
+  halation: number;
+  bloom: number;
+  grain: number;
+  vignette: number;
+  preGrainSoften: number;
+  smartLight?: boolean;
+  smartLightScale?: number;
+  gainMapScale: number;
+  dateStampText?: string;
+  dateStampColor?: string;
+  dateStampPosition?: string;
+  dateStampStyle?: string;
+}
+
+function encodeBytesToBase64(bytes: Uint8Array): string {
+  const chunks: string[] = [];
+  const step = 8192;
+  for (let i = 0; i < bytes.length; i += step) {
+    chunks.push(String.fromCharCode(...bytes.subarray(i, Math.min(bytes.length, i + step))));
+  }
+  return btoa(chunks.join(""));
+}
+
+function hasAnyOpticsOverlay(optics?: FilmOptics): boolean {
+  return Boolean(optics && (optics.leak || optics.flare || optics.lens || optics.patina));
+}
+
+function isRecipeAutoToneActive(recipe: RecipeValues): boolean {
+  return recipe.autoToneEnabled === true || (Boolean(recipe.autoTone) && recipe.autoToneEnabled !== false);
+}
+
+function isNonFullNormalizedCrop(crop?: { x: number; y: number; width: number; height: number } | null): boolean {
+  if (!crop) return false;
+  return crop.x > 0.001 || crop.y > 0.001 || crop.width < 0.999 || crop.height < 0.999;
+}
+
+function hasNonNeutralColorOrEffects(recipe: RecipeValues): boolean {
+  if (recipe.base !== "original") return true;
+  if (recipe.mood || recipe.tone || recipe.customLutData) return true;
+  if (hasAnyOpticsOverlay(recipe.optics)) return true;
+  if (isRecipeAutoToneActive(recipe)) return true;
+  if (Math.abs((recipe.light ?? 50) - 50) > 0.001) return true;
+  if (Math.abs((recipe.color ?? 50) - 50) > 0.001) return true;
+  if ((recipe.grain ?? 0) > 0.001) return true;
+  if ((recipe.fade ?? 0) > 0.001) return true;
+  if (recipe.temp !== undefined && Math.abs(recipe.temp - 50) > 0.001) return true;
+  if (recipe.tint !== undefined && Math.abs(recipe.tint - 50) > 0.001) return true;
+  if (recipe.contrast !== undefined && Math.abs(recipe.contrast - 50) > 0.001) return true;
+  if (recipe.highlights !== undefined && Math.abs(recipe.highlights - 50) > 0.001) return true;
+  if (recipe.shadows !== undefined && Math.abs(recipe.shadows - 50) > 0.001) return true;
+  if (recipe.halation !== undefined && recipe.halation > 0.001) return true;
+  if (recipe.bloom !== undefined && recipe.bloom > 0.001) return true;
+  if (recipe.chromaticAberration !== undefined && recipe.chromaticAberration > 0.001) return true;
+  if (recipe.vignette !== undefined && recipe.vignette > 0.001) return true;
+  if (recipe.vibrance !== undefined && recipe.vibrance > 0.001) return true;
+  if (recipe.sharpen !== undefined && recipe.sharpen > 0.001) return true;
+  if (recipe.skinFinish !== undefined && recipe.skinFinish > 0.001) return true;
+  return false;
+}
+
+function hasNonIdentityGeometry(recipe: RecipeValues, options?: PureOriginalCheckOptions): boolean {
+  if (getFilmCropRatio(recipe.crop?.aspect)) return true;
+  if (recipe.crop?.rect && !isFullCropRect(recipe.crop.rect)) return true;
+  if (Math.abs(recipe.crop?.angle ?? 0) > 0.05) return true;
+  if (recipe.crop?.rotation && (((recipe.crop.rotation % 360) + 360) % 360) !== 0) return true;
+  if (recipe.crop?.flipX) return true;
+  if (isNonFullNormalizedCrop(options?.crop)) return true;
+  if (Math.abs(options?.straighten ?? 0) > 0.05) return true;
+  if (options?.rotation !== undefined && Math.abs((((options.rotation % 360) + 360) % 360)) > 0.05) return true;
+  if (options?.mirror) return true;
+  return false;
+}
+
+/**
+ * Returns `true` ONLY when the recipe is a 100% unmodified `"original"` photo with
+ * no stock/mood/tone/LUT, no optics, no date stamp, neutral sliders, no Smart Light AutoTone,
+ * and no crop/straighten/rotation/mirror — eligible for zero-reencode bit-for-bit pass-through.
+ */
+export function isPureOriginalRecipe(
+  recipe: RecipeValues,
+  options?: PureOriginalCheckOptions,
+): boolean {
+  if (recipe.dateStamp) return false;
+  if (hasNonNeutralColorOrEffects(recipe)) return false;
+  if (hasNonIdentityGeometry(recipe, options)) return false;
+  return true;
+}
+
+/**
+ * Returns `true` when the recipe can be rendered natively by iOS 16-bit Metal `exportPhotoNative`
+ * (preserving 12/24/48MP resolution, Display P3, EXIF/MakerApple, and Apple HDR Gain Map).
+ * Web-only light leak / optical flare / lens / patina overlays fall back cleanly to WebGL2 export.
+ */
+export function canUseNativePhotoExport(recipe: RecipeValues): boolean {
+  return !hasAnyOpticsOverlay(recipe.optics);
+}
+
+/**
+ * Builds the 16-bit/Float32 native iOS Metal export payload for `TrouvailleCamera.exportPhotoNative`.
+ * - Pure Original (or Original with only geometry/date stamp): omits LUT, zeroes film effects, preserves 1.0 HDR Gain Map.
+ * - Graded / Film Stocks: evaluates the full color grade (stock Film Lab + mood + tone + custom .cube LUT + sliders + AutoTone + lookStrength)
+ *   across a 33^3 Float32 RGBA cube in r-fastest `((b * 33 + g) * 33 + r) * 4` layout with zero 8-bit quantization.
+ */
+export function bakeNativeExportPayload(
+  recipe: RecipeValues,
+  options?: NativeExportPayloadOptions,
+): NativeExportPayload {
+  let effectiveCrop: { x: number; y: number; width: number; height: number } | undefined;
+  if (options?.crop !== undefined) {
+    if (options.crop && isNonFullNormalizedCrop(options.crop)) {
+      effectiveCrop = options.crop;
+    }
+  } else if (recipe.crop?.rect && !isFullCropRect(recipe.crop.rect)) {
+    const nr = normalizeCropRect(recipe.crop.rect);
+    effectiveCrop = { x: nr.x, y: nr.y, width: nr.w, height: nr.h };
+  }
+
+  const rawRotation =
+    typeof options?.rotation === "number"
+      ? options.rotation
+      : (recipe.crop?.rotation ?? 0) + (recipe.crop?.angle ?? 0);
+  const normMod = ((rawRotation % 360) + 360) % 360;
+  const hasRotation = Math.abs(normMod) > 0.05 && Math.abs(normMod - 360) > 0.05;
+  const effectiveMirror = typeof options?.mirror === "boolean" ? options.mirror : Boolean(recipe.crop?.flipX);
+
+  const isOriginalPassThrough = isPureOriginalRecipe(recipe, {
+    crop: effectiveCrop ?? null,
+    rotation: hasRotation ? rawRotation : 0,
+    mirror: effectiveMirror,
+  });
+
+  const stockName = recipe.base === "original" ? undefined : getFilmStock(recipe.stock).name;
+
+  let dateStampText: string | undefined;
+  let dateStampColor: string | undefined;
+  let dateStampPosition: string | undefined;
+  let dateStampStyle: string | undefined;
+  if (recipe.dateStamp) {
+    const stampIso =
+      options?.stampDate instanceof Date
+        ? options.stampDate.toISOString()
+        : typeof options?.stampDate === "string"
+          ? options.stampDate
+          : new Date().toISOString();
+    dateStampText = formatFilmDateStamp(stampIso, recipe.dateStyle);
+    dateStampColor = recipe.dateColor ?? (recipe.dateStyle === "dot" ? "amber" : "white");
+    dateStampPosition = recipe.datePosition ?? "bottom-right";
+    dateStampStyle = recipe.dateStyle ?? "classic";
+  }
+
+  if (isOriginalPassThrough || !hasNonNeutralColorOrEffects(recipe)) {
+    return {
+      isOriginalPassThrough,
+      stockName: undefined,
+      ...(effectiveCrop ? { crop: effectiveCrop } : {}),
+      ...(hasRotation ? { rotation: rawRotation } : {}),
+      ...(effectiveMirror ? { mirror: true } : {}),
+      lutFloat32Base64: undefined,
+      halation: 0,
+      bloom: 0,
+      grain: 0,
+      vignette: 0,
+      preGrainSoften: 0,
+      smartLight: false,
+      gainMapScale: 1.0,
+      ...(dateStampText
+        ? { dateStampText, dateStampColor, dateStampPosition, dateStampStyle }
+        : {}),
+    };
+  }
+
+  const hasCustomLut = Boolean(recipe.customLutData);
+  const linear = recipe.base === "original" && !recipe.tone && !recipe.mood && !hasCustomLut;
+  const toneMix = recipe.dualMix !== undefined ? clamp01(recipe.dualMix / 100) : 1;
+  const baseStock = recipe.base === "original" ? neutralStock : getFilmStock(recipe.stock);
+  const stockSpec = applyFilmTone(
+    applyFilmMood(baseStock, recipe.mood, toneMix),
+    recipe.tone,
+    toneMix,
+  );
+
+  const rawLookStrength =
+    typeof recipe.lookIntensity === "number"
+      ? recipe.lookIntensity
+      : typeof (recipe as { lookStrength?: number }).lookStrength === "number"
+        ? (recipe as { lookStrength?: number }).lookStrength!
+        : 100;
+  const lookMix = clamp01(rawLookStrength / 100);
+
+  const halation =
+    (typeof recipe.halation === "number" ? clamp01(recipe.halation / 100) : linear ? 0 : stockSpec.halation) * lookMix;
+  const bloom =
+    (typeof recipe.bloom === "number" ? clamp01(recipe.bloom / 100) : linear ? 0 : (stockSpec.bloom ?? 0.14)) * lookMix;
+  const grain = clamp01((recipe.grain ?? 0) / 100) * lookMix;
+  const vignette =
+    (typeof recipe.vignette === "number" ? clamp01(recipe.vignette / 100) : linear ? 0 : (stockSpec.vignette ?? 0.22)) * lookMix;
+
+  const isCcdStock = !linear && stockSpec.id === "ccd-200";
+  const userSharpen = clamp01((recipe.sharpen ?? 0) / 100);
+  const preGrainSoften =
+    !linear && !isCcdStock && grain > 0.005
+      ? clamp01((0.78 - userSharpen * 0.7) * lookMix)
+      : 0;
+  const gainMapScale =
+    recipe.base === "original"
+      ? 1.0
+      : Math.round((1.0 - 0.28 * lookMix) * 1000) / 1000;
+
+  const custom = recipe.customLutData ? decodeCustomLut(recipe.customLutData) : undefined;
+  const floatLut = custom?.floatLut ?? (!linear ? getV3PrintLutFloat(recipe, stockSpec, V3_LUT_SIZE) : undefined);
+  const floatLutSize = custom ? custom.size : V3_LUT_SIZE;
+
+  const autoToneActive = Boolean(recipe.autoTone) && recipe.autoToneEnabled !== false;
+  const at = autoToneActive ? recipe.autoTone : undefined;
+  const useSmartAuto = Boolean(at && at.version === 2 && !recipe.flashFired);
+  const smartScale = getSmartLightScale(stockSpec);
+  const sEv = useSmartAuto ? (at?.smartEv ?? 0) : 0;
+  const sSh = useSmartAuto ? (at?.smartShadow ?? 0) * smartScale : 0;
+  const sHi = useSmartAuto ? (at?.smartHighlight ?? 0) : 0;
+  const hasSmartAuto = useSmartAuto && (Math.abs(sEv) > 0.0005 || sSh > 0.0005 || Math.abs(sHi) > 0.0005);
+
+  const legacyAtEv = !useSmartAuto ? (at?.ev ?? 0) : 0;
+  const legacyAtShadows = !useSmartAuto ? (at?.shadows ?? 0) : 0;
+  const legacyAtHighlights = !useSmartAuto ? (at?.highlights ?? 0) : 0;
+
+  const exposure = ((recipe.light ?? 50) - 50) / 46 + legacyAtEv;
+  const whitePoint = Math.max(1, 2 ** Math.max(0, exposure + sEv));
+  const temp = ((recipe.temp ?? 50) - 50) / 50;
+  const tint = ((recipe.tint ?? 50) - 50) / 50;
+  const expGain = 2 ** exposure;
+  const rGain = expGain * 2 ** (temp * 0.36 + tint * 0.12);
+  const gGain = expGain * 2 ** (-tint * 0.20);
+  const bGain = expGain * 2 ** (-temp * 0.38 + tint * 0.12);
+  const shadows = ((recipe.shadows ?? 50) - 50) / 50 + legacyAtShadows;
+  const highlights = ((recipe.highlights ?? 50) - 50) / 50 + legacyAtHighlights;
+  const hasHS = Math.abs(shadows) > 0.001 || Math.abs(highlights) > 0.001;
+  const punch = stockSpec.agxPunch ?? 0.32;
+  const userSat = (((recipe.color ?? 50) - 50) / 50) * 0.48;
+  const hasSat = Math.abs(userSat) > 0.001;
+  const vib = (at?.vibrance ?? 0) + clamp01((recipe.vibrance ?? 0) / 100) * 0.6;
+  const hasVib = vib > 0.001;
+  const userContrast = ((recipe.contrast ?? 50) - 50) / 50;
+  const hasContrast = Math.abs(userContrast) > 0.001;
+  const contrastAmt = userContrast * 0.9;
+  const fade = clamp01((recipe.fade ?? 0) / 100) * 0.17;
+  const hasFade = fade > 0.001;
+  const applyFlashGrade = !linear && Boolean(recipe.flashFired);
+
+  const ss = (e0: number, e1: number, x: number) => {
+    const t = clamp01((x - e0) / (e1 - e0));
+    return t * t * (3 - 2 * t);
+  };
+  const roll = (ch: number) => (ch <= 0.90 ? ch : 0.90 + (ch - 0.90) / (1 + (ch - 0.90) * 2.2));
+
+  const size = 33;
+  const last = size - 1;
+  const cube = new Float32Array(size * size * size * 4);
+  const sampled = [0, 0, 0];
+
+  for (let b = 0; b <= last; b++) {
+    const bNorm = b / last;
+    const lbBase = srgbToLinearChannel(bNorm);
+    for (let g = 0; g <= last; g++) {
+      const gNorm = g / last;
+      const lgBase = srgbToLinearChannel(gNorm);
+      for (let r = 0; r <= last; r++) {
+        const rNorm = r / last;
+        let lr = srgbToLinearChannel(rNorm);
+        let lg = lgBase;
+        let lb = lbBase;
+
+        if (hasSmartAuto) {
+          const sLum = Math.max(0.2126 * lr + 0.7152 * lg + 0.0722 * lb, 1e-5);
+          const logL = Math.log2(sLum);
+          const shW = 1 - ss(-6.4, -1.5, logL);
+          const toeGuard = ss(-10.2, -7.2, logL);
+          const hiW = ss(-1.4, 0.0, logL);
+          const gainEV = sEv + sSh * shW * toeGuard + sHi * hiW;
+          const gMul = 2 ** gainEV;
+          lr = Math.max(0, lr * gMul);
+          lg = Math.max(0, lg * gMul);
+          lb = Math.max(0, lb * gMul);
+
+          const liftAmt = clamp01((gainEV - sEv) / 1.6) * shW;
+          if (liftAmt > 0.01) {
+            const nl = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+            const satKeep = 1 - 0.14 * liftAmt;
+            lr = Math.max(0, nl + (lr - nl) * satKeep);
+            lg = Math.max(0, nl + (lg - nl) * satKeep);
+            lb = Math.max(0, nl + (lb - nl) * satKeep);
+          }
+          lr = roll(lr);
+          lg = roll(lg);
+          lb = roll(lb);
+        }
+
+        lr *= rGain;
+        lg *= gGain;
+        lb *= bGain;
+
+        let lum = 0;
+        let hsGain = 1;
+        if (hasHS || applyFlashGrade) {
+          lum = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+        }
+        if (hasHS) {
+          const shadowMask = (1 - clamp01(lum)) ** 3.0;
+          const hiT = clamp01((lum - 0.32) / 0.68);
+          const highMask = hiT * hiT * (3 - 2 * hiT);
+          hsGain = 2 ** (shadows * 0.55 * shadowMask + highlights * 0.9 * highMask);
+          lr *= hsGain;
+          lg *= hsGain;
+          lb *= hsGain;
+        }
+
+        if (applyFlashGrade) {
+          const gain = getFlashExposureGain(Math.max(lr, lg, lb), lum * hsGain);
+          lr *= gain;
+          lg *= gain;
+          lb *= gain;
+        }
+
+        let [sr, sg, sb] = !linear
+          ? agxToneMapRGB(lr, lg, lb, punch, whitePoint)
+          : [linearToSrgbChannel(lr), linearToSrgbChannel(lg), linearToSrgbChannel(lb)];
+
+        if (!linear && floatLut) {
+          samplePrintLutFloat(floatLut, floatLutSize, sr, sg, sb, sampled);
+          sr = sampled[0];
+          sg = sampled[1];
+          sb = sampled[2];
+        }
+
+        if (hasSat) {
+          const sL = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+          sr = clamp01(sL + (sr - sL) * (1 + userSat));
+          sg = clamp01(sL + (sg - sL) * (1 + userSat));
+          sb = clamp01(sL + (sb - sL) * (1 + userSat));
+        }
+
+        if (hasVib) {
+          const l = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+          const ch = Math.max(sr, sg, sb) - Math.min(sr, sg, sb);
+          const st = clamp01(ch / 0.5);
+          const smoothCh = st * st * (3 - 2 * st);
+          const amt = vib * (1 - smoothCh) * (1 - 0.6 * skinHueWeightCPU(sr, sg, sb));
+          sr = clamp01(l + (sr - l) * (1 + amt));
+          sg = clamp01(l + (sg - l) * (1 + amt));
+          sb = clamp01(l + (sb - l) * (1 + amt));
+        }
+
+        if (hasContrast) {
+          sr = clamp01(sr + contrastAmt * (sr - 0.5) * (1 - Math.abs(2 * sr - 1)));
+          sg = clamp01(sg + contrastAmt * (sg - 0.5) * (1 - Math.abs(2 * sg - 1)));
+          sb = clamp01(sb + contrastAmt * (sb - 0.5) * (1 - Math.abs(2 * sb - 1)));
+        }
+
+        if (hasFade) {
+          sr = clamp01(sr + fade * (1 - sr) ** 2);
+          sg = clamp01(sg + fade * (1 - sg) ** 2);
+          sb = clamp01(sb + fade * (1 - sb) ** 2);
+        }
+
+        if (applyFlashGrade) {
+          const chroma = getFlashHighlightChroma(Math.max(sr, sg, sb));
+          const luma = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+          sr = clamp01(luma + (sr - luma) * chroma);
+          sg = clamp01(luma + (sg - luma) * chroma);
+          sb = clamp01(luma + (sb - luma) * chroma);
+        }
+
+        if (lookMix < 0.999) {
+          sr = rNorm + (sr - rNorm) * lookMix;
+          sg = gNorm + (sg - gNorm) * lookMix;
+          sb = bNorm + (sb - bNorm) * lookMix;
+        }
+
+        // Standard 3D LUT r-fastest layout: ((b * 33 + g) * 33 + r) * 4 in Float32 RGBA
+        const atIdx = ((b * size + g) * size + r) * 4;
+        cube[atIdx] = clamp01(sr);
+        cube[atIdx + 1] = clamp01(sg);
+        cube[atIdx + 2] = clamp01(sb);
+        cube[atIdx + 3] = 1.0;
+      }
+    }
+  }
+
+  const lutFloat32Base64 = encodeBytesToBase64(new Uint8Array(cube.buffer, cube.byteOffset, cube.byteLength));
+
+  return {
+    isOriginalPassThrough: false,
+    stockName,
+    ...(effectiveCrop ? { crop: effectiveCrop } : {}),
+    ...(hasRotation ? { rotation: rawRotation } : {}),
+    ...(effectiveMirror ? { mirror: true } : {}),
+    lutDimension: size,
+    lutFloat32Base64,
+    halation,
+    bloom,
+    grain,
+    vignette,
+    preGrainSoften,
+    smartLight: false,
+    smartLightScale: smartScale,
+    gainMapScale,
+    ...(dateStampText
+      ? { dateStampText, dateStampColor, dateStampPosition, dateStampStyle }
+      : {}),
+  };
 }

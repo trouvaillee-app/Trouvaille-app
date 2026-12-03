@@ -6,7 +6,7 @@ import { Check, ChevronLeft, Download, Share2 } from "lucide-react";
 import type { ComposedPosterItem, ExportFormat } from "@/types";
 import { getFilmStock } from "@/lib/filmStocks";
 import { getPosterRatio } from "@/lib/framePresets";
-import { saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
+import { extensionForImageDataUrl, saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
 import { getWebVideoBlob, resolveVideoPlaybackUrl } from "@/lib/videoStorage";
 import type { ExportAccessDecision } from "@/lib/exportQuota";
 import type { ProPaywallContext } from "@/lib/proCatalog";
@@ -39,6 +39,8 @@ export function ShareScreen({
 
   const slug = piece.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "trouvaille";
   const stamp = new Date(piece.createdAt || Date.now()).toISOString().replace(/[:.]/g, "").slice(0, 15);
+  const actualDataExt = extensionForImageDataUrl(piece.renderedDataUrl, exportFormat);
+  const shareImageFileName = `${slug}-${stamp}${actualDataExt}`;
   const imageExt = exportFormat === "png" ? "png" : exportFormat === "heic" ? "heic" : "jpg";
   const imageFileName = `${slug}-${stamp}.${imageExt}`;
   const videoFileName = `${slug}-${stamp}.mp4`;
@@ -197,7 +199,7 @@ export function ShareScreen({
       if (native) {
         const encoded = piece.renderedDataUrl.split(",")[1];
         if (!encoded) throw new Error("Image could not be opened");
-        const path = `trouvaille-share/${imageFileName}`;
+        const path = `trouvaille-share/${shareImageFileName}`;
         const { uri } = await Filesystem.writeFile({ path, data: encoded, directory: Directory.Cache, recursive: true });
         try {
           await Share.share({ title: piece.title, files: [uri] });
@@ -207,7 +209,7 @@ export function ShareScreen({
         }
         return;
       }
-      await saveImageToGallery(piece.renderedDataUrl, imageFileName);
+      await saveImageToGallery(piece.renderedDataUrl, shareImageFileName);
       onCommitExport?.(piece.id);
       setFeedback("Download started.");
     } catch (err) {

@@ -31,6 +31,8 @@ import {
   confirmSwitchRollStock,
   createInitialAppState,
   getActiveRoll,
+  getDefaultExportFormat,
+  getPhotoMasterFileUri,
   getRollFrames,
   importPhotoToRoll,
   loadAppState,
@@ -68,7 +70,7 @@ import {
 } from "@/lib/supabase";
 import { AppleCredential } from "@/lib/appleCredential";
 import { ANONYMOUS_BILLING_OWNER, getProStatusInfo } from "@/lib/proBilling";
-import type { ProPaywallContext } from "@/lib/proCatalog";
+import { FREE_PHOTO_MAX_EDGE, type ProPaywallContext } from "@/lib/proCatalog";
 import {
   applyFoundingEligibility,
   createEmptyLedger,
@@ -84,13 +86,13 @@ import { RECIPE_SAMPLE_IMAGE, STUDIO_FRAME_TITLE } from "@/lib/samplePhotos";
 import { createFramePreviewPhotos, getCameraFramePreset, getDefaultTextFields, getPresetPhotoBounds } from "@/lib/framePresets";
 import { createDefaultRecipe, getFilmStock } from "@/lib/filmStocks";
 import { analyzeAutoTone } from "@/lib/autoTone";
-import { loadSubjectMaskImage, renderPhotoForExport } from "@/lib/filmEngine";
-import { saveImageToGallery } from "@/lib/saveToGallery";
+import { bakeNativeExportPayload, canUseNativePhotoExport, loadSubjectMaskImage, renderPhotoForExport } from "@/lib/filmEngine";
+import { extensionForImageDataUrl, saveImageToGallery } from "@/lib/saveToGallery";
 import { trimLookLayersToSingle, type CameraLookLayer } from "@/lib/cameraLooks";
 import { playFilmAdvance, setCameraSoundEnabled } from "@/lib/soundEffects";
 import { setHapticsEnabled, triggerShutterHaptic } from "@/lib/haptics";
 import { CaptureScreen } from "./components/CaptureScreen";
-import { RollScreen, type ImportedVideoPayload } from "./components/RollScreen";
+import { RollScreen, type ImportedPhotoPayload, type ImportedVideoPayload } from "./components/RollScreen";
 import { TemplatesScreen, type TemplateLaunchOptions } from "./components/TemplatesScreen";
 import { DevelopScreen } from "./components/DevelopScreen";
 import { ComposeScreen } from "./components/ComposeScreen";
@@ -350,8 +352,9 @@ export default function App() {
   const activeBillingKey = ownerId ?? ANONYMOUS_BILLING_OWNER;
   const hasPro = Boolean(proStatus?.ownerKey === activeBillingKey && proStatus.active);
   const dualPreset = Boolean(state.dualPreset);
-  const exportQuality = hasPro && state.exportQuality === "high" ? "high" : "standard";
-  const exportFormat = state.exportFormat ?? "heic";
+  const defaultExportFormat = getDefaultExportFormat();
+  const exportQuality = hasPro ? (state.exportQuality ?? "high") : "standard";
+  const exportFormat = state.exportFormat ?? defaultExportFormat;
   const puristRollMode = Boolean(state.puristRollMode);
   const autoSaveToPhotos = Boolean(state.autoSaveToPhotos);
   const website = "https://trouvaille-web.trouvaillee-app.workers.dev";
@@ -524,6 +527,7 @@ export default function App() {
       rotation?: 0 | 90 | 180 | 270;
       maskDataUrl?: string;
       photoFileUri?: string;
+      masterFileUri?: string;
       maskFileUri?: string;
       onPhotoCreated?: (photoId: string) => void;
     },
@@ -538,6 +542,7 @@ export default function App() {
       captureRotation: meta?.rotation,
       subjectMaskDataUrl: meta?.maskDataUrl,
       photoFileUri: meta?.photoFileUri,
+      masterFileUri: meta?.masterFileUri,
       maskFileUri: meta?.maskFileUri,
     });
     void updateState(() => res.nextState);
@@ -561,19 +566,40 @@ export default function App() {
             : "Saved to Roll · Sign in or upgrade for unlimited Auto-Save",
         );
       } else {
-        const fmt = snapshot.exportFormat ?? "heic";
-        const quality = hasPro && snapshot.exportQuality === "high" ? "high" : "standard";
-        void renderPhotoForExport(capturedPhoto, quality)
-          .then((rendered) => {
-            const ext = fmt === "png" ? "png" : fmt === "heic" ? "heic" : "jpg";
-            return saveImageToGallery(rendered, `trouvaille-${capturedPhoto.id}.${ext}`, {
-              format: fmt,
-              stockName: getFilmStock(capturedPhoto.recipe.stock).name,
-              sourceFileUri: capturedPhoto.photoFileUri,
-            });
+        const fmt = snapshot.exportFormat ?? defaultExportFormat;
+        const quality = hasPro ? (snapshot.exportQuality ?? "high") : "standard";
+        const masterUri = getPhotoMasterFileUri(capturedPhoto);
+        if (isNativeIosCameraSupported() && masterUri && canUseNativePhotoExport(capturedPhoto.recipe)) {
+          const payload = bakeNativeExportPayload(capturedPhoto.recipe, {
+            stampDate: new Date(capturedPhoto.createdAt),
+          });
+          void TrouvailleCamera.exportPhotoNative({
+            sourceFileUri: masterUri,
+            saveToLibrary: true,
+            format: fmt,
+            maxEdge: quality === "high" ? 0 : FREE_PHOTO_MAX_EDGE,
+            ...payload,
           })
-          .then(() => commitExport(capturedPhoto.id))
-          .catch(() => undefined);
+            .then((exported) => {
+              if (exported.saved) commitExport(capturedPhoto.id);
+            })
+            .catch(() => undefined);
+        } else {
+          void renderPhotoForExport(capturedPhoto, quality, fmt)
+            .then((rendered) => {
+              const ext = extensionForImageDataUrl(rendered, fmt);
+              return saveImageToGallery(rendered, `trouvaille-${capturedPhoto.id}${ext}`, {
+                format: fmt,
+                stockName:
+                  capturedPhoto.recipe.base === "original"
+                    ? undefined
+                    : getFilmStock(capturedPhoto.recipe.stock).name,
+                sourceFileUri: masterUri,
+              });
+            })
+            .then(() => commitExport(capturedPhoto.id))
+            .catch(() => undefined);
+        }
       }
     }
 
@@ -755,14 +781,26 @@ export default function App() {
   };
 
   const handleImportPhoto = (
-    originalDataUrl: string,
+    input: string | ImportedPhotoPayload,
     stock: FilmStockId = activeRoll.stock,
     recipe?: RecipeValues,
   ) => {
-    const res = importPhotoToRoll(latestState.current, originalDataUrl, stock, recipe);
+    const payload: ImportedPhotoPayload = typeof input === "string" ? { originalDataUrl: input } : input;
+    const res = importPhotoToRoll(
+      latestState.current,
+      payload.originalDataUrl,
+      stock,
+      recipe,
+      undefined,
+      undefined,
+      {
+        photoFileUri: payload.photoFileUri,
+        masterFileUri: payload.masterFileUri,
+      },
+    );
     void updateState(() => res.nextState);
-    analyzeImportedPhotoBestEffort(res.photo.id, originalDataUrl);
-    segmentImportedPhotoBestEffort(res.photo.id, originalDataUrl);
+    analyzeImportedPhotoBestEffort(res.photo.id, payload.originalDataUrl);
+    segmentImportedPhotoBestEffort(res.photo.id, payload.originalDataUrl);
     setActivePhotoId(res.photo.id);
     setDevelopFrom(previousTab);
     setScreen("develop");
@@ -1102,13 +1140,19 @@ export default function App() {
           parkedRolls={parkedRolls}
           onSelectPhoto={handleOpenPhotoInDevelop}
           onComposeSelected={handleCreatePieceFromPhotos}
-          onImportPhotos={(urls, openSingle) => {
-            if (openSingle && urls.length === 1) handleImportPhoto(urls[0], activeRoll.stock);
-            else if (urls.length) {
+          onImportPhotos={(items, openSingle) => {
+            const payloads: ImportedPhotoPayload[] = items.map((item) =>
+              typeof item === "string" ? { originalDataUrl: item } : item,
+            );
+            if (openSingle && payloads.length === 1) handleImportPhoto(payloads[0], activeRoll.stock);
+            else if (payloads.length) {
               const imported: { id: string; url: string }[] = [];
-              const promise = updateState((current) => urls.reduceRight((next, url) => {
-                const res = importPhotoToRoll(next, url, activeRoll.stock);
-                imported.push({ id: res.photo.id, url });
+              const promise = updateState((current) => payloads.reduceRight((next, item) => {
+                const res = importPhotoToRoll(next, item.originalDataUrl, activeRoll.stock, undefined, undefined, undefined, {
+                  photoFileUri: item.photoFileUri,
+                  masterFileUri: item.masterFileUri,
+                });
+                imported.push({ id: res.photo.id, url: item.originalDataUrl });
                 return res.nextState;
               }, current), true);
               for (const item of imported) {

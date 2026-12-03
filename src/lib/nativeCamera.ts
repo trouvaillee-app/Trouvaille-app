@@ -81,7 +81,9 @@ export interface NativeCameraCaptureOptions {
 export interface NativeCameraCaptureResult {
   photoUrl: string;
   photoFileUri?: string;
+  masterFileUri?: string;
   photoWebPath?: string;
+  previewWebPath?: string;
   captureId?: string;
   width: number;
   height: number;
@@ -94,6 +96,62 @@ export interface NativeCameraCaptureResult {
   format?: "heic" | "jpeg";
   isRaw?: boolean;
   exif?: NativePhotoExifSummary;
+}
+
+export type NativeCaptureResult = NativeCameraCaptureResult;
+
+export interface NativePhotoExportOptions {
+  sourceFileUri: string;
+  saveToLibrary?: boolean;
+  format?: "heic" | "jpeg" | "png";
+  quality?: number;
+  maxEdge?: number;
+  isOriginalPassThrough?: boolean;
+  stockName?: string;
+  crop?: { x: number; y: number; width: number; height: number };
+  rotation?: number;
+  mirror?: boolean;
+  lutDimension?: number;
+  lutFloat32Base64?: string;
+  lutBase64?: string;
+  halation?: number;
+  bloom?: number;
+  grain?: number;
+  vignette?: number;
+  preGrainSoften?: number;
+  smartLight?: boolean;
+  smartLightScale?: number;
+  gainMapScale?: number;
+  dateStampText?: string;
+  dateStampColor?: string;
+  dateStampPosition?: string;
+  dateStampStyle?: string;
+}
+
+export interface NativePhotoExportResult {
+  saved: boolean;
+  fileUri?: string;
+  width: number;
+  height: number;
+  byteSize: number;
+  format: "heic" | "jpeg" | "png";
+  usedPassThrough: boolean;
+  preservedGainMap: boolean;
+}
+
+export interface StoreImportedPhotoOptions {
+  base64Data: string;
+  ext?: string;
+  captureId?: string;
+}
+
+export interface StoreImportedPhotoResult {
+  photoFileUri: string;
+  masterFileUri: string;
+  photoWebPath: string;
+  previewWebPath: string;
+  width: number;
+  height: number;
 }
 
 export interface NativeVideoRecordingOptions {
@@ -238,6 +296,8 @@ export interface TrouvailleCameraPluginInterface {
     autoMotion180?: boolean;
   }): Promise<{ ready: boolean; hasAudio: boolean }>;
   capturePhoto(options: NativeCameraCaptureOptions): Promise<NativeCameraCaptureResult>;
+  exportPhotoNative(options: NativePhotoExportOptions): Promise<NativePhotoExportResult>;
+  storeImportedPhotoNative(options: StoreImportedPhotoOptions): Promise<StoreImportedPhotoResult>;
   segmentImage(options: { base64Jpeg: string }): Promise<{ maskBase64?: string; faceCount: number }>;
   setNativePreview(options: {
     enabled: boolean;
@@ -288,6 +348,8 @@ export interface TrouvailleCameraPluginInterface {
     listenerFunc: (info: NativeSubjectMaskReadyEvent) => void,
   ): Promise<PluginListenerHandle>;
 }
+
+export type TrouvailleCameraPlugin = TrouvailleCameraPluginInterface;
 
 export const TrouvailleCamera = registerPlugin<TrouvailleCameraPluginInterface>("TrouvailleCamera");
 

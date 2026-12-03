@@ -306,6 +306,99 @@ private final class TrouvailleSmartLightAnalyzer {
     targetShadow = smartShadow
     targetHighlight = smartHighlight
   }
+
+  /// One-shot scene analysis for still-photo Metal export when `smartLight == true`.
+  static func analyzeStillImage(_ image: CIImage, ciContext: CIContext, shadowScale: Float) -> SIMD4<Float> {
+    let ext = image.extent
+    guard ext.width >= 4, ext.height >= 4 else { return .zero }
+    let sx = CGFloat(gridW) / ext.width
+    let sy = CGFloat(gridH) / ext.height
+    let scaled = image
+      .transformed(by: CGAffineTransform(translationX: -ext.minX, y: -ext.minY))
+      .transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+    let rowBytes = gridW * 4
+    var rgba = [UInt8](repeating: 0, count: rowBytes * gridH)
+    let cs = CGColorSpace(name: CGColorSpace.displayP3)
+      ?? CGColorSpace(name: CGColorSpace.sRGB)
+      ?? CGColorSpaceCreateDeviceRGB()
+    ciContext.render(
+      scaled,
+      toBitmap: &rgba,
+      rowBytes: rowBytes,
+      bounds: CGRect(x: 0, y: 0, width: gridW, height: gridH),
+      format: .RGBA8,
+      colorSpace: cs
+    )
+
+    let analyzer = TrouvailleSmartLightAnalyzer()
+    let maxBinFloat = Float(histBins - 1)
+    let totalSamples = gridW * gridH
+    var logSubjSum: Float = 0
+    for gy in 0..<gridH {
+      let rowOffset = gy * rowBytes
+      let gridRow = gy * gridW
+      for gx in 0..<gridW {
+        let o = rowOffset + gx * 4
+        let r = Int(rgba[o])
+        let g = Int(rgba[o + 1])
+        let b = Int(rgba[o + 2])
+        let linL = 0.2126 * analyzer.srgbToLinLUT[r]
+          + 0.7152 * analyzer.srgbToLinLUT[g]
+          + 0.0722 * analyzer.srgbToLinLUT[b]
+        let bin = min(histBins - 1, max(0, Int((sqrt(max(0.0, linL)) * maxBinFloat) + 0.5)))
+        let cellIdx = gridRow + gx
+        analyzer.globalHist[bin] &+= 1
+        analyzer.subjHist[bin] &+= analyzer.subjectWeightsInt[cellIdx]
+        logSubjSum += analyzer.subjectWeights[cellIdx] * log2(max(linL, 1e-4))
+      }
+    }
+
+    let t05 = max(1, Int(Float(totalSamples) * 0.05))
+    let t50 = max(1, Int(Float(totalSamples) * 0.50))
+    let t95 = max(1, Int(Float(totalSamples) * 0.95))
+    let t99 = max(1, Int(Float(totalSamples) * 0.99))
+    var acc = 0
+    var p05: Float = 0.0
+    var p50: Float = 0.18
+    var p95: Float = 0.75
+    var p99: Float = 0.90
+    var got05 = false
+    var got50 = false
+    var got95 = false
+    for b in 0..<histBins {
+      acc &+= analyzer.globalHist[b]
+      if !got05 && acc >= t05 { p05 = analyzer.binToLinLUT[b]; got05 = true }
+      if !got50 && acc >= t50 { p50 = analyzer.binToLinLUT[b]; got50 = true }
+      if !got95 && acc >= t95 { p95 = analyzer.binToLinLUT[b]; got95 = true }
+      if acc >= t99 { p99 = analyzer.binToLinLUT[b]; break }
+    }
+
+    let tSubj75 = max(1, Int(Float(analyzer.subjectWeightIntTotal) * 0.75))
+    var subjAcc = 0
+    var subjP75: Float = 0.18
+    for b in 0..<histBins {
+      subjAcc &+= analyzer.subjHist[b]
+      if subjAcc >= tSubj75 { subjP75 = analyzer.binToLinLUT[b]; break }
+    }
+
+    let keySubj = exp2(logSubjSum / analyzer.subjectWeightSum)
+    let clampedScale = max(0.0, min(1.0, shadowScale))
+    let lowLight = smoothstep(0.14, 0.025, p50)
+    let backlit = smoothstep(0.12, 0.032, p50) * smoothstep(0.42, 0.68, p95)
+    let subjectDark = smoothstep(0.11, 0.032, keySubj) * (1.0 - 0.55 * smoothstep(0.22, 0.45, subjP75))
+    let nightDark = lowLight * (1.0 - smoothstep(0.28, 0.55, p95))
+
+    let evCap = max(0.0, log2(0.96 / max(p99, 0.1)))
+    let rawEv = nightDark * 0.85 + backlit * subjectDark * 0.35 + smoothstep(0.13, 0.06, p50) * 0.10
+    let smartEv = min(evCap, max(0.0, rawEv))
+
+    let rawShadow = backlit * (0.35 + 1.35 * subjectDark) + nightDark * 0.95 + (p05 < 0.005 ? 0.20 : 0.0)
+    let smartShadow = min(1.75, max(0.0, rawShadow)) * clampedScale
+
+    let rawHighlight = backlit * 0.42 + smoothstep(0.76, 0.94, p99) * 0.25
+    let smartHighlight = -min(0.55, max(0.0, rawHighlight))
+    return SIMD4<Float>(smartEv, smartShadow, smartHighlight, 0.0)
+  }
 }
 
 final class TrouvailleMetalFilmPipeline {
@@ -427,6 +520,90 @@ final class TrouvailleMetalFilmPipeline {
       }
     }
     u16.withUnsafeBytes { ptr in
+      guard let base = ptr.baseAddress else { return }
+      tex.replace(
+        region: MTLRegionMake3D(0, 0, 0, size, size, size),
+        mipmapLevel: 0,
+        slice: 0,
+        withBytes: base,
+        bytesPerRow: size * 8,
+        bytesPerImage: size * size * 8
+      )
+    }
+    return (tex, size)
+  }
+
+  /// IEEE-754 Float32 -> binary16 conversion (portable across arm64 devices & x86_64 simulator).
+  private static func float32ToFloat16Bits(_ value: Float) -> UInt16 {
+    if !value.isFinite {
+      return value.isNaN ? 0 : (value > 0 ? 0x7BFF : 0xFBFF)
+    }
+    let bits = value.bitPattern
+    let sign = UInt16((bits >> 16) & 0x8000)
+    let exp = Int((bits >> 23) & 0xFF) - 127
+    let frac = bits & 0x007F_FFFF
+    if exp > 15 {
+      return sign | 0x7BFF
+    }
+    if exp < -14 {
+      let shift = -14 - exp
+      if shift > 24 { return sign }
+      let mant = (frac | 0x0080_0000) >> (shift + 13)
+      return sign | UInt16(mant)
+    }
+    let hFrac = UInt16((frac + 0x0000_1000) >> 13)
+    if hFrac >= 0x0400 {
+      let nextExp = exp + 16
+      if nextExp > 30 { return sign | 0x7BFF }
+      return sign | UInt16(nextExp << 10)
+    }
+    let hExp = UInt16((exp + 15) << 10)
+    return sign | hExp | hFrac
+  }
+
+  /// Builds a hardware trilinear-filterable 3D LUT texture (`.rgba16Float`, zero 8-bit quantization)
+  /// from base64 Float32 RGBA cube data in r-fastest `((b * size + g) * size + r) * 4` layout.
+  func makeFloatLutTexture(fromFloat32Base64 base64: String, dimension: Int = 33) -> (texture: MTLTexture, size: Int)? {
+    guard let raw = Data(base64Encoded: base64, options: .ignoreUnknownCharacters), !raw.isEmpty else {
+      return nil
+    }
+    let size: Int
+    let reqBytes = dimension * dimension * dimension * 4 * MemoryLayout<Float>.size
+    if dimension >= 2 && dimension <= 65 && raw.count == reqBytes {
+      size = dimension
+    } else if raw.count == 33 * 33 * 33 * 16 {
+      size = 33
+    } else if raw.count == 64 * 64 * 64 * 16 {
+      size = 64
+    } else {
+      return nil
+    }
+
+    let desc = MTLTextureDescriptor()
+    desc.textureType = .type3D
+    desc.pixelFormat = .rgba16Float
+    desc.width = size
+    desc.height = size
+    desc.depth = size
+    desc.usage = [.shaderRead]
+    desc.storageMode = .shared
+    guard let tex = device.makeTexture(descriptor: desc) else { return nil }
+
+    let floatCount = size * size * size * 4
+    var floats = [Float](repeating: 0, count: floatCount)
+    _ = floats.withUnsafeMutableBytes { dst in
+      raw.copyBytes(to: dst)
+    }
+    var halfBits = [UInt16](repeating: 0, count: floatCount)
+    var i = 0
+    while i < floatCount {
+      halfBits[i] = Self.float32ToFloat16Bits(floats[i])
+      halfBits[i + 1] = Self.float32ToFloat16Bits(floats[i + 1])
+      halfBits[i + 2] = Self.float32ToFloat16Bits(floats[i + 2])
+      halfBits[i + 3] = 0x3C00 // 1.0h
+      i += 4
+    }
+    halfBits.withUnsafeBytes { ptr in
       guard let base = ptr.baseAddress else { return }
       tex.replace(
         region: MTLRegionMake3D(0, 0, 0, size, size, size),
@@ -566,6 +743,90 @@ final class TrouvailleMetalFilmPipeline {
     commandBuffer.addCompletedHandler { _ in
       _ = retainedRef
     }
+    return true
+  }
+
+  /// Encodes the 3-stage 16-bit half-float film pipeline for a full-resolution still photo using
+  /// ephemeral `.private` intermediate textures so live 60fps viewfinder pools are never disturbed.
+  /// Safe when `destinationTexture === sourceTexture` (uses separate compute encoders per pass).
+  @discardableResult
+  func encodeStillTexture(
+    sourceTexture: MTLTexture,
+    destinationTexture: MTLTexture,
+    lutTexture: MTLTexture?,
+    uniforms inputUniforms: TrouvailleFilmUniforms,
+    commandBuffer: MTLCommandBuffer
+  ) -> Bool {
+    let dstW = destinationTexture.width
+    let dstH = destinationTexture.height
+    guard dstW > 1, dstH > 1 else { return false }
+
+    let baseDesc = MTLTextureDescriptor.texture2DDescriptor(
+      pixelFormat: .rgba16Float,
+      width: dstW,
+      height: dstH,
+      mipmapped: false
+    )
+    baseDesc.storageMode = .private
+    baseDesc.usage = [.shaderRead, .shaderWrite]
+    guard let localBase = device.makeTexture(descriptor: baseDesc) else { return false }
+
+    var u = inputUniforms
+    let hasGlow = u.effectsA.y > 0.005 || u.effectsA.z > 0.005
+
+    // Pass 1: Base grade + unclamped 3D LUT -> localBase (rgba16Float)
+    guard let enc1 = commandBuffer.makeComputeCommandEncoder() else { return false }
+    enc1.setTexture(sourceTexture, index: 0)
+    enc1.setTexture(lutTexture ?? dummyLutTexture, index: 1)
+    enc1.setTexture(localBase, index: 2)
+    enc1.setBytes(&u, length: MemoryLayout<TrouvailleFilmUniforms>.stride, index: 0)
+    dispatch(encoder: enc1, pso: baseGradePSO, width: dstW, height: dstH)
+    enc1.endEncoding()
+
+    // Pass 2: Quarter-res unclamped halation + bloom + separable Gaussian blur (only when active)
+    var glowResult: MTLTexture = localBase
+    if hasGlow {
+      let gw = max(1, dstW / 4)
+      let gh = max(1, dstH / 4)
+      let glowDesc = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: .rgba16Float,
+        width: gw,
+        height: gh,
+        mipmapped: false
+      )
+      glowDesc.storageMode = .private
+      glowDesc.usage = [.shaderRead, .shaderWrite]
+      guard let localGlowA = device.makeTexture(descriptor: glowDesc),
+            let localGlowB = device.makeTexture(descriptor: glowDesc),
+            let enc2 = commandBuffer.makeComputeCommandEncoder() else {
+        return false
+      }
+      enc2.setTexture(localBase, index: 0)
+      enc2.setTexture(localGlowA, index: 1)
+      enc2.setBytes(&u, length: MemoryLayout<TrouvailleFilmUniforms>.stride, index: 0)
+      dispatch(encoder: enc2, pso: extractGlowPSO, width: gw, height: gh)
+
+      enc2.setTexture(localGlowA, index: 0)
+      enc2.setTexture(localGlowB, index: 1)
+      enc2.setBytes(&u, length: MemoryLayout<TrouvailleFilmUniforms>.stride, index: 0)
+      dispatch(encoder: enc2, pso: blurHPSO, width: gw, height: gh)
+
+      enc2.setTexture(localGlowB, index: 0)
+      enc2.setTexture(localGlowA, index: 1)
+      enc2.setBytes(&u, length: MemoryLayout<TrouvailleFilmUniforms>.stride, index: 0)
+      dispatch(encoder: enc2, pso: blurVPSO, width: gw, height: gh)
+      enc2.endEncoding()
+      glowResult = localGlowA
+    }
+
+    // Pass 3: Pre-grain softening (only when grain > 0.005) + halation/bloom + grain + vignette -> destinationTexture
+    guard let enc3 = commandBuffer.makeComputeCommandEncoder() else { return false }
+    enc3.setTexture(localBase, index: 0)
+    enc3.setTexture(glowResult, index: 1)
+    enc3.setTexture(destinationTexture, index: 2)
+    enc3.setBytes(&u, length: MemoryLayout<TrouvailleFilmUniforms>.stride, index: 0)
+    dispatch(encoder: enc3, pso: compositePSO, width: dstW, height: dstH)
+    enc3.endEncoding()
     return true
   }
 
@@ -1261,6 +1522,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "setNativePreview", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setNativePreviewLook", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "saveImageToLibrary", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "exportPhotoNative", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "storeImportedPhotoNative", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setVideoEffects", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "startVideoRecording", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "stopVideoRecording", returnType: CAPPluginReturnPromise),
@@ -1658,7 +1921,10 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
   @objc func start(_ call: CAPPluginCall) {
     let facing = call.getString("facing") ?? "environment"
-    let profile = (call.getString("captureProfile") ?? "natural").lowercased()
+    let rawProfile = (call.getString("captureProfile") ?? "natural")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased()
+    let profile = rawProfile.isEmpty ? "natural" : rawProfile
     let highRes = call.getBool("highResExport") ?? false
     let enterVideoMode = call.getBool("videoMode") ?? false
     let withAudio = call.getBool("withAudio") ?? true
@@ -2473,13 +2739,14 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let captureId = call.getString("captureId") ?? UUID().uuidString.lowercased()
 
     var cropRect: CGRect?
-    if let cropObj = call.getObject("crop"),
-       let cx = cropObj["x"] as? Double,
-       let cy = cropObj["y"] as? Double,
-       let cw = cropObj["width"] as? Double,
-       let ch = cropObj["height"] as? Double,
-       cw > 0.001, ch > 0.001 {
-      cropRect = CGRect(x: cx, y: cy, width: cw, height: ch)
+    if let cropObj = call.getObject("crop") {
+      let cx = trouvailleJsDouble(cropObj, "x", default: 0.0)
+      let cy = trouvailleJsDouble(cropObj, "y", default: 0.0)
+      let cw = trouvailleJsDouble(cropObj, "width", default: 0.0)
+      let ch = trouvailleJsDouble(cropObj, "height", default: 0.0)
+      if cw > 0.001, ch > 0.001 {
+        cropRect = CGRect(x: cx, y: cy, width: cw, height: ch)
+      }
     }
 
     sessionQueue.async { [weak self] in
@@ -2661,9 +2928,20 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         settings.photoQualityPrioritization = .quality
       }
     } else {
-      settings = AVCapturePhotoSettings()
+      if photoOutput.availablePhotoCodecTypes.contains(.hevc) {
+        settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
+      } else {
+        settings = AVCapturePhotoSettings()
+      }
       isRaw = false
-      settings.photoQualityPrioritization = .balanced
+      // Unlock full Apple Photonic Engine, Deep Fusion, and Smart HDR 5 on every processed capture.
+      settings.photoQualityPrioritization = .quality
+      if photoOutput.isVirtualDeviceFusionSupported {
+        settings.isAutoVirtualDeviceFusionEnabled = true
+      }
+      if photoOutput.isContentAwareDistortionCorrectionEnabled {
+        settings.isAutoContentAwareDistortionCorrectionEnabled = true
+      }
     }
     capture.wasRawCapture = isRaw
 
@@ -2767,6 +3045,69 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     highRes: Bool
   ) {
     pOut.maxPhotoQualityPrioritization = .quality
+    if pOut.isContentAwareDistortionCorrectionSupported {
+      pOut.isContentAwareDistortionCorrectionEnabled = true
+    }
+
+    if #available(iOS 16.0, *) {
+      // Verify activeFormat selects a 4:3 Display P3 format exposing the highest synchronous
+      // photo dimensions (8064x6048 on 48MP sensors, 4032x3024 on 12MP sensors) at >=30fps (prefer 60fps).
+      let desiredTargetPx: Int64 = highRes ? 50_000_000 : 12_600_000
+      let currentMaxPx = device.activeFormat.supportedMaxPhotoDimensions
+        .map { Int64($0.width) * Int64($0.height) }
+        .filter { $0 <= desiredTargetPx }
+        .max() ?? 0
+      let currentIsP3 = device.activeFormat.supportedColorSpaces.contains(.P3_D65)
+      let currentFps = device.activeFormat.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0.0
+
+      let bestFormat = device.formats
+        .filter { fmt in
+          guard fmt.isHighestPhotoQualitySupported else { return false }
+          let d = CMVideoFormatDescriptionGetDimensions(fmt.formatDescription)
+          guard d.width > 0 && d.height > 0 else { return false }
+          let ratio = Double(max(d.width, d.height)) / Double(min(d.width, d.height))
+          guard abs(ratio - (4.0 / 3.0)) < 0.05 else { return false }
+          let maxFps = fmt.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0.0
+          return maxFps >= 29.9
+        }
+        .max { a, b in
+          let aMaxPx = a.supportedMaxPhotoDimensions.map { Int64($0.width) * Int64($0.height) }.filter { $0 <= desiredTargetPx }.max() ?? 0
+          let bMaxPx = b.supportedMaxPhotoDimensions.map { Int64($0.width) * Int64($0.height) }.filter { $0 <= desiredTargetPx }.max() ?? 0
+          if aMaxPx != bMaxPx { return aMaxPx < bMaxPx }
+          let aP3 = a.supportedColorSpaces.contains(.P3_D65) ? 1 : 0
+          let bP3 = b.supportedColorSpaces.contains(.P3_D65) ? 1 : 0
+          if aP3 != bP3 { return aP3 < bP3 }
+          let aFps = min(60.0, a.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0.0)
+          let bFps = min(60.0, b.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0.0)
+          if abs(aFps - bFps) > 1.0 { return aFps < bFps }
+          let ad = CMVideoFormatDescriptionGetDimensions(a.formatDescription)
+          let bd = CMVideoFormatDescriptionGetDimensions(b.formatDescription)
+          return (Int64(ad.width) * Int64(ad.height)) < (Int64(bd.width) * Int64(bd.height))
+        }
+
+      if let best = bestFormat, best !== device.activeFormat {
+        let bestMaxPx = best.supportedMaxPhotoDimensions
+          .map { Int64($0.width) * Int64($0.height) }
+          .filter { $0 <= desiredTargetPx }
+          .max() ?? 0
+        let needsUpgrade = (bestMaxPx > currentMaxPx)
+          || (!currentIsP3 && best.supportedColorSpaces.contains(.P3_D65))
+          || (currentFps < 29.9)
+        if needsUpgrade {
+          do {
+            try device.lockForConfiguration()
+            device.activeFormat = best
+            if best.isGlobalToneMappingSupported {
+              device.isGlobalToneMappingEnabled = false
+            }
+            device.unlockForConfiguration()
+          } catch {
+            // Keep default .photo preset format on lock failure.
+          }
+        }
+      }
+    }
+
     if profile == "proraw" && pOut.isAppleProRAWSupported {
       pOut.isAppleProRAWEnabled = true
     } else if (profile == "raw" || profile == "superraw") {
@@ -2785,6 +3126,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     var photoPortraitH = 0
     if #available(iOS 16.0, *) {
       let supported = device.activeFormat.supportedMaxPhotoDimensions
+      // Synchronous local Roll capture keeps isAutoDeferredPhotoDeliveryEnabled == false:
+      // 8064x6048 (48MP HEIF Max) delivers synchronously when highRes==true; 4032x3024 (12MP HD) when highRes==false.
       let maxPixelsCap: Int64 = highRes ? 50_000_000 : 12_600_000
       let capped = supported
         .filter { Int64($0.width) * Int64($0.height) <= maxPixelsCap }
@@ -2807,6 +3150,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       activePhotoPortraitHeight = photoPortraitH
     }
     if #available(iOS 17.0, *) {
+      if pOut.isAutoDeferredPhotoDeliverySupported {
+        pOut.isAutoDeferredPhotoDeliveryEnabled = false
+      }
       if pOut.isZeroShutterLagSupported {
         pOut.isZeroShutterLagEnabled = true
       }
@@ -2937,6 +3283,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       }
       if device.isLowLightBoostSupported {
         device.automaticallyEnablesLowLightBoostWhenAvailable = true
+      }
+      if device.activeFormat.isGlobalToneMappingSupported {
+        device.isGlobalToneMappingEnabled = false
       }
       device.unlockForConfiguration()
 
@@ -3359,150 +3708,194 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
       self.processingQueue.async { [weak self] in
         guard let self else { return }
-        let decodedImg: CIImage?
-        if wasRaw {
-          if let rawFilter = CIRAWFilter(imageData: rawData, identifierHint: "com.adobe.raw-image") {
-            // Linear SuperRAW decode bypassing Apple Smart HDR, local tone mapping, and brittle halo sharpening.
-            rawFilter.boostAmount = 0.0
-            rawFilter.sharpnessAmount = 0.0
-            rawFilter.luminanceNoiseReductionAmount = 0.22
-            rawFilter.colorNoiseReductionAmount = 0.55
-            rawFilter.isLensCorrectionEnabled = true
-            rawFilter.extendedDynamicRangeAmount = 0.0
-            if rawFilter.isLocalToneMapSupported {
-              rawFilter.localToneMapAmount = 0.0
-            }
-            decodedImg = rawFilter.outputImage
-          } else {
-            decodedImg = CIImage(data: rawData, options: [.applyOrientationProperty: true])
-          }
-        } else {
-          decodedImg = CIImage(data: rawData, options: [.applyOrientationProperty: true])
-        }
-        guard var img = decodedImg else {
-          self.sessionQueue.async { self.failCapture(capture, reason: "Couldn’t decode captured photo.") }
-          return
-        }
-
-        if let c = capture.cropRect, c.width > 0.001, c.height > 0.001 {
-          let e = img.extent
-          let cx = max(0.0, min(1.0, c.origin.x))
-          let cy = max(0.0, min(1.0, c.origin.y))
-          let cw = max(0.001, min(1.0 - cx, c.size.width))
-          let ch = max(0.001, min(1.0 - cy, c.size.height))
-          let rect = CGRect(
-            x: e.minX + cx * e.width,
-            y: e.minY + (1.0 - cy - ch) * e.height,
-            width: cw * e.width,
-            height: ch * e.height
-          ).integral.intersection(e)
-          if !rect.isEmpty {
-            img = img.cropped(to: rect)
-          }
-        }
-        if capture.rotation != 0 {
-          img = img.transformed(by: CGAffineTransform(rotationAngle: CGFloat(capture.rotation) * .pi / 180.0))
-        }
-        if capture.mirror {
-          img = img.transformed(by: CGAffineTransform(scaleX: -1, y: 1))
-        }
-        img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
-        let preScaleImg = img
-
-        let longest = max(img.extent.width, img.extent.height)
-        if capture.maxEdge > 0 && longest > capture.maxEdge {
-          let scale = capture.maxEdge / longest
-          if let lanczos = CIFilter(name: "CILanczosScaleTransform") {
-            lanczos.setValue(img, forKey: kCIInputImageKey)
-            lanczos.setValue(scale, forKey: kCIInputScaleKey)
-            lanczos.setValue(1.0, forKey: kCIInputAspectRatioKey)
-            if let scaled = lanczos.outputImage {
-              img = scaled.transformed(by: CGAffineTransform(translationX: -scaled.extent.minX, y: -scaled.extent.minY))
-            }
-          } else {
-            img = img.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
-          }
-        }
-
-        let outW = Int(round(img.extent.width))
-        let outH = Int(round(img.extent.height))
-
-        // Preserve {Exif}, {TIFF}, {GPS} and tag Software = "Trouvaille — <Stock>"
-        let mergedMeta = Self.buildPreservedMetadata(
-          sourceMetadata: photoMetadata,
-          stockName: capture.stockName,
-          width: outW,
-          height: outH
-        )
-        img = img.settingProperties(mergedMeta)
-
-        // Encode 10-bit Display P3 HEIC (fallback 8-bit Display P3 HEIC -> Display P3 JPEG q=0.96)
         let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
           ?? CGColorSpace(name: CGColorSpace.sRGB)
           ?? CGColorSpaceCreateDeviceRGB()
-        let encQuality = max(0.85, min(1.0, capture.quality))
-        let repOptions: [CIImageRepresentationOption: Any] = [
-          CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): encQuality
-        ]
+        let safeCaptureId = Self.sanitizedFileId(capture.captureId)
 
-        var encodedData: Data?
-        var actualFormat = "jpeg"
-        var mimeType = "image/jpeg"
-        var fileExt = "jpg"
+        let isFullSensorCrop: Bool = {
+          guard let c = capture.cropRect, c.width > 0.001, c.height > 0.001 else { return true }
+          return c.width >= 0.985 && c.height >= 0.985
+        }()
+        let canUseUntouchedFastPath = !wasRaw && !capture.mirror && capture.rotation == 0 && isFullSensorCrop
 
-        if capture.format != "jpeg" {
-          if let heif10 = try? self.ciContext.heif10Representation(of: img, colorSpace: p3Space, options: repOptions),
-             !heif10.isEmpty {
-            encodedData = heif10
-            actualFormat = "heic"
-            mimeType = "image/heic"
-            fileExt = "heic"
-          } else if let heif8 = self.ciContext.heifRepresentation(of: img, format: .RGBA8, colorSpace: p3Space, options: repOptions),
-                    !heif8.isEmpty {
-            encodedData = heif8
-            actualFormat = "heic"
-            mimeType = "image/heic"
-            fileExt = "heic"
+        var masterData: Data?
+        var actualFormat = "heic"
+        var fileExt = "heic"
+        var outW = 0
+        var outH = 0
+        var previewJpeg: Data?
+        var visionImg: CIImage?
+
+        if canUseUntouchedFastPath {
+          // Fast-Path Untouched Master: zero CIImage decode, zero re-encode (<15ms).
+          // Preserves 100% of 12/24/48MP pixels, Display P3, {Exif}, {GPS}, {MakerApple}, and Apple HDR Gain Map.
+          masterData = rawData
+          if let src = CGImageSourceCreateWithData(rawData as CFData, nil) {
+            let info = Self.inspectImageSource(src)
+            actualFormat = info.format
+            fileExt = info.ext
+            outW = info.width
+            outH = info.height
+
+            let thumbOpts: [CFString: Any] = [
+              kCGImageSourceCreateThumbnailFromImageAlways: true,
+              kCGImageSourceThumbnailMaxPixelSize: 1440,
+              kCGImageSourceCreateThumbnailWithTransform: true,
+              kCGImageSourceShouldCacheImmediately: true,
+            ]
+            if let thumbCG = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary) {
+              let thumbCI = CIImage(cgImage: thumbCG)
+              visionImg = thumbCI
+              previewJpeg = self.ciContext.jpegRepresentation(
+                of: thumbCI,
+                colorSpace: p3Space,
+                options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.86]
+              )
+            }
+          }
+          if previewJpeg == nil || outW <= 0 || outH <= 0 {
+            if let fallbackImg = CIImage(data: rawData, options: [.applyOrientationProperty: true]) {
+              let norm = fallbackImg.transformed(by: CGAffineTransform(translationX: -fallbackImg.extent.minX, y: -fallbackImg.extent.minY))
+              if outW <= 0 || outH <= 0 {
+                outW = Int(round(norm.extent.width))
+                outH = Int(round(norm.extent.height))
+              }
+              if let sidecar = self.makePreviewSidecar(from: norm, maxEdge: 1440, quality: 0.86, colorSpace: p3Space) {
+                previewJpeg = sidecar.jpeg
+                visionImg = sidecar.previewCI
+              }
+            }
+          }
+        } else {
+          // Full-Res Gain-Map-Preserving Cropped / Mirrored / Rotated / RAW Master (ZERO maxEdge downscale!).
+          let decodedImg: CIImage?
+          if wasRaw {
+            if let rawFilter = CIRAWFilter(imageData: rawData, identifierHint: "com.adobe.raw-image") {
+              // Natural crisp RAW defaults (opt-in superraw / proraw).
+              rawFilter.boostAmount = 0.45
+              rawFilter.sharpnessAmount = 0.35
+              rawFilter.luminanceNoiseReductionAmount = 0.12
+              rawFilter.colorNoiseReductionAmount = 0.55
+              rawFilter.isLensCorrectionEnabled = true
+              rawFilter.extendedDynamicRangeAmount = 0.0
+              if rawFilter.isLocalToneMapSupported {
+                rawFilter.localToneMapAmount = 0.45
+              }
+              decodedImg = rawFilter.outputImage
+            } else {
+              decodedImg = CIImage(data: rawData, options: [.applyOrientationProperty: true])
+            }
+          } else {
+            decodedImg = CIImage(data: rawData, options: [.applyOrientationProperty: true])
+          }
+          guard let baseDecoded = decodedImg else {
+            self.sessionQueue.async { self.failCapture(capture, reason: "Couldn’t decode captured photo.") }
+            return
+          }
+
+          var baseImg = Self.applyCaptureGeometry(
+            to: baseDecoded,
+            crop: capture.cropRect,
+            rotationDeg: capture.rotation,
+            mirror: capture.mirror
+          )
+
+          var transformedGainMap: CIImage?
+          if !wasRaw, #available(iOS 17.0, *) {
+            if let rawGainMap = CIImage(data: rawData, options: [.applyOrientationProperty: true, .auxiliaryHDRGainMap: true]) {
+              transformedGainMap = Self.applyCaptureGeometry(
+                to: rawGainMap,
+                crop: capture.cropRect,
+                rotationDeg: capture.rotation,
+                mirror: capture.mirror
+              )
+            }
+          }
+
+          outW = Int(round(baseImg.extent.width))
+          outH = Int(round(baseImg.extent.height))
+
+          var sourceMeta = photoMetadata
+          if let src = CGImageSourceCreateWithData(rawData as CFData, nil),
+             let fileProps = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] {
+            for (k, v) in fileProps where sourceMeta[k] == nil {
+              sourceMeta[k] = v
+            }
+          }
+          let mergedMeta = Self.buildPreservedMetadata(
+            sourceMetadata: sourceMeta,
+            stockName: capture.stockName,
+            width: outW,
+            height: outH
+          )
+          baseImg = baseImg.settingProperties(mergedMeta)
+
+          let targetFmt = capture.format == "jpeg" ? "jpeg" : "heic"
+          let encQuality = max(0.95, min(1.0, capture.quality))
+          if let encoded = self.encodeImageWithGainMap(
+            image: baseImg,
+            gainMap: transformedGainMap,
+            format: targetFmt,
+            quality: encQuality,
+            colorSpace: p3Space
+          ) {
+            masterData = encoded.data
+            actualFormat = encoded.format
+            fileExt = encoded.ext
+          }
+
+          if let sidecar = self.makePreviewSidecar(from: baseImg, maxEdge: 1440, quality: 0.86, colorSpace: p3Space) {
+            previewJpeg = sidecar.jpeg
+            visionImg = sidecar.previewCI
+          } else {
+            visionImg = baseImg
           }
         }
 
-        if encodedData == nil {
-          let jpegQ = max(0.96, encQuality)
-          let jpegOpts: [CIImageRepresentationOption: Any] = [
-            CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): jpegQ
-          ]
-          encodedData = self.ciContext.jpegRepresentation(of: img, colorSpace: p3Space, options: jpegOpts)
-          actualFormat = "jpeg"
-          mimeType = "image/jpeg"
-          fileExt = "jpg"
-        }
-
-        guard let finalData = encodedData else {
+        guard let finalMasterData = masterData else {
           self.sessionQueue.async { self.failCapture(capture, reason: "Couldn’t encode captured photo.") }
           return
         }
 
-        // Write master directly to Documents/photos/<uuid>.<ext> to avoid multi-MB Base64 JS heap bloat.
-        var photoFileUri: String?
-        var photoWebPath: String?
+        // Write non-destructive dual files: full-res master + lightweight 1440px Display P3 preview sidecar.
+        var masterFileUri: String?
+        var previewWebPath: String?
         if let dir = try? trouvailleDocumentsSubdir("photos") {
-          let fileURL = dir.appendingPathComponent("\(capture.captureId).\(fileExt)")
+          let masterURL = dir.appendingPathComponent("\(safeCaptureId)-master.\(fileExt)")
           do {
-            try finalData.write(to: fileURL, options: .atomic)
-            photoFileUri = fileURL.absoluteString
-            photoWebPath = self.bridge?.portablePath(fromLocalURL: fileURL)?.absoluteString ?? fileURL.absoluteString
+            try finalMasterData.write(to: masterURL, options: .atomic)
+            masterFileUri = masterURL.absoluteString
           } catch {
-            // Non-fatal: in-memory photoUrl scheme still serves the image.
+            self.sessionQueue.async { self.failCapture(capture, reason: "Couldn’t write master photo to disk.") }
+            return
+          }
+
+          if let previewBytes = previewJpeg {
+            let previewFilename = "\(safeCaptureId)-preview.jpg"
+            let previewURL = dir.appendingPathComponent(previewFilename)
+            if (try? previewBytes.write(to: previewURL, options: .atomic)) != nil {
+              previewWebPath = "trouvaille-cam://media/photos/\(previewFilename)"
+            }
           }
         }
 
-        let photoId = CameraFrameBufferStore.shared.storePhoto(data: finalData, contentType: mimeType)
+        // Never store multi-MB full-res master bytes in CameraFrameBufferStore RAM (prevents Jetsam OOM).
+        let resolvedPhotoUrl: String
+        if let previewWebPath {
+          resolvedPhotoUrl = previewWebPath
+        } else if let previewBytes = previewJpeg {
+          let fallbackId = CameraFrameBufferStore.shared.storePhoto(data: previewBytes, contentType: "image/jpeg")
+          resolvedPhotoUrl = "trouvaille-cam://photo/\(fallbackId)"
+        } else {
+          resolvedPhotoUrl = masterFileUri ?? ""
+        }
+
         let exifSummary = Self.extractExifSummary(from: photoMetadata, fallbackFocal35: fallbackFocal35)
 
         var payload: [String: Any] = [
           "captureId": capture.captureId,
-          "photoUrl": "trouvaille-cam://photo/\(photoId)",
+          "photoUrl": resolvedPhotoUrl,
           "width": outW,
           "height": outH,
           "flashFired": flashFired,
@@ -3511,22 +3904,29 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           "format": actualFormat,
           "isRaw": wasRaw,
         ]
-        if let photoFileUri { payload["photoFileUri"] = photoFileUri }
-        if let photoWebPath { payload["photoWebPath"] = photoWebPath }
+        if let masterFileUri {
+          payload["photoFileUri"] = masterFileUri
+          payload["masterFileUri"] = masterFileUri
+        }
+        if let previewWebPath {
+          payload["photoWebPath"] = previewWebPath
+          payload["previewWebPath"] = previewWebPath
+        }
         if !exifSummary.isEmpty { payload["exif"] = exifSummary }
 
         if capture.asyncMask {
           // Resolve shutter immediately so street bursts never wait on Vision segmentation!
           self.resolveCapture(capture, payload: payload)
+          guard let maskSource = visionImg else { return }
           let capId = capture.captureId
           self.visionQueue.async { [weak self] in
             guard let self else { return }
-            guard let seg = self.generateSubjectMask(for: preScaleImg, outputWidth: outW, outputHeight: outH) else { return }
+            guard let seg = self.generateSubjectMask(for: maskSource, outputWidth: outW, outputHeight: outH) else { return }
             let maskId = CameraFrameBufferStore.shared.storePhoto(data: seg.jpeg, contentType: "image/jpeg")
             let maskUrl = "trouvaille-cam://photo/\(maskId)"
             var maskFileUri = ""
             if let dir = try? trouvailleDocumentsSubdir("photos") {
-              let maskURL = dir.appendingPathComponent("\(capId)-mask.jpg")
+              let maskURL = dir.appendingPathComponent("\(safeCaptureId)-mask.jpg")
               if (try? seg.jpeg.write(to: maskURL, options: .atomic)) != nil {
                 maskFileUri = maskURL.absoluteString
               }
@@ -3541,12 +3941,13 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
             }
           }
         } else {
-          if let seg = self.generateSubjectMask(for: preScaleImg, outputWidth: outW, outputHeight: outH) {
+          if let maskSource = visionImg,
+             let seg = self.generateSubjectMask(for: maskSource, outputWidth: outW, outputHeight: outH) {
             let maskId = CameraFrameBufferStore.shared.storePhoto(data: seg.jpeg, contentType: "image/jpeg")
             payload["maskUrl"] = "trouvaille-cam://photo/\(maskId)"
             payload["faceCount"] = seg.faceCount
             if let dir = try? trouvailleDocumentsSubdir("photos") {
-              let maskURL = dir.appendingPathComponent("\(capture.captureId)-mask.jpg")
+              let maskURL = dir.appendingPathComponent("\(safeCaptureId)-mask.jpg")
               if (try? seg.jpeg.write(to: maskURL, options: .atomic)) != nil {
                 payload["maskFileUri"] = maskURL.absoluteString
               }
@@ -3558,6 +3959,184 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     }
   }
 
+  private static func sanitizedFileId(_ raw: String) -> String {
+    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+    let filtered = raw.unicodeScalars.filter { allowed.contains($0) }
+    let clean = String(String.UnicodeScalarView(filtered).prefix(96))
+    return clean.isEmpty ? UUID().uuidString.lowercased() : clean
+  }
+
+  private static func inspectImageSource(_ src: CGImageSource) -> (
+    width: Int,
+    height: Int,
+    format: String,
+    ext: String,
+    properties: [String: Any]?,
+    hasGainMap: Bool
+  ) {
+    let uti = (CGImageSourceGetType(src) as String?)?.lowercased() ?? ""
+    let format: String
+    let ext: String
+    if uti.contains("heic") || uti.contains("heif") {
+      format = "heic"
+      ext = "heic"
+    } else if uti.contains("png") {
+      format = "png"
+      ext = "png"
+    } else {
+      format = "jpeg"
+      ext = "jpg"
+    }
+    let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any]
+    var w = (props?[kCGImagePropertyPixelWidth as String] as? NSNumber)?.intValue ?? 0
+    var h = (props?[kCGImagePropertyPixelHeight as String] as? NSNumber)?.intValue ?? 0
+    let orient = (props?[kCGImagePropertyOrientation as String] as? NSNumber)?.intValue
+      ?? ((props?[kCGImagePropertyTIFFDictionary as String] as? [String: Any])?[kCGImagePropertyTIFFOrientation as String] as? NSNumber)?.intValue
+      ?? 1
+    if orient >= 5 && orient <= 8 {
+      swap(&w, &h)
+    }
+    let hasGainMap = (CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil)
+    return (w, h, format, ext, props, hasGainMap)
+  }
+
+  private static func applyCaptureGeometry(
+    to input: CIImage,
+    crop: CGRect?,
+    rotationDeg: Int,
+    mirror: Bool
+  ) -> CIImage {
+    var img = input.transformed(by: CGAffineTransform(translationX: -input.extent.minX, y: -input.extent.minY))
+    if let c = crop, c.width > 0.001, c.height > 0.001 {
+      let e = img.extent
+      let cx = max(0.0, min(1.0, c.origin.x))
+      let cy = max(0.0, min(1.0, c.origin.y))
+      let cw = max(0.001, min(1.0 - cx, c.size.width))
+      let ch = max(0.001, min(1.0 - cy, c.size.height))
+      let rect = CGRect(
+        x: e.minX + cx * e.width,
+        y: e.minY + (1.0 - cy - ch) * e.height,
+        width: cw * e.width,
+        height: ch * e.height
+      ).integral.intersection(e)
+      if !rect.isEmpty {
+        img = img.cropped(to: rect)
+      }
+    }
+    if rotationDeg != 0 {
+      img = img.transformed(by: CGAffineTransform(rotationAngle: CGFloat(rotationDeg) * .pi / 180.0))
+    }
+    if mirror {
+      img = img.transformed(by: CGAffineTransform(scaleX: -1, y: 1))
+    }
+    return img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+  }
+
+  private static func scaleImageLanczos(_ input: CIImage, scale: CGFloat) -> CIImage {
+    guard scale > 0.001 && scale < 0.9995 else { return input }
+    if let lanczos = CIFilter(name: "CILanczosScaleTransform") {
+      lanczos.setValue(input, forKey: kCIInputImageKey)
+      lanczos.setValue(scale, forKey: kCIInputScaleKey)
+      lanczos.setValue(1.0, forKey: kCIInputAspectRatioKey)
+      if let scaled = lanczos.outputImage {
+        return scaled.transformed(by: CGAffineTransform(translationX: -scaled.extent.minX, y: -scaled.extent.minY))
+      }
+    }
+    let scaled = input.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+    return scaled.transformed(by: CGAffineTransform(translationX: -scaled.extent.minX, y: -scaled.extent.minY))
+  }
+
+  private func makePreviewSidecar(
+    from image: CIImage,
+    maxEdge: CGFloat,
+    quality: CGFloat,
+    colorSpace: CGColorSpace
+  ) -> (jpeg: Data, previewCI: CIImage)? {
+    let norm = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
+    let longest = max(norm.extent.width, norm.extent.height)
+    let previewCI = (maxEdge > 0 && longest > maxEdge)
+      ? Self.scaleImageLanczos(norm, scale: maxEdge / longest)
+      : norm
+    let opts: [CIImageRepresentationOption: Any] = [
+      CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality
+    ]
+    guard let jpeg = ciContext.jpegRepresentation(of: previewCI, colorSpace: colorSpace, options: opts),
+          !jpeg.isEmpty else {
+      return nil
+    }
+    return (jpeg, previewCI)
+  }
+
+  private func encodeImageWithGainMap(
+    image: CIImage,
+    gainMap: CIImage?,
+    format: String,
+    quality: CGFloat,
+    colorSpace: CGColorSpace
+  ) -> (data: Data, format: String, ext: String, uti: String, preservedGainMap: Bool)? {
+    let clampedQ = max(0.5, min(1.0, quality))
+    let reqFmt = (format == "jpg") ? "jpeg" : format
+
+    if reqFmt == "png" {
+      if let pngData = ciContext.pngRepresentation(of: image, format: .RGBA8, colorSpace: colorSpace, options: [:]),
+         !pngData.isEmpty {
+        return (pngData, "png", "png", UTType.png.identifier, false)
+      }
+      return nil
+    }
+
+    var opts: [CIImageRepresentationOption: Any] = [
+      CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): clampedQ
+    ]
+    var attachedGainMap = false
+    if #available(iOS 17.0, *), let gm = gainMap {
+      opts[.hdrGainMapImage] = gm
+      attachedGainMap = true
+    }
+
+    if reqFmt == "heic" {
+      if attachedGainMap {
+        if let heif = ciContext.heifRepresentation(of: image, format: .RGBA8, colorSpace: colorSpace, options: opts),
+           !heif.isEmpty {
+          return (heif, "heic", "heic", UTType.heic.identifier, true)
+        }
+        // Fallback without gain map if encoder declines auxiliary channel
+        let plainOpts: [CIImageRepresentationOption: Any] = [
+          CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): clampedQ
+        ]
+        if let heif = ciContext.heifRepresentation(of: image, format: .RGBA8, colorSpace: colorSpace, options: plainOpts),
+           !heif.isEmpty {
+          return (heif, "heic", "heic", UTType.heic.identifier, false)
+        }
+      } else {
+        if let heif10 = try? ciContext.heif10Representation(of: image, colorSpace: colorSpace, options: opts),
+           !heif10.isEmpty {
+          return (heif10, "heic", "heic", UTType.heic.identifier, false)
+        }
+        if let heif8 = ciContext.heifRepresentation(of: image, format: .RGBA8, colorSpace: colorSpace, options: opts),
+           !heif8.isEmpty {
+          return (heif8, "heic", "heic", UTType.heic.identifier, false)
+        }
+      }
+    }
+
+    // JPEG primary (or HEIC fallback) — natively embeds Apple MPF HDR Gain Map on iOS 17+!
+    if let jpeg = ciContext.jpegRepresentation(of: image, colorSpace: colorSpace, options: opts),
+       !jpeg.isEmpty {
+      return (jpeg, "jpeg", "jpg", UTType.jpeg.identifier, attachedGainMap)
+    }
+    if attachedGainMap {
+      let plainOpts: [CIImageRepresentationOption: Any] = [
+        CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): clampedQ
+      ]
+      if let jpeg = ciContext.jpegRepresentation(of: image, colorSpace: colorSpace, options: plainOpts),
+         !jpeg.isEmpty {
+        return (jpeg, "jpeg", "jpg", UTType.jpeg.identifier, false)
+      }
+    }
+    return nil
+  }
+
   private static func buildPreservedMetadata(
     sourceMetadata: [String: Any]?,
     stockName: String?,
@@ -3566,7 +4145,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   ) -> [String: Any] {
     var result: [String: Any] = [:]
     if let src = sourceMetadata {
-      if let exif = src[kCGImagePropertyExifDictionary as String] {
+      if var exif = src[kCGImagePropertyExifDictionary as String] as? [String: Any] {
+        exif[kCGImagePropertyExifPixelXDimension as String] = width
+        exif[kCGImagePropertyExifPixelYDimension as String] = height
+        result[kCGImagePropertyExifDictionary as String] = exif
+      } else if let exif = src[kCGImagePropertyExifDictionary as String] {
         result[kCGImagePropertyExifDictionary as String] = exif
       }
       if let gps = src[kCGImagePropertyGPSDictionary as String] {
@@ -3574,6 +4157,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       }
       if let tiff = src[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
         result[kCGImagePropertyTIFFDictionary as String] = tiff
+      }
+      if let makerApple = src[kCGImagePropertyMakerAppleDictionary as String] {
+        result[kCGImagePropertyMakerAppleDictionary as String] = makerApple
+      }
+      if let iptc = src[kCGImagePropertyIPTCDictionary as String] {
+        result[kCGImagePropertyIPTCDictionary as String] = iptc
       }
     }
     var tiff = (result[kCGImagePropertyTIFFDictionary as String] as? [String: Any]) ?? [:]
@@ -3895,6 +4484,721 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         } else {
           handleStatus(current)
         }
+      }
+    }
+  }
+
+  // MARK: - Native 16-Bit Metal Still Photo Export & Bit-for-Bit Original Pass-Through
+
+  private static func requestPhotosAddAuthorization(_ completion: @escaping (Bool) -> Void) {
+    let handleStatus: (PHAuthorizationStatus) -> Void = { status in
+      switch status {
+      case .authorized, .limited:
+        completion(true)
+      default:
+        completion(false)
+      }
+    }
+    if #available(iOS 14, *) {
+      let current = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+      if current == .notDetermined {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly, handler: handleStatus)
+      } else {
+        handleStatus(current)
+      }
+    } else {
+      let current = PHPhotoLibrary.authorizationStatus()
+      if current == .notDetermined {
+        PHPhotoLibrary.requestAuthorization(handleStatus)
+      } else {
+        handleStatus(current)
+      }
+    }
+  }
+
+  private static func exportCacheDirectory() throws -> URL {
+    guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+      throw NSError(domain: "Trouvaille", code: -1, userInfo: [NSLocalizedDescriptionKey: "Caches directory unavailable"])
+    }
+    let dir = caches.appendingPathComponent("trouvaille-exports", isDirectory: true)
+    if !FileManager.default.fileExists(atPath: dir.path) {
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    return dir
+  }
+
+  /// Applies 90° rotation multiples, horizontal mirror, arbitrary straighten (with zoom-to-fill),
+  /// and normalized crop identically to both full-res main image and half-res HDR gain map.
+  private static func applyExportGeometry(
+    to input: CIImage,
+    crop: CGRect?,
+    rotationDeg: Double,
+    mirror: Bool
+  ) -> CIImage {
+    var img = input.transformed(by: CGAffineTransform(translationX: -input.extent.minX, y: -input.extent.minY))
+
+    let quarterTurns = Int((rotationDeg / 90.0).rounded())
+    let rot90 = ((quarterTurns % 4) + 4) % 4 * 90
+    let straightenDeg = rotationDeg - Double(quarterTurns * 90)
+
+    if rot90 != 0 {
+      // Negative angle = clockwise in CoreImage (matches HTML Canvas positive clockwise rotation).
+      img = img.transformed(by: CGAffineTransform(rotationAngle: -CGFloat(rot90) * .pi / 180.0))
+      img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+    }
+
+    if mirror {
+      img = img.transformed(by: CGAffineTransform(scaleX: -1, y: 1))
+      img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+    }
+
+    if abs(straightenDeg) > 0.01 {
+      let w = img.extent.width
+      let h = img.extent.height
+      if w > 1 && h > 1 {
+        let angleRad = -CGFloat(straightenDeg) * .pi / 180.0
+        let cosA = abs(cos(angleRad))
+        let sinA = abs(sin(angleRad))
+        let rotScale = max((w * cosA + h * sinA) / w, (h * cosA + w * sinA) / h)
+        let cx = w * 0.5
+        let cy = h * 0.5
+        let xform = CGAffineTransform(translationX: -cx, y: -cy)
+          .concatenating(CGAffineTransform(rotationAngle: angleRad))
+          .concatenating(CGAffineTransform(scaleX: rotScale, y: rotScale))
+          .concatenating(CGAffineTransform(translationX: cx, y: cy))
+        img = img.transformed(by: xform).cropped(to: CGRect(x: 0, y: 0, width: w, height: h))
+      }
+    }
+
+    if let c = crop, c.width > 0.001, c.height > 0.001 {
+      let cx = max(0.0, min(1.0, c.origin.x))
+      let cy = max(0.0, min(1.0, c.origin.y))
+      let cw = max(0.001, min(1.0 - cx, c.size.width))
+      let ch = max(0.001, min(1.0 - cy, c.size.height))
+      if cx > 0.0005 || cy > 0.0005 || cw < 0.9995 || ch < 0.9995 {
+        let e = img.extent
+        let rect = CGRect(
+          x: e.minX + cx * e.width,
+          y: e.minY + (1.0 - cy - ch) * e.height,
+          width: cw * e.width,
+          height: ch * e.height
+        ).integral.intersection(e)
+        if !rect.isEmpty {
+          img = img.cropped(to: rect)
+          img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+        }
+      }
+    }
+    return img
+  }
+
+  private static func attenuateGainMap(_ gainMap: CIImage?, scale: Double) -> CIImage? {
+    guard let gm = gainMap else { return nil }
+    let clamped = max(0.0, min(1.0, scale))
+    if clamped <= 0.001 { return nil }
+    if clamped >= 0.999 { return gm }
+    guard let mat = CIFilter(name: "CIColorMatrix") else { return gm }
+    let s = CGFloat(clamped)
+    mat.setValue(gm, forKey: kCIInputImageKey)
+    mat.setValue(CIVector(x: s, y: 0, z: 0, w: 0), forKey: "inputRVector")
+    mat.setValue(CIVector(x: 0, y: s, z: 0, w: 0), forKey: "inputGVector")
+    mat.setValue(CIVector(x: 0, y: 0, z: s, w: 0), forKey: "inputBVector")
+    mat.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+    mat.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputBiasVector")
+    return mat.outputImage?.cropped(to: gm.extent) ?? gm
+  }
+
+  private static func parseDateStampPalette(color: String?, style: String?) -> (ink: UIColor, glow: UIColor, isDot: Bool) {
+    let isDot = (style?.lowercased() == "dot")
+    let raw = (color ?? (isDot ? "amber" : "amber")).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if raw.hasPrefix("#") {
+      let hex = String(raw.dropFirst())
+      if hex.count == 6, let val = UInt32(hex, radix: 16) {
+        let r = CGFloat((val >> 16) & 0xFF) / 255.0
+        let g = CGFloat((val >> 8) & 0xFF) / 255.0
+        let b = CGFloat(val & 0xFF) / 255.0
+        let ink = UIColor(red: r, green: g, blue: b, alpha: 1.0)
+        let glow = UIColor(red: max(0.0, r * 0.85), green: max(0.0, g * 0.45), blue: max(0.0, b * 0.2), alpha: isDot ? 0.72 : 0.65)
+        return (ink, glow, isDot)
+      }
+    }
+    switch raw {
+    case "red":
+      return (
+        UIColor(red: 1.0, green: 0.40, blue: 0.365, alpha: 1.0),
+        UIColor(red: 0.306, green: 0.078, blue: 0.075, alpha: 0.78),
+        isDot
+      )
+    case "ivory":
+      return (
+        UIColor(red: 0.945, green: 0.875, blue: 0.745, alpha: 1.0),
+        UIColor(red: 0.278, green: 0.216, blue: 0.141, alpha: 0.72),
+        isDot
+      )
+    case "white":
+      return (
+        UIColor.white,
+        UIColor(red: 0.125, green: 0.125, blue: 0.125, alpha: 0.72),
+        isDot
+      )
+    case "ink":
+      return (
+        UIColor(red: 0.129, green: 0.122, blue: 0.110, alpha: 1.0),
+        UIColor(red: 0.898, green: 0.855, blue: 0.784, alpha: 0.72),
+        isDot
+      )
+    default: // "amber"
+      return (
+        UIColor(red: 1.0, green: 0.702, blue: 0.361, alpha: 1.0),
+        isDot
+          ? UIColor(red: 1.0, green: 0.463, blue: 0.110, alpha: 0.72)
+          : UIColor(red: 0.349, green: 0.161, blue: 0.035, alpha: 0.78),
+        isDot
+      )
+    }
+  }
+
+  /// Renders a crisp anti-aliased Quartz LED date stamp into a compact tight bounding box
+  /// and composites it at full resolution without global photo halation.
+  private static func compositeDateStamp(
+    onto baseImage: CIImage,
+    text: String,
+    color: String?,
+    position: String?,
+    style: String?
+  ) -> CIImage {
+    let cleanText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !cleanText.isEmpty else { return baseImage }
+    let imgW = baseImage.extent.width
+    let imgH = baseImage.extent.height
+    guard imgW >= 64, imgH >= 64 else { return baseImage }
+
+    let palette = parseDateStampPalette(color: color, style: style)
+    let fontSize = max(12.0, round(min(imgW, imgH) * (palette.isDot ? 0.026 : 0.028)))
+    let font = UIFont(name: "Menlo-Bold", size: fontSize)
+      ?? UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold)
+    let attrs: [NSAttributedString.Key: Any] = [
+      .font: font,
+      .foregroundColor: palette.ink,
+      .kern: fontSize * 0.06,
+    ]
+    let nsText = cleanText as NSString
+    let textSize = nsText.size(withAttributes: attrs)
+    let blurRadius = max(2.0, round(fontSize * (palette.isDot ? 0.42 : 0.22)))
+    let pad = ceil(blurRadius * 2.0 + 4.0)
+    let boxW = max(2, Int(ceil(textSize.width + pad * 2.0)))
+    let boxH = max(2, Int(ceil(textSize.height + pad * 2.0)))
+
+    let fmt = UIGraphicsImageRendererFormat()
+    fmt.scale = 1.0
+    fmt.opaque = false
+    let renderer = UIGraphicsImageRenderer(size: CGSize(width: boxW, height: boxH), format: fmt)
+    let rendered = renderer.image { ctx in
+      let cgCtx = ctx.cgContext
+      cgCtx.setShouldAntialias(true)
+      cgCtx.setAllowsAntialiasing(true)
+      cgCtx.setShadow(offset: .zero, blur: blurRadius, color: palette.glow.cgColor)
+      nsText.draw(at: CGPoint(x: pad, y: pad), withAttributes: attrs)
+    }
+    guard let stampCG = rendered.cgImage else { return baseImage }
+    var stampCI = CIImage(cgImage: stampCG)
+    let pos = (position ?? "bottom-right").lowercased()
+    if pos == "vertical-left" {
+      stampCI = stampCI.transformed(by: CGAffineTransform(rotationAngle: .pi / 2.0))
+      stampCI = stampCI.transformed(by: CGAffineTransform(translationX: -stampCI.extent.minX, y: -stampCI.extent.minY))
+    }
+
+    let sw = stampCI.extent.width
+    let sh = stampCI.extent.height
+    let tx: CGFloat
+    let ty: CGFloat
+    switch pos {
+    case "vertical-left":
+      tx = round(imgW * 0.048) - pad
+      ty = round(imgH * 0.06) - pad
+    case "bottom-left":
+      tx = round(imgW * 0.055) - pad
+      ty = round(imgH * 0.045) - pad
+    case "top-left":
+      tx = round(imgW * 0.055) - pad
+      ty = round(imgH * 0.955) - sh + pad
+    case "top-right":
+      tx = round(imgW * 0.945) - sw + pad
+      ty = round(imgH * 0.955) - sh + pad
+    default: // "bottom-right"
+      tx = round(imgW * 0.945) - sw + pad
+      ty = round(imgH * 0.045) - pad
+    }
+
+    let placed = stampCI.transformed(by: CGAffineTransform(translationX: baseImage.extent.minX + tx, y: baseImage.extent.minY + ty))
+    return placed.composited(over: baseImage).cropped(to: baseImage.extent)
+  }
+
+  @objc func exportPhotoNative(_ call: CAPPluginCall) {
+    guard let sourceUri = call.getString("sourceFileUri"), !sourceUri.isEmpty else {
+      call.reject("Missing sourceFileUri", "INVALID_SOURCE")
+      return
+    }
+    let saveToLibrary = call.getBool("saveToLibrary") ?? true
+    let rawFormat = (call.getString("format") ?? "heic").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let requestedFormat = (rawFormat == "jpg" || rawFormat == "jpeg") ? "jpeg" : (rawFormat == "png" ? "png" : "heic")
+    let quality = CGFloat(min(1.0, max(0.5, call.getDouble("quality") ?? 0.94)))
+    let maxEdge = max(0, call.getInt("maxEdge") ?? Int(call.getDouble("maxEdge") ?? 0))
+    let isOriginalPassThrough = call.getBool("isOriginalPassThrough") ?? false
+    let rawStockName = call.getString("stockName")?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let stockName = (rawStockName?.isEmpty == false) ? rawStockName : nil
+
+    var cropRect: CGRect?
+    if let cropObj = call.getObject("crop") {
+      let cx = trouvailleJsDouble(cropObj, "x", default: 0.0)
+      let cy = trouvailleJsDouble(cropObj, "y", default: 0.0)
+      let cw = trouvailleJsDouble(cropObj, "width", default: 0.0)
+      let ch = trouvailleJsDouble(cropObj, "height", default: 0.0)
+      if cw > 0.001, ch > 0.001 {
+        cropRect = CGRect(x: cx, y: cy, width: cw, height: ch)
+      }
+    }
+    let rotation = call.getDouble("rotation") ?? 0.0
+    let mirror = call.getBool("mirror") ?? false
+    let lutDimension = max(2, min(65, call.getInt("lutDimension") ?? Int(call.getDouble("lutDimension") ?? 33)))
+    let lutFloat32Base64 = call.getString("lutFloat32Base64")
+    let lutBase64 = call.getString("lutBase64")
+    let halation = max(0.0, min(1.0, call.getDouble("halation") ?? 0.0))
+    let bloom = max(0.0, min(1.0, call.getDouble("bloom") ?? 0.0))
+    let grain = max(0.0, min(1.0, call.getDouble("grain") ?? 0.0))
+    let vignette = max(0.0, min(1.0, call.getDouble("vignette") ?? 0.0))
+    let preGrainSoften = max(0.0, min(1.0, call.getDouble("preGrainSoften") ?? 0.0))
+    let smartLight = call.getBool("smartLight") ?? false
+    let smartLightScale = max(0.0, min(1.0, call.getDouble("smartLightScale") ?? 0.5))
+    let gainMapScale = max(0.0, min(1.0, call.getDouble("gainMapScale") ?? 1.0))
+    let dateStampText = (call.getString("dateStampText") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let dateStampColor = call.getString("dateStampColor")
+    let dateStampPosition = call.getString("dateStampPosition")
+    let dateStampStyle = call.getString("dateStampStyle")
+
+    processingQueue.async { [weak self] in
+      guard let self else {
+        call.reject("EXPORT_FAILED")
+        return
+      }
+      guard let masterURL = trouvailleResolveLocalFileURL(sourceUri),
+            FileManager.default.fileExists(atPath: masterURL.path) else {
+        call.reject("Source master photo file not found", "SOURCE_NOT_FOUND")
+        return
+      }
+
+      let srcInfo: (width: Int, height: Int, format: String, ext: String, properties: [String: Any]?, hasGainMap: Bool)
+      if let imgSrc = CGImageSourceCreateWithURL(masterURL as CFURL, nil) {
+        srcInfo = Self.inspectImageSource(imgSrc)
+      } else {
+        srcInfo = (0, 0, "heic", masterURL.pathExtension.isEmpty ? "heic" : masterURL.pathExtension.lowercased(), nil, false)
+      }
+
+      let hasNonIdentityCrop: Bool = {
+        guard let c = cropRect else { return false }
+        return c.origin.x > 0.001 || c.origin.y > 0.001 || c.size.width < 0.999 || c.size.height < 0.999
+      }()
+      let hasRotation = abs(rotation) > 0.01
+      let hasDateStamp = !dateStampText.isEmpty
+      let withinMaxEdge = (maxEdge <= 0) || (srcInfo.width > 0 && srcInfo.height > 0 && max(srcInfo.width, srcInfo.height) <= maxEdge)
+      let formatMatchesSource = (requestedFormat == srcInfo.format)
+
+      // Fast-Path A1: Pure Original bit-for-bit pass-through (ZERO re-encode, 100% native iPhone Camera.app parity!)
+      if isOriginalPassThrough && !hasNonIdentityCrop && !hasRotation && !mirror && !hasDateStamp && formatMatchesSource && withinMaxEdge && gainMapScale >= 0.999 {
+        let byteSize = (try? FileManager.default.attributesOfItem(atPath: masterURL.path)[.size] as? NSNumber)?.intValue ?? 0
+        if saveToLibrary {
+          Self.requestPhotosAddAuthorization { granted in
+            guard granted else {
+              call.reject("Photos library add permission was denied", "PERMISSION_DENIED")
+              return
+            }
+            PHPhotoLibrary.shared().performChanges({
+              let req = PHAssetCreationRequest.forAsset()
+              req.addResource(with: .photo, fileURL: masterURL, options: nil)
+            }) { success, error in
+              if success {
+                call.resolve([
+                  "saved": true,
+                  "width": srcInfo.width,
+                  "height": srcInfo.height,
+                  "byteSize": byteSize,
+                  "format": requestedFormat,
+                  "usedPassThrough": true,
+                  "preservedGainMap": srcInfo.hasGainMap,
+                ])
+              } else {
+                call.reject(error?.localizedDescription ?? "Failed to save photo to Photos", "SAVE_FAILED")
+              }
+            }
+          }
+        } else {
+          do {
+            let exportDir = try Self.exportCacheDirectory()
+            let exportURL = exportDir.appendingPathComponent("trouvaille-\(UUID().uuidString.lowercased()).\(srcInfo.ext)")
+            if FileManager.default.fileExists(atPath: exportURL.path) {
+              try? FileManager.default.removeItem(at: exportURL)
+            }
+            try FileManager.default.copyItem(at: masterURL, to: exportURL)
+            call.resolve([
+              "saved": false,
+              "fileUri": exportURL.absoluteString,
+              "width": srcInfo.width,
+              "height": srcInfo.height,
+              "byteSize": byteSize,
+              "format": requestedFormat,
+              "usedPassThrough": true,
+              "preservedGainMap": srcInfo.hasGainMap,
+            ])
+          } catch {
+            call.reject(error.localizedDescription, "EXPORT_FAILED")
+          }
+        }
+        return
+      }
+
+      // Decode full-res master + Apple HDR Gain Map in extended linear Display P3
+      guard let decodedBase = CIImage(contentsOf: masterURL, options: [.applyOrientationProperty: true]) else {
+        call.reject("Could not decode source master photo", "DECODE_FAILED")
+        return
+      }
+      var gainMap: CIImage?
+      if #available(iOS 17.0, *), gainMapScale > 0.001 {
+        gainMap = CIImage(contentsOf: masterURL, options: [.applyOrientationProperty: true, .auxiliaryHDRGainMap: true])
+      }
+
+      var baseImg = Self.applyExportGeometry(to: decodedBase, crop: cropRect, rotationDeg: rotation, mirror: mirror)
+      if let gm = gainMap {
+        gainMap = Self.applyExportGeometry(to: gm, crop: cropRect, rotationDeg: rotation, mirror: mirror)
+      }
+
+      let longest = max(baseImg.extent.width, baseImg.extent.height)
+      if maxEdge > 0 && longest > CGFloat(maxEdge) {
+        let scale = CGFloat(maxEdge) / longest
+        baseImg = Self.scaleImageLanczos(baseImg, scale: scale)
+        if let gm = gainMap {
+          gainMap = Self.scaleImageLanczos(gm, scale: scale)
+        }
+      }
+
+      let outW = Int(round(baseImg.extent.width))
+      let outH = Int(round(baseImg.extent.height))
+      guard outW >= 2, outH >= 2 else {
+        call.reject("Invalid output image dimensions", "EXPORT_FAILED")
+        return
+      }
+
+      let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
+        ?? CGColorSpace(name: CGColorSpace.sRGB)
+        ?? CGColorSpaceCreateDeviceRGB()
+
+      let hasLut = (lutFloat32Base64?.isEmpty == false) || (lutBase64?.isEmpty == false)
+      let needsFilmPipeline = !isOriginalPassThrough
+        && (hasLut || halation > 0.005 || bloom > 0.005 || grain > 0.005 || vignette > 0.001 || smartLight)
+
+      var outputImg = baseImg
+      var retainedMetalTex: MTLTexture?
+
+      // Fast-Path B: Filtered / Film Stock — Native 16-bit half-float Metal pipeline
+      if needsFilmPipeline {
+        var didRunMetal = false
+        if let pipeline = self.metalFilmPipeline,
+           let dev = self.metalDevice,
+           let queue = self.metalQueue,
+           let metalCI = self.metalCIContext {
+          var lutPair: (texture: MTLTexture, size: Int)?
+          if let f32 = lutFloat32Base64, !f32.isEmpty {
+            lutPair = pipeline.makeFloatLutTexture(fromFloat32Base64: f32, dimension: lutDimension)
+          }
+          if lutPair == nil, let u8 = lutBase64, !u8.isEmpty {
+            lutPair = pipeline.makeLutTexture(fromCubeBase64: u8)
+          }
+
+          let ioDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float,
+            width: outW,
+            height: outH,
+            mipmapped: false
+          )
+          ioDesc.storageMode = .private
+          ioDesc.usage = [.shaderRead, .shaderWrite, .renderTarget]
+
+          if let ioTex = dev.makeTexture(descriptor: ioDesc),
+             let cb = queue.makeCommandBuffer() {
+            let bounds = CGRect(x: 0, y: 0, width: outW, height: outH)
+            metalCI.render(baseImg, to: ioTex, commandBuffer: cb, bounds: bounds, colorSpace: p3Space)
+
+            let smartLightUniform: SIMD4<Float> = smartLight
+              ? TrouvailleSmartLightAnalyzer.analyzeStillImage(baseImg, ciContext: self.ciContext, shadowScale: Float(smartLightScale))
+              : .zero
+
+            let shortEdge = max(1.0, min(Float(outW), Float(outH)))
+            let blurRadiusPx = max(1.2, (shortEdge / 1080.0) * 3.2)
+            let seedVal = Float((UInt(bitPattern: masterURL.lastPathComponent.hashValue) % 4093) + 1)
+            let effSoften: Float = grain > 0.005 ? Float(preGrainSoften) : 0.0
+
+            let uniforms = TrouvailleFilmUniforms(
+              srcSize: SIMD2<Float>(Float(outW), Float(outH)),
+              dstSize: SIMD2<Float>(Float(outW), Float(outH)),
+              cropTransform: SIMD4<Float>(1.0, 1.0, 0.0, 0.0),
+              effectsA: SIMD4<Float>(Float(vignette), Float(halation), Float(bloom), Float(grain)),
+              effectsB: SIMD4<Float>(effSoften, 0.0, 0.18, 0.0),
+              motionAndFlags: SIMD4<Float>(0.0, 0.0, 0.0, lutPair != nil ? 1.0 : 0.0),
+              extra: SIMD4<Float>(seedVal, Float(lutPair?.size ?? lutDimension), blurRadiusPx, 0.0),
+              smartLight: smartLightUniform
+            )
+
+            if pipeline.encodeStillTexture(
+              sourceTexture: ioTex,
+              destinationTexture: ioTex,
+              lutTexture: lutPair?.texture,
+              uniforms: uniforms,
+              commandBuffer: cb
+            ) {
+              cb.commit()
+              cb.waitUntilCompleted()
+              if cb.error == nil, let mtlCI = CIImage(mtlTexture: ioTex, options: [.colorSpace: p3Space]) {
+                outputImg = mtlCI.cropped(to: bounds)
+                retainedMetalTex = ioTex
+                didRunMetal = true
+              }
+            }
+          }
+        }
+
+        // CoreImage fallback if Metal device/pipeline unavailable (e.g., iOS Simulator software GPU)
+        if !didRunMetal {
+          var ciCubeData: Data?
+          var ciCubeDim = lutDimension
+          if let f32 = lutFloat32Base64, !f32.isEmpty,
+             let raw = Data(base64Encoded: f32, options: .ignoreUnknownCharacters),
+             raw.count == lutDimension * lutDimension * lutDimension * 16 {
+            ciCubeData = raw
+          } else if let u8 = lutBase64, !u8.isEmpty,
+                    let raw = Data(base64Encoded: u8, options: .ignoreUnknownCharacters),
+                    raw.count == 33 * 33 * 33 * 4 {
+            let n = 33
+            ciCubeDim = n
+            var floats = [Float](repeating: 0, count: n * n * n * 4)
+            let inv255: Float = 1.0 / 255.0
+            raw.withUnsafeBytes { buf in
+              guard let src = buf.bindMemory(to: UInt8.self).baseAddress else { return }
+              for b in 0..<n {
+                for g in 0..<n {
+                  for r in 0..<n {
+                    let sIdx = ((g * n + b) * n + r) * 4
+                    let dIdx = ((b * n + g) * n + r) * 4
+                    floats[dIdx] = Float(src[sIdx]) * inv255
+                    floats[dIdx + 1] = Float(src[sIdx + 1]) * inv255
+                    floats[dIdx + 2] = Float(src[sIdx + 2]) * inv255
+                    floats[dIdx + 3] = 1.0
+                  }
+                }
+              }
+            }
+            ciCubeData = floats.withUnsafeBufferPointer { Data(buffer: $0) }
+          }
+          if let ciCubeData, let cubeFilter = CIFilter(name: "CIColorCubeWithColorSpace") {
+            cubeFilter.setValue(outputImg, forKey: kCIInputImageKey)
+            cubeFilter.setValue(ciCubeDim, forKey: "inputCubeDimension")
+            cubeFilter.setValue(ciCubeData, forKey: "inputCubeData")
+            cubeFilter.setValue(p3Space, forKey: "inputColorSpace")
+            if let out = cubeFilter.outputImage { outputImg = out.cropped(to: baseImg.extent) }
+          }
+          if vignette > 0.001, let vigFilter = CIFilter(name: "CIVignette") {
+            vigFilter.setValue(outputImg, forKey: kCIInputImageKey)
+            vigFilter.setValue(vignette * 0.9, forKey: kCIInputIntensityKey)
+            vigFilter.setValue(1.6, forKey: kCIInputRadiusKey)
+            if let out = vigFilter.outputImage { outputImg = out.cropped(to: baseImg.extent) }
+          }
+        }
+      }
+
+      if hasDateStamp {
+        outputImg = Self.compositeDateStamp(
+          onto: outputImg,
+          text: dateStampText,
+          color: dateStampColor,
+          position: dateStampPosition,
+          style: dateStampStyle
+        )
+      }
+
+      let finalGainMap = Self.attenuateGainMap(gainMap, scale: gainMapScale)
+      let mergedMeta = Self.buildPreservedMetadata(
+        sourceMetadata: srcInfo.properties,
+        stockName: stockName,
+        width: outW,
+        height: outH
+      )
+      outputImg = outputImg.settingProperties(mergedMeta)
+
+      let effectiveQuality: CGFloat = isOriginalPassThrough ? max(0.95, quality) : quality
+      // Keep Metal output texture alive until CoreImage finishes reading and encoding pixels.
+      let encoded = withExtendedLifetime(retainedMetalTex) {
+        self.encodeImageWithGainMap(
+          image: outputImg,
+          gainMap: finalGainMap,
+          format: requestedFormat,
+          quality: effectiveQuality,
+          colorSpace: p3Space
+        )
+      }
+
+      guard let encoded else {
+        call.reject("Could not encode exported photo", "ENCODE_FAILED")
+        return
+      }
+
+      if saveToLibrary {
+        Self.requestPhotosAddAuthorization { granted in
+          guard granted else {
+            call.reject("Photos library add permission was denied", "PERMISSION_DENIED")
+            return
+          }
+          PHPhotoLibrary.shared().performChanges({
+            let request = PHAssetCreationRequest.forAsset()
+            let options = PHAssetResourceCreationOptions()
+            options.uniformTypeIdentifier = encoded.uti
+            request.addResource(with: .photo, data: encoded.data, options: options)
+          }) { success, error in
+            if success {
+              call.resolve([
+                "saved": true,
+                "width": outW,
+                "height": outH,
+                "byteSize": encoded.data.count,
+                "format": encoded.format,
+                "usedPassThrough": false,
+                "preservedGainMap": encoded.preservedGainMap,
+              ])
+            } else {
+              call.reject(error?.localizedDescription ?? "Failed to save photo to Photos", "SAVE_FAILED")
+            }
+          }
+        }
+      } else {
+        do {
+          let exportDir = try Self.exportCacheDirectory()
+          let exportURL = exportDir.appendingPathComponent("trouvaille-\(UUID().uuidString.lowercased()).\(encoded.ext)")
+          try encoded.data.write(to: exportURL, options: .atomic)
+          call.resolve([
+            "saved": false,
+            "fileUri": exportURL.absoluteString,
+            "width": outW,
+            "height": outH,
+            "byteSize": encoded.data.count,
+            "format": encoded.format,
+            "usedPassThrough": false,
+            "preservedGainMap": encoded.preservedGainMap,
+          ])
+        } catch {
+          call.reject(error.localizedDescription, "EXPORT_FAILED")
+        }
+      }
+    }
+  }
+
+  @objc func storeImportedPhotoNative(_ call: CAPPluginCall) {
+    guard let raw = call.getString("base64Data"), !raw.isEmpty else {
+      call.reject("Missing base64Data", "INVALID_IMAGE")
+      return
+    }
+    let reqExt = (call.getString("ext") ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let rawCaptureId = call.getString("captureId") ?? UUID().uuidString.lowercased()
+    let safeCaptureId = Self.sanitizedFileId(rawCaptureId)
+
+    processingQueue.async { [weak self] in
+      guard let self else {
+        call.reject("IMPORT_FAILED")
+        return
+      }
+      let payload: String
+      if let comma = raw.firstIndex(of: ",") {
+        payload = String(raw[raw.index(after: comma)...])
+      } else {
+        payload = raw
+      }
+      guard let rawData = Data(base64Encoded: payload, options: .ignoreUnknownCharacters), !rawData.isEmpty else {
+        call.reject("Could not decode imported photo data", "INVALID_IMAGE")
+        return
+      }
+
+      let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
+        ?? CGColorSpace(name: CGColorSpace.sRGB)
+        ?? CGColorSpaceCreateDeviceRGB()
+
+      var outW = 0
+      var outH = 0
+      var fileExt = (reqExt == "heic" || reqExt == "heif" || reqExt == "png" || reqExt == "jpg" || reqExt == "jpeg")
+        ? (reqExt == "jpeg" ? "jpg" : (reqExt == "heif" ? "heic" : reqExt))
+        : "jpg"
+      var previewJpeg: Data?
+
+      if let src = CGImageSourceCreateWithData(rawData as CFData, nil) {
+        let info = Self.inspectImageSource(src)
+        if info.width > 0 && info.height > 0 {
+          outW = info.width
+          outH = info.height
+        }
+        if !info.ext.isEmpty {
+          fileExt = info.ext
+        }
+        let thumbOpts: [CFString: Any] = [
+          kCGImageSourceCreateThumbnailFromImageAlways: true,
+          kCGImageSourceThumbnailMaxPixelSize: 1440,
+          kCGImageSourceCreateThumbnailWithTransform: true,
+          kCGImageSourceShouldCacheImmediately: true,
+        ]
+        if let thumbCG = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary) {
+          let thumbCI = CIImage(cgImage: thumbCG)
+          previewJpeg = self.ciContext.jpegRepresentation(
+            of: thumbCI,
+            colorSpace: p3Space,
+            options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.86]
+          )
+        }
+      }
+
+      if previewJpeg == nil || outW <= 0 || outH <= 0 {
+        if let ciImg = CIImage(data: rawData, options: [.applyOrientationProperty: true]) {
+          let norm = ciImg.transformed(by: CGAffineTransform(translationX: -ciImg.extent.minX, y: -ciImg.extent.minY))
+          if outW <= 0 || outH <= 0 {
+            outW = Int(round(norm.extent.width))
+            outH = Int(round(norm.extent.height))
+          }
+          if previewJpeg == nil,
+             let sidecar = self.makePreviewSidecar(from: norm, maxEdge: 1440, quality: 0.86, colorSpace: p3Space) {
+            previewJpeg = sidecar.jpeg
+          }
+        }
+      }
+
+      do {
+        let dir = try trouvailleDocumentsSubdir("photos")
+        let masterFilename = "\(safeCaptureId)-master.\(fileExt)"
+        let masterURL = dir.appendingPathComponent(masterFilename)
+        try rawData.write(to: masterURL, options: .atomic)
+
+        let previewWebPath: String
+        if let previewBytes = previewJpeg {
+          let previewFilename = "\(safeCaptureId)-preview.jpg"
+          let previewURL = dir.appendingPathComponent(previewFilename)
+          try previewBytes.write(to: previewURL, options: .atomic)
+          previewWebPath = "trouvaille-cam://media/photos/\(previewFilename)"
+        } else {
+          previewWebPath = "trouvaille-cam://media/photos/\(masterFilename)"
+        }
+
+        call.resolve([
+          "photoFileUri": masterURL.absoluteString,
+          "masterFileUri": masterURL.absoluteString,
+          "photoWebPath": previewWebPath,
+          "previewWebPath": previewWebPath,
+          "width": outW,
+          "height": outH,
+        ])
+      } catch {
+        call.reject(error.localizedDescription, "IMPORT_FAILED")
       }
     }
   }

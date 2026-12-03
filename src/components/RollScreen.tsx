@@ -6,11 +6,17 @@ import { getFilmStock } from "@/lib/filmStocks";
 import { getCameraFramePreset } from "@/lib/framePresets";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import { useTranslation } from "@/lib/i18n";
-import { isNativeIosCameraSupported, pickNativeVideo } from "@/lib/nativeCamera";
+import { isNativeIosCameraSupported, pickNativeVideo, TrouvailleCamera } from "@/lib/nativeCamera";
 import { formatVideoDuration } from "@/lib/videoExposure";
 import { extractVideoPosterAndMeta, saveWebVideoBlob } from "@/lib/videoStorage";
 import { FilmCanvas } from "./FilmCanvas";
 import { GlassSheet } from "./GlassSheet";
+
+export interface ImportedPhotoPayload {
+  originalDataUrl: string;
+  photoFileUri?: string;
+  masterFileUri?: string;
+}
 
 export interface ImportedVideoPayload {
   posterDataUrl: string;
@@ -24,26 +30,65 @@ function isVideoFile(file: File): boolean {
   return file.type.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv)$/i.test(file.name);
 }
 
-async function normalizeImportedImage(file: File, maxEdge = 3200): Promise<string> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
+function inferImageExt(file: File, dataUrl: string): string {
+  const nameMatch = file.name.match(/\.([a-z0-9]+)$/i);
+  const rawExt = nameMatch?.[1]?.toLowerCase();
+  if (rawExt && /^(heic|heif|jpe?g|png|webp|dng|tiff?)$/.test(rawExt)) {
+    return rawExt === "jpeg" ? "jpg" : rawExt;
+  }
+  const mime = (file.type || "").toLowerCase();
+  if (mime.includes("heic") || mime.includes("heif")) return "heic";
+  if (mime.includes("png")) return "png";
+  if (mime.includes("webp")) return "webp";
+  const header = dataUrl.slice(0, 48).toLowerCase();
+  if (header.startsWith("data:image/heic") || header.startsWith("data:image/heif")) return "heic";
+  if (header.startsWith("data:image/png")) return "png";
+  return "jpg";
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => (typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Invalid file")));
     reader.onerror = () => reject(reader.error ?? new Error("Read failed"));
     reader.readAsDataURL(file);
   });
+}
+
+async function normalizeImportedImage(file: File, maxEdge = 3200): Promise<ImportedPhotoPayload> {
+  const dataUrl = await readFileAsDataUrl(file);
+  // On native iOS, store untouched raw file bytes on disk (zero canvas resize) to preserve
+  // full 12/24/48MP resolution, Display P3, EXIF/MakerApple, and Apple HDR Gain Map.
+  if (isNativeIosCameraSupported()) {
+    const commaIdx = dataUrl.indexOf(",");
+    const base64Data = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+    const ext = inferImageExt(file, dataUrl);
+    try {
+      const stored = await TrouvailleCamera.storeImportedPhotoNative({ base64Data, ext });
+      const masterUri = stored.masterFileUri || stored.photoFileUri;
+      const previewUrl = stored.previewWebPath || stored.photoWebPath || dataUrl;
+      return {
+        originalDataUrl: previewUrl,
+        photoFileUri: masterUri,
+        masterFileUri: masterUri,
+      };
+    } catch {
+      // Fall back to canvas normalization if native storage rejects an unsupported image format.
+    }
+  }
   const image = new Image();
   image.src = dataUrl;
   await image.decode();
   const longest = Math.max(image.naturalWidth, image.naturalHeight);
-  if (!longest || longest <= maxEdge) return dataUrl;
+  if (!longest || longest <= maxEdge) return { originalDataUrl: dataUrl };
   const scale = maxEdge / longest;
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
   canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
   const ctx = canvas.getContext("2d");
-  if (!ctx) return dataUrl;
+  if (!ctx) return { originalDataUrl: dataUrl };
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/jpeg", 0.92);
+  return { originalDataUrl: canvas.toDataURL("image/jpeg", 0.92) };
 }
 
 interface RollScreenProps {
@@ -54,7 +99,7 @@ interface RollScreenProps {
   dark: boolean;
   onSelectPhoto: (photoId: string) => void;
   onComposeSelected: (layout: ComposeLayout, photos: RollPhotoItem[]) => void;
-  onImportPhotos: (originalDataUrls: string[], openSingle: boolean) => void | Promise<void>;
+  onImportPhotos: (items: (string | ImportedPhotoPayload)[], openSingle: boolean) => void | Promise<void>;
   onImportVideos?: (videos: ImportedVideoPayload[], openSingle: boolean) => void | Promise<void>;
   onLoadSamplePhotos: () => void;
   onOpenContactSheet: () => void;
@@ -190,7 +235,7 @@ export function RollScreen({
           if (!selected.length || importing) return;
           setImporting(true);
           setImportMessage("");
-          const urls: string[] = [];
+          const importedPhotos: ImportedPhotoPayload[] = [];
           const videos: ImportedVideoPayload[] = [];
           for (const file of selected) {
             try {
@@ -213,17 +258,17 @@ export function RollScreen({
                   caption: file.name.replace(/\.[^.]+$/, "") || "Imported clip",
                 });
               } else {
-                const url = await normalizeImportedImage(file);
-                urls.push(url);
+                const item = await normalizeImportedImage(file);
+                importedPhotos.push(item);
               }
             } catch {
               // Keep readable files when the picker also returned an unsupported item.
             }
           }
           try {
-            const totalImported = urls.length + videos.length;
-            if (urls.length) await onImportPhotos(urls, selected.length === 1 && videos.length === 0);
-            if (videos.length) await onImportVideos?.(videos, selected.length === 1 && urls.length === 0);
+            const totalImported = importedPhotos.length + videos.length;
+            if (importedPhotos.length) await onImportPhotos(importedPhotos, selected.length === 1 && videos.length === 0);
+            if (videos.length) await onImportVideos?.(videos, selected.length === 1 && importedPhotos.length === 0);
             const skipped = selected.length - totalImported;
             if (skipped) setImportMessage(totalImported ? `Imported ${totalImported}. Couldn’t open ${skipped}.` : "Couldn’t open the selected items.");
             else if (totalImported > 1) setImportMessage(`Imported ${totalImported} items.`);

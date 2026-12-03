@@ -710,6 +710,16 @@ function mapDateStampEmission(color?: DateStampColor, style?: DateStampStyle): {
 }
 
 /**
+ * Resolves the effective global halation intensity for Pass 2–5.
+ * Never inflates global halation when an emissive Quartz date stamp is active —
+ * the stamp's localized LED phosphor halo is rendered directly inside `evalQuartzGlyph`,
+ * keeping bright photo highlights untinted when `halation === 0` (e.g., Original look).
+ */
+export function resolveV3EffectiveHalation(halation: number): number {
+  return Number.isFinite(halation) && halation > 0 ? halation : 0;
+}
+
+/**
  * Compute shortEdge-normalized separable Gaussian blur steps for dual-scale halation & bloom
  * so 126px thumbnails, 1440px previews, and 4032px exports match spatially 1:1.
  */
@@ -1402,8 +1412,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   }
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-  const hasEmissiveStamp = Boolean(quartzStamp && stampEmission && !stampEmission.ink);
-  const effHalation = hasEmissiveStamp ? Math.max(params.halation, 0.16) : params.halation;
+  const effHalation = resolveV3EffectiveHalation(params.halation);
   const needsGlow =
     effHalation > 0.001 ||
     params.bloom > 0.001 ||

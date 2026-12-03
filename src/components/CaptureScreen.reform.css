@@ -1,6 +1,6 @@
 /* Concept B: Precision Spatial Rail — Camera Relayout
  * Scoped strictly to .capture-screen so no other screens or src/index.css are modified.
- * Preserves full-bleed translucent outside-the-frame live viewfinder ("View Outside the Frame").
+ * Anchors the live viewfinder directly to .capture-frame so 1x uses 100% of sensor width.
  */
 
 /* --- Ergonomic Top Bar (Left Aspect Pill + Right Spatial Video Capsule / Photo Capsule) --- */
@@ -327,7 +327,7 @@
   flex-shrink: 0;
 }
 
-/* --- Translucent Outside-the-Frame Viewfinder Geometry --- */
+/* --- Studio-Framed Full-Sensor Viewfinder Geometry --- */
 .capture-screen .capture-frame-space {
   position: absolute;
   inset: calc(var(--top-inset) + 64px) clamp(12px, 4%, 24px) calc(var(--bottom-inset) + 188px);
@@ -336,6 +336,10 @@
   container-type: size;
   pointer-events: none;
   transition: inset 200ms var(--spring);
+}
+
+html.native-preview-active .capture-screen .capture-frame-space {
+  transition: none;
 }
 
 .capture-screen .capture-frame-space[data-full] {
@@ -353,14 +357,25 @@
 }
 
 .capture-screen .capture-frame {
-  --outside-frame: 0 0 0 150vmax rgba(9, 11, 16, 0.42);
+  --outside-frame: 0 0 0 150vmax #090b10;
   border-radius: 22px;
-  box-shadow: var(--outside-frame), inset 0 0 0 1px rgba(255, 255, 255, 0.42);
+  box-shadow:
+    var(--outside-frame),
+    0 0 0 1px rgba(255, 255, 255, 0.14),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28);
 }
 
 .capture-screen .capture-frame-space[data-full] .capture-frame {
   border-radius: 0;
   box-shadow: none;
+}
+
+/* Subtle ambient depth behind top/bottom Liquid Glass HUDs without touching .capture-frame */
+.capture-screen .capture-shade:not([data-full]) {
+  opacity: 1;
+  background:
+    radial-gradient(88% 12% at 50% 0%, rgba(168, 184, 214, 0.08), transparent 72%),
+    radial-gradient(92% 20% at 50% 100%, rgba(168, 184, 214, 0.06), transparent 74%);
 }
 
 .capture-screen .capture-focal-tag {
@@ -810,6 +825,21 @@
 
 .capture-screen .capture-shutter:disabled {
   opacity: 0.48;
+}
+
+.capture-screen .settings-pref-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.capture-screen .settings-pref-sub {
+  font: 480 10.5px/1.2 var(--font-ui);
+  color: rgba(255, 253, 248, 0.54);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (max-width: 374px) {

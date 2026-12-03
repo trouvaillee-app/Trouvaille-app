@@ -22,6 +22,22 @@ import { createDefaultRecipe } from "./filmStocks";
 import { STUDIO_ROLL_PHOTOS } from "./samplePhotos";
 import { deleteStoredVideo } from "./videoStorage";
 
+declare module "@/types" {
+  interface RollPhotoItem {
+    masterFileUri?: string;
+  }
+}
+
+export function getPhotoMasterFileUri(
+  photo: Pick<RollPhotoItem, "masterFileUri" | "photoFileUri">,
+): string | undefined {
+  return photo.masterFileUri || photo.photoFileUri;
+}
+
+export function getDefaultExportFormat(): ExportFormat {
+  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios" ? "heic" : "jpeg";
+}
+
 export function resolveRollFileUri(fileUri?: string): string {
   if (!fileUri) return "";
   if (
@@ -141,8 +157,8 @@ export function createInitialAppState(): AppStorageState {
     zebraEnabled: false,
     dualPreset: false,
     pinnedStocks: [],
-    exportQuality: "standard",
-    exportFormat: "heic",
+    exportQuality: "high",
+    exportFormat: getDefaultExportFormat(),
     puristRollMode: false,
     autoSaveToPhotos: false,
     soundEnabled: true,
@@ -177,11 +193,11 @@ function loadLegacyAppState(): AppStorageState {
       zebraEnabled: Boolean(parsed.zebraEnabled),
       dualPreset: Boolean(parsed.dualPreset),
       pinnedStocks: Array.isArray(parsed.pinnedStocks) ? parsed.pinnedStocks : [],
-      exportQuality: parsed.exportQuality === "high" ? "high" : "standard",
+      exportQuality: parsed.exportQuality === "standard" ? "standard" : "high",
       exportFormat:
         parsed.exportFormat === "jpeg" || parsed.exportFormat === "png" || parsed.exportFormat === "heic"
           ? parsed.exportFormat
-          : "heic",
+          : getDefaultExportFormat(),
       puristRollMode: Boolean(parsed.puristRollMode),
       autoSaveToPhotos: Boolean(parsed.autoSaveToPhotos),
       soundEnabled: parsed.soundEnabled !== false,
@@ -323,9 +339,10 @@ function splitAssetsForStorage(state: AppStorageState): {
   };
 
   const photos = state.photos.map((photo) => {
+    const masterUri = getPhotoMasterFileUri(photo);
     // Disk-backed native captures persist lightweight file URIs instead of bloating IndexedDB with multi-MB Base64 strings.
-    const originalDataUrl = photo.photoFileUri
-      ? (photo.originalDataUrl.startsWith("data:image/") ? resolveRollFileUri(photo.photoFileUri) : photo.originalDataUrl)
+    const originalDataUrl = masterUri
+      ? (photo.originalDataUrl.startsWith("data:image/") ? resolveRollFileUri(masterUri) : photo.originalDataUrl)
       : (stageAsset(`photo:${photo.id}`, photo.originalDataUrl) ?? photo.originalDataUrl);
     const previewDataUrl = stageAsset(`thumb:${photo.id}`, photo.previewDataUrl);
     const subjectMaskDataUrl = photo.maskFileUri
@@ -353,7 +370,12 @@ function splitAssetsForStorage(state: AppStorageState): {
 
 async function hydrateAssetsFromDb(database: IDBDatabase, state: AppStorageState): Promise<AppStorageState> {
   const resolveDiskPhoto = (photo: RollPhotoItem): RollPhotoItem => {
-    const diskOriginal = photo.photoFileUri ? resolveRollFileUri(photo.photoFileUri) : undefined;
+    const masterUri = getPhotoMasterFileUri(photo);
+    const keepPreviewSidecar =
+      typeof photo.originalDataUrl === "string" &&
+      photo.originalDataUrl.startsWith("trouvaille-cam://media/");
+    const diskOriginal =
+      masterUri && !keepPreviewSidecar ? resolveRollFileUri(masterUri) : undefined;
     const diskMask = photo.maskFileUri ? resolveRollFileUri(photo.maskFileUri) : undefined;
     if (!diskOriginal && !diskMask) return photo;
     return {
@@ -373,7 +395,7 @@ async function hydrateAssetsFromDb(database: IDBDatabase, state: AppStorageState
     }
   };
   for (const photo of state.photos) {
-    if (!photo.photoFileUri) collectRef(photo.originalDataUrl);
+    if (!getPhotoMasterFileUri(photo)) collectRef(photo.originalDataUrl);
     collectRef(photo.previewDataUrl);
     if (!photo.maskFileUri) collectRef(photo.subjectMaskDataUrl);
   }
@@ -413,7 +435,7 @@ async function hydrateAssetsFromDb(database: IDBDatabase, state: AppStorageState
       const withDisk = resolveDiskPhoto(photo);
       return {
         ...withDisk,
-        originalDataUrl: photo.photoFileUri
+        originalDataUrl: getPhotoMasterFileUri(photo)
           ? withDisk.originalDataUrl
           : (resolveRef(withDisk.originalDataUrl) ?? withDisk.originalDataUrl),
         ...(withDisk.previewDataUrl ? { previewDataUrl: resolveRef(withDisk.previewDataUrl) } : {}),
@@ -499,6 +521,7 @@ export async function loadAppState(): Promise<AppStorageState> {
       ...hydrated,
       finderStyle: hydrated.finderStyle ?? "glass",
       mirrorCamera: hydrated.mirrorCamera !== false,
+      exportFormat: hydrated.exportFormat ?? getDefaultExportFormat(),
     });
     syncPersistedVideos(updated, false);
     const needsAssetMigration = updated.photos.some(
@@ -738,6 +761,7 @@ export function captureFrameToActiveRoll(
     | {
         caption?: string;
         photoFileUri?: string;
+        masterFileUri?: string;
         previewDataUrl?: string;
         flashFired?: boolean;
         captureRotation?: 0 | 90 | 180 | 270;
@@ -767,13 +791,16 @@ export function captureFrameToActiveRoll(
     .reduce((max, p) => Math.max(max, p.frameNumber ?? 0), 0);
   const frameNumber = Math.max(currentRoll.frameIds.length + 1, maxExisting + 1);
   const baseRecipe = createDefaultRecipe(currentRoll.stock, true);
-  const resolvedOriginal = originalDataUrl || resolveRollFileUri(meta.photoFileUri);
+  const resolvedFileUri = meta.photoFileUri ?? meta.masterFileUri;
+  const resolvedMasterUri = meta.masterFileUri ?? meta.photoFileUri;
+  const resolvedOriginal = originalDataUrl || resolveRollFileUri(resolvedFileUri);
   const resolvedMask = meta.subjectMaskDataUrl || (meta.maskFileUri ? resolveRollFileUri(meta.maskFileUri) : undefined);
 
   const photo: RollPhotoItem = {
     id: uid("ph"),
     originalDataUrl: resolvedOriginal,
-    ...(meta.photoFileUri ? { photoFileUri: meta.photoFileUri } : {}),
+    ...(resolvedFileUri ? { photoFileUri: resolvedFileUri } : {}),
+    ...(resolvedMasterUri ? { masterFileUri: resolvedMasterUri } : {}),
     ...(meta.previewDataUrl ? { previewDataUrl: meta.previewDataUrl } : {}),
     ...(meta.mediaType ? { mediaType: meta.mediaType } : {}),
     ...(meta.videoUri ? { videoUri: meta.videoUri } : {}),
@@ -830,6 +857,8 @@ export function importPhotoToRoll(
   parentRecipe?: LineageRef,
   caption?: string,
   media?: {
+    photoFileUri?: string;
+    masterFileUri?: string;
     mediaType?: MediaKind;
     videoUri?: string;
     videoFilePath?: string;
@@ -837,9 +866,13 @@ export function importPhotoToRoll(
   },
 ): { nextState: AppStorageState; photo: RollPhotoItem } {
   const now = new Date().toISOString();
+  const resolvedFileUri = media?.photoFileUri ?? media?.masterFileUri;
+  const resolvedMasterUri = media?.masterFileUri ?? media?.photoFileUri;
   const photo: RollPhotoItem = {
     id: uid("ph"),
     originalDataUrl,
+    ...(resolvedFileUri ? { photoFileUri: resolvedFileUri } : {}),
+    ...(resolvedMasterUri ? { masterFileUri: resolvedMasterUri } : {}),
     ...(media?.mediaType ? { mediaType: media.mediaType } : {}),
     ...(media?.videoUri ? { videoUri: media.videoUri } : {}),
     ...(media?.videoFilePath ? { videoFilePath: media.videoFilePath } : {}),

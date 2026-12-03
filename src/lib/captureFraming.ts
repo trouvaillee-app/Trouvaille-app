@@ -46,14 +46,15 @@ export function getCaptureCrop(source: Size, viewfinder: Size, frame: Rect, zoom
 
 /** Largest centered sensor rectangle for the selected format and software zoom. */
 export function getFrameCrop(source: Size, aspect: number, zoom: number): Rect {
+  const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : source.width / Math.max(1, source.height);
   const scale = Math.max(1, clampCameraZoom(zoom));
-  const maxHeight = Math.min(source.height, source.width / aspect) / scale;
-  let height = Math.max(1, Math.round(maxHeight));
-  let width = Math.max(1, Math.round(maxHeight * aspect));
+  const maxHeight = Math.min(source.height, source.width / safeAspect) / scale;
+  let height = Math.max(1, Math.min(source.height, Math.round(maxHeight)));
+  let width = Math.max(1, Math.min(source.width, Math.round(maxHeight * safeAspect)));
   // Fit whole units of a standard format (e.g. 9 x 16) even on odd-sized sensors.
   for (let denominator = 1; denominator <= 16; denominator++) {
-    const numerator = Math.round(aspect * denominator);
-    if (Math.abs(numerator / denominator - aspect) > 1e-8) continue;
+    const numerator = Math.round(safeAspect * denominator);
+    if (Math.abs(numerator / denominator - safeAspect) > 1e-8) continue;
     const units = Math.floor(maxHeight / denominator + 1e-8);
     if (units > 0) {
       width = units * numerator;
@@ -62,8 +63,8 @@ export function getFrameCrop(source: Size, aspect: number, zoom: number): Rect {
     break;
   }
   return {
-    x: Math.floor((source.width - width) / 2),
-    y: Math.floor((source.height - height) / 2),
+    x: Math.max(0, Math.floor((source.width - width) / 2)),
+    y: Math.max(0, Math.floor((source.height - height) / 2)),
     width,
     height,
   };

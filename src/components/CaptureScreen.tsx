@@ -6,10 +6,9 @@ import { analyzeAutoTone, getSmartLightScale } from "@/lib/autoTone";
 import { enableContinuousAutofocus, getFocusModes, type FocusMode } from "@/lib/cameraAutofocus";
 import { recordCameraClip } from "@/lib/cameraRecording";
 import { VIDEO_CADENCES, type VideoCadenceFps, type VideoPreset } from "@/lib/videoPresets";
-import { FREE_PHOTO_MAX_EDGE } from "@/lib/proCatalog";
 import { compositeVideoFrame, drawVideoDateStamp, formatVideoDuration, PHOTO_ASPECT_CHOICES, VIDEO_ASPECT_CHOICES, VIDEO_ASPECT_RATIOS, videoRaster, videoSizeForAspect, type VideoTakeSize } from "@/lib/videoExposure";
 import { extractVideoPosterAndMeta, saveWebVideoBlob } from "@/lib/videoStorage";
-import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, clampCameraZoom, formatZoomFactor, getCaptureCrop, getFrameFocusPoint, normalizeFrameCrop } from "@/lib/captureFraming";
+import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, clampCameraZoom, formatZoomFactor, getFrameCrop, getFrameFocusPoint, normalizeFrameCrop } from "@/lib/captureFraming";
 import { canUseCameraTorch, setCameraTorch, waitForRetinaFlashExposure, waitForTorchExposure } from "@/lib/cameraFlash";
 import { encodeLut33ToBase64, parseCubeLutFile } from "@/lib/cubeLutParser";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock, getStocksForTab } from "@/lib/filmStocks";
@@ -242,6 +241,7 @@ export function CaptureScreen({
   const [retinaFlash, setRetinaFlash] = useState(false);
   const [customLut, setCustomLut] = useState<{ data: string; name: string }>();
   const { dateStamp, dateStyle, dateColor, datePosition } = cameraDateStamp;
+  const [originalDateStampEnabled, setOriginalDateStampEnabled] = useState(false);
   const [guide, setGuide] = useState<FrameGuide>(() => initialPrefs?.guide ?? "off");
   const [levelEnabled, setLevelEnabled] = useState(() => Boolean(initialPrefs?.levelEnabled));
   const [orientationAllowed, setOrientationAllowed] = useState(
@@ -268,7 +268,7 @@ export function CaptureScreen({
   const [doubleBlend, setDoubleBlend] = useState<"screen" | "lighten" | "soft-light">("screen");
   const [doubleOpacity, setDoubleOpacity] = useState<number>(0.65);
   const [firstExposure, setFirstExposure] = useState<string>();
-  const [captureProfile, setCaptureProfile] = useState<CaptureProfileMode>(() => initialPrefs?.captureProfile ?? (usingNative ? "superraw" : "natural"));
+  const [captureProfile, setCaptureProfile] = useState<CaptureProfileMode>(() => initialPrefs?.captureProfile ?? "natural");
   const [rawAvailable, setRawAvailable] = useState(false);
   const [bayerRawAvailable, setBayerRawAvailable] = useState(false);
   const [proRawAvailable, setProRawAvailable] = useState(false);
@@ -369,6 +369,7 @@ export function CaptureScreen({
   };
   const buildRecipe = useCallback((layers: readonly CameraLookLayer[], intensity: number) => {
     const base = createLayeredLookRecipe(stockId, layers, dateStamp, intensity);
+    const effectiveDateStamp = base.base === "original" ? originalDateStampEnabled : dateStamp;
     // Single-owner EV: on native iOS, hardware setExposureBias owns live EV so software
     // recipe.light stays at base.light without double-applying exposure compensation.
     const hardwareOwnsEv = usingNative && live;
@@ -391,12 +392,12 @@ export function CaptureScreen({
       ...(customLut ? { customLutData: customLut.data, customLutName: customLut.name } : {}),
       opticsSeed,
       engineVersion: lookVersion,
-      dateStamp,
+      dateStamp: effectiveDateStamp,
       dateStyle,
       dateColor,
       datePosition,
     };
-  }, [stockId, usingNative, live, finishingWash, dateStamp, dateStyle, dateColor, datePosition, opticsSeed, lookVersion, lightOffset, grainOverride, fadeOverride, halationOverride, bloomOverride, tempOverride, tintOverride, contrastOverride, vignetteOverride, customLut]);
+  }, [stockId, usingNative, live, finishingWash, dateStamp, originalDateStampEnabled, dateStyle, dateColor, datePosition, opticsSeed, lookVersion, lightOffset, grainOverride, fadeOverride, halationOverride, bloomOverride, tempOverride, tintOverride, contrastOverride, vignetteOverride, customLut]);
   const recipe = useMemo(() => buildRecipe(looks, opticsIntensity), [buildRecipe, looks, opticsIntensity]);
   const hasActiveOptics = hasRenderableOptics(recipe.optics);
   const previewOptic = (id?: FilmOpticId) => buildRecipe(
@@ -426,6 +427,13 @@ export function CaptureScreen({
   const fullFrame = !preset && ratio === "full";
   const sourceRatio = live ? videoRatio : sampleRatio;
   const captureRatio = preset ? getPosterRatio(preset.aspect) : (ratio === "full" ? sourceRatio : frameRatios[ratio]);
+  const resolvedFixedAspect = preset
+    ? getPosterRatio(preset.aspect) * (activeSlot ? activeSlot.w / activeSlot.h : 1)
+    : ratio === "full"
+      ? undefined
+      : frameRatios[ratio];
+  const resolvedFixedAspectRef = useRef<number | undefined>(resolvedFixedAspect);
+  resolvedFixedAspectRef.current = resolvedFixedAspect;
   const controlsDisabled = camera === "starting" || remaining > 0 || flash || lighting || retinaFlash || videoBusy;
   const flashAvailable = !live || hasTorch || nativeHasFlash || frontCamera;
   const videoTorchAvailable = live && hasTorch && !frontCamera;
@@ -871,19 +879,6 @@ export function CaptureScreen({
       const cap = isVideoLive ? Math.max(previewCapRef.current, takeSize.current ? 1920 : 1280) : previewCapRef.current;
       const targetWidth = Math.min(cap, Math.max(Math.round(bounds.width * dpr), takeSize.current ? Math.min(cap, Math.round((takeSize.current.width * bounds.width) / Math.max(1, frameRect.width))) : 0));
       const targetHeight = Math.max(1, Math.round(targetWidth * bounds.height / bounds.width));
-      const stageRect = { x: 0, y: 0, width: bounds.width, height: bounds.height };
-      const crop = getCaptureCrop(sourceSize, bounds, stageRect, curZoom);
-      if (raw.width !== targetWidth) raw.width = targetWidth;
-      if (raw.height !== targetHeight) raw.height = targetHeight;
-
-      ctx.save();
-      if (curMirror) {
-        ctx.translate(targetWidth, 0);
-        ctx.scale(-1, 1);
-      }
-      ctx.drawImage(source, crop.x, crop.y, crop.width, crop.height, 0, 0, targetWidth, targetHeight);
-      ctx.restore();
-
       const scaleX = targetWidth / bounds.width;
       const scaleY = targetHeight / bounds.height;
       const slot = {
@@ -892,6 +887,22 @@ export function CaptureScreen({
         width: frameRect.width * scaleX,
         height: frameRect.height * scaleY,
       };
+      const frameAspect = resolvedFixedAspectRef.current ?? (frameRect.width / Math.max(1, frameRect.height));
+      const crop = getFrameCrop(sourceSize, frameAspect, curZoom);
+      if (raw.width !== targetWidth) raw.width = targetWidth;
+      if (raw.height !== targetHeight) raw.height = targetHeight;
+
+      ctx.fillStyle = "#090b10";
+      ctx.fillRect(0, 0, targetWidth, targetHeight);
+      ctx.save();
+      if (curMirror) {
+        ctx.translate(slot.x + slot.width, slot.y);
+        ctx.scale(-1, 1);
+        ctx.drawImage(source, crop.x, crop.y, crop.width, crop.height, 0, 0, slot.width, slot.height);
+      } else {
+        ctx.drawImage(source, crop.x, crop.y, crop.width, crop.height, slot.x, slot.y, slot.width, slot.height);
+      }
+      ctx.restore();
       if (dbl.enabled && firstExposureImgRef.current) {
         ctx.save();
         ctx.globalCompositeOperation = dbl.blend;
@@ -1075,7 +1086,7 @@ export function CaptureScreen({
 
   useEffect(() => {
     studioRedrawRef.current?.();
-  }, [studio, recipe, effectiveZoom, mirrorPreview, activeSlot, doubleExposure, doubleBlend, doubleOpacity, videoMode, facing]);
+  }, [studio, recipe, effectiveZoom, mirrorPreview, activeSlot, ratio, preset?.id, doubleExposure, doubleBlend, doubleOpacity, videoMode, facing]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("native-preview-active", nativePreviewActive);
@@ -1101,17 +1112,25 @@ export function CaptureScreen({
   useEffect(() => {
     if (!nativePreviewActive) return;
     const stage = stageRef.current;
-    if (!stage) return;
+    const frame = frameRef.current;
+    if (!stage || !frame) return;
     let cancelled = false;
+    let rafId = 0;
     const syncRect = () => {
-      const rect = stage.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
+      const frameRect = frame.getBoundingClientRect();
+      if (!frameRect.width || !frameRect.height) return;
+      const slot = activeSlotRef.current;
+      const left = frameRect.left + (slot ? slot.x * frameRect.width : 0);
+      const top = frameRect.top + (slot ? slot.y * frameRect.height : 0);
+      const width = frameRect.width * (slot ? slot.w : 1);
+      const height = frameRect.height * (slot ? slot.h : 1);
+      if (!width || !height) return;
       void TrouvailleCamera.setNativePreview({
         enabled: true,
-        x: rect.left,
-        y: rect.top,
-        width: rect.width,
-        height: rect.height,
+        x: left,
+        y: top,
+        width,
+        height,
         mirror: mirrorPreview,
         zoom: residualZoom,
       }).catch(() => {
@@ -1123,13 +1142,18 @@ export function CaptureScreen({
       });
     };
     syncRect();
+    rafId = window.requestAnimationFrame(syncRect);
     const ro = new ResizeObserver(syncRect);
     ro.observe(stage);
+    ro.observe(frame);
+    window.addEventListener("resize", syncRect);
     return () => {
       cancelled = true;
+      window.cancelAnimationFrame(rafId);
       ro.disconnect();
+      window.removeEventListener("resize", syncRect);
     };
-  }, [nativePreviewActive, mirrorPreview, residualZoom, camera, facing]);
+  }, [nativePreviewActive, mirrorPreview, residualZoom, camera, facing, ratio, preset?.id, activeSlotIndex, fullFrame, stampSheetOpen]);
 
   useEffect(() => {
     if (!usingNative || !live || (!nativePreviewActive && !videoMode)) return;
@@ -1147,9 +1171,9 @@ export function CaptureScreen({
       const halation = Math.min(1, baseHalation + (flareId === "highlight-halo" ? opticStrength * 0.65 : 0));
       const bloom = Math.min(1, baseBloom + (flareId === "diffusion" ? opticStrength * 0.48 : flareId === "soft-mist" ? opticStrength * 0.65 : 0));
       const vignette = Math.min(1, baked.vignette + (lensId === "holga" ? opticStrength * 0.36 : 0));
-      const preGrainSoften = Math.min(1, (linear ? 0 : 0.45) + (lensId === "holga" ? opticStrength * 0.55 : 0));
       const grain = Math.max(0, Math.min(1, recipe.grain / 100));
-      const effectiveSmartLight = smartLightEnabled && Math.abs(lightOffset) < 0.05;
+      const preGrainSoften = Math.min(1, (!linear && grain > 0.005 ? 0.45 : 0) + (lensId === "holga" ? opticStrength * 0.55 : 0));
+      const effectiveSmartLight = recipe.base !== "original" && smartLightEnabled && Math.abs(lightOffset) < 0.05;
       const smartLightScale = getSmartLightScale(activeStock);
       const lookKey = `${baked.key}|h${halation.toFixed(2)}|b${bloom.toFixed(2)}|g${grain.toFixed(2)}|v${vignette.toFixed(2)}|s${preGrainSoften.toFixed(2)}|sl${effectiveSmartLight ? 1 : 0}|ss${smartLightScale.toFixed(2)}`;
       if (lookKey === lastNativeLookKeyRef.current) return;
@@ -1189,7 +1213,7 @@ export function CaptureScreen({
     const grain = (videoMode || nativePreviewActive)
       ? Math.max(0, Math.min(1, recipe.grain / 100))
       : 0;
-    const preGrainSoften = Math.min(1, (linear ? 0 : 0.45) + (lensId === "holga" ? opticStrength * 0.55 : 0));
+    const preGrainSoften = Math.min(1, (!linear && grain > 0.005 ? 0.45 : 0) + (lensId === "holga" ? opticStrength * 0.55 : 0));
     void setNativeVideoEffects({
       halation,
       bloom,
@@ -1443,6 +1467,11 @@ export function CaptureScreen({
       if (next.kind === "original") {
         setLightOffset(0);
         setFinishingWash(null);
+        setWbPreset("auto");
+        setTempOverride(undefined);
+        setTintOverride(undefined);
+        setCustomLut(undefined);
+        setOriginalDateStampEnabled(false);
       }
       setGrainOverride(undefined);
       setFadeOverride(undefined);
@@ -1556,7 +1585,7 @@ export function CaptureScreen({
     onPhotoCreated?: (photoId: string) => void;
   }) => {
     const usedFlash = flashFired || Boolean(doubleExposure && firstExposure && firstExposureUsedFlash.current);
-    const autoToneActive = smartLightEnabled && Math.abs(lightOffset) < 0.05;
+    const autoToneActive = recipe.base !== "original" && smartLightEnabled && Math.abs(lightOffset) < 0.05;
     const captureRecipe: RecipeValues = {
       ...recipe,
       ...(usedFlash ? { flashFired: true } : {}),
@@ -1621,17 +1650,14 @@ export function CaptureScreen({
     if (!live || rollLocked || !video || video.readyState < 2 || !video.videoWidth || !video.videoHeight
       || !stage?.width || !stage.height || !frame?.width || !frame.height) return;
 
-    const crop = getCaptureCrop(
+    const frameAspect = resolvedFixedAspect ?? (frame.width / Math.max(1, frame.height));
+    const crop = getFrameCrop(
       { width: video.videoWidth, height: video.videoHeight },
-      stage,
-      getViewfinderFrame(stage, frame, activeSlot),
+      frameAspect,
       residualZoom,
-      mirrorPreview,
     );
     const photo = document.createElement("canvas");
-    photo.width = highResExport
-      ? Math.min(4032, Math.max(1, Math.floor(crop.width)))
-      : Math.min(2560, Math.max(960, Math.floor(crop.width)));
+    photo.width = Math.min(4032, Math.max(1, Math.floor(crop.width)));
     photo.height = Math.max(1, Math.round((photo.width * crop.height) / crop.width));
     const ctx = photo.getContext("2d");
     if (!ctx) return;
@@ -1686,32 +1712,29 @@ export function CaptureScreen({
           const photoDims = nativePhotoSizeRef.current.width && nativePhotoSizeRef.current.height
             ? nativePhotoSizeRef.current
             : { width: 3024, height: 4032 };
-          const cropPx = getCaptureCrop(
-            photoDims,
-            stage,
-            getViewfinderFrame(stage, frame, activeSlot),
-            residualZoom,
-            mirrorPreview,
-          );
+          const frameAspect = resolvedFixedAspect ?? (frame.width / Math.max(1, frame.height));
+          const cropPx = getFrameCrop(photoDims, frameAspect, residualZoom);
+          const rawNorm = normalizeFrameCrop(cropPx, photoDims);
           const normalizedCrop = {
-            x: Math.max(0, Math.min(1, cropPx.x / photoDims.width)),
-            y: Math.max(0, Math.min(1, cropPx.y / photoDims.height)),
-            width: Math.max(0.01, Math.min(1, cropPx.width / photoDims.width)),
-            height: Math.max(0.01, Math.min(1, cropPx.height / photoDims.height)),
+            x: Math.max(0, Math.min(1, rawNorm.x)),
+            y: Math.max(0, Math.min(1, rawNorm.y)),
+            width: Math.max(0.01, Math.min(1, rawNorm.width)),
+            height: Math.max(0.01, Math.min(1, rawNorm.height)),
           };
           const res = await TrouvailleCamera.capturePhoto({
             flashMode: flashAvailable ? flashMode : "off",
-            maxEdge: highResExport ? 0 : FREE_PHOTO_MAX_EDGE,
+            maxEdge: 0,
             quality: highResExport ? 0.96 : 0.95,
             crop: normalizedCrop,
             mirror: mirrorCapture,
             highResExport,
-            stockName: stock.name,
-            format: exportFormat === "jpeg" ? "jpeg" : "heic",
+            stockName: capturedRecipe.base === "original" ? undefined : stock.name,
+            format: "heic",
             asyncMask: true,
             captureId,
           });
-          const resolvedPhotoSrc = res.photoWebPath || (res.photoFileUri ? resolveNativeFileSrc(res.photoFileUri) : undefined);
+          const resolvedMasterFileUri = res.masterFileUri || res.photoFileUri;
+          const resolvedPhotoSrc = res.previewWebPath || res.photoWebPath || (resolvedMasterFileUri ? resolveNativeFileSrc(resolvedMasterFileUri) : undefined);
           const resolvedMaskSrc = res.maskFileUri ? resolveNativeFileSrc(res.maskFileUri) : undefined;
 
           // Disk-backed fast path: commit immediately without Base64 RAM hydration, then run
@@ -1722,7 +1745,7 @@ export function CaptureScreen({
               dataUrl: resolvedPhotoSrc,
               flashFired: res.flashFired,
               rotation: res.rotation,
-              photoFileUri: res.photoFileUri,
+              photoFileUri: resolvedMasterFileUri,
               maskFileUri: res.maskFileUri,
               maskDataUrl: resolvedMaskSrc,
               onPhotoCreated: (photoId) => {
@@ -1744,7 +1767,7 @@ export function CaptureScreen({
                       lightOffset: capturedLightOffset,
                       manualEvActive: capturedLightOffset !== 0,
                     });
-                    const autoToneEnabled = smartLightEnabled && Math.abs(capturedLightOffset) < 0.05;
+                    const autoToneEnabled = capturedRecipe.base !== "original" && smartLightEnabled && Math.abs(capturedLightOffset) < 0.05;
                     const recipeWithTone: RecipeValues = {
                       ...capturedRecipe,
                       ...(res.flashFired ? { flashFired: true } : {}),
@@ -1790,7 +1813,7 @@ export function CaptureScreen({
             image: decoded,
             flashFired: res.flashFired,
             rotation: res.rotation,
-            photoFileUri: res.photoFileUri,
+            photoFileUri: resolvedMasterFileUri,
             maskFileUri: res.maskFileUri,
             maskDataUrl,
             autoTone,
@@ -1895,13 +1918,8 @@ export function CaptureScreen({
       : { width: videoRef.current?.videoWidth ?? 0, height: videoRef.current?.videoHeight ?? 0 };
     if (!sourceSize.width || !sourceSize.height) return false;
 
-    const cropPx = getCaptureCrop(
-      sourceSize,
-      stage,
-      getViewfinderFrame(stage, frame, activeSlot),
-      residualZoom,
-      mirrorPreview,
-    );
+    const frameAspect = resolvedFixedAspect ?? (frame.width / Math.max(1, frame.height));
+    const cropPx = getFrameCrop(sourceSize, frameAspect, residualZoom);
     const crop = normalizeFrameCrop(cropPx, sourceSize);
     const sensorPoint = getFrameFocusPoint(crop, localPoint, mirrorPreview);
     if (!sensorPoint) return false;
@@ -2358,7 +2376,7 @@ export function CaptureScreen({
                 {guide === "grid" && <div className="capture-grid" aria-hidden="true"><span /><span /><span /><span /></div>}
                 {levelEnabled && orientationAllowed && <CaptureHorizon />}
                 {guide === "center" && <div className="capture-center-guide" aria-hidden="true" />}
-                {dateStamp && (
+                {recipe.dateStamp && (
                   <span className="capture-date" data-position={datePosition ?? "bottom-right"} aria-hidden="true"
                     style={{ "--stamp-ink": stampPalette.ink, "--stamp-shadow": stampPalette.shadow } as CSSProperties}>
                     {formatFilmDateStamp(stampDate, dateStyle)}
@@ -2513,7 +2531,7 @@ export function CaptureScreen({
               </button>
               <button
                 type="button"
-                className={`vc-icon-btn${dateStamp ? " is-amber" : ""}`}
+                className={`vc-icon-btn${recipe.dateStamp ? " is-amber" : ""}`}
                 aria-label="Date stamp"
                 aria-expanded={stampSheetOpen}
                 disabled={controlsDisabled}
@@ -2571,7 +2589,7 @@ export function CaptureScreen({
               </button>
               <button
                 type="button"
-                className={dateStamp ? "is-amber" : undefined}
+                className={recipe.dateStamp ? "is-amber" : undefined}
                 aria-label="Date stamp"
                 aria-expanded={stampSheetOpen}
                 disabled={controlsDisabled}
@@ -3182,10 +3200,18 @@ export function CaptureScreen({
 
       {stampSheetOpen && (
         <DateStampSheet
-          settings={cameraDateStamp}
+          settings={recipe.base === "original" ? { ...cameraDateStamp, dateStamp: originalDateStampEnabled } : cameraDateStamp}
           date={stampDate}
           customDateActive={Boolean(customStampDate)}
-          onChange={onChangeDateStamp}
+          onChange={(changes) => {
+            if (recipe.base === "original" && typeof changes.dateStamp === "boolean") {
+              setOriginalDateStampEnabled(changes.dateStamp);
+              const { dateStamp: _ignored, ...rest } = changes;
+              if (Object.keys(rest).length > 0) onChangeDateStamp(rest);
+            } else {
+              onChangeDateStamp(changes);
+            }
+          }}
           onDateChange={setCustomStampDate}
           onClose={() => setStampSheetOpen(false)}
         />

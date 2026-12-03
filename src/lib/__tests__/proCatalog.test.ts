@@ -3,8 +3,8 @@ import * as proCatalog from "../proCatalog";
 import type { ProPaywallContext, ProPaywallSource } from "../proCatalog";
 
 describe("Trouvaille Pro catalog surface (Growth-First Option B + Quota)", () => {
-  it("exports FREE_PHOTO_MAX_EDGE = 2048 and removes all catalog preset locks", () => {
-    expect(proCatalog.FREE_PHOTO_MAX_EDGE).toBe(2048);
+  it("exports FREE_PHOTO_MAX_EDGE = 4032 and removes all catalog preset locks", () => {
+    expect(proCatalog.FREE_PHOTO_MAX_EDGE).toBe(4032);
     expect(Object.keys(proCatalog)).toEqual(["FREE_PHOTO_MAX_EDGE"]);
   });
 

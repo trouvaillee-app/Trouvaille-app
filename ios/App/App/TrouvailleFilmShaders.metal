@@ -269,9 +269,10 @@ kernel void trouvaille_composite_finish(
 
     float3 base = float3(baseTex.sample(linearClamp, uv).rgb);
 
-    // Subtle pre-grain digital ISP edge softening (~0.45px kernel) so grain constitutes image structure.
+    // Subtle pre-grain digital ISP edge softening (~0.45px kernel) only when film grain is active.
+    float grainAmt = clamp(u.effectsA.w, 0.0f, 1.0f);
     float soften = clamp(u.effectsB.x, 0.0f, 1.0f);
-    if (soften > 0.01f) {
+    if (grainAmt > 0.005f && soften > 0.001f) {
         float2 off = texel * (0.45f * soften);
         float3 n = float3(baseTex.sample(linearClamp, uv + float2(0.0f, -off.y)).rgb);
         float3 s = float3(baseTex.sample(linearClamp, uv + float2(0.0f,  off.y)).rgb);
@@ -299,7 +300,6 @@ kernel void trouvaille_composite_finish(
     float3 rgb = softHighlightShoulder(linearToSrgb(lin));
 
     // Organic log-density silver-halide grain (strongest in midtones/shadows, gentle in pure blacks/highlights).
-    float grainAmt = clamp(u.effectsA.w, 0.0f, 1.0f);
     if (grainAmt > 0.005f) {
         float shortEdge = max(1.0f, min(float(outW), float(outH)));
         float2 grainCoord = float2(gid) * (1080.0f / shortEdge);
