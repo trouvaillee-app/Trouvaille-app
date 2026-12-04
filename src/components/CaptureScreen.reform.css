@@ -823,6 +823,16 @@ html.native-preview-active .capture-screen .capture-frame-space {
   box-shadow: 0 0 14px rgba(255, 59, 48, 0.55);
 }
 
+.capture-screen .capture-shutter.is-metering {
+  border-color: rgba(255, 214, 102, 0.96);
+  box-shadow: 0 0 18px rgba(255, 204, 77, 0.36);
+}
+
+.capture-screen .capture-shutter.is-metering .capture-shutter-core {
+  transform: scale(0.9);
+  background: #fff2cc;
+}
+
 .capture-screen .capture-shutter:disabled {
   opacity: 0.48;
 }

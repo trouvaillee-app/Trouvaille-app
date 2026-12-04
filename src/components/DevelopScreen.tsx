@@ -33,6 +33,7 @@ import { getPhotoMasterFileUri } from "@/lib/rollStorage";
 import { FREE_PHOTO_MAX_EDGE, type ProPaywallContext } from "@/lib/proCatalog";
 import type { ExportAccessDecision } from "@/lib/exportQuota";
 import { extensionForImageDataUrl, saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
+import { recordDeliberateSaveAndMaybePromptReview } from "@/lib/reviewPrompt";
 import { captureAudioStreamFromVideo, getSupportedVideoMimeTypes, VIDEO_RECORDING_BITRATE_BPS } from "@/lib/cameraRecording";
 import { compositeVideoFrame, formatVideoDuration, videoRaster } from "@/lib/videoExposure";
 import { resolveVideoPlaybackUrl } from "@/lib/videoStorage";
@@ -461,6 +462,7 @@ export function DevelopScreen({
             await Share.share({ files: [uri] });
           } else {
             setSavedDirectNotice(nativeFinished.savedToPhotos ? "Saved to Photos" : "Saved");
+            if (nativeFinished.savedToPhotos) void recordDeliberateSaveAndMaybePromptReview();
             window.clearTimeout(directSaveTimer.current);
             directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2600);
           }
@@ -509,6 +511,7 @@ export function DevelopScreen({
           await Share.share({ files: [uri] });
         } else {
           setSavedDirectNotice(finished.savedToPhotos ? "Saved to Photos" : "Saved");
+          if (finished.savedToPhotos) void recordDeliberateSaveAndMaybePromptReview();
           window.clearTimeout(directSaveTimer.current);
           directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2600);
         }
@@ -593,6 +596,7 @@ export function DevelopScreen({
         filename: `trouvaille-video-${Date.now()}.${ext}`,
       });
       onCommitExport?.(photo.id);
+      if (saved.saved) void recordDeliberateSaveAndMaybePromptReview();
       setSavedDirectNotice(saved.destination === "photos" ? "Saved to Photos" : "Exported video");
       window.clearTimeout(directSaveTimer.current);
       directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2600);
@@ -656,6 +660,7 @@ export function DevelopScreen({
         if (!res.saved) throw new Error("Native photo save failed");
         void triggerSuccessHaptic();
         onCommitExport?.(photo.id);
+        void recordDeliberateSaveAndMaybePromptReview();
         setSavedDirectNotice("Saved to Photos");
         window.clearTimeout(directSaveTimer.current);
         directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2400);
@@ -670,6 +675,7 @@ export function DevelopScreen({
         sourceFileUri: masterUri,
       });
       onCommitExport?.(photo.id);
+      if (result.saved) void recordDeliberateSaveAndMaybePromptReview();
       setSavedDirectNotice(result.target === "photos" ? "Saved to Photos" : "Saved");
       window.clearTimeout(directSaveTimer.current);
       directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2400);

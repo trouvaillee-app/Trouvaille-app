@@ -31,8 +31,29 @@ describe("computeAutoTone", () => {
     expect(tone.ev).toBeGreaterThanOrEqual(-0.4);
     expect(tone.ev).toBeLessThan(-0.2);
     expect(tone.vibrance).toBeGreaterThanOrEqual(0.12);
+    expect(tone.vibrance).toBeLessThanOrEqual(0.22);
     expect(tone.shadows).toBe(0);
     expect(tone.detail).toBe(0);
+  });
+
+  it("keeps dark-room direct-flash shadows deep without grey-haze EV lifting", () => {
+    const w = 64;
+    const h = 64;
+    // Pitch-dark room (12) with a small moderately lit foreground subject
+    const rgba = makeSolidBuffer(w, h, 12, 12, 12);
+    for (let y = 22; y < 38; y++) {
+      for (let x = 24; x < 40; x++) {
+        const idx = (y * w + x) * 4;
+        rgba[idx] = 135;
+        rgba[idx + 1] = 118;
+        rgba[idx + 2] = 108;
+      }
+    }
+    const tone = computeAutoTone(rgba, w, h, { flashFired: true, frontCamera: false });
+    expect(tone.ev).toBeLessThanOrEqual(0.1);
+    expect(tone.shadows).toBe(0);
+    expect(tone.smartShadow).toBe(0);
+    expect(tone.sceneProfile).toBe("flash");
   });
 
   it("leaves well-exposed ambient mid-grey near neutral EV", () => {

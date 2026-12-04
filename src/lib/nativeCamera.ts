@@ -121,6 +121,7 @@ export interface NativePhotoExportOptions {
   preGrainSoften?: number;
   smartLight?: boolean;
   smartLightScale?: number;
+  flashFired?: boolean;
   gainMapScale?: number;
   dateStampText?: string;
   dateStampColor?: string;
@@ -257,8 +258,14 @@ export interface NativeSubjectMaskReadyEvent {
   faceCount: number;
 }
 
+export interface NativeShutterExposedEvent {
+  captureId: string;
+  flashFired: boolean;
+}
+
 export interface TrouvailleCameraPluginInterface {
   start(options: NativeCameraStartOptions): Promise<NativeCameraStartResult>;
+  switchCamera(options: { facing: "environment" | "user"; highResExport?: boolean }): Promise<NativeCameraStartResult>;
   stop(): Promise<void>;
   setZoom(options: {
     zoom: number;
@@ -321,6 +328,7 @@ export interface TrouvailleCameraPluginInterface {
     intensity?: number;
     sharpness?: number;
   }): Promise<void>;
+  requestAppReview(): Promise<{ requested: boolean }>;
   getKeychainItem(options: { key: string }): Promise<{ value: string | null }>;
   setKeychainItem(options: { key: string; value: string }): Promise<{ saved: boolean }>;
   addListener(
@@ -346,6 +354,10 @@ export interface TrouvailleCameraPluginInterface {
   addListener(
     eventName: "subjectMaskReady",
     listenerFunc: (info: NativeSubjectMaskReadyEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: "shutterExposed",
+    listenerFunc: (info: NativeShutterExposedEvent) => void,
   ): Promise<PluginListenerHandle>;
 }
 

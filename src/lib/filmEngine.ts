@@ -1479,6 +1479,7 @@ export interface NativeExportPayload {
   preGrainSoften: number;
   smartLight?: boolean;
   smartLightScale?: number;
+  flashFired?: boolean;
   gainMapScale: number;
   dateStampText?: string;
   dateStampColor?: string;
@@ -1876,6 +1877,7 @@ export function bakeNativeExportPayload(
     preGrainSoften,
     smartLight: false,
     smartLightScale: smartScale,
+    ...(recipe.flashFired ? { flashFired: true } : {}),
     gainMapScale,
     ...(dateStampText
       ? { dateStampText, dateStampColor, dateStampPosition, dateStampStyle }

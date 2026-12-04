@@ -207,6 +207,10 @@ describe("Native 16-bit Photo Export & Pure Original Pass-Through", () => {
     expect(grainedStamped.dateStampColor).toBe("amber");
     expect(grainedStamped.dateStampPosition).toBe("top-left");
     expect(grainedStamped.dateStampStyle).toBe("dot");
+    expect(grainedStamped.flashFired).toBeUndefined();
+    expect(
+      bakeNativeExportPayload({ ...createDefaultRecipe(stockId, false), flashFired: true }).flashFired,
+    ).toBe(true);
     expect(STANDARD_PHOTO_EXPORT_EDGE).toBe(4032);
   });
 

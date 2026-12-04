@@ -155,10 +155,12 @@ export function computeAutoTone(
 
   if (opts.flashFired) {
     const target = useMask ? 0.24 : 0.18;
-    ev = manualEv ? 0 : clamp(Math.log2(target / Math.max(keySubj, 1e-4)), -0.4, 0.35);
-    highlights = -clamp(clip * 6, 0, 0.6);
+    // Trust Apple True Tone flash exposure on dark rooms (+0.10 EV max lift prevents lifting black backgrounds)
+    // while pulling down close-up overexposed flash faces cleanly up to -0.40 EV.
+    ev = manualEv ? 0 : clamp(Math.log2(target / Math.max(keySubj, 1e-4)), -0.4, 0.10);
+    highlights = -clamp(clip * 5, 0, 0.45);
     shadows = 0;
-    vibrance = clamp(0.12 + Math.max(0, 0.22 - satMean) * 0.8, 0.12, 0.32);
+    vibrance = clamp(0.12 + Math.max(0, 0.22 - satMean) * 0.45, 0.12, 0.22);
     sceneProfile = "flash";
   } else {
     const lowLight = smoothstep(0.14, 0.025, p50);

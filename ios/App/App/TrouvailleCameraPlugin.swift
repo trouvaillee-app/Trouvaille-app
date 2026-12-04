@@ -13,6 +13,7 @@ import MetalKit
 import Photos
 import PhotosUI
 import Security
+import StoreKit
 import simd
 import UIKit
 import UniformTypeIdentifiers
@@ -308,7 +309,12 @@ private final class TrouvailleSmartLightAnalyzer {
   }
 
   /// One-shot scene analysis for still-photo Metal export when `smartLight == true`.
-  static func analyzeStillImage(_ image: CIImage, ciContext: CIContext, shadowScale: Float) -> SIMD4<Float> {
+  static func analyzeStillImage(
+    _ image: CIImage,
+    ciContext: CIContext,
+    shadowScale: Float,
+    flashFired: Bool = false
+  ) -> SIMD4<Float> {
     let ext = image.extent
     guard ext.width >= 4, ext.height >= 4 else { return .zero }
     let sx = CGFloat(gridW) / ext.width
@@ -383,6 +389,11 @@ private final class TrouvailleSmartLightAnalyzer {
 
     let keySubj = exp2(logSubjSum / analyzer.subjectWeightSum)
     let clampedScale = max(0.0, min(1.0, shadowScale))
+    if flashFired {
+      // Never lift dark direct-flash room backgrounds into noisy grey haze; only tame specular peaks.
+      let flashHighlight = -min(0.42, max(0.0, smoothstep(0.74, 0.94, p99) * 0.34))
+      return SIMD4<Float>(0.0, 0.0, flashHighlight, 0.0)
+    }
     let lowLight = smoothstep(0.14, 0.025, p50)
     let backlit = smoothstep(0.12, 0.032, p50) * smoothstep(0.42, 0.68, p95)
     let subjectDark = smoothstep(0.11, 0.032, keySubj) * (1.0 - 0.55 * smoothstep(0.22, 0.45, subjP75))
@@ -1508,6 +1519,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   let jsName = "TrouvailleCamera"
   let pluginMethods: [CAPPluginMethod] = [
     CAPPluginMethod(name: "start", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "switchCamera", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "stop", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setZoom", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setFocusPoint", returnType: CAPPluginReturnPromise),
@@ -1531,6 +1543,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "pickVideo", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "saveVideoToLibrary", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "triggerMechanicalHaptic", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "requestAppReview", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "getKeychainItem", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setKeychainItem", returnType: CAPPluginReturnPromise),
   ]
@@ -1959,6 +1972,167 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       return
     }
     proceed()
+  }
+
+  @objc func switchCamera(_ call: CAPPluginCall) {
+    let facing = call.getString("facing") ?? "environment"
+    let requestedHighRes = call.getBool("highResExport")
+    sessionQueue.async { [weak self] in
+      guard let self else {
+        call.reject("CAMERA_UNAVAILABLE")
+        return
+      }
+      self.recordingStateLock.lock()
+      let recordingNow = self.isRecordingActive
+      self.recordingStateLock.unlock()
+      if recordingNow {
+        call.reject("RECORDING_ACTIVE")
+        return
+      }
+      let highRes = requestedHighRes ?? self.highResExportEnabled
+      guard let session = self.captureSession,
+            session.isRunning,
+            let oldInput = self.videoInput,
+            let pOut = self.photoOutput,
+            let vOut = self.videoOutput else {
+        self.configureAndStartSession(
+          facing: facing,
+          captureProfile: self.captureProfile,
+          highResExport: highRes,
+          videoMode: self.videoModePrepared,
+          withAudio: self.videoModeAudioReady,
+          focalStop: 1.0,
+          call: call
+        )
+        return
+      }
+
+      self.cancelAllPendingCaptures(reason: "CAMERA_RECONFIGURED")
+      self.isFocusExposureLocked = false
+
+      let isFront = facing == "user"
+      guard let newDevice = self.selectCameraDevice(front: isFront, physicalPrime: false, focalStop: 1.0) else {
+        call.reject("CAMERA_UNAVAILABLE")
+        return
+      }
+      do {
+        let newInput = try AVCaptureDeviceInput(device: newDevice)
+        session.beginConfiguration()
+        session.removeInput(oldInput)
+        guard session.canAddInput(newInput) else {
+          if session.canAddInput(oldInput) { session.addInput(oldInput) }
+          session.commitConfiguration()
+          call.reject("CAMERA_UNAVAILABLE")
+          return
+        }
+        session.addInput(newInput)
+
+        if let conn = vOut.connection(with: .video) {
+          if #available(iOS 17.0, *) {
+            if conn.isVideoRotationAngleSupported(90) { conn.videoRotationAngle = 90 }
+          } else if conn.isVideoOrientationSupported {
+            conn.videoOrientation = .portrait
+          }
+          if conn.isVideoMirroringSupported {
+            conn.automaticallyAdjustsVideoMirroring = false
+            conn.isVideoMirrored = false
+          }
+        }
+
+        let isVirtualMultiCam = (newDevice.deviceType == .builtInTripleCamera
+          || newDevice.deviceType == .builtInDualWideCamera
+          || newDevice.deviceType == .builtInDualCamera)
+        self.highResExportEnabled = highRes
+        self.activeFocalStop = 1.0
+        self.usingPhysicalPrimeLens = !isFront && !isVirtualMultiCam
+
+        self.configurePhotoOutputCapabilities(pOut: pOut, device: newDevice, profile: self.captureProfile, highRes: highRes)
+        self.configureCameraControlsIfSupported(session: session, device: newDevice)
+        session.commitConfiguration()
+
+        let hasVirtualUltraWide = !isFront && (newDevice.deviceType == .builtInTripleCamera || newDevice.deviceType == .builtInDualWideCamera)
+        let wideBase: CGFloat = hasVirtualUltraWide
+          ? CGFloat(newDevice.virtualDeviceSwitchOverVideoZoomFactors.first?.doubleValue ?? 2.0)
+          : 1.0
+
+        do {
+          try newDevice.lockForConfiguration()
+          let clampedWide = min(newDevice.maxAvailableVideoZoomFactor, max(newDevice.minAvailableVideoZoomFactor, wideBase))
+          newDevice.videoZoomFactor = clampedWide
+          if newDevice.isFocusModeSupported(.continuousAutoFocus) {
+            newDevice.focusMode = .continuousAutoFocus
+          }
+          if newDevice.isExposureModeSupported(.continuousAutoExposure) {
+            newDevice.exposureMode = .continuousAutoExposure
+          }
+          if newDevice.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+            newDevice.whiteBalanceMode = .continuousAutoWhiteBalance
+          }
+          if newDevice.isLowLightBoostSupported {
+            newDevice.automaticallyEnablesLowLightBoostWhenAvailable = true
+          }
+          if newDevice.activeFormat.isGlobalToneMappingSupported {
+            newDevice.isGlobalToneMappingEnabled = false
+          }
+          newDevice.unlockForConfiguration()
+        } catch {
+          // Keep newly attached camera defaults if lock fails.
+        }
+
+        self.videoInput = newInput
+        self.currentDevice = newDevice
+        self.isFrontCamera = isFront
+        self.baseWideZoomFactor = wideBase
+        self.uiZoomFactor = 1.0
+
+        self.cameraStateLock.lock()
+        self.sharedZoomFactor = 1.0
+        self.sharedFrontCamera = isFront
+        self.sharedExposureBias = 0.0
+        self.cameraStateLock.unlock()
+
+        self.videoDataQueue.async { [weak self] in
+          self?.smartLightAnalyzer.reset()
+        }
+        self.updateRawFormatSelection(pOut: pOut, profile: self.captureProfile)
+        if self.videoModePrepared {
+          self.applyPreparedVideoModeOnSessionQueue(
+            withAudio: self.videoModeAudioReady,
+            fps: self.videoModeRequestedFps,
+            autoMotion180: self.videoModeAutoMotion180
+          )
+        }
+
+        call.resolve(self.buildSessionStartPayload(
+          session: session,
+          device: newDevice,
+          pOut: pOut,
+          isFront: isFront,
+          wideBase: wideBase
+        ))
+      } catch {
+        call.reject("CAMERA_UNAVAILABLE")
+      }
+    }
+  }
+
+  @objc func requestAppReview(_ call: CAPPluginCall) {
+    Task { @MainActor in
+      let scene = UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }
+        ?? UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+      guard let windowScene = scene else {
+        call.resolve(["requested": false])
+        return
+      }
+      if #available(iOS 16.0, *) {
+        AppStore.requestReview(in: windowScene)
+      } else {
+        SKStoreReviewController.requestReview(in: windowScene)
+      }
+      call.resolve(["requested": true])
+    }
   }
 
   @objc func stop(_ call: CAPPluginCall) {
@@ -2781,11 +2955,18 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         self.failCapture(capture, reason: "CAPTURE_TIMEOUT")
       }
 
-      let wantsFlash = flashMode == "on"
+      let wantsFlash = (flashMode == "on" || flashMode == "auto")
       if self.isFrontCamera && wantsFlash {
-        if photoOutput.supportedFlashModes.contains(.on) {
+        let desiredFront: AVCaptureDevice.FlashMode = flashMode == "on" ? .on : .auto
+        if photoOutput.supportedFlashModes.contains(desiredFront) {
           capture.screenFlashFired = false
-          self.fireNativePhotoOutput(capture: capture, photoOutput: photoOutput, flashMode: "on")
+          self.fireNativePhotoOutput(capture: capture, photoOutput: photoOutput, flashMode: flashMode)
+          return
+        }
+        let needsRetinaFallback = (flashMode == "on") || (flashMode == "auto" && photoOutput.isFlashScene)
+        if !needsRetinaFallback {
+          capture.screenFlashFired = false
+          self.fireNativePhotoOutput(capture: capture, photoOutput: photoOutput, flashMode: "off")
           return
         }
         let overlayColor = self.computeTrueToneFlashColor()
@@ -2854,8 +3035,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     guard !capture.isFinished else { return }
     let elapsed = CACurrentMediaTime() - startedAt
     let isAdjusting = currentDevice?.isAdjustingExposure ?? false
-    let nextSettled = (elapsed >= 0.35 && !isAdjusting) ? (settledCount + 1) : 0
-    if (elapsed >= 0.35 && nextSettled >= 2) || elapsed >= 1.0 {
+    let nextSettled = (elapsed >= 0.16 && !isAdjusting) ? (settledCount + 1) : 0
+    if (elapsed >= 0.16 && nextSettled >= 2) || elapsed >= 0.45 {
       if let device = currentDevice {
         do {
           try device.lockForConfiguration()
@@ -2970,13 +3151,19 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     }
 
     let desired: AVCaptureDevice.FlashMode = flashMode == "on" ? .on : flashMode == "auto" ? .auto : .off
+    let willFireFlash = !isRaw && ((desired == .on) || (desired == .auto && photoOutput.isFlashScene))
+    if !isRaw {
+      // Balanced prioritization on flash keeps Photonic Engine & Smart HDR while cutting slow-sync lag ~45%.
+      settings.photoQualityPrioritization = willFireFlash ? .balanced : .quality
+    }
     if photoOutput.supportedFlashModes.contains(desired) {
       settings.flashMode = desired
     } else if photoOutput.supportedFlashModes.contains(.off) {
       settings.flashMode = .off
     }
-    if !isRaw && !isFrontCamera && (desired == .on || desired == .auto) && photoOutput.isAutoRedEyeReductionSupported {
-      settings.isAutoRedEyeReductionEnabled = true
+    if photoOutput.isAutoRedEyeReductionSupported {
+      // Disable extra red-eye pre-flash burst (+300-500ms lag & eye-blink reflex), matching modern Camera.app.
+      settings.isAutoRedEyeReductionEnabled = false
     }
     if let conn = photoOutput.connection(with: .video) {
       if #available(iOS 17.0, *) {
@@ -3159,6 +3346,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       if pOut.isResponsiveCaptureSupported {
         pOut.isResponsiveCaptureEnabled = true
       }
+      if pOut.isFastCapturePrioritizationSupported {
+        pOut.isFastCapturePrioritizationEnabled = true
+      }
     }
   }
 
@@ -3262,9 +3452,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       configureCameraControlsIfSupported(session: session, device: device)
       session.commitConfiguration()
 
-      let hasPhysicalUltraWide = !isFront && (AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) != nil)
       let hasVirtualUltraWide = !isFront && (device.deviceType == .builtInTripleCamera || device.deviceType == .builtInDualWideCamera)
-      let hasUltraWide = hasVirtualUltraWide || (usingPhysicalPrimeLens && hasPhysicalUltraWide)
       let wideBase: CGFloat = hasVirtualUltraWide
         ? CGFloat(device.virtualDeviceSwitchOverVideoZoomFactors.first?.doubleValue ?? 2.0)
         : 1.0
@@ -3320,66 +3508,85 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         self?.installHardwareShutterInteractionOnMain()
       }
 
-      let maxUiZoom = min(5.0, Double(device.maxAvailableVideoZoomFactor / max(wideBase, 0.01)))
-      let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
-      let portraitW = min(Int(dims.width), Int(dims.height))
-      let portraitH = max(Int(dims.width), Int(dims.height))
-      let photoPortraitW = activePhotoPortraitWidth > 0 ? activePhotoPortraitWidth : portraitW
-      let photoPortraitH = activePhotoPortraitHeight > 0 ? activePhotoPortraitHeight : portraitH
-
-      let availableRaw = pOut.availableRawPhotoPixelFormatTypes
-      let bayerAvail = availableRaw.contains { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
-      let proRawAvail = pOut.isAppleProRAWSupported || availableRaw.contains { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }
-      let rawAvailable = bayerAvail || proRawAvail
-      let activeProfileStr: String = {
-        if wantsRawCapture, let fmt = rawPixelFormat {
-          return AVCapturePhotoOutput.isBayerRAWPixelFormat(fmt) ? "superraw" : "proraw"
-        }
-        return "natural"
-      }()
-
-      var supportsControls = false
-      var supportsShutterSuppression = false
-      if #available(iOS 18.0, *) {
-        supportsControls = session.supportsControls
-        supportsShutterSuppression = pOut.isShutterSoundSuppressionSupported
-      }
-
-      let maxMp = (Double(photoPortraitW) * Double(photoPortraitH) / 1_000_000.0).rounded()
-      let minDur = CMTimeGetSeconds(device.activeFormat.minExposureDuration)
-      let maxDur = CMTimeGetSeconds(device.activeFormat.maxExposureDuration)
-
-      call.resolve([
-        "ultraWideAvailable": hasUltraWide,
-        "maxZoom": maxUiZoom,
-        "hasFlash": device.hasFlash || isFront,
-        "hasTorch": device.hasTorch,
-        "frontCamera": isFront,
-        "width": portraitW,
-        "height": portraitH,
-        "photoWidth": photoPortraitW,
-        "photoHeight": photoPortraitH,
-        "rawAvailable": rawAvailable,
-        "bayerRawAvailable": bayerAvail,
-        "proRawAvailable": proRawAvail,
-        "activeCaptureProfile": activeProfileStr,
-        "maxPhotoMegapixels": maxMp,
-        "lensFocalLength35mm": computeFocalLength35mm(for: device, uiZoom: Double(self.uiZoomFactor)),
-        "minIso": Double(device.activeFormat.minISO),
-        "maxIso": Double(device.activeFormat.maxISO),
-        "minExposureDurationSec": minDur.isFinite ? minDur : 0.000125,
-        "maxExposureDurationSec": maxDur.isFinite ? maxDur : 1.0,
-        "supportsCameraControl": supportsControls,
-        "supportsShutterSoundSuppression": supportsShutterSuppression,
-        "lowLightBoostSupported": device.isLowLightBoostSupported,
-        "continuousFocusSupported": device.isFocusModeSupported(.continuousAutoFocus),
-        "continuousExposureSupported": device.isExposureModeSupported(.continuousAutoExposure),
-        "continuousWhiteBalanceSupported": device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance),
-      ])
+      call.resolve(buildSessionStartPayload(
+        session: session,
+        device: device,
+        pOut: pOut,
+        isFront: isFront,
+        wideBase: wideBase
+      ))
     } catch {
       session.commitConfiguration()
       call.reject("CAMERA_UNAVAILABLE")
     }
+  }
+
+  private func buildSessionStartPayload(
+    session: AVCaptureSession,
+    device: AVCaptureDevice,
+    pOut: AVCapturePhotoOutput,
+    isFront: Bool,
+    wideBase: CGFloat
+  ) -> [String: Any] {
+    let hasPhysicalUltraWide = !isFront && (AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) != nil)
+    let hasVirtualUltraWide = !isFront && (device.deviceType == .builtInTripleCamera || device.deviceType == .builtInDualWideCamera)
+    let hasUltraWide = hasVirtualUltraWide || (usingPhysicalPrimeLens && hasPhysicalUltraWide)
+    let maxUiZoom = min(5.0, Double(device.maxAvailableVideoZoomFactor / max(wideBase, 0.01)))
+    let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+    let portraitW = min(Int(dims.width), Int(dims.height))
+    let portraitH = max(Int(dims.width), Int(dims.height))
+    let photoPortraitW = activePhotoPortraitWidth > 0 ? activePhotoPortraitWidth : portraitW
+    let photoPortraitH = activePhotoPortraitHeight > 0 ? activePhotoPortraitHeight : portraitH
+
+    let availableRaw = pOut.availableRawPhotoPixelFormatTypes
+    let bayerAvail = availableRaw.contains { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
+    let proRawAvail = pOut.isAppleProRAWSupported || availableRaw.contains { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }
+    let rawAvailable = bayerAvail || proRawAvail
+    let activeProfileStr: String = {
+      if wantsRawCapture, let fmt = rawPixelFormat {
+        return AVCapturePhotoOutput.isBayerRAWPixelFormat(fmt) ? "superraw" : "proraw"
+      }
+      return "natural"
+    }()
+
+    var supportsControls = false
+    var supportsShutterSuppression = false
+    if #available(iOS 18.0, *) {
+      supportsControls = session.supportsControls
+      supportsShutterSuppression = pOut.isShutterSoundSuppressionSupported
+    }
+
+    let maxMp = (Double(photoPortraitW) * Double(photoPortraitH) / 1_000_000.0).rounded()
+    let minDur = CMTimeGetSeconds(device.activeFormat.minExposureDuration)
+    let maxDur = CMTimeGetSeconds(device.activeFormat.maxExposureDuration)
+
+    return [
+      "ultraWideAvailable": hasUltraWide,
+      "maxZoom": maxUiZoom,
+      "hasFlash": device.hasFlash || isFront,
+      "hasTorch": device.hasTorch,
+      "frontCamera": isFront,
+      "width": portraitW,
+      "height": portraitH,
+      "photoWidth": photoPortraitW,
+      "photoHeight": photoPortraitH,
+      "rawAvailable": rawAvailable,
+      "bayerRawAvailable": bayerAvail,
+      "proRawAvailable": proRawAvail,
+      "activeCaptureProfile": activeProfileStr,
+      "maxPhotoMegapixels": maxMp,
+      "lensFocalLength35mm": computeFocalLength35mm(for: device, uiZoom: Double(self.uiZoomFactor)),
+      "minIso": Double(device.activeFormat.minISO),
+      "maxIso": Double(device.activeFormat.maxISO),
+      "minExposureDurationSec": minDur.isFinite ? minDur : 0.000125,
+      "maxExposureDurationSec": maxDur.isFinite ? maxDur : 1.0,
+      "supportsCameraControl": supportsControls,
+      "supportsShutterSoundSuppression": supportsShutterSuppression,
+      "lowLightBoostSupported": device.isLowLightBoostSupported,
+      "continuousFocusSupported": device.isFocusModeSupported(.continuousAutoFocus),
+      "continuousExposureSupported": device.isExposureModeSupported(.continuousAutoExposure),
+      "continuousWhiteBalanceSupported": device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance),
+    ]
   }
 
   private func selectCameraDevice(front: Bool, physicalPrime: Bool, focalStop: CGFloat) -> AVCaptureDevice? {
@@ -3675,6 +3882,21 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   }
 
   // MARK: - AVCapturePhotoCaptureDelegate
+
+  func photoOutput(_ output: AVCapturePhotoOutput, willCapturePhotoFor resolvedSettings: AVCaptureResolvedPhotoSettings) {
+    sessionQueue.async { [weak self] in
+      guard let self,
+            let capture = self.inFlightCapturesByUniqueID[resolvedSettings.uniqueID],
+            !capture.isFinished else { return }
+      let flashFired = capture.screenFlashFired || resolvedSettings.isFlashEnabled
+      DispatchQueue.main.async { [weak self] in
+        self?.notifyListeners("shutterExposed", data: [
+          "captureId": capture.captureId,
+          "flashFired": flashFired,
+        ])
+      }
+    }
+  }
 
   func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
     sessionQueue.async { [weak self] in
@@ -4814,6 +5036,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let preGrainSoften = max(0.0, min(1.0, call.getDouble("preGrainSoften") ?? 0.0))
     let smartLight = call.getBool("smartLight") ?? false
     let smartLightScale = max(0.0, min(1.0, call.getDouble("smartLightScale") ?? 0.5))
+    let flashFired = call.getBool("flashFired") ?? false
     let gainMapScale = max(0.0, min(1.0, call.getDouble("gainMapScale") ?? 1.0))
     let dateStampText = (call.getString("dateStampText") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let dateStampColor = call.getString("dateStampColor")
@@ -4979,7 +5202,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
             metalCI.render(metalSourceImg, to: ioTex, commandBuffer: cb, bounds: bounds, colorSpace: extP3Space)
 
             var smartLightUniform: SIMD4<Float> = smartLight
-              ? TrouvailleSmartLightAnalyzer.analyzeStillImage(baseImg, ciContext: self.ciContext, shadowScale: Float(smartLightScale))
+              ? TrouvailleSmartLightAnalyzer.analyzeStillImage(
+                  baseImg,
+                  ciContext: self.ciContext,
+                  shadowScale: Float(smartLightScale),
+                  flashFired: flashFired
+                )
               : .zero
             // Enable organic film micro-contrast + 1px ISP halo guard on styled still exports.
             smartLightUniform.w = 0.22

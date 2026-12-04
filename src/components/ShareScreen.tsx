@@ -7,6 +7,7 @@ import type { ComposedPosterItem, ExportFormat } from "@/types";
 import { getFilmStock } from "@/lib/filmStocks";
 import { getPosterRatio } from "@/lib/framePresets";
 import { extensionForImageDataUrl, saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
+import { recordDeliberateSaveAndMaybePromptReview } from "@/lib/reviewPrompt";
 import { getWebVideoBlob, resolveVideoPlaybackUrl } from "@/lib/videoStorage";
 import type { ExportAccessDecision } from "@/lib/exportQuota";
 import type { ProPaywallContext } from "@/lib/proCatalog";
@@ -129,6 +130,7 @@ export function ShareScreen({
           filename: videoFileName,
         });
         onCommitExport?.(piece.id);
+        if (result.saved) void recordDeliberateSaveAndMaybePromptReview();
         setSavedToPhotos(true);
         setFeedback(result.destination === "photos" ? "Saved to Photos." : "Download started.");
         return;
@@ -138,6 +140,7 @@ export function ShareScreen({
         stockName: getFilmStock(piece.stock).name,
       });
       onCommitExport?.(piece.id);
+      if (result.saved) void recordDeliberateSaveAndMaybePromptReview();
       setSavedToPhotos(true);
       setFeedback(result.target === "photos" ? "Saved to Photos." : "Download started.");
     } catch (err) {

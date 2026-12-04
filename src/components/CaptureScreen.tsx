@@ -226,6 +226,8 @@ export function CaptureScreen({
   const [camera, setCamera] = useState<CameraStatus>(() => wantsCamera ? "starting" : "studio");
   const [attempt, setAttempt] = useState(0);
   const [facing, setFacing] = useState<"environment" | "user">("environment");
+  const facingRef = useRef(facing);
+  facingRef.current = facing;
   const [frontCamera, setFrontCamera] = useState(false);
   const [ratio, setRatio] = useState<FrameRatio>(() => initialPrefs?.ratio ?? "3:4");
   const [videoRatio, setVideoRatio] = useState(3 / 4);
@@ -333,6 +335,9 @@ export function CaptureScreen({
   const [frameCategory, setFrameCategory] = useState<TemplateCategory>("all");
   const [pending, setPending] = useState<{ stock: FilmStockId; count: number; parked: number; savedLook?: SavedLookPreset }>();
   const [flash, setFlash] = useState(false);
+  const [meteringFlash, setMeteringFlash] = useState(false);
+  const [flippingCamera, setFlippingCamera] = useState(false);
+  const deferredShutterMapRef = useRef<Map<string, boolean>>(new Map());
   const [flashMode, setFlashMode] = useState<FlashMode>(() => initialPrefs?.flashMode ?? "off");
   const [hasTorch, setHasTorch] = useState(false);
   const [lighting, setLighting] = useState(false);
@@ -439,7 +444,7 @@ export function CaptureScreen({
     ? Math.min(maxHardwareZoom, Math.max(hwZoomMin, effectiveZoom))
     : 1;
   const residualZoom = Math.max(1, effectiveZoom / Math.max(1, appliedLensZoom));
-  const switchingLens = live && Math.abs(requestedLensZoom - appliedLensZoom) >= 0.05;
+  const switchingLens = flippingCamera || (live && Math.abs(requestedLensZoom - appliedLensZoom) >= 0.05);
   const canLockFocus = live && (usingNative || (canSelectFocusPoint && focusModes.includes("continuous") && focusModes.includes("single-shot")));
   const stampDate = customStampDate ?? new Date().toISOString();
   const stampDateRef = useRef(stampDate);
@@ -549,13 +554,14 @@ export function CaptureScreen({
     let cameraControlListener: { remove: () => Promise<void> } | undefined;
     let telemetryListener: { remove: () => Promise<void> } | undefined;
     let maskReadyListener: { remove: () => Promise<void> } | undefined;
+    let shutterExposedListener: { remove: () => Promise<void> } | undefined;
     const video = videoRef.current;
 
     async function connectNative() {
       try {
         const res = await queueNativeCameraOperation(() =>
           TrouvailleCamera.start({
-            facing,
+            facing: facingRef.current,
             captureProfile,
             highResExport: highResExportRef.current,
             videoMode: videoModeRef.current,
@@ -581,7 +587,7 @@ export function CaptureScreen({
         setManualFocus(null);
         setCamera("live");
         onCameraConnected(true);
-        const [interruptedHandle, shutterHandle, controlHandle, telemetryHandle, maskHandle] = await Promise.all([
+        const [interruptedHandle, shutterHandle, controlHandle, telemetryHandle, maskHandle, exposedHandle] = await Promise.all([
           TrouvailleCamera.addListener("cameraInterrupted", ({ interrupted }) => {
             if (cancelled) return;
             if (interrupted) {
@@ -620,23 +626,42 @@ export function CaptureScreen({
               ...(resolvedMask ? { subjectMaskDataUrl: resolvedMask } : {}),
             });
           }),
+          TrouvailleCamera.addListener("shutterExposed", ({ captureId }) => {
+            if (cancelled || !captureId) return;
+            const isFirstDouble = deferredShutterMapRef.current.get(captureId);
+            if (isFirstDouble === undefined) return;
+            deferredShutterMapRef.current.delete(captureId);
+            if (deferredShutterMapRef.current.size === 0) setMeteringFlash(false);
+            playShutterSound();
+            if (isFirstDouble) {
+              void triggerHaptic("light");
+            } else {
+              void triggerShutterHaptic("shutter");
+            }
+            window.clearTimeout(flashTimer.current);
+            setFlash(true);
+            flashTimer.current = window.setTimeout(() => setFlash(false), 150);
+          }),
         ]);
         interruptedListener = interruptedHandle;
         hardwareShutterListener = shutterHandle;
         cameraControlListener = controlHandle;
         telemetryListener = telemetryHandle;
         maskReadyListener = maskHandle;
+        shutterExposedListener = exposedHandle;
         if (cancelled) {
           void interruptedListener.remove();
           void hardwareShutterListener.remove();
           void cameraControlListener.remove();
           void telemetryListener.remove();
           void maskReadyListener.remove();
+          void shutterExposedListener.remove();
           interruptedListener = undefined;
           hardwareShutterListener = undefined;
           cameraControlListener = undefined;
           telemetryListener = undefined;
           maskReadyListener = undefined;
+          shutterExposedListener = undefined;
         }
       } catch (error) {
         if (!cancelled) {
@@ -751,6 +776,9 @@ export function CaptureScreen({
       void cameraControlListener?.remove();
       void telemetryListener?.remove();
       void maskReadyListener?.remove();
+      void shutterExposedListener?.remove();
+      deferredShutterMapRef.current.clear();
+      setMeteringFlash(false);
       if (usingNative) {
         if (nativeFrameRef.current && "close" in nativeFrameRef.current.bitmap) {
           nativeFrameRef.current.bitmap.close();
@@ -761,7 +789,7 @@ export function CaptureScreen({
       stream?.getTracks().forEach((track) => track.stop());
       if (video) video.srcObject = null;
     };
-  }, [wantsCamera, attempt, facing, captureProfile, onCameraConnected, usingNative]);
+  }, [wantsCamera, attempt, usingNative ? "native" : facing, captureProfile, onCameraConnected, usingNative]);
 
   useEffect(() => {
     if (!live || !usingNative) return;
@@ -1672,13 +1700,9 @@ export function CaptureScreen({
     });
   };
 
-  const fireShutter = async () => {
-    if (inFlightCapturesRef.current >= 4 || torchExposure.current || switchingLens || !live || rollLocked) return;
-    inFlightCapturesRef.current += 1;
-
-    // Feedback belongs to the accepted tap, not the later image processing callback.
+  const triggerShutterFeedback = (isFirstDouble: boolean) => {
     playShutterSound();
-    if (doubleExposure && !firstExposure) {
+    if (isFirstDouble) {
       void triggerHaptic("light");
     } else {
       void triggerShutterHaptic("shutter");
@@ -1686,15 +1710,37 @@ export function CaptureScreen({
     window.clearTimeout(flashTimer.current);
     setFlash(true);
     flashTimer.current = window.setTimeout(() => setFlash(false), 150);
+  };
+
+  const fireShutter = async () => {
+    if (inFlightCapturesRef.current >= 4 || torchExposure.current || switchingLens || !live || rollLocked) return;
+    inFlightCapturesRef.current += 1;
+
+    const isFirstDouble = Boolean(doubleExposure && !firstExposure);
+    const captureId = `cap_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    const deferShutterFeedback = usingNative && live && flashArmed;
+
+    if (deferShutterFeedback) {
+      // Wait for AVFoundation `willCapturePhotoFor` so shutter sound/blink matches actual flash exposure.
+      deferredShutterMapRef.current.set(captureId, isFirstDouble);
+      setMeteringFlash(true);
+      void triggerHaptic("light");
+    } else {
+      // Zero-Shutter-Lag non-flash captures fire immediately on tap.
+      triggerShutterFeedback(isFirstDouble);
+    }
 
     try {
       if (usingNative && live) {
         const stage = stageRef.current?.getBoundingClientRect();
         const frame = frameRef.current?.getBoundingClientRect();
-        if (rollLocked || !stage?.width || !stage.height || !frame?.width || !frame.height) return;
+        if (rollLocked || !stage?.width || !stage.height || !frame?.width || !frame.height) {
+          deferredShutterMapRef.current.delete(captureId);
+          if (deferredShutterMapRef.current.size === 0) setMeteringFlash(false);
+          return;
+        }
         const capturedLightOffset = lightOffset;
         const capturedRecipe = { ...recipe };
-        const captureId = `cap_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
         try {
           const photoDims = nativePhotoSizeRef.current.width && nativePhotoSizeRef.current.height
             ? nativePhotoSizeRef.current
@@ -1720,6 +1766,11 @@ export function CaptureScreen({
             asyncMask: true,
             captureId,
           });
+          if (deferredShutterMapRef.current.has(captureId)) {
+            deferredShutterMapRef.current.delete(captureId);
+            if (deferredShutterMapRef.current.size === 0) setMeteringFlash(false);
+            triggerShutterFeedback(isFirstDouble);
+          }
           const resolvedMasterFileUri = res.masterFileUri || res.photoFileUri;
           const resolvedPhotoSrc = res.previewWebPath || res.photoWebPath || (resolvedMasterFileUri ? resolveNativeFileSrc(resolvedMasterFileUri) : undefined);
           const resolvedMaskSrc = res.maskFileUri ? resolveNativeFileSrc(res.maskFileUri) : undefined;
@@ -1806,6 +1857,8 @@ export function CaptureScreen({
             autoTone,
           });
         } catch {
+          deferredShutterMapRef.current.delete(captureId);
+          if (deferredShutterMapRef.current.size === 0) setMeteringFlash(false);
           setCameraNotice("Could not capture photo. Please try again.");
           window.clearTimeout(cameraNoticeTimer.current);
           cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 2600);
@@ -3113,7 +3166,7 @@ export function CaptureScreen({
                 </button>
                 <button
                   type="button"
-                  className={`capture-shutter${videoMode ? " is-video" : ""}${recording || videoPhase === "finishing" ? " is-recording" : ""}`}
+                  className={`capture-shutter${videoMode ? " is-video" : ""}${recording || videoPhase === "finishing" ? " is-recording" : ""}${meteringFlash ? " is-metering" : ""}`}
                   aria-label={shutterLabel}
                   disabled={!recording && (videoBusy || camera === "starting" || switchingLens || retinaFlash)}
                   onPointerDown={(event) => {
@@ -3132,17 +3185,53 @@ export function CaptureScreen({
                   className="liquid-glass capture-side-button capture-flip-button"
                   aria-label="Flip camera"
                   title={live ? "Flip camera" : "Camera inactive"}
-                  disabled={controlsDisabled || !live}
+                  disabled={controlsDisabled || !live || switchingLens}
                   onClick={() => {
                     cancelCountdown();
                     setLockedPoint(undefined);
                     setHasTorch(false);
                     setTorchEnabled(false);
-                    setCamera("starting");
                     setZoom(1);
                     closeZoomDial();
-                    setFacing(facing === "environment" ? "user" : "environment");
+                    const nextFacing = facing === "environment" ? "user" : "environment";
+                    setFacing(nextFacing);
                     void triggerSelectionHaptic();
+                    if (usingNative && live) {
+                      setFlippingCamera(true);
+                      void queueNativeCameraOperation(() =>
+                        TrouvailleCamera.switchCamera({
+                          facing: nextFacing,
+                          highResExport: highResExportRef.current,
+                        }),
+                      )
+                        .then((res) => {
+                          setFrontCamera(res.frontCamera);
+                          if (res.width && res.height) setVideoRatio(res.width / res.height);
+                          nativePhotoSizeRef.current = {
+                            width: res.photoWidth || res.width || 3024,
+                            height: res.photoHeight || res.height || 4032,
+                          };
+                          if (typeof res.lensFocalLength35mm === "number" && res.lensFocalLength35mm > 0) {
+                            setLensFocalLength35mm(res.lensFocalLength35mm);
+                          }
+                          setUltraWideAvailable(res.ultraWideAvailable);
+                          setMaxHardwareZoom(Math.max(1, res.maxZoom || MAX_CAMERA_ZOOM));
+                          setHasTorch(res.hasTorch);
+                          setNativeHasFlash(res.hasFlash);
+                          setAppliedLensZoom(1);
+                          setZoom(1);
+                          setManualFocus(null);
+                        })
+                        .catch(() => {
+                          setCamera("starting");
+                          setAttempt((n) => n + 1);
+                        })
+                        .finally(() => {
+                          setFlippingCamera(false);
+                        });
+                      return;
+                    }
+                    setCamera("starting");
                   }}
                 >
                   <SwitchCamera size={20} strokeWidth={1.65} aria-hidden="true" />
