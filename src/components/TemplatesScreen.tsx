@@ -8,8 +8,9 @@ import type {
   TemplatePaperTone,
 } from "@/types";
 import {
-  CAMERA_FRAME_PRESETS,
   getDefaultTextFields,
+  getEditorialPickPresets,
+  getTemplatesForCategory,
   isDarkPaper,
   PAPER_SWATCHES,
   TEMPLATE_CATEGORIES,
@@ -54,10 +55,10 @@ export function TemplatesScreen({
   const glass = dark ? "liquid-glass" : "liquid-glass-light";
   const hasRoll = rollPhotos.length > 0;
 
+  const editorialPicks = useMemo(() => getEditorialPickPresets(), []);
+
   const visibleTemplates = useMemo(
-    () => (category === "all"
-      ? CAMERA_FRAME_PRESETS
-      : CAMERA_FRAME_PRESETS.filter((item) => item.category === category)),
+    () => getTemplatesForCategory(category),
     [category],
   );
 
@@ -138,6 +139,64 @@ export function TemplatesScreen({
           </button>
         ))}
       </div>
+
+      {category === "all" && editorialPicks.length > 0 && (
+        <section className="cosmos-picks" aria-label="Editorial picks">
+          <div className="cosmos-picks-head">
+            <div>
+              <span className="cosmos-picks-eyebrow">Curated · {editorialPicks.length}</span>
+              <h2>Editorial Picks</h2>
+            </div>
+            <button
+              type="button"
+              className="cosmos-picks-more"
+              onClick={() => {
+                setCategory("picks");
+                void triggerSelectionHaptic();
+              }}
+            >
+              See all <ArrowUpRight size={13} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="cosmos-picks-rail">
+            {editorialPicks.map((item, pickIndex) => {
+              const maxPick = item.maxPhotos ?? item.count;
+              const photos = previewMine && hasRoll
+                ? Array.from({ length: Math.min(maxPick, rollPhotos.length) }, (_, index) => rollPhotos[(pickIndex + index) % rollPhotos.length])
+                : undefined;
+              const isEditing = selected?.id === item.id;
+              const frameLabel = item.maxPhotos && item.maxPhotos > item.count
+                ? `1–${item.maxPhotos} frames`
+                : `${item.count} ${item.count === 1 ? "frame" : "frames"}`;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="cosmos-tile cosmos-pick-card"
+                  onClick={() => openTemplate(item, photos)}
+                >
+                  <span className="cosmos-tile-mount">
+                    <RealTemplatePreview
+                      preset={item}
+                      photos={photos}
+                      paperTone={isEditing ? paperTone : item.defaultTone}
+                      title={isEditing ? customTitle : undefined}
+                      subtitle={isEditing ? customSubtitle : undefined}
+                      stockOverride={isEditing ? stockOverride : undefined}
+                      useCustomRender={Boolean(photos?.length) || (isEditing && isDetailCustomized)}
+                      className="cosmos-tile-art"
+                    />
+                  </span>
+                  <span className="cosmos-tile-caption">
+                    <strong>{item.name}</strong>
+                    <small>{frameLabel}</small>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <section className="cosmos-grid" aria-label="Templates">
         {visibleTemplates.map((item, cardIndex) => {

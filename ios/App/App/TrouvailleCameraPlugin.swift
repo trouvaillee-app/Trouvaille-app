@@ -3697,12 +3697,14 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         cameraStateLock.lock()
         let curEvBias = sharedExposureBias
         cameraStateLock.unlock()
-        let smartLightUniform = smartLightAnalyzer.sampleAndUpdate(
+        var smartLightUniform = smartLightAnalyzer.sampleAndUpdate(
           pixelBuffer: pixelBuffer,
           enabled: smartLightEnabled,
           scale: smartLightScale,
           manualExposureBias: curEvBias
         )
+        // Live viewfinder clarity parity on active film/Dramatic/B&W presets (stays 0.0 on Original).
+        smartLightUniform.w = (lutTex != nil) ? 0.16 : 0.0
 
         let srcW = Float(CVPixelBufferGetWidth(pixelBuffer))
         let srcH = Float(CVPixelBufferGetHeight(pixelBuffer))

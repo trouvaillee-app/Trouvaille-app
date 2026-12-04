@@ -2913,6 +2913,57 @@ html.native-preview-active .capture-preview {
   white-space: nowrap;
 }
 .cosmos-pill[aria-pressed="false"] { color: var(--mu); }
+.cosmos-picks {
+  display: grid;
+  gap: 10px;
+}
+.cosmos-picks-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline: 2px;
+}
+.cosmos-picks-eyebrow {
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--mu);
+}
+.cosmos-picks-head h2 {
+  font: 400 24px/1.05 var(--font-editorial);
+  margin: 2px 0 0;
+}
+.cosmos-picks-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 36px;
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mu);
+}
+.cosmos-picks-rail {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  margin-inline: -16px;
+  padding: 2px 16px 4px;
+}
+.cosmos-picks-rail::-webkit-scrollbar { display: none; }
+.cosmos-picks-rail::after { content: ""; flex: 0 0 1px; }
+.cosmos-pick-card {
+  flex: 0 0 176px;
+  scroll-snap-align: start;
+}
+.cosmos-pick-card .cosmos-tile-mount {
+  aspect-ratio: 0.88;
+}
 .cosmos-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

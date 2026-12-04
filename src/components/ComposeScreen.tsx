@@ -43,7 +43,6 @@ import type {
   VideoMediaMeta,
 } from "@/types";
 import {
-  CAMERA_FRAME_PRESETS,
   getAllowedAspects,
   getCameraFramePreset,
   getComposedSlotRects,
@@ -53,6 +52,7 @@ import {
   getPolaroidStackFrontCard,
   getPosterRatio,
   getPresetPhotoBounds,
+  getTemplatesForCategory,
   isDarkPaper,
   PAPER_SWATCHES,
   TEMPLATE_CATEGORIES,
@@ -350,9 +350,7 @@ export function ComposeScreen({
   const supportsPaper = !framePreset || Boolean(framePreset.supportsPaper);
   const activeCategoryLabel = TEMPLATE_CATEGORIES.find((c) => c.id === templateCategory)?.label ?? "All";
   const visiblePresets = useMemo(
-    () => (templateCategory === "all"
-      ? CAMERA_FRAME_PRESETS
-      : CAMERA_FRAME_PRESETS.filter((preset) => preset.category === templateCategory)),
+    () => getTemplatesForCategory(templateCategory),
     [templateCategory],
   );
 

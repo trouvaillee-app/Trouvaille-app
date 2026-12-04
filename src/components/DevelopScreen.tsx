@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, CircleDot, Contrast, Crop, Download, Droplet, Focus, Layers2, Maximize2, Minimize2, Palette, Pause, Play, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload, Volume2, VolumeX, X } from "lucide-react";
-import type { ExportFormat, FilmMoodId, FilmStockId, FilmToneId, RecipeCrop, RecipeValues, RollPhotoItem, SavedLookPreset, VideoMediaMeta } from "@/types";
+import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, CircleDot, ClipboardPaste, Contrast, Copy, Crop, Download, Droplet, Focus, Layers2, Maximize2, Minimize2, Palette, Pause, Play, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload, Volume2, VolumeX, X } from "lucide-react";
+import type { ExportFormat, FilmMoodId, FilmStockId, FilmToneId, HslBandId, RecipeCrop, RecipeValues, RollPhotoItem, SavedLookPreset, VideoMediaMeta } from "@/types";
+import { cloneColorGrade, hasActiveHsl, hasActiveSplitTone, HSL_BANDS, SPLIT_TONE_SWATCHES } from "@/lib/colorGrade";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock, getStocksForTab } from "@/lib/filmStocks";
 import { ACTIVE_FINISHING_WASHES, getFilmMood } from "@/lib/filmMoods";
 import { analyzeAutoTone } from "@/lib/autoTone";
@@ -99,6 +100,8 @@ export function DevelopScreen({
   onOpenPro,
   getExportAccess,
   onCommitExport,
+  copiedRecipe,
+  onCopyRecipe,
   onUpdateRecipe,
   onUpdateVideoMeta,
   onBack,
@@ -115,6 +118,7 @@ export function DevelopScreen({
   onOpenPro: (context?: ProPaywallContext) => void;
   getExportAccess?: (itemId: string) => ExportAccessDecision;
   onCommitExport?: (itemId: string) => void;
+  copiedRecipe?: RecipeValues;
   onCopyRecipe?: (recipe: RecipeValues) => void;
   onUpdateRecipe: (recipe: RecipeValues) => void;
   onUpdateVideoMeta?: (patch: Partial<VideoMediaMeta>) => void;
@@ -139,6 +143,10 @@ export function DevelopScreen({
   const [videoSeekTime, setVideoSeekTime] = useState<number | null>(null);
   const [localVideoMeta, setLocalVideoMeta] = useState<Partial<VideoMediaMeta>>({});
   const [hudMinimized, setHudMinimized] = useState(false);
+  const [colorPanel, setColorPanel] = useState<"split" | "hsl" | null>(null);
+  const [splitZone, setSplitZone] = useState<"shadow" | "highlight">("shadow");
+  const [hslBand, setHslBand] = useState<HslBandId>("red");
+  const [hslChannel, setHslChannel] = useState<"hue" | "sat" | "lum">("sat");
   const [customStampDate, setCustomStampDate] = useState<string>();
   const [autoAnalyzing, setAutoAnalyzing] = useState(false);
   const [past, setPast] = useState<RecipeValues[]>([]);
@@ -842,6 +850,8 @@ export function DevelopScreen({
     recipe.crop?.flipX,
   );
   const hasActiveOptics = Boolean(recipe.optics?.leak || recipe.optics?.flare || recipe.optics?.lens);
+  const hasActiveSplit = hasActiveSplitTone(recipe.splitTone);
+  const hasActiveHslVal = hasActiveHsl(recipe.hsl);
   const hasDateStamp = Boolean(recipe.dateStamp);
   const isV3Tool = (id: ToolId) =>
     id === "temp" || id === "tint" || id === "contrast" || id === "highlights"
@@ -889,7 +899,67 @@ export function DevelopScreen({
   const hasAnyModifiedAdjustment =
     hasActiveCrop ||
     hasActiveOptics ||
+    hasActiveSplit ||
+    hasActiveHslVal ||
     visibleTools.some((item) => getToolValue(item.id) !== getToolDefault(item.id));
+  const updateSplitTone = (patch: Partial<NonNullable<RecipeValues["splitTone"]>>) => {
+    const nextSplit = {
+      shadowHue: 210,
+      shadowAmount: 0,
+      highlightHue: 42,
+      highlightAmount: 0,
+      ...recipe.splitTone,
+      ...patch,
+    };
+    commitRecipe({ ...recipe, engineVersion: 3, splitTone: hasActiveSplitTone(nextSplit) ? nextSplit : undefined }, true);
+  };
+  const resetSplitTone = () => {
+    const next: RecipeValues = { ...recipe };
+    delete next.splitTone;
+    commitRecipe(next);
+  };
+  const updateHslBand = (band: HslBandId, channel: "hue" | "sat" | "lum", value: number) => {
+    const prevBand = recipe.hsl?.[band] ?? {};
+    const nextBand = { ...prevBand, [channel]: value };
+    const nextHsl: NonNullable<RecipeValues["hsl"]> = { ...(recipe.hsl ?? {}) };
+    if (Math.abs(nextBand.hue ?? 0) <= 0.5 && Math.abs(nextBand.sat ?? 0) <= 0.5 && Math.abs(nextBand.lum ?? 0) <= 0.5) {
+      delete nextHsl[band];
+    } else {
+      nextHsl[band] = nextBand;
+    }
+    commitRecipe({ ...recipe, engineVersion: 3, hsl: hasActiveHsl(nextHsl) ? nextHsl : undefined }, true);
+  };
+  const resetHslBand = (band: HslBandId) => {
+    if (!recipe.hsl?.[band]) return;
+    const nextHsl: NonNullable<RecipeValues["hsl"]> = { ...recipe.hsl };
+    delete nextHsl[band];
+    const next: RecipeValues = { ...recipe };
+    if (hasActiveHsl(nextHsl)) next.hsl = nextHsl;
+    else delete next.hsl;
+    commitRecipe(next);
+  };
+  const activeSplitHue = splitZone === "shadow" ? (recipe.splitTone?.shadowHue ?? 210) : (recipe.splitTone?.highlightHue ?? 42);
+  const activeSplitAmount = splitZone === "shadow" ? (recipe.splitTone?.shadowAmount ?? 0) : (recipe.splitTone?.highlightAmount ?? 0);
+  const activeHslSpec = HSL_BANDS.find((b) => b.id === hslBand) ?? HSL_BANDS[0];
+  const activeHslAdj = recipe.hsl?.[hslBand] ?? {};
+  const activeHslValue = Math.round(activeHslAdj[hslChannel] ?? 0);
+  const activeHslBandModified =
+    Math.abs(activeHslAdj.hue ?? 0) > 0.5 || Math.abs(activeHslAdj.sat ?? 0) > 0.5 || Math.abs(activeHslAdj.lum ?? 0) > 0.5;
+  const pasteCopiedLook = () => {
+    if (!copiedRecipe) return;
+    const cloned = cloneColorGrade(copiedRecipe);
+    setOriginal(false);
+    commitRecipe(
+      withPreservedMetadata({
+        ...copiedRecipe,
+        optics: copiedRecipe.optics ? { ...copiedRecipe.optics } : undefined,
+        splitTone: cloned.splitTone,
+        hsl: cloned.hsl,
+        crop: recipe.crop,
+      }),
+    );
+    void triggerSelectionHaptic();
+  };
   const resetAllEdits = () => {
     setOriginal(false);
     const isOriginalBase = recipe.base === "original";
@@ -1597,7 +1667,13 @@ export function DevelopScreen({
 
           <div className="liquid-glass editor-panel develop-unified-tray">
             <div className="develop-value">
-              <label htmlFor="develop-adjustment">{label}</label>
+              <label htmlFor="develop-adjustment">
+                {colorPanel === "split"
+                  ? `Split Tone · ${splitZone === "shadow" ? "Shadows" : "Highlights"}`
+                  : colorPanel === "hsl"
+                    ? `Color Mix · ${activeHslSpec.label}`
+                    : label}
+              </label>
               <div className="develop-value-meta">
                 <div className="develop-history-btns" role="group" aria-label="Edit history">
                   <button
@@ -1618,8 +1694,65 @@ export function DevelopScreen({
                   >
                     <Redo2 size={13} aria-hidden="true" />
                   </button>
+                  {onCopyRecipe && (
+                    <button
+                      type="button"
+                      className="develop-history-btn"
+                      aria-label="Copy recipe"
+                      title="Copy look"
+                      onClick={() => {
+                        onCopyRecipe(recipe);
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      <Copy size={12} aria-hidden="true" />
+                    </button>
+                  )}
+                  {copiedRecipe && (
+                    <button
+                      type="button"
+                      className="develop-history-btn is-paste"
+                      aria-label="Paste copied recipe"
+                      title="Paste look"
+                      onClick={pasteCopiedLook}
+                    >
+                      <ClipboardPaste size={12} aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
-                {currentToolValue !== currentToolDefault ? (
+                {colorPanel === "split" ? (
+                  hasActiveSplit ? (
+                    <button
+                      type="button"
+                      aria-label="Reset Split Tone"
+                      className="develop-reset-btn"
+                      onClick={() => {
+                        setOriginal(false);
+                        resetSplitTone();
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      <RotateCcw size={12} />
+                      <span>Reset</span>
+                    </button>
+                  ) : null
+                ) : colorPanel === "hsl" ? (
+                  activeHslBandModified ? (
+                    <button
+                      type="button"
+                      aria-label={`Reset ${activeHslSpec.label}`}
+                      className="develop-reset-btn"
+                      onClick={() => {
+                        setOriginal(false);
+                        resetHslBand(hslBand);
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      <RotateCcw size={12} />
+                      <span>Reset</span>
+                    </button>
+                  ) : null
+                ) : currentToolValue !== currentToolDefault ? (
                   <button
                     type="button"
                     aria-label={`Reset ${label}`}
@@ -1644,10 +1777,163 @@ export function DevelopScreen({
                     <span>Reset all</span>
                   </button>
                 ) : null}
-                <output htmlFor="develop-adjustment">{formatToolValue(activeToolSpec, currentToolValue)}</output>
+                <output htmlFor="develop-adjustment">
+                  {colorPanel === "split"
+                    ? `${Math.round(activeSplitAmount)}%`
+                    : colorPanel === "hsl"
+                      ? (activeHslValue > 0 ? `+${activeHslValue}` : String(activeHslValue))
+                      : formatToolValue(activeToolSpec, currentToolValue)}
+                </output>
               </div>
             </div>
 
+            {colorPanel === "split" ? (
+              <div className="develop-grade-panel">
+                <div className="develop-grade-row">
+                  <div className="develop-grade-seg" role="group" aria-label="Split tone zone">
+                    <button
+                      type="button"
+                      aria-pressed={splitZone === "shadow"}
+                      onClick={() => { setSplitZone("shadow"); void triggerSelectionHaptic(); }}
+                    >
+                      Shadows
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={splitZone === "highlight"}
+                      onClick={() => { setSplitZone("highlight"); void triggerSelectionHaptic(); }}
+                    >
+                      Highlights
+                    </button>
+                  </div>
+                  <div className="develop-grade-swatches" role="group" aria-label="Split tone swatches">
+                    {SPLIT_TONE_SWATCHES.map((sw) => {
+                      const active = Math.abs(activeSplitHue - sw.hue) <= 8 && activeSplitAmount > 0;
+                      return (
+                        <button
+                          key={sw.label}
+                          type="button"
+                          className="develop-swatch-dot"
+                          aria-label={sw.label}
+                          aria-pressed={active}
+                          style={{ "--dot-color": sw.color } as React.CSSProperties}
+                          onClick={() => {
+                            setOriginal(false);
+                            const nextAmt = activeSplitAmount > 0 ? activeSplitAmount : 32;
+                            updateSplitTone(
+                              splitZone === "shadow"
+                                ? { shadowHue: sw.hue, shadowAmount: nextAmt }
+                                : { highlightHue: sw.hue, highlightAmount: nextAmt },
+                            );
+                            void triggerSelectionHaptic();
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="develop-grade-sliders">
+                  <input
+                    aria-label={`${splitZone === "shadow" ? "Shadow" : "Highlight"} hue`}
+                    className="develop-hue-range"
+                    type="range"
+                    min="0"
+                    max="360"
+                    value={Math.round(activeSplitHue)}
+                    onChange={(event) => {
+                      const hue = Number(event.target.value);
+                      setOriginal(false);
+                      updateSplitTone(
+                        splitZone === "shadow"
+                          ? { shadowHue: hue, shadowAmount: activeSplitAmount > 0 ? activeSplitAmount : 28 }
+                          : { highlightHue: hue, highlightAmount: activeSplitAmount > 0 ? activeSplitAmount : 28 },
+                      );
+                    }}
+                  />
+                  <input
+                    id="develop-adjustment"
+                    aria-label={`${splitZone === "shadow" ? "Shadow" : "Highlight"} amount`}
+                    className="develop-range"
+                    type="range"
+                    min="0"
+                    max="100"
+                    value={Math.round(activeSplitAmount)}
+                    onChange={(event) => {
+                      const amt = Number(event.target.value);
+                      setOriginal(false);
+                      updateSplitTone(splitZone === "shadow" ? { shadowAmount: amt } : { highlightAmount: amt });
+                    }}
+                  />
+                </div>
+              </div>
+            ) : colorPanel === "hsl" ? (
+              <div className="develop-grade-panel">
+                <div className="develop-grade-row">
+                  <div className="develop-hsl-dots" role="group" aria-label="Color band">
+                    {HSL_BANDS.map((band) => {
+                      const adj = recipe.hsl?.[band.id];
+                      const mod = Boolean(adj && (Math.abs(adj.hue ?? 0) > 0.5 || Math.abs(adj.sat ?? 0) > 0.5 || Math.abs(adj.lum ?? 0) > 0.5));
+                      return (
+                        <button
+                          key={band.id}
+                          type="button"
+                          className="develop-swatch-dot"
+                          aria-label={band.label}
+                          aria-pressed={hslBand === band.id}
+                          data-modified={mod ? "" : undefined}
+                          style={{ "--dot-color": band.swatch } as React.CSSProperties}
+                          onClick={() => { setHslBand(band.id); void triggerSelectionHaptic(); }}
+                        />
+                      );
+                    })}
+                  </div>
+                  <div className="develop-grade-seg" role="group" aria-label="HSL channel">
+                    {(["hue", "sat", "lum"] as const).map((ch) => (
+                      <button
+                        key={ch}
+                        type="button"
+                        aria-pressed={hslChannel === ch}
+                        data-modified={Math.abs(activeHslAdj[ch] ?? 0) > 0.5 ? "" : undefined}
+                        onClick={() => { setHslChannel(ch); void triggerSelectionHaptic(); }}
+                      >
+                        {ch === "hue" ? "Hue" : ch === "sat" ? "Sat" : "Lum"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="develop-ticks">
+                  <input
+                    id="develop-adjustment"
+                    className="develop-range"
+                    type="range"
+                    min="-100"
+                    max="100"
+                    value={activeHslValue}
+                    onDoubleClick={() => {
+                      setOriginal(false);
+                      updateHslBand(hslBand, hslChannel, 0);
+                      void triggerSelectionHaptic();
+                    }}
+                    onChange={(event) => {
+                      const val = Number(event.target.value);
+                      const crossedZero =
+                        (activeHslValue !== 0 && val === 0) ||
+                        (activeHslValue < 0 && val > 0) ||
+                        (activeHslValue > 0 && val < 0);
+                      if (crossedZero) {
+                        void triggerMechanicalDetent(0.85);
+                        playDialTick();
+                      } else if (Math.floor(val / 8) !== Math.floor(activeHslValue / 8)) {
+                        void triggerMechanicalDetent(0.32);
+                        playDialTick();
+                      }
+                      setOriginal(false);
+                      updateHslBand(hslBand, hslChannel, val);
+                    }}
+                  />
+                </div>
+              </div>
+            ) : (
             <div className="develop-ticks">
               <input
                 id="develop-adjustment"
@@ -1691,6 +1977,7 @@ export function DevelopScreen({
                 }}
               />
             </div>
+            )}
 
             <div className="develop-param-strip" role="group" aria-label="Film adjustments">
               {visibleTools
@@ -1701,13 +1988,37 @@ export function DevelopScreen({
                     type="button"
                     className="develop-param-chip"
                     aria-label={fullLabel}
-                    aria-pressed={tool === id}
+                    aria-pressed={colorPanel === null && tool === id}
                     data-modified={getToolValue(id) !== getToolDefault(id) ? "" : undefined}
-                    onClick={() => { setTool(id); setOriginal(false); void triggerSelectionHaptic(); }}
+                    onClick={() => { setColorPanel(null); setTool(id); setOriginal(false); void triggerSelectionHaptic(); }}
                   >
                     <span>{shortLabel}</span>
                   </button>
                 ))}
+              {toolGroup === "Color" && (
+                <>
+                  <button
+                    type="button"
+                    className="develop-param-chip"
+                    aria-label="Split Tone"
+                    aria-pressed={colorPanel === "split"}
+                    data-modified={hasActiveSplit ? "" : undefined}
+                    onClick={() => { setColorPanel("split"); setOriginal(false); void triggerSelectionHaptic(); }}
+                  >
+                    <span>Split</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="develop-param-chip"
+                    aria-label="HSL Color Mix"
+                    aria-pressed={colorPanel === "hsl"}
+                    data-modified={hasActiveHslVal ? "" : undefined}
+                    onClick={() => { setColorPanel("hsl"); setOriginal(false); void triggerSelectionHaptic(); }}
+                  >
+                    <span>HSL</span>
+                  </button>
+                </>
+              )}
               {toolGroup === "Effects" && (
                 <button
                   type="button"
@@ -1728,6 +2039,7 @@ export function DevelopScreen({
                 const groupTools = visibleTools.filter((item) => item.group === group);
                 const hasModified =
                   groupTools.some((item) => getToolValue(item.id) !== getToolDefault(item.id)) ||
+                  (group === "Color" && (hasActiveSplit || hasActiveHslVal)) ||
                   (group === "Effects" && hasActiveOptics);
                 return (
                   <button
@@ -1737,6 +2049,7 @@ export function DevelopScreen({
                     data-active-layer={hasModified ? "" : undefined}
                     onClick={() => {
                       setToolGroup(group);
+                      if (group !== "Color") setColorPanel(null);
                       if (!groupTools.some((item) => item.id === tool) && groupTools[0]) {
                         setTool(groupTools[0].id);
                       }

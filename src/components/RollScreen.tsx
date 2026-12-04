@@ -350,6 +350,19 @@ export function RollScreen({
           ) : (
             <>
               <button type="button" className={`${glass} liquid-circle`} onClick={() => setOptions(true)} aria-haspopup="dialog" aria-label="Roll options"><ArrowDownUp size={18} strokeWidth={1.7} /></button>
+              {showPhotos && photos.length > 0 && copiedRecipe && (
+                <button
+                  type="button"
+                  className={`${glass} liquid-pill`}
+                  aria-label={`Paste copied look to all ${photos.length} photos`}
+                  onClick={() => {
+                    onPasteRecipe(photos.map((p) => p.id));
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <ClipboardPaste size={14} strokeWidth={1.8} /> Paste All
+                </button>
+              )}
               {((showPhotos && photos.length > 0) || (!showPhotos && posters.length > 0)) && (
                 <button type="button" className={`${glass} liquid-pill`} onClick={() => setSelecting(true)}>Select</button>
               )}

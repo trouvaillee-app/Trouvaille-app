@@ -43,7 +43,7 @@ export interface CameraFrameSpec {
   title: string;
   subtitle: string;
   description: string;
-  category: Exclude<TemplateCategory, "all">;
+  category: Exclude<TemplateCategory, "all" | "picks">;
   count: number;
   minPhotos?: number;
   maxPhotos?: number;
@@ -62,12 +62,46 @@ export interface CameraFrameSpec {
 
 export const TEMPLATE_CATEGORIES: readonly { id: TemplateCategory; label: string }[] = [
   { id: "all", label: "All" },
+  { id: "picks", label: "Editorial Picks" },
   { id: "film", label: "Film" },
   { id: "cinema", label: "Cinema" },
   { id: "editorial", label: "Editorial" },
   { id: "strip", label: "Strip" },
   { id: "archive", label: "Archive" },
 ];
+
+export const EDITORIAL_PICK_PRESET_IDS: readonly CameraFramePreset[] = [
+  "sprocket-135",
+  "cinema-review",
+  "swatch-card",
+  "spiral-journal",
+  "editorial-letter",
+  "polaroid-stack",
+  "magazine-spread",
+  "knockout-poster",
+  "photobooth-4",
+  "film-roll-4",
+  "cinema-triptych",
+  "grid-15",
+  "calendar-recap",
+];
+
+let editorialPickCache: readonly CameraFrameSpec[] | null = null;
+
+export function getEditorialPickPresets(): readonly CameraFrameSpec[] {
+  if (editorialPickCache) return editorialPickCache;
+  const byId = new Map(CAMERA_FRAME_PRESETS.map((item) => [item.id, item]));
+  editorialPickCache = EDITORIAL_PICK_PRESET_IDS
+    .map((id) => byId.get(id))
+    .filter((item): item is CameraFrameSpec => Boolean(item));
+  return editorialPickCache;
+}
+
+export function getTemplatesForCategory(category: TemplateCategory): readonly CameraFrameSpec[] {
+  if (category === "all") return CAMERA_FRAME_PRESETS;
+  if (category === "picks") return getEditorialPickPresets();
+  return CAMERA_FRAME_PRESETS.filter((item) => item.category === category);
+}
 
 export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
   {

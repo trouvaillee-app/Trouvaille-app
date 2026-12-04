@@ -1,6 +1,6 @@
 import { Check } from "lucide-react";
 import type { CameraFramePreset, TemplateCategory } from "@/types";
-import { CAMERA_FRAME_PRESETS } from "@/lib/framePresets";
+import { getTemplatesForCategory } from "@/lib/framePresets";
 import { RealTemplatePreview } from "./RealTemplatePreview";
 
 export function CameraFrameCards({
@@ -12,9 +12,7 @@ export function CameraFrameCards({
   category?: TemplateCategory;
   onSelect: (preset: CameraFramePreset) => void;
 }) {
-  const visible = category === "all"
-    ? CAMERA_FRAME_PRESETS
-    : CAMERA_FRAME_PRESETS.filter((item) => item.category === category);
+  const visible = getTemplatesForCategory(category);
 
   return (
     <div className="camera-frame-cards" role="group" aria-label="Frame presets">

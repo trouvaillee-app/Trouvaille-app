@@ -1201,9 +1201,10 @@ export default function App() {
             onOpenPro={openPro}
             getExportAccess={getExportAccess}
             onCommitExport={commitExport}
+            copiedRecipe={copiedRecipe}
             onCopyRecipe={(rec) => {
               setCopiedRecipe(rec);
-              setNotice("Look copied. Paste onto multiple photos in Roll.");
+              setNotice("Look copied. Paste in Develop or onto multiple photos in Roll.");
             }}
             onUpdateRecipe={handleUpdateActiveRecipe}
             onUpdateVideoMeta={handleUpdateActiveVideoMeta}

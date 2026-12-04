@@ -19,6 +19,7 @@ import type {
   VideoMediaMeta,
 } from "@/types";
 import { createDefaultRecipe } from "./filmStocks";
+import { cloneColorGrade } from "./colorGrade";
 import { STUDIO_ROLL_PHOTOS } from "./samplePhotos";
 import { deleteStoredVideo } from "./videoStorage";
 
@@ -1104,9 +1105,12 @@ export function applyRecipeToPhotos(
 ): AppStorageState {
   if (photoIds.length === 0) return state;
   const targets = new Set(photoIds);
+  const clonedGrade = cloneColorGrade(recipe);
   const template: RecipeValues = {
     ...recipe,
     optics: recipe.optics ? { ...recipe.optics } : undefined,
+    splitTone: clonedGrade.splitTone,
+    hsl: clonedGrade.hsl,
     crop: undefined, // Keep each photo's own crop/straighten untouched during batch paste
     autoTone: undefined,
   };

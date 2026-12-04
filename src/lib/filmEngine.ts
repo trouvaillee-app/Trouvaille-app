@@ -7,6 +7,7 @@ import { DEFAULT_OPTICS_INTENSITY, type FilmOptics } from "./filmOptics";
 import { drawFilmOptics, type OpticsFrame } from "./filmOpticsRenderer";
 import { CUBE_SIZE, getPrintLut, getV3PrintLut, getV3PrintLutFloat, getV3PrintLutHalfFloat, samplePrintLut, samplePrintLutFloat, V3_EXPORT_LUT_SIZE, V3_LUT_SIZE } from "./printLut";
 import { decodeCustomLut } from "./cubeLutParser";
+import { applyColorGradeRgb, colorGradeCacheKey, hasCustomColorGrade } from "./colorGrade";
 import { getFlashExposureGain, getFlashHighlightChroma, XENON_COMPACT_FALLOFF_EV, XENON_DEFAULT_FALLOFF_EV } from "./flashGrade";
 import { makePrintLightField, finishPrintPixel, PRINT_SHADER } from "./printFinish";
 import { agxToneMapRGB, linearToSrgbChannel, srgbToLinearChannel } from "./shaders/agxToneMap";
@@ -187,6 +188,13 @@ export function computeFilmPixelTransform(
         sg = outFloat[1];
         sb = outFloat[2];
       }
+    }
+
+    if (hasCustomColorGrade(recipe)) {
+      const [gr, gg, gb] = applyColorGradeRgb(sr, sg, sb, recipe.hsl, recipe.splitTone);
+      sr = gr;
+      sg = gg;
+      sb = gb;
     }
 
     const userSat = ((recipe.color - 50) / 50) * 0.48;
@@ -774,6 +782,7 @@ export function renderFilmFrameToCanvas(
     hasV3Sliders ||
     hasCustomLut ||
     Boolean(recipe.flashFired) ||
+    hasCustomColorGrade(recipe) ||
     autoToneActive ||
     Boolean(options.subjectMask) ||
     Boolean(recipe.optics?.leak || recipe.optics?.flare || recipe.optics?.lens);
@@ -989,10 +998,11 @@ export function renderFilmFrameToCanvas(
 
     const custom = recipe.customLutData ? decodeCustomLut(recipe.customLutData) : undefined;
     const desiredLutSize = options.originalResolution && !custom ? V3_EXPORT_LUT_SIZE : V3_LUT_SIZE;
+    const gradedLut = getGradedFloatLut(recipe, stockSpec, linear, custom);
     const lut33 = custom?.lut33 ?? (!linear ? getV3PrintLut(recipe, stockSpec) : undefined);
-    const lutFloat = custom?.floatLut;
-    const lutHalf = !custom && !linear ? getV3PrintLutHalfFloat(recipe, stockSpec, desiredLutSize) : undefined;
-    const lutSize = custom ? custom.size : desiredLutSize;
+    const lutFloat = gradedLut ?? custom?.floatLut;
+    const lutHalf = !gradedLut && !custom && !linear ? getV3PrintLutHalfFloat(recipe, stockSpec, desiredLutSize) : undefined;
+    const lutSize = gradedLut ? V3_LUT_SIZE : (custom ? custom.size : desiredLutSize);
     const opticsAlpha = clamp01((recipe.opticsIntensity ?? DEFAULT_OPTICS_INTENSITY) / 100);
     const leakMode = mapLeakIdToGpuMode(recipe.optics?.leak);
     const flareMode = mapFlareIdToGpuMode(recipe.optics?.flare);
@@ -1054,7 +1064,7 @@ export function renderFilmFrameToCanvas(
       lutFloat,
       lutHalf,
       lutSize,
-      useLut: !linear,
+      useLut: !linear || Boolean(gradedLut),
       agxPunch: linear ? 0 : (stockSpec.agxPunch ?? 0.30),
       whitePoint,
       exposure: exposureEV,
@@ -1359,6 +1369,7 @@ export function bakeNativePreviewLook(recipe: RecipeValues): {
   const contrastAmt = userContrast * 0.9;
   const fade = clamp01(recipe.fade / 100) * 0.17;
   const hasFade = fade > 0.001;
+  const hasCustomGrade = hasCustomColorGrade(recipe);
   const lookMix = typeof recipe.lookIntensity === "number" ? clamp01(recipe.lookIntensity / 100) : 1;
 
   const size = 33;
@@ -1393,6 +1404,13 @@ export function bakeNativePreviewLook(recipe: RecipeValues): {
           sr = sampled[0];
           sg = sampled[1];
           sb = sampled[2];
+        }
+
+        if (hasCustomGrade) {
+          const [gr, gg, gb] = applyColorGradeRgb(sr, sg, sb, recipe.hsl, recipe.splitTone);
+          sr = gr;
+          sg = gg;
+          sb = gb;
         }
 
         if (hasSat) {
@@ -1530,7 +1548,74 @@ function hasNonNeutralColorOrEffects(recipe: RecipeValues): boolean {
   if (recipe.vibrance !== undefined && recipe.vibrance > 0.001) return true;
   if (recipe.sharpen !== undefined && recipe.sharpen > 0.001) return true;
   if (recipe.skinFinish !== undefined && recipe.skinFinish > 0.001) return true;
+  if (hasCustomColorGrade(recipe)) return true;
   return false;
+}
+
+const gradedFloatLutCache = new Map<string, Float32Array>();
+
+function getGradedFloatLut(
+  recipe: RecipeValues,
+  stockSpec: FilmStockSpec,
+  linear: boolean,
+  custom?: { floatLut: Float32Array; size: number },
+): Float32Array | undefined {
+  const gradeKey = colorGradeCacheKey(recipe.hsl, recipe.splitTone);
+  if (!gradeKey) return undefined;
+  const key = [
+    linear ? "orig" : stockSpec.id,
+    recipe.mood ?? "",
+    recipe.tone ?? "",
+    recipe.dualMix ?? 100,
+    custom ? `c:${recipe.customLutName ?? "lut"}:${custom.size}` : "std",
+    gradeKey,
+  ].join("|");
+  const cached = gradedFloatLutCache.get(key);
+  if (cached) return cached;
+
+  const size = V3_LUT_SIZE;
+  const baseFloat = custom?.floatLut ?? (!linear ? getV3PrintLutFloat(recipe, stockSpec, size) : undefined);
+  const baseSize = custom ? custom.size : size;
+  const out = new Float32Array(size * size * size * 4);
+  const last = size - 1;
+  const tmp = [0, 0, 0];
+
+  for (let b = 0; b <= last; b++) {
+    const bn = b / last;
+    for (let g = 0; g <= last; g++) {
+      const gn = g / last;
+      for (let r = 0; r <= last; r++) {
+        const rn = r / last;
+        let sr = rn;
+        let sg = gn;
+        let sb = bn;
+        if (baseFloat) {
+          if (baseSize === size) {
+            const idx = ((b * size + g) * size + r) * 4;
+            sr = baseFloat[idx];
+            sg = baseFloat[idx + 1];
+            sb = baseFloat[idx + 2];
+          } else {
+            samplePrintLutFloat(baseFloat, baseSize, rn, gn, bn, tmp);
+            sr = tmp[0];
+            sg = tmp[1];
+            sb = tmp[2];
+          }
+        }
+        const [gr, gg, gb] = applyColorGradeRgb(sr, sg, sb, recipe.hsl, recipe.splitTone);
+        const at = ((b * size + g) * size + r) * 4;
+        out[at] = gr;
+        out[at + 1] = gg;
+        out[at + 2] = gb;
+        out[at + 3] = 1.0;
+      }
+    }
+  }
+  if (gradedFloatLutCache.size >= 16) {
+    gradedFloatLutCache.delete(gradedFloatLutCache.keys().next().value!);
+  }
+  gradedFloatLutCache.set(key, out);
+  return out;
 }
 
 function hasNonIdentityGeometry(recipe: RecipeValues, options?: PureOriginalCheckOptions): boolean {
@@ -1720,6 +1805,7 @@ export function bakeNativeExportPayload(
   const fade = clamp01((recipe.fade ?? 0) / 100) * 0.17;
   const hasFade = fade > 0.001;
   const applyFlashGrade = !linear && Boolean(recipe.flashFired);
+  const hasCustomGrade = hasCustomColorGrade(recipe);
 
   const ss = (e0: number, e1: number, x: number) => {
     const t = clamp01((x - e0) / (e1 - e0));
@@ -1804,6 +1890,13 @@ export function bakeNativeExportPayload(
           sr = sampled[0];
           sg = sampled[1];
           sb = sampled[2];
+        }
+
+        if (hasCustomGrade) {
+          const [gr, gg, gb] = applyColorGradeRgb(sr, sg, sb, recipe.hsl, recipe.splitTone);
+          sr = gr;
+          sg = gg;
+          sb = gb;
         }
 
         if (hasSat) {

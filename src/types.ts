@@ -226,6 +226,21 @@ export interface FilmStockSpec {
   detail?: number; // 0..1 Engine v3.5 edge-aware micro-detail / clarity (skin attenuated)
 }
 
+export type HslBandId = "red" | "orange" | "yellow" | "green" | "blue" | "purple";
+
+export interface HslBandAdjustment {
+  hue?: number; // -100..100 (0 neutral)
+  sat?: number; // -100..100 (0 neutral)
+  lum?: number; // -100..100 (0 neutral)
+}
+
+export interface SplitToneValues {
+  shadowHue?: number;       // 0..360 deg
+  shadowAmount?: number;    // 0..100
+  highlightHue?: number;    // 0..360 deg
+  highlightAmount?: number; // 0..100
+}
+
 export interface RecipeValues extends DateStampSettings {
   stock: FilmStockId;
   base?: "original";
@@ -254,6 +269,8 @@ export interface RecipeValues extends DateStampSettings {
   dualMix?: number; // 0..100 secondary layer blend when dualPreset is active
   lookIntensity?: number; // 0..100 overall film grade blend with ungraded photo (default 100)
   skinFinish?: number; // 0..100 subtle edge-preserving skin smoothing when subject mask is present
+  splitTone?: SplitToneValues;
+  hsl?: Partial<Record<HslBandId, HslBandAdjustment>>;
   flashFired?: boolean;
   autoTone?: AutoTone;
   /** Non-destructive toggle for Smart Scene-Aware Light (defaults to true when autoTone is present). */
@@ -429,7 +446,7 @@ export type CameraFramePreset =
   | "taped-polaroid"
   | "vinyl-sleeve";
 
-export type TemplateCategory = "all" | "film" | "cinema" | "editorial" | "strip" | "archive";
+export type TemplateCategory = "all" | "picks" | "film" | "cinema" | "editorial" | "strip" | "archive";
 
 export type ComposeLayout = "poster" | "strip" | "diptych" | "contact" | CameraFramePreset;
 export type PosterAspect = "3:2" | "1:1" | "3:4" | "4:5" | "9:16" | "2.39:1";
