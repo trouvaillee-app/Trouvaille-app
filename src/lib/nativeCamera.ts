@@ -119,6 +119,7 @@ export interface NativePhotoExportOptions {
   grain?: number;
   vignette?: number;
   preGrainSoften?: number;
+  organicClarity?: number;
   smartLight?: boolean;
   smartLightScale?: number;
   flashFired?: boolean;
@@ -210,6 +211,7 @@ export interface NativePreviewLookPayload {
   bloom?: number;
   grain?: number;
   preGrainSoften?: number;
+  organicClarity?: number;
   smartLightEnabled?: boolean;
   smartLightScale?: number;
 }

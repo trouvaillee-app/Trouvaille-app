@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeAutoTone, getSmartLightScale } from "@/lib/autoTone";
+import { computeAutoTone, getSmartEvCap, getSmartLightScale } from "@/lib/autoTone";
 import { computeFilmPixelTransform } from "@/lib/filmEngine";
 import { createDefaultRecipe, getFilmStock } from "@/lib/filmStocks";
 
@@ -216,8 +216,61 @@ describe("computeAutoTone", () => {
     expect(wellTone.smartShadow).toBe(0);
     expect(wellTone.sceneProfile).toBe("normal");
 
-    // Stock scaling: monochrome & high-punch stocks attenuate smartShadow cleanly
+    // Stock scaling: Dramatic, deep Cinema, and monochrome attenuate smartShadow cleanly
+    expect(getSmartLightScale(getFilmStock("dramatic-neutral"))).toBe(0.42);
+    expect(getSmartLightScale(getFilmStock("cine-2383"))).toBe(0.62);
+    expect(getSmartLightScale(getFilmStock("teal-200"))).toBe(0.62);
     expect(getSmartLightScale(getFilmStock("noir-800"))).toBeLessThan(0.85);
     expect(getSmartLightScale(getFilmStock("portra-atelier"))).toBe(1);
+    expect(getSmartEvCap(getFilmStock("dramatic-neutral"))).toBe(0.24);
+    expect(getSmartEvCap(getFilmStock("portra-atelier"))).toBe(0.60);
+  });
+
+  it("delivers Editorial Auto Darkroom v3: neutral-biased Auto WB, harsh-sun highlight recovery, and overcast flat-midtone contrast", () => {
+    const w = 64;
+    const h = 64;
+
+    // 1. Warm indoor tungsten cast on neutral walls -> negative wbTemp (~60% pull, within ±0.22)
+    const warmIndoor = makeSolidBuffer(w, h, 155, 134, 108);
+    const wbTone = computeAutoTone(warmIndoor, w, h, { flashFired: false, frontCamera: false });
+    expect(wbTone.wbTemp!).toBeLessThan(-0.08);
+    expect(wbTone.wbTemp!).toBeGreaterThanOrEqual(-0.22);
+
+    // Explicit manual user temp slider overrides Auto WB cleanly
+    const stock = getFilmStock("portra-atelier");
+    const base = { ...createDefaultRecipe("portra-atelier", false), grain: 0, vignette: 0, autoTone: wbTone, autoToneEnabled: true };
+    const autoApplied = computeFilmPixelTransform(155, 134, 108, 0.5, 0.5, base, stock, 1, false);
+    const manualTemp = computeFilmPixelTransform(155, 134, 108, 0.5, 0.5, { ...base, temp: 51 }, stock, 1, false);
+    expect(autoApplied[0] - autoApplied[2]).toBeLessThan(manualTemp[0] - manualTemp[2]); // Auto WB cooled warm cast more than manual temp=51
+    const autoGrey = computeFilmPixelTransform(128, 128, 128, 0.5, 0.5, base, stock, 1, false);
+    const manualGrey = computeFilmPixelTransform(128, 128, 128, 0.5, 0.5, { ...base, temp: 51 }, stock, 1, false);
+    expect(autoGrey[2]).toBeGreaterThan(manualGrey[2]);
+
+    // 2. Harsh midday sun: 25% clipped white sky/buildings + dark shadows -> strong smartHighlight recovery & shadow support
+    const harsh = makeSolidBuffer(w, h, 26, 26, 26);
+    for (let y = 0; y < Math.floor(h * 0.25); y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        harsh[idx] = 254;
+        harsh[idx + 1] = 254;
+        harsh[idx + 2] = 254;
+      }
+    }
+    const harshTone = computeAutoTone(harsh, w, h, { flashFired: false, frontCamera: false });
+    expect(harshTone.smartHighlight!).toBeLessThan(-0.55);
+    expect(harshTone.smartShadow!).toBeGreaterThan(0.4);
+
+    // 3. Flat overcast scene (compressed midtones around 105..140) -> gentle positive autoContrast polish
+    const flat = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      const v = i % 2 === 0 ? 105 : 138;
+      flat[i * 4] = v;
+      flat[i * 4 + 1] = v;
+      flat[i * 4 + 2] = v;
+      flat[i * 4 + 3] = 255;
+    }
+    const flatTone = computeAutoTone(flat, w, h, { flashFired: false, frontCamera: false });
+    expect(flatTone.autoContrast!).toBeGreaterThan(0.08);
+    expect(flatTone.autoContrast!).toBeLessThanOrEqual(0.22);
   });
 });

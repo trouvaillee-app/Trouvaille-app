@@ -1,4 +1,4 @@
-import type { AutoTone, FilmStockSpec, SmartSceneProfile } from "@/types";
+import type { AutoTone, FilmStockId, FilmStockSpec, SmartSceneProfile } from "@/types";
 import { srgbDecode } from "./filmLab";
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
@@ -19,14 +19,36 @@ export interface AutoToneOptions {
 }
 
 /**
- * Scales Smart Scene-Aware shadow-toe lift per film stock so monochrome & high-punch stocks
- * preserve intentional noir contrast while normal negative stocks get full backlit latitude rescue.
+ * Scales Smart Scene-Aware shadow-toe lift per film stock so Dramatic, deep Cinema, and monochrome
+ * stocks preserve intentional shadow depth while daylight negative stocks get full backlit rescue.
  * Shared across WebGL2 (`filmEngine.ts`) and native iOS Metal (`setNativePreviewLook`).
  */
-export function getSmartLightScale(stock: Pick<FilmStockSpec, "monochrome" | "agxPunch">): number {
-  if (stock.monochrome) return 0.78;
-  if ((stock.agxPunch ?? 0) >= 0.45) return 0.80;
+export function getSmartLightScale(
+  stock: Pick<FilmStockSpec, "monochrome" | "agxPunch"> & { id?: FilmStockId },
+): number {
+  if (
+    stock.id === "dramatic-neutral" ||
+    stock.id === "dramatic-warm" ||
+    stock.id === "dramatic-cool"
+  ) {
+    return 0.42;
+  }
+  if (stock.id === "cine-2383" || stock.id === "teal-200") return 0.62;
+  if (stock.monochrome) return 0.70;
+  if ((stock.agxPunch ?? 0) >= 0.45) return 0.75;
   return 1.0;
+}
+
+/** Caps positive Smart EV lift on Dramatic stocks so moody indoor/dusk tones stay grounded. */
+export function getSmartEvCap(stock: { id?: FilmStockId }): number {
+  if (
+    stock.id === "dramatic-neutral" ||
+    stock.id === "dramatic-warm" ||
+    stock.id === "dramatic-cool"
+  ) {
+    return 0.24;
+  }
+  return 0.60;
 }
 
 /**
@@ -58,6 +80,9 @@ export function computeAutoTone(
       smartShadow: 0,
       smartHighlight: 0,
       localContrast: 0,
+      wbTemp: 0,
+      wbTint: 0,
+      autoContrast: 0,
       sceneProfile: "normal",
       version: 2,
     };
@@ -79,6 +104,11 @@ export function computeAutoTone(
   let linSum = 0;
   let clipSum = 0;
   let satSum = 0;
+  let hiClipCount = 0;
+  let wbRSum = 0;
+  let wbGSum = 0;
+  let wbBSum = 0;
+  let wbW = 0;
 
   for (let y = 0; y < h; y++) {
     const ny = (y + 0.5) / h;
@@ -92,12 +122,29 @@ export function computeAutoTone(
       const g = rgba[idx + 1] / 255;
       const b = rgba[idx + 2] / 255;
 
-      const linL = 0.2126 * srgbDecode(r) + 0.7152 * srgbDecode(g) + 0.0722 * srgbDecode(b);
+      const linR = srgbDecode(r);
+      const linG = srgbDecode(g);
+      const linB = srgbDecode(b);
+      const linL = 0.2126 * linR + 0.7152 * linG + 0.0722 * linB;
       lins[i] = linL;
+      const maxLin = linR > linG ? (linR > linB ? linR : linB) : linG > linB ? linG : linB;
+      if (maxLin > 0.88) hiClipCount++;
 
       const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
       const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
       const sat = maxC - minC;
+
+      // Neutral-biased midtone sampling for gentle ~60% Auto WB (ignores saturated neon/sunset accents & clipped highlights)
+      if (!opts.flashFired && linL >= 0.05 && linL <= 0.82 && maxC > 1e-4) {
+        const srgbRelSat = sat / maxC;
+        if (srgbRelSat < 0.42) {
+          const wt = (1 - srgbRelSat / 0.42) * smoothstep(0.05, 0.16, linL);
+          wbRSum += linR * wt;
+          wbGSum += linG * wt;
+          wbBSum += linB * wt;
+          wbW += wt;
+        }
+      }
 
       const nx = (x + 0.5) / w;
       const dx = nx - 0.5;
@@ -122,7 +169,9 @@ export function computeAutoTone(
   const sorted = Float32Array.from(lins).sort();
   const pct = (p: number) => sorted[Math.min(totalPixels - 1, Math.floor(totalPixels * p))];
   const p05 = pct(0.05);
+  const p25 = pct(0.25);
   const p50 = pct(0.50);
+  const p75 = pct(0.75);
   const p95 = pct(0.95);
   const p99 = pct(0.99);
 
@@ -151,6 +200,9 @@ export function computeAutoTone(
   let smartShadow = 0;
   let smartHighlight = 0;
   let localContrast = 0;
+  let wbTemp = 0;
+  let wbTint = 0;
+  let autoContrast = 0;
   let sceneProfile: SmartSceneProfile = "normal";
 
   if (opts.flashFired) {
@@ -163,6 +215,19 @@ export function computeAutoTone(
     vibrance = clamp(0.12 + Math.max(0, 0.22 - satMean) * 0.45, 0.12, 0.22);
     sceneProfile = "flash";
   } else {
+    // 1. Gentle neutral-biased Auto White Balance (~60% indoor cast neutralization, mood-safe)
+    if (wbW > totalPixels * 0.04) {
+      const mr = wbRSum / wbW;
+      const mg = wbGSum / wbW;
+      const mb = wbBSum / wbW;
+      const logRB = Math.log2(Math.max(mr, 1e-4) / Math.max(mb, 1e-4));
+      const logG = Math.log2(Math.max(mg, 1e-4) / Math.max(Math.sqrt(mr * mb), 1e-4));
+      const rawTemp = -logRB * 0.28;
+      const rawTint = logG * 0.25;
+      if (Math.abs(rawTemp) > 0.03) wbTemp = clamp(rawTemp, -0.22, 0.22);
+      if (Math.abs(rawTint) > 0.025) wbTint = clamp(rawTint, -0.14, 0.14);
+    }
+
     const lowLight = smoothstep(0.14, 0.025, p50);
     const backlit = smoothstep(0.12, 0.032, p50) * smoothstep(0.42, 0.68, p95);
     // Chiaroscuro guard: if the foreground subject already has well-lit highlights (e.g. bright white shirt/lit cheek > 0.22-0.45),
@@ -171,9 +236,20 @@ export function computeAutoTone(
     const subjectDark = smoothstep(0.11, 0.032, keySubj) * chiaroscuroGuard;
     const nightDark = lowLight * (1 - smoothstep(0.28, 0.55, p95));
 
+    // 2. Dynamic highlight recovery on harsh direct sunlight & bright overcast skies
+    const clipRatio = hiClipCount / totalPixels;
+    const harshSun = smoothstep(0.52, 0.85, p95) * smoothstep(0.015, 0.14, clipRatio);
+    const brightSky = smoothstep(0.62, 0.86, p95) * (1 - harshSun);
     const clipPull = clamp((clip - 0.01) * 5, 0, 0.45);
-    smartHighlight = -clamp(backlit * 0.42 + smoothstep(0.76, 0.94, p99) * 0.25 + clipPull, 0, 0.55);
+    const legacyHi = backlit * 0.42 + smoothstep(0.76, 0.94, p99) * 0.25 + clipPull;
+    const dynamicHi = harshSun * 0.65 + brightSky * 0.24 + smoothstep(0.72, 0.94, p99) * 0.26;
+    smartHighlight = -clamp(Math.max(legacyHi, dynamicHi), 0, 0.75);
     highlights = smartHighlight;
+
+    // 3. Gentle contrast polish on flat/overcast scenes with compressed midtones
+    const iqr = p75 - p25;
+    const flatMids = smoothstep(0.26, 0.10, iqr) * smoothstep(0.05, 0.14, p50) * (1 - harshSun * 0.8);
+    autoContrast = clamp(flatMids * 0.22, 0, 0.22);
 
     if (manualEv) {
       ev = 0;
@@ -196,13 +272,12 @@ export function computeAutoTone(
           : 0;
       if (ev < 0) smartEv = ev;
 
-      smartShadow = clamp(
+      const baseShadow =
         backlit * (0.35 + 1.35 * subjectDark) +
         nightDark * 0.95 +
-        (p05 < 0.005 ? 0.20 * Math.max(backlit, nightDark) : 0),
-        0,
-        1.75,
-      );
+        (p05 < 0.005 ? 0.20 * Math.max(backlit, nightDark) : 0);
+      const drShadow = harshSun * smoothstep(0.05, 0.01, p05) * 0.65;
+      smartShadow = clamp(Math.max(baseShadow, drShadow), 0, 1.75);
       localContrast = clamp(0.18 * smartShadow, 0, 0.32);
       // Legacy scalar shadows stays 0 when version=2 so v3Pipeline never double-applies shadow lift
       shadows = 0;
@@ -232,6 +307,9 @@ export function computeAutoTone(
     smartShadow: round3(smartShadow),
     smartHighlight: round3(smartHighlight),
     localContrast: round3(localContrast),
+    wbTemp: round3(wbTemp),
+    wbTint: round3(wbTint),
+    autoContrast: round3(autoContrast),
     sceneProfile,
     version: 2,
   };

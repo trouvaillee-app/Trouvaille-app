@@ -136,15 +136,12 @@ kernel void trouvaille_base_grade(
         rgb = linearToSrgb(lin);
     }
 
-    // Sample 33^3 hardware 3D LUT with half-texel alignment while preserving unclamped specular energy > 1.0.
+    // Sample 33^3 hardware 3D LUT with half-texel alignment strictly within calibrated SDR Display P3 [0, 1].
     if (u.motionAndFlags.w > 0.5f) {
         float lutSize = max(2.0f, u.extra.y);
         float3 baseClamped = clamp(rgb, float3(0.0f), float3(1.0f));
-        float3 excess = max(rgb - float3(1.0f), float3(0.0f));
         float3 lutCoord = (baseClamped * (lutSize - 1.0f) + 0.5f) / lutSize;
-        float3 graded = float3(lutTex.sample(linearClamp, lutCoord).rgb);
-        // Carry linear HDR excess above 1.0 smoothly into Pass 2 halation/bloom.
-        rgb = graded + excess * 0.75f;
+        rgb = float3(lutTex.sample(linearClamp, lutCoord).rgb);
     }
 
     dstTex.write(half4(half3(rgb), half(1.0h)), gid);
@@ -282,7 +279,18 @@ kernel void trouvaille_composite_finish(
         base = mix(base, avg, soften * 0.32f);
     }
 
-    // Organic film micro-contrast (resolution-scaled 3px clarity + gentle 1px ISP halo guard) on styled still exports.
+    // Gentle 1px ISP oversharpening halo guard for all 0-grain graded stocks (Dramatic, clean cinema, B&W).
+    if (u.motionAndFlags.w > 0.5f && grainAmt <= 0.005f) {
+        float3 n1 = float3(baseTex.sample(linearClamp, uv + float2(0.0f, -texel.y)).rgb);
+        float3 s1 = float3(baseTex.sample(linearClamp, uv + float2(0.0f,  texel.y)).rgb);
+        float3 e1 = float3(baseTex.sample(linearClamp, uv + float2( texel.x, 0.0f)).rgb);
+        float3 w1 = float3(baseTex.sample(linearClamp, uv + float2(-texel.x, 0.0f)).rgb);
+        float3 avg1 = (n1 + s1 + e1 + w1) * 0.25f;
+        float haloW = smoothstep(0.025f, 0.12f, length(base - avg1)) * 0.22f;
+        base = mix(base, avg1, haloW);
+    }
+
+    // Organic film micro-contrast (resolution-scaled 3px clarity) driven by per-stock organicClarity.
     float clarityAmt = clamp(u.smartLight.w, 0.0f, 0.45f);
     if (clarityAmt > 0.001f) {
         float shortEdgeC = max(1.0f, min(float(outW), float(outH)));
@@ -293,16 +301,6 @@ kernel void trouvaille_composite_finish(
         float3 m2 = float3(baseTex.sample(linearClamp, uv + float2(-dMid.x,  dMid.y)).rgb);
         float3 m3 = float3(baseTex.sample(linearClamp, uv + float2( dMid.x,  dMid.y)).rgb);
         float3 midAvg = (m0 + m1 + m2 + m3) * 0.25f;
-
-        if (grainAmt <= 0.005f) {
-            float3 n1 = float3(baseTex.sample(linearClamp, uv + float2(0.0f, -texel.y)).rgb);
-            float3 s1 = float3(baseTex.sample(linearClamp, uv + float2(0.0f,  texel.y)).rgb);
-            float3 e1 = float3(baseTex.sample(linearClamp, uv + float2( texel.x, 0.0f)).rgb);
-            float3 w1 = float3(baseTex.sample(linearClamp, uv + float2(-texel.x, 0.0f)).rgb);
-            float3 avg1 = (n1 + s1 + e1 + w1) * 0.25f;
-            float haloW = smoothstep(0.035f, 0.14f, length(base - avg1)) * 0.14f;
-            base = mix(base, avg1, haloW);
-        }
 
         float3 lumaWC = float3(0.2126f, 0.7152f, 0.0722f);
         float lumC = clamp(dot(base, lumaWC), 0.0f, 1.0f);

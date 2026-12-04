@@ -207,6 +207,7 @@ private final class TrouvailleSmartLightAnalyzer {
     let maxBinFloat = Float(Self.histBins - 1)
     let totalSamples = Self.gridW * Self.gridH
     var logSubjSum: Float = 0
+    var hiClipCount = 0
 
     for gy in 0..<Self.gridH {
       let py = min(height - 1, (gy * height) / Self.gridH)
@@ -215,16 +216,23 @@ private final class TrouvailleSmartLightAnalyzer {
       for gx in 0..<Self.gridW {
         let px = min(width - 1, (gx * width) / Self.gridW)
         let linL: Float
+        let maxLin: Float
         if isBGRA {
           let o = rowOffset + px * 4
           let b = Int(bytes[o])
           let g = Int(bytes[o + 1])
           let r = Int(bytes[o + 2])
-          linL = 0.2126 * srgbToLinLUT[r] + 0.7152 * srgbToLinLUT[g] + 0.0722 * srgbToLinLUT[b]
+          let linR = srgbToLinLUT[r]
+          let linG = srgbToLinLUT[g]
+          let linB = srgbToLinLUT[b]
+          linL = 0.2126 * linR + 0.7152 * linG + 0.0722 * linB
+          maxLin = max(linR, max(linG, linB))
         } else {
           let yVal = Int(bytes[rowOffset + px])
           linL = srgbToLinLUT[yVal]
+          maxLin = linL
         }
+        if maxLin > 0.88 { hiClipCount &+= 1 }
 
         let bin = min(Self.histBins - 1, max(0, Int((sqrt(max(0.0, linL)) * maxBinFloat) + 0.5)))
         let cellIdx = gridRow + gx
@@ -283,25 +291,33 @@ private final class TrouvailleSmartLightAnalyzer {
 
     let keySubj = exp2(logSubjSum / subjectWeightSum)
 
-    // Continuous scene classification (#59 Pre-LUT Adaptive Tone formulas).
+    // Continuous scene classification synced with Editorial Auto Darkroom v3 (autoTone.ts).
     let lowLight = Self.smoothstep(0.14, 0.025, p50)
     let backlit = Self.smoothstep(0.12, 0.032, p50) * Self.smoothstep(0.42, 0.68, p95)
     let subjectDark = Self.smoothstep(0.11, 0.032, keySubj) * (1.0 - 0.55 * Self.smoothstep(0.22, 0.45, subjP75))
     let nightDark = lowLight * (1.0 - Self.smoothstep(0.28, 0.55, p95))
 
-    let evCap = max(0.0, log2(0.96 / max(p99, 0.1)))
-    let rawEv = nightDark * 0.85
-      + backlit * subjectDark * 0.35
+    let clipRatio = Float(hiClipCount) / Float(max(1, totalSamples))
+    let harshSun = Self.smoothstep(0.52, 0.85, p95) * Self.smoothstep(0.015, 0.14, clipRatio)
+    let brightSky = Self.smoothstep(0.62, 0.86, p95) * (1.0 - harshSun)
+
+    let stockEvCap: Float = shadowScale <= 0.45 ? 0.24 : 0.60
+    let evCap = min(stockEvCap, max(0.0, log2(0.95 / max(p99, 0.08))))
+    let rawEv = nightDark * 0.56
+      + backlit * subjectDark * 0.32
       + Self.smoothstep(0.13, 0.06, p50) * 0.10
     let smartEv = min(evCap, max(0.0, rawEv))
 
-    let rawShadow = backlit * (0.35 + 1.35 * subjectDark)
+    let baseShadow = backlit * (0.35 + 1.35 * subjectDark)
       + nightDark * 0.95
-      + (p05 < 0.005 ? 0.20 : 0.0)
+      + (p05 < 0.005 ? 0.20 * max(backlit, nightDark) : 0.0)
+    let drShadow = harshSun * Self.smoothstep(0.05, 0.01, p05) * 0.65
+    let rawShadow = max(baseShadow, drShadow)
     let smartShadow = min(1.75, max(0.0, rawShadow)) * shadowScale
 
-    let rawHighlight = backlit * 0.42 + Self.smoothstep(0.76, 0.94, p99) * 0.25
-    let smartHighlight = -min(0.55, max(0.0, rawHighlight))
+    let legacyHi = backlit * 0.42 + Self.smoothstep(0.76, 0.94, p99) * 0.25
+    let dynamicHi = harshSun * 0.65 + brightSky * 0.24 + Self.smoothstep(0.72, 0.94, p99) * 0.26
+    let smartHighlight = -min(0.75, max(0.0, max(legacyHi, dynamicHi)))
 
     targetEv = smartEv
     targetShadow = smartShadow
@@ -340,6 +356,7 @@ private final class TrouvailleSmartLightAnalyzer {
     let maxBinFloat = Float(histBins - 1)
     let totalSamples = gridW * gridH
     var logSubjSum: Float = 0
+    var hiClipCount = 0
     for gy in 0..<gridH {
       let rowOffset = gy * rowBytes
       let gridRow = gy * gridW
@@ -348,9 +365,11 @@ private final class TrouvailleSmartLightAnalyzer {
         let r = Int(rgba[o])
         let g = Int(rgba[o + 1])
         let b = Int(rgba[o + 2])
-        let linL = 0.2126 * analyzer.srgbToLinLUT[r]
-          + 0.7152 * analyzer.srgbToLinLUT[g]
-          + 0.0722 * analyzer.srgbToLinLUT[b]
+        let linR = analyzer.srgbToLinLUT[r]
+        let linG = analyzer.srgbToLinLUT[g]
+        let linB = analyzer.srgbToLinLUT[b]
+        let linL = 0.2126 * linR + 0.7152 * linG + 0.0722 * linB
+        if max(linR, max(linG, linB)) > 0.88 { hiClipCount &+= 1 }
         let bin = min(histBins - 1, max(0, Int((sqrt(max(0.0, linL)) * maxBinFloat) + 0.5)))
         let cellIdx = gridRow + gx
         analyzer.globalHist[bin] &+= 1
@@ -399,15 +418,25 @@ private final class TrouvailleSmartLightAnalyzer {
     let subjectDark = smoothstep(0.11, 0.032, keySubj) * (1.0 - 0.55 * smoothstep(0.22, 0.45, subjP75))
     let nightDark = lowLight * (1.0 - smoothstep(0.28, 0.55, p95))
 
-    let evCap = max(0.0, log2(0.96 / max(p99, 0.1)))
-    let rawEv = nightDark * 0.85 + backlit * subjectDark * 0.35 + smoothstep(0.13, 0.06, p50) * 0.10
+    let clipRatio = Float(hiClipCount) / Float(max(1, totalSamples))
+    let harshSun = smoothstep(0.52, 0.85, p95) * smoothstep(0.015, 0.14, clipRatio)
+    let brightSky = smoothstep(0.62, 0.86, p95) * (1.0 - harshSun)
+
+    let stockEvCap: Float = clampedScale <= 0.45 ? 0.24 : 0.60
+    let evCap = min(stockEvCap, max(0.0, log2(0.95 / max(p99, 0.08))))
+    let rawEv = nightDark * 0.56 + backlit * subjectDark * 0.32 + smoothstep(0.13, 0.06, p50) * 0.10
     let smartEv = min(evCap, max(0.0, rawEv))
 
-    let rawShadow = backlit * (0.35 + 1.35 * subjectDark) + nightDark * 0.95 + (p05 < 0.005 ? 0.20 : 0.0)
+    let baseShadow = backlit * (0.35 + 1.35 * subjectDark)
+      + nightDark * 0.95
+      + (p05 < 0.005 ? 0.20 * max(backlit, nightDark) : 0.0)
+    let drShadow = harshSun * smoothstep(0.05, 0.01, p05) * 0.65
+    let rawShadow = max(baseShadow, drShadow)
     let smartShadow = min(1.75, max(0.0, rawShadow)) * clampedScale
 
-    let rawHighlight = backlit * 0.42 + smoothstep(0.76, 0.94, p99) * 0.25
-    let smartHighlight = -min(0.55, max(0.0, rawHighlight))
+    let legacyHi = backlit * 0.42 + smoothstep(0.76, 0.94, p99) * 0.25
+    let dynamicHi = harshSun * 0.65 + brightSky * 0.24 + smoothstep(0.72, 0.94, p99) * 0.26
+    let smartHighlight = -min(0.75, max(0.0, max(legacyHi, dynamicHi)))
     return SIMD4<Float>(smartEv, smartShadow, smartHighlight, 0.0)
   }
 }
@@ -1613,6 +1642,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var previewBloom: Double = 0.0
   private var previewGrain: Double = 0.0
   private var previewPreGrainSoften: Double = 0.45
+  private var previewOrganicClarity: Double = 0.18
   private var previewGateWeave = false
   private var previewShutterFlicker = false
   private var previewFocusPeaking = false
@@ -2011,7 +2041,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.isFocusExposureLocked = false
 
       let isFront = facing == "user"
-      guard let newDevice = self.selectCameraDevice(front: isFront, physicalPrime: false, focalStop: 1.0) else {
+      let wantPrime = !isFront && (self.captureProfile == "raw" || self.captureProfile == "superraw")
+      guard let newDevice = self.selectCameraDevice(front: isFront, physicalPrime: wantPrime, focalStop: 1.0) else {
         call.reject("CAMERA_UNAVAILABLE")
         return
       }
@@ -2285,6 +2316,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let optBloom = call.getDouble("bloom")
     let optGrain = call.getDouble("grain")
     let optSoften = call.getDouble("preGrainSoften")
+    let optOrganicClarity = call.getDouble("organicClarity")
     let optSmartLightEnabled = call.getBool("smartLightEnabled")
     let optSmartLightScale = call.getDouble("smartLightScale")
 
@@ -2339,6 +2371,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       if let optBloom { self.previewBloom = max(0.0, min(1.0, optBloom)) }
       if let optGrain { self.previewGrain = max(0.0, min(1.0, optGrain)) }
       if let optSoften { self.previewPreGrainSoften = max(0.0, min(1.0, optSoften)) }
+      if let optOrganicClarity { self.previewOrganicClarity = max(0.0, min(0.45, optOrganicClarity)) }
       if let optSmartLightEnabled { self.previewSmartLightEnabled = optSmartLightEnabled }
       if let optSmartLightScale { self.previewSmartLightScale = Float(max(0.0, min(1.0, optSmartLightScale))) }
       self.previewLock.unlock()
@@ -3541,7 +3574,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let availableRaw = pOut.availableRawPhotoPixelFormatTypes
     let bayerAvail = availableRaw.contains { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
     let proRawAvail = pOut.isAppleProRAWSupported || availableRaw.contains { AVCapturePhotoOutput.isAppleProRAWPixelFormat($0) }
-    let rawAvailable = bayerAvail || proRawAvail
+    let canRebindPhysicalBayerRaw = !isFront
+      && (device.deviceType == .builtInTripleCamera
+        || device.deviceType == .builtInDualWideCamera
+        || device.deviceType == .builtInDualCamera)
+      && (AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) != nil)
+    let rawAvailable = bayerAvail || proRawAvail || canRebindPhysicalBayerRaw
     let activeProfileStr: String = {
       if wantsRawCapture, let fmt = rawPixelFormat {
         return AVCapturePhotoOutput.isBayerRAWPixelFormat(fmt) ? "superraw" : "proraw"
@@ -3675,6 +3713,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let bloom = previewBloom
     let grain = previewGrain
     let preGrainSoften = previewPreGrainSoften
+    let organicClarity = previewOrganicClarity
     let gateWeave = previewGateWeave
     let shutterFlicker = previewShutterFlicker
     let focusPeaking = previewFocusPeaking
@@ -3703,8 +3742,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           scale: smartLightScale,
           manualExposureBias: curEvBias
         )
-        // Live viewfinder clarity parity on active film/Dramatic/B&W presets (stays 0.0 on Original).
-        smartLightUniform.w = (lutTex != nil) ? 0.16 : 0.0
+        // Live viewfinder clarity parity driven by per-stock organicClarity (stays 0.0 on Original).
+        smartLightUniform.w = (lutTex != nil) ? Float(organicClarity) : 0.0
 
         let srcW = Float(CVPixelBufferGetWidth(pixelBuffer))
         let srcH = Float(CVPixelBufferGetHeight(pixelBuffer))
@@ -3996,15 +4035,15 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           let decodedImg: CIImage?
           if wasRaw {
             if let rawFilter = CIRAWFilter(imageData: rawData, identifierHint: "com.adobe.raw-image") {
-              // Natural crisp RAW defaults (opt-in superraw / proraw).
-              rawFilter.boostAmount = 0.45
-              rawFilter.sharpnessAmount = 0.35
+              // Soft organic RAW decode for film-grade latitude without ISP oversharpening halos.
+              rawFilter.boostAmount = 0.25
+              rawFilter.sharpnessAmount = 0.15
               rawFilter.luminanceNoiseReductionAmount = 0.12
               rawFilter.colorNoiseReductionAmount = 0.55
               rawFilter.isLensCorrectionEnabled = true
               rawFilter.extendedDynamicRangeAmount = 0.0
               if rawFilter.isLocalToneMapSupported {
-                rawFilter.localToneMapAmount = 0.45
+                rawFilter.localToneMapAmount = 0.25
               }
               decodedImg = rawFilter.outputImage
             } else {
@@ -4051,7 +4090,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
             sourceMetadata: sourceMeta,
             stockName: capture.stockName,
             width: outW,
-            height: outH
+            height: outH,
+            preserveHdrMetadata: transformedGainMap != nil
           )
           baseImg = baseImg.settingProperties(mergedMeta)
 
@@ -4365,7 +4405,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     sourceMetadata: [String: Any]?,
     stockName: String?,
     width: Int,
-    height: Int
+    height: Int,
+    preserveHdrMetadata: Bool = true
   ) -> [String: Any] {
     var result: [String: Any] = [:]
     if let src = sourceMetadata {
@@ -4382,7 +4423,16 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       if let tiff = src[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
         result[kCGImagePropertyTIFFDictionary as String] = tiff
       }
-      if let makerApple = src[kCGImagePropertyMakerAppleDictionary as String] {
+      if var makerApple = src[kCGImagePropertyMakerAppleDictionary as String] as? [String: Any] {
+        if !preserveHdrMetadata {
+          // Strip Apple HDR Gain Map headroom/ratio tags ("33", "48") so Photos renders graded SDR prints accurately.
+          makerApple.removeValue(forKey: "33")
+          makerApple.removeValue(forKey: "48")
+        }
+        if !makerApple.isEmpty {
+          result[kCGImagePropertyMakerAppleDictionary as String] = makerApple
+        }
+      } else if preserveHdrMetadata, let makerApple = src[kCGImagePropertyMakerAppleDictionary as String] {
         result[kCGImagePropertyMakerAppleDictionary as String] = makerApple
       }
       if let iptc = src[kCGImagePropertyIPTCDictionary as String] {
@@ -4622,7 +4672,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           sourceMetadata: sourceProps,
           stockName: stockName,
           width: outW,
-          height: outH
+          height: outH,
+          preserveHdrMetadata: false
         )
         let tagged = normalized.settingProperties(mergedMeta)
         let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
@@ -4832,50 +4883,6 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     return mat.outputImage?.cropped(to: gm.extent) ?? gm
   }
 
-  /// Injects genuine physical light-source headroom (>1.0) from Apple's auxiliary HDR Gain Map into
-  /// unclamped extended Display P3 space so Metal halation/bloom ignite only on true speculars.
-  private static func injectGainMapEdrHeadroom(base: CIImage, gainMap: CIImage) -> CIImage {
-    let baseW = base.extent.width
-    let baseH = base.extent.height
-    let gmW = gainMap.extent.width
-    let gmH = gainMap.extent.height
-    guard baseW >= 2, baseH >= 2, gmW >= 2, gmH >= 2 else { return base }
-
-    let alignedGm = gainMap
-      .transformed(by: CGAffineTransform(translationX: -gainMap.extent.origin.x, y: -gainMap.extent.origin.y))
-      .transformed(by: CGAffineTransform(scaleX: baseW / gmW, y: baseH / gmH))
-      .transformed(by: CGAffineTransform(translationX: base.extent.origin.x, y: base.extent.origin.y))
-      .cropped(to: base.extent)
-
-    // Isolate high-headroom speculars (gain > 0.35) so regular bright walls/shirts stay <= 1.0.
-    guard let mat = CIFilter(name: "CIColorMatrix"),
-          let clamp = CIFilter(name: "CIColorClamp"),
-          let mul = CIFilter(name: "CIMultiplyCompositing"),
-          let add = CIFilter(name: "CIAdditionCompositing") else {
-      return base
-    }
-    mat.setValue(alignedGm, forKey: kCIInputImageKey)
-    mat.setValue(CIVector(x: 1.55, y: 0, z: 0, w: 0), forKey: "inputRVector")
-    mat.setValue(CIVector(x: 0, y: 1.55, z: 0, w: 0), forKey: "inputGVector")
-    mat.setValue(CIVector(x: 0, y: 0, z: 1.55, w: 0), forKey: "inputBVector")
-    mat.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
-    mat.setValue(CIVector(x: -0.54, y: -0.54, z: -0.54, w: 0), forKey: "inputBiasVector")
-    guard let biased = mat.outputImage else { return base }
-
-    clamp.setValue(biased, forKey: kCIInputImageKey)
-    clamp.setValue(CIVector(x: 0, y: 0, z: 0, w: 0), forKey: "inputMinComponents")
-    clamp.setValue(CIVector(x: 1.10, y: 1.10, z: 1.10, w: 1), forKey: "inputMaxComponents")
-    guard let excessMask = clamp.outputImage else { return base }
-
-    mul.setValue(excessMask, forKey: kCIInputImageKey)
-    mul.setValue(base, forKey: kCIInputBackgroundImageKey)
-    guard let coloredExcess = mul.outputImage else { return base }
-
-    add.setValue(coloredExcess, forKey: kCIInputImageKey)
-    add.setValue(base, forKey: kCIInputBackgroundImageKey)
-    return add.outputImage?.cropped(to: base.extent) ?? base
-  }
-
   private static func parseDateStampPalette(color: String?, style: String?) -> (ink: UIColor, glow: UIColor, isDot: Bool) {
     let isDot = (style?.lowercased() == "dot")
     let raw = (color ?? (isDot ? "amber" : "amber")).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -4926,8 +4933,85 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     }
   }
 
-  /// Renders a crisp anti-aliased Quartz LED date stamp into a compact tight bounding box
-  /// and composites it at full resolution without global photo halation.
+  /// Maps ASCII/Quartz date characters to 7-segment LED bitmasks matching `QUARTZ_LED_GLSL` in v3Pipeline.ts.
+  /// Returns nil for editorial/month-year/kanji characters so `compositeDateStamp` falls back cleanly to Menlo-Bold.
+  private static func quartzGlyphCode(for ch: Character) -> Int? {
+    switch ch {
+    case "0": return 63
+    case "1": return 6
+    case "2": return 91
+    case "3": return 79
+    case "4": return 102
+    case "5": return 109
+    case "6": return 125
+    case "7": return 7
+    case "8": return 127
+    case "9": return 111
+    case "-": return 64
+    case "'", "\u{2019}": return 128
+    case ".": return 129
+    case "\u{00B7}": return 130
+    case "/": return 131
+    case ":": return 132
+    case " ": return 0
+    default: return nil
+    }
+  }
+
+  private static func drawQuartzGlyph(
+    in cgCtx: CGContext,
+    code: Int,
+    originX: CGFloat,
+    originY: CGFloat,
+    charW: CGFloat,
+    charH: CGFloat,
+    isDot: Bool
+  ) {
+    guard code > 0 else { return }
+    let pt = { (u: CGFloat, v: CGFloat) -> CGPoint in
+      CGPoint(x: originX + u * charW, y: originY + v * charH)
+    }
+    let addSeg = { (u0: CGFloat, v0: CGFloat, u1: CGFloat, v1: CGFloat) in
+      cgCtx.move(to: pt(u0, v0))
+      cgCtx.addLine(to: pt(u1, v1))
+    }
+    let addDot = { (u: CGFloat, v: CGFloat, rNorm: CGFloat) in
+      let r = charW * rNorm
+      let c = pt(u, v)
+      cgCtx.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2.0, height: r * 2.0))
+    }
+
+    if code <= 127 {
+      cgCtx.beginPath()
+      if (code & 1) != 0 { addSeg(0.22, 0.10, 0.78, 0.10) }
+      if (code & 2) != 0 { addSeg(0.84, 0.16, 0.84, 0.45) }
+      if (code & 4) != 0 { addSeg(0.84, 0.55, 0.84, 0.84) }
+      if (code & 8) != 0 { addSeg(0.22, 0.90, 0.78, 0.90) }
+      if (code & 16) != 0 { addSeg(0.16, 0.55, 0.16, 0.84) }
+      if (code & 32) != 0 { addSeg(0.16, 0.16, 0.16, 0.45) }
+      if (code & 64) != 0 { addSeg(0.22, 0.50, 0.78, 0.50) }
+      cgCtx.strokePath()
+    } else if code == 128 {
+      cgCtx.beginPath()
+      addSeg(0.56, 0.08, 0.46, 0.30)
+      cgCtx.strokePath()
+    } else if code == 129 {
+      addDot(0.50, 0.86, isDot ? 0.115 : 0.105)
+    } else if code == 130 {
+      addDot(0.50, 0.50, isDot ? 0.115 : 0.105)
+    } else if code == 131 {
+      cgCtx.beginPath()
+      addSeg(0.76, 0.12, 0.24, 0.88)
+      cgCtx.strokePath()
+    } else if code == 132 {
+      let rNorm: CGFloat = isDot ? 0.105 : 0.095
+      addDot(0.50, 0.33, rNorm)
+      addDot(0.50, 0.67, rNorm)
+    }
+  }
+
+  /// Renders a crisp anti-aliased Quartz LED date stamp (7-segment vector glyphs for numeric/classic stamps,
+  /// Menlo-Bold fallback for editorial/month-year/kanji) and composites it at full resolution.
   private static func compositeDateStamp(
     onto baseImage: CIImage,
     text: String,
@@ -4942,31 +5026,74 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     guard imgW >= 64, imgH >= 64 else { return baseImage }
 
     let palette = parseDateStampPalette(color: color, style: style)
-    let fontSize = max(12.0, round(min(imgW, imgH) * (palette.isDot ? 0.026 : 0.028)))
-    let font = UIFont(name: "Menlo-Bold", size: fontSize)
-      ?? UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold)
-    let attrs: [NSAttributedString.Key: Any] = [
-      .font: font,
-      .foregroundColor: palette.ink,
-      .kern: fontSize * 0.06,
-    ]
-    let nsText = cleanText as NSString
-    let textSize = nsText.size(withAttributes: attrs)
-    let blurRadius = max(2.0, round(fontSize * (palette.isDot ? 0.42 : 0.22)))
-    let pad = ceil(blurRadius * 2.0 + 4.0)
-    let boxW = max(2, Int(ceil(textSize.width + pad * 2.0)))
-    let boxH = max(2, Int(ceil(textSize.height + pad * 2.0)))
+    let quartzCodes = cleanText.compactMap { quartzGlyphCode(for: $0) }
+    let useSevenSegment = (quartzCodes.count == cleanText.count)
 
-    let fmt = UIGraphicsImageRendererFormat()
-    fmt.scale = 1.0
-    fmt.opaque = false
-    let renderer = UIGraphicsImageRenderer(size: CGSize(width: boxW, height: boxH), format: fmt)
-    let rendered = renderer.image { ctx in
-      let cgCtx = ctx.cgContext
-      cgCtx.setShouldAntialias(true)
-      cgCtx.setAllowsAntialiasing(true)
-      cgCtx.setShadow(offset: .zero, blur: blurRadius, color: palette.glow.cgColor)
-      nsText.draw(at: CGPoint(x: pad, y: pad), withAttributes: attrs)
+    let pad: CGFloat
+    let rendered: UIImage
+    if useSevenSegment {
+      let charH = max(12.0, round(min(imgW, imgH) * (palette.isDot ? 0.029 : 0.031)))
+      let charW = charH * 0.60
+      let advance = charW * 1.18
+      let totalW = CGFloat(quartzCodes.count) * advance - (advance - charW)
+      let blurRadius = max(2.0, round(charH * (palette.isDot ? 0.36 : 0.20)))
+      pad = ceil(blurRadius * 2.0 + 4.0)
+      let boxW = max(2, Int(ceil(totalW + pad * 2.0)))
+      let boxH = max(2, Int(ceil(charH + pad * 2.0)))
+
+      let fmt = UIGraphicsImageRendererFormat()
+      fmt.scale = 1.0
+      fmt.opaque = false
+      let renderer = UIGraphicsImageRenderer(size: CGSize(width: boxW, height: boxH), format: fmt)
+      rendered = renderer.image { ctx in
+        let cgCtx = ctx.cgContext
+        cgCtx.setShouldAntialias(true)
+        cgCtx.setAllowsAntialiasing(true)
+        cgCtx.setLineCap(.round)
+        cgCtx.setLineJoin(.round)
+        cgCtx.setLineWidth(charW * (palette.isDot ? 0.19 : 0.172))
+        cgCtx.setStrokeColor(palette.ink.cgColor)
+        cgCtx.setFillColor(palette.ink.cgColor)
+        cgCtx.setShadow(offset: .zero, blur: blurRadius, color: palette.glow.cgColor)
+        for (idx, code) in quartzCodes.enumerated() {
+          drawQuartzGlyph(
+            in: cgCtx,
+            code: code,
+            originX: pad + CGFloat(idx) * advance,
+            originY: pad,
+            charW: charW,
+            charH: charH,
+            isDot: palette.isDot
+          )
+        }
+      }
+    } else {
+      let fontSize = max(12.0, round(min(imgW, imgH) * (palette.isDot ? 0.026 : 0.028)))
+      let font = UIFont(name: "Menlo-Bold", size: fontSize)
+        ?? UIFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold)
+      let attrs: [NSAttributedString.Key: Any] = [
+        .font: font,
+        .foregroundColor: palette.ink,
+        .kern: fontSize * 0.06,
+      ]
+      let nsText = cleanText as NSString
+      let textSize = nsText.size(withAttributes: attrs)
+      let blurRadius = max(2.0, round(fontSize * (palette.isDot ? 0.42 : 0.22)))
+      pad = ceil(blurRadius * 2.0 + 4.0)
+      let boxW = max(2, Int(ceil(textSize.width + pad * 2.0)))
+      let boxH = max(2, Int(ceil(textSize.height + pad * 2.0)))
+
+      let fmt = UIGraphicsImageRendererFormat()
+      fmt.scale = 1.0
+      fmt.opaque = false
+      let renderer = UIGraphicsImageRenderer(size: CGSize(width: boxW, height: boxH), format: fmt)
+      rendered = renderer.image { ctx in
+        let cgCtx = ctx.cgContext
+        cgCtx.setShouldAntialias(true)
+        cgCtx.setAllowsAntialiasing(true)
+        cgCtx.setShadow(offset: .zero, blur: blurRadius, color: palette.glow.cgColor)
+        nsText.draw(at: CGPoint(x: pad, y: pad), withAttributes: attrs)
+      }
     }
     guard let stampCG = rendered.cgImage else { return baseImage }
     var stampCI = CIImage(cgImage: stampCG)
@@ -5036,6 +5163,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let grain = max(0.0, min(1.0, call.getDouble("grain") ?? 0.0))
     let vignette = max(0.0, min(1.0, call.getDouble("vignette") ?? 0.0))
     let preGrainSoften = max(0.0, min(1.0, call.getDouble("preGrainSoften") ?? 0.0))
+    let organicClarity = max(0.0, min(0.45, call.getDouble("organicClarity") ?? 0.18))
     let smartLight = call.getBool("smartLight") ?? false
     let smartLightScale = max(0.0, min(1.0, call.getDouble("smartLightScale") ?? 0.5))
     let flashFired = call.getBool("flashFired") ?? false
@@ -5125,8 +5253,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         return
       }
 
-      // Decode full-res master + Apple HDR Gain Map in extended linear Display P3
-      guard let decodedBase = CIImage(contentsOf: masterURL, options: [.applyOrientationProperty: true]) else {
+      // Decode full-res SDR Display P3 base explicitly (never auto-expand HDR into SDR film pipeline).
+      var decodeOpts: [CIImageOption: Any] = [.applyOrientationProperty: true]
+      if #available(iOS 17.0, *) {
+        decodeOpts[.expandToHDR] = false
+      }
+      guard let decodedBase = CIImage(contentsOf: masterURL, options: decodeOpts) else {
         call.reject("Could not decode source master photo", "DECODE_FAILED")
         return
       }
@@ -5194,14 +5326,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           if let ioTex = dev.makeTexture(descriptor: ioDesc),
              let cb = queue.makeCommandBuffer() {
             let bounds = CGRect(x: 0, y: 0, width: outW, height: outH)
-            let extP3Space = CGColorSpace(name: CGColorSpace.extendedDisplayP3) ?? p3Space
-            let metalSourceImg: CIImage
-            if let gm = gainMap, (halation > 0.005 || bloom > 0.005) {
-              metalSourceImg = Self.injectGainMapEdrHeadroom(base: baseImg, gainMap: gm)
-            } else {
-              metalSourceImg = baseImg
-            }
-            metalCI.render(metalSourceImg, to: ioTex, commandBuffer: cb, bounds: bounds, colorSpace: extP3Space)
+            metalCI.render(baseImg, to: ioTex, commandBuffer: cb, bounds: bounds, colorSpace: p3Space)
 
             var smartLightUniform: SIMD4<Float> = smartLight
               ? TrouvailleSmartLightAnalyzer.analyzeStillImage(
@@ -5211,8 +5336,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
                   flashFired: flashFired
                 )
               : .zero
-            // Enable organic film micro-contrast + 1px ISP halo guard on styled still exports.
-            smartLightUniform.w = 0.22
+            // Per-stock organic film micro-contrast driven by JS organicClarity (0.0 on Original).
+            smartLightUniform.w = (lutPair != nil) ? Float(organicClarity) : 0.0
 
             let shortEdge = max(1.0, min(Float(outW), Float(outH)))
             let blurRadiusPx = max(1.2, (shortEdge / 1080.0) * 3.2)
@@ -5311,7 +5436,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         sourceMetadata: srcInfo.properties,
         stockName: stockName,
         width: outW,
-        height: outH
+        height: outH,
+        preserveHdrMetadata: finalGainMap != nil
       )
       outputImg = outputImg.settingProperties(mergedMeta)
 

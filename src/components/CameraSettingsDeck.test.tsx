@@ -223,4 +223,40 @@ describe("CameraSettingsDeck", () => {
     clickButton(tileGrid as HTMLElement, /Finder/i);
     expect(onChangeFinderStyle).toHaveBeenCalledWith("rangefinder");
   });
+
+  it("shows Natural | RAW capture toggle in Prefs on supported native iOS hardware and hides it on web", () => {
+    const onChangeCaptureProfile = vi.fn();
+    const proHost = renderDeck({
+      usingNativeIos: true,
+      captureProfile: "natural",
+      rawCaptureSupported: true,
+      proRawSupported: true,
+      onChangeCaptureProfile,
+    });
+    clickButton(proHost, "Prefs");
+    expect(proHost.textContent).toContain("Fast HEIC · Full HDR");
+    clickButton(proHost, "Capture RAW");
+    expect(onChangeCaptureProfile).toHaveBeenCalledWith("proraw");
+
+    const bayerCb = vi.fn();
+    const bayerHost = renderDeck({
+      usingNativeIos: true,
+      captureProfile: "superraw",
+      rawCaptureSupported: true,
+      proRawSupported: false,
+      onChangeCaptureProfile: bayerCb,
+    });
+    clickButton(bayerHost, "Prefs");
+    expect(bayerHost.textContent).toContain("Bayer RAW · Rear photo");
+    clickButton(bayerHost, "Capture Natural");
+    expect(bayerCb).toHaveBeenCalledWith("natural");
+
+    const webHost = renderDeck({
+      usingNativeIos: false,
+      rawCaptureSupported: true,
+      onChangeCaptureProfile: vi.fn(),
+    });
+    clickButton(webHost, "Prefs");
+    expect(webHost.querySelector('[aria-label="Capture profile"]')).toBeNull();
+  });
 });

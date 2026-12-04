@@ -157,7 +157,7 @@ describe("Native 16-bit Photo Export & Pure Original Pass-Through", () => {
     expect(payload.lutDimension).toBe(33);
     expect(payload.grain).toBe(0);
     expect(payload.preGrainSoften).toBe(0);
-    expect(payload.gainMapScale).toBeCloseTo(0.72, 4);
+    expect(payload.gainMapScale).toBe(0);
     expect(payload.lutFloat32Base64).toBeTruthy();
 
     const rawBytes = decodeBase64Bytes(payload.lutFloat32Base64!);
@@ -259,6 +259,8 @@ describe("Native 16-bit Photo Export & Pure Original Pass-Through", () => {
   it("routes web-only optics overlays out of native Metal export and matches image data URL extensions strictly", () => {
     const stock = createDefaultRecipe("aster-400", true);
     expect(canUseNativePhotoExport(stock)).toBe(true);
+    expect(canUseNativePhotoExport({ ...stock, flashFired: true }, { hasSubjectMask: false })).toBe(true);
+    expect(canUseNativePhotoExport({ ...stock, flashFired: true }, { hasSubjectMask: true })).toBe(false);
     expect(canUseNativePhotoExport({ ...stock, optics: { leak: "edge-leak" } })).toBe(false);
     expect(canUseNativePhotoExport({ ...stock, optics: { flare: "blue-streak" } })).toBe(false);
     expect(canUseNativePhotoExport({ ...stock, optics: { lens: "holga" } })).toBe(false);
@@ -355,5 +357,81 @@ describe("Native 16-bit Photo Export & Pure Original Pass-Through", () => {
     // Once migrated (prefsVersion === 2), explicit user choice of PNG is preserved
     const userPickedPng = { ...migrated, exportFormat: "png" as const };
     expect(migrateCameraPrefsV2(userPickedPng).exportFormat).toBe("png");
+  });
+
+  it("enforces SDR Display P3 parity across graded exports while keeping Pure Original HDR Gain Map 1.0", () => {
+    const pureOriginal = createLookRecipe("aster-400", { kind: "original" }, false);
+    expect(bakeNativeExportPayload(pureOriginal).gainMapScale).toBe(1.0);
+    expect(
+      bakeNativeExportPayload({
+        ...pureOriginal,
+        crop: { rect: { x: 0.05, y: 0.05, w: 0.9, h: 0.9 } },
+      }).gainMapScale,
+    ).toBe(1.0);
+
+    // Graded film stock, Original + custom LUT, and Original + exposure edit must all omit HDR gain map (scale 0)
+    expect(bakeNativeExportPayload(createDefaultRecipe("dramatic-neutral", false)).gainMapScale).toBe(0);
+
+    const lut33 = new Uint8Array(33 ** 3 * 4);
+    for (let g = 0; g < 33; g++) {
+      for (let b = 0; b < 33; b++) {
+        for (let r = 0; r < 33; r++) {
+          const at = ((g * 33 + b) * 33 + r) * 4;
+          lut33[at] = Math.round((r / 32) * 255);
+          lut33[at + 1] = Math.round((g / 32) * 255);
+          lut33[at + 2] = Math.round((b / 32) * 255);
+          lut33[at + 3] = 255;
+        }
+      }
+    }
+    expect(
+      bakeNativeExportPayload({
+        ...pureOriginal,
+        customLutData: encodeLut33ToBase64(lut33),
+      }).gainMapScale,
+    ).toBe(0);
+    expect(
+      bakeNativeExportPayload({
+        ...pureOriginal,
+        light: 62,
+      }).gainMapScale,
+    ).toBe(0);
+
+    const swiftSource = readFileSync(resolve(process.cwd(), "ios/App/App/TrouvailleCameraPlugin.swift"), "utf8");
+    const metalSource = readFileSync(resolve(process.cwd(), "ios/App/App/TrouvailleFilmShaders.metal"), "utf8");
+
+    expect(swiftSource).not.toContain("injectGainMapEdrHeadroom");
+    expect(swiftSource).not.toContain("extP3Space");
+    expect(swiftSource).toContain(".expandToHDR");
+    expect(swiftSource).toContain("preserveHdrMetadata");
+    expect(swiftSource).toContain('makerApple.removeValue(forKey: "33")');
+    expect(swiftSource).toContain('makerApple.removeValue(forKey: "48")');
+    expect(swiftSource).toContain("metalCI.render(baseImg, to: ioTex, commandBuffer: cb, bounds: bounds, colorSpace: p3Space)");
+    expect(metalSource).not.toContain("excess * 0.75f");
+  });
+
+  it("enforces Engine v5 optical parity, Swift SmartLight v3 sync, RAW tuning, and 7-segment LED stamp", () => {
+    const pureOriginal = createLookRecipe("aster-400", { kind: "original" }, false);
+    expect(bakeNativeExportPayload(pureOriginal).organicClarity).toBe(0);
+    expect(bakeNativeExportPayload(createDefaultRecipe("dramatic-neutral", false)).organicClarity).toBe(0.3);
+    expect(bakeNativeExportPayload(createDefaultRecipe("mono-dramatic", false)).organicClarity).toBe(0.3);
+    expect(bakeNativeExportPayload(createDefaultRecipe("portra-atelier", false)).organicClarity).toBe(0.06);
+    expect(bakeNativeExportPayload(createDefaultRecipe("aster-400", false)).organicClarity).toBe(0);
+
+    const swiftSource = readFileSync(resolve(process.cwd(), "ios/App/App/TrouvailleCameraPlugin.swift"), "utf8");
+    const metalSource = readFileSync(resolve(process.cwd(), "ios/App/App/TrouvailleFilmShaders.metal"), "utf8");
+
+    expect(swiftSource).toContain("previewOrganicClarity");
+    expect(swiftSource).toContain('call.getDouble("organicClarity")');
+    expect(swiftSource).toContain("rawFilter.boostAmount = 0.25");
+    expect(swiftSource).toContain("rawFilter.sharpnessAmount = 0.15");
+    expect(swiftSource).toContain("rawFilter.localToneMapAmount = 0.25");
+    expect(swiftSource).toContain('let wantPrime = !isFront && (self.captureProfile == "raw" || self.captureProfile == "superraw")');
+    expect(swiftSource).toContain("quartzGlyphCode(for:");
+    expect(swiftSource).toContain("drawQuartzGlyph(");
+    expect(swiftSource).toContain('UIFont(name: "Menlo-Bold"');
+    expect(swiftSource).toContain("let stockEvCap: Float = shadowScale <= 0.45 ? 0.24 : 0.60");
+    expect(metalSource).toContain("if (u.motionAndFlags.w > 0.5f && grainAmt <= 0.005f)");
+    expect(metalSource).toContain("smoothstep(0.025f, 0.12f, length(base - avg1)) * 0.22f");
   });
 });

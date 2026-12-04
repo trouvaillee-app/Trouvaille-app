@@ -268,7 +268,9 @@ export function CaptureScreen({
   const [doubleBlend, setDoubleBlend] = useState<"screen" | "lighten" | "soft-light">("screen");
   const [doubleOpacity, setDoubleOpacity] = useState<number>(0.65);
   const [firstExposure, setFirstExposure] = useState<string>();
-  const captureProfile: CaptureProfileMode = "natural";
+  const [captureProfile, setCaptureProfile] = useState<CaptureProfileMode>(() => initialPrefs?.captureProfile ?? "natural");
+  const [rearRawAvailable, setRearRawAvailable] = useState(false);
+  const [rearProRawAvailable, setRearProRawAvailable] = useState(false);
   const [lensFocalLength35mm, setLensFocalLength35mm] = useState<number>();
   const [focusPeaking, setFocusPeaking] = useState(() => Boolean(initialPrefs?.focusPeaking));
   const [manualFocus, setManualFocus] = useState<number | null>(null);
@@ -570,6 +572,10 @@ export function CaptureScreen({
         );
         if (cancelled) return;
         setFrontCamera(res.frontCamera);
+        if (!res.frontCamera) {
+          setRearRawAvailable(Boolean(res.rawAvailable || res.proRawAvailable));
+          setRearProRawAvailable(Boolean(res.proRawAvailable));
+        }
         if (res.width && res.height) setVideoRatio(res.width / res.height);
         nativePhotoSizeRef.current = {
           width: res.photoWidth || res.width || 3024,
@@ -1188,9 +1194,11 @@ export function CaptureScreen({
       const vignette = Math.min(1, baked.vignette + (lensId === "holga" ? opticStrength * 0.36 : 0));
       const grain = Math.max(0, Math.min(1, recipe.grain / 100));
       const preGrainSoften = Math.min(1, (!linear && grain > 0.005 ? 0.45 : 0) + (lensId === "holga" ? opticStrength * 0.55 : 0));
+      const lookMix = typeof recipe.lookIntensity === "number" ? Math.max(0, Math.min(1, recipe.lookIntensity / 100)) : 1;
+      const organicClarity = linear ? 0 : Math.round((activeStock.detail ?? 0) * lookMix * 1000) / 1000;
       const effectiveSmartLight = recipe.base !== "original" && smartLightEnabled && Math.abs(lightOffset) < 0.05;
       const smartLightScale = getSmartLightScale(activeStock);
-      const lookKey = `${baked.key}|h${halation.toFixed(2)}|b${bloom.toFixed(2)}|g${grain.toFixed(2)}|v${vignette.toFixed(2)}|s${preGrainSoften.toFixed(2)}|sl${effectiveSmartLight ? 1 : 0}|ss${smartLightScale.toFixed(2)}`;
+      const lookKey = `${baked.key}|h${halation.toFixed(2)}|b${bloom.toFixed(2)}|g${grain.toFixed(2)}|v${vignette.toFixed(2)}|s${preGrainSoften.toFixed(2)}|oc${organicClarity.toFixed(2)}|sl${effectiveSmartLight ? 1 : 0}|ss${smartLightScale.toFixed(2)}`;
       if (lookKey === lastNativeLookKeyRef.current) return;
       lastNativeLookKeyRef.current = lookKey;
       void TrouvailleCamera.setNativePreviewLook({
@@ -1200,6 +1208,7 @@ export function CaptureScreen({
         bloom,
         grain,
         preGrainSoften,
+        organicClarity,
         smartLightEnabled: effectiveSmartLight,
         smartLightScale,
       }).catch(() => undefined);
@@ -2764,6 +2773,11 @@ export function CaptureScreen({
               preserveCameraSettings={preserveCameraSettings}
               onTogglePreserveCameraSettings={onTogglePreserveCameraSettings}
               usingNativeIos={usingNative}
+              captureProfile={captureProfile}
+              rawCaptureSupported={rearRawAvailable}
+              proRawSupported={rearProRawAvailable}
+              isFrontCamera={frontCamera}
+              onChangeCaptureProfile={(mode) => setCaptureProfile(mode)}
               focusPeaking={focusPeaking}
               onToggleFocusPeaking={setFocusPeaking}
               manualFocus={manualFocus}
@@ -3206,6 +3220,10 @@ export function CaptureScreen({
                       )
                         .then((res) => {
                           setFrontCamera(res.frontCamera);
+                          if (!res.frontCamera) {
+                            setRearRawAvailable(Boolean(res.rawAvailable || res.proRawAvailable));
+                            setRearProRawAvailable(Boolean(res.proRawAvailable));
+                          }
                           if (res.width && res.height) setVideoRatio(res.width / res.height);
                           nativePhotoSizeRef.current = {
                             width: res.photoWidth || res.width || 3024,

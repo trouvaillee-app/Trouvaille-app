@@ -256,4 +256,23 @@ describe("Trouvaille Film Lab (19 active stocks)", () => {
     expect(saudadeLuma).toBeGreaterThanOrEqual(232);
     expect(saudadeLuma).toBeLessThanOrEqual(242);
   });
+
+  it("applies Engine v5 highlightPull & midtonePull only on full film eval (not gradeOnly) with authentic iOS Dramatic & Cinema roll-off", () => {
+    const nemesis = getFilmLabParams("dramatic-neutral")!;
+    expect(nemesis.highlightPull).toBeGreaterThan(0.10);
+    expect(nemesis.saturation).toBeLessThan(0.75);
+    const nemWhite = evaluateFilmLab(nemesis, [1, 1, 1]);
+    expect(displayLuma(nemWhite)).toBeLessThan(0.86);
+    const gradeOnlyWhite = evaluateFilmLab(nemesis, [1, 1, 1], { gradeOnly: true });
+    expect(displayLuma(gradeOnlyWhite)).toBeGreaterThan(0.95);
+
+    const meraki = getFilmLabParams("cine-2383")!;
+    const merWhite = evaluateFilmLab(meraki, [1, 1, 1]);
+    expect(merWhite[1] - merWhite[2]).toBeGreaterThan(0.05);
+    expect(merWhite[0] - merWhite[2]).toBeGreaterThan(0.04);
+
+    const mirage = getFilmLabParams("teal-200")!;
+    const mirWhite = evaluateFilmLab(mirage, [1, 1, 1]);
+    expect(mirWhite[0] - mirWhite[2]).toBeGreaterThan(0.09);
+  });
 });

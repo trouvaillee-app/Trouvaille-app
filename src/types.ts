@@ -193,6 +193,10 @@ export interface AutoTone {
   smartShadow?: number;
   smartHighlight?: number;
   localContrast?: number;
+  /** Engine v5 Editorial Auto Darkroom optional white-balance & overcast contrast polish. */
+  wbTemp?: number;
+  wbTint?: number;
+  autoContrast?: number;
   sceneProfile?: SmartSceneProfile;
   version?: 2;
 }

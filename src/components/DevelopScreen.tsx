@@ -638,7 +638,7 @@ export function DevelopScreen({
 
   const canExportPhotoViaNativeMetal = (masterUri?: string): masterUri is string => {
     if (!isNativeIosCameraSupported() || !masterUri) return false;
-    if (!canUseNativePhotoExport(photo.recipe)) return false;
+    if (!canUseNativePhotoExport(photo.recipe, { hasSubjectMask: Boolean(photo.subjectMaskDataUrl) })) return false;
     // Legacy aspect-only recipes without explicit normalized rect stay on WebGL crop math.
     if (photo.recipe.crop?.aspect && getFilmCropRatio(photo.recipe.crop.aspect) && !photo.recipe.crop.rect) {
       return false;

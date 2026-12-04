@@ -32,6 +32,7 @@ import {
   X,
 } from "lucide-react";
 import type {
+  CaptureProfileMode,
   ExportFormat,
   FilmStockSpec,
   FinderStyle,
@@ -139,6 +140,11 @@ interface CameraSettingsDeckProps {
   preserveCameraSettings: boolean;
   onTogglePreserveCameraSettings: (enabled: boolean) => void;
   usingNativeIos?: boolean;
+  captureProfile?: CaptureProfileMode;
+  rawCaptureSupported?: boolean;
+  proRawSupported?: boolean;
+  isFrontCamera?: boolean;
+  onChangeCaptureProfile?: (profile: CaptureProfileMode) => void;
   focusPeaking?: boolean;
   onToggleFocusPeaking?: (enabled: boolean) => void;
   manualFocus?: number | null;
@@ -247,6 +253,11 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     preserveCameraSettings,
     onTogglePreserveCameraSettings,
     usingNativeIos = false,
+    captureProfile = "natural",
+    rawCaptureSupported = false,
+    proRawSupported = false,
+    isFrontCamera = false,
+    onChangeCaptureProfile,
     focusPeaking = false,
     onToggleFocusPeaking,
     manualFocus = null,
@@ -982,6 +993,55 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                           {fmt.toUpperCase()}
                         </button>
                       ))}
+                    </div>
+                  </div>
+                )}
+
+                {usingNativeIos && rawCaptureSupported && onChangeCaptureProfile && (
+                  <div className="settings-pref-row">
+                    <span className="settings-pref-left">
+                      <span className="settings-pref-icon"><Aperture size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                      <span className="settings-pref-copy">
+                        <span className="settings-pref-title">Capture</span>
+                        <span className="settings-pref-sub">
+                          {captureProfile !== "natural"
+                            ? isFrontCamera || videoMode
+                              ? "Rear photo only"
+                              : proRawSupported
+                                ? "ProRAW · Rear photo"
+                                : "Bayer RAW · Rear photo"
+                            : "Fast HEIC · Full HDR"}
+                        </span>
+                      </span>
+                    </span>
+                    <div className="settings-pref-segment" role="group" aria-label="Capture profile">
+                      <button
+                        type="button"
+                        aria-pressed={captureProfile === "natural"}
+                        aria-label="Capture Natural"
+                        onClick={() => {
+                          if (captureProfile !== "natural") {
+                            onChangeCaptureProfile("natural");
+                            void triggerSelectionHaptic();
+                          }
+                        }}
+                      >
+                        Natural
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={captureProfile !== "natural"}
+                        aria-label="Capture RAW"
+                        onClick={() => {
+                          const rawMode: CaptureProfileMode = proRawSupported ? "proraw" : "superraw";
+                          if (captureProfile !== rawMode) {
+                            onChangeCaptureProfile(rawMode);
+                            void triggerSelectionHaptic();
+                          }
+                        }}
+                      >
+                        RAW
+                      </button>
                     </div>
                   </div>
                 )}

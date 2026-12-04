@@ -1,6 +1,6 @@
 import type { CropAspect, CropRect, DateStampColor, DateStampSettings, DateStampStyle, FilmStockSpec, RecipeCrop, RecipeValues } from "@/types";
 import { getFilmStock } from "./filmStocks";
-import { getSmartLightScale } from "./autoTone";
+import { getSmartEvCap, getSmartLightScale } from "./autoTone";
 import { applyFilmMood } from "./filmMoods";
 import { applyFilmTone } from "./filmTones";
 import { DEFAULT_OPTICS_INTENSITY, type FilmOptics } from "./filmOptics";
@@ -100,10 +100,11 @@ export function computeFilmPixelTransform(
 
     const at = autoToneActive ? recipe.autoTone : undefined;
     const useSmartAuto = Boolean(at && at.version === 2 && !recipe.flashFired);
+    const smartScale = getSmartLightScale(effectiveStock);
+    const rawSEv = useSmartAuto ? (at?.smartEv ?? 0) : 0;
+    const sEv = rawSEv > 0 ? Math.min(rawSEv, getSmartEvCap(effectiveStock)) : rawSEv;
 
     if (useSmartAuto && at) {
-      const smartScale = getSmartLightScale(effectiveStock);
-      const sEv = at.smartEv ?? 0;
       const sSh = (at.smartShadow ?? 0) * smartScale;
       const sHi = at.smartHighlight ?? 0;
       if (Math.abs(sEv) > 0.0005 || sSh > 0.0005 || Math.abs(sHi) > 0.0005) {
@@ -142,8 +143,10 @@ export function computeFilmPixelTransform(
     const legacyAtHighlights = !useSmartAuto ? (at?.highlights ?? 0) : 0;
 
     const exposure = (recipe.light - 50) / 46 + legacyAtEv;
-    const temp = ((recipe.temp ?? 50) - 50) / 50;
-    const tint = ((recipe.tint ?? 50) - 50) / 50;
+    const autoWbTemp = useSmartAuto && (recipe.temp ?? 50) === 50 ? (at?.wbTemp ?? 0) : 0;
+    const autoWbTint = useSmartAuto && (recipe.tint ?? 50) === 50 ? (at?.wbTint ?? 0) : 0;
+    const temp = ((recipe.temp ?? 50) - 50) / 50 + autoWbTemp;
+    const tint = ((recipe.tint ?? 50) - 50) / 50 + autoWbTint;
     const expGain = 2 ** exposure;
     lr *= expGain * 2 ** (temp * 0.36 + tint * 0.12);
     lg *= expGain * 2 ** (-tint * 0.20);
@@ -167,7 +170,7 @@ export function computeFilmPixelTransform(
       lb *= gain;
     }
 
-    const whitePoint = Math.max(1, 2 ** Math.max(0, exposure));
+    const whitePoint = Math.max(1, 2 ** Math.max(0, exposure + sEv));
     let [sr, sg, sb] = !linear
       ? agxToneMapRGB(lr, lg, lb, effectiveStock.agxPunch ?? 0.32, whitePoint)
       : [linearToSrgbChannel(lr), linearToSrgbChannel(lg), linearToSrgbChannel(lb)];
@@ -217,7 +220,8 @@ export function computeFilmPixelTransform(
       sb = clamp01(l + (sb - l) * (1 + amt));
     }
 
-    const userContrast = ((recipe.contrast ?? 50) - 50) / 50;
+    const autoCon = useSmartAuto && (recipe.contrast ?? 50) === 50 ? (at?.autoContrast ?? 0) : 0;
+    const userContrast = ((recipe.contrast ?? 50) - 50) / 50 + autoCon;
     if (Math.abs(userContrast) > 0.001) {
       const a = userContrast * 0.9;
       sr = clamp01(sr + a * (sr - 0.5) * (1 - Math.abs(2 * sr - 1)));
@@ -1044,10 +1048,14 @@ export function renderFilmFrameToCanvas(
     const at = autoToneActive ? recipe.autoTone : undefined;
     const useSmartAuto = Boolean(at && at.version === 2 && !recipe.flashFired);
     const smartScale = getSmartLightScale(stockSpec);
-    const smartEv = useSmartAuto ? (at?.smartEv ?? 0) : 0;
+    const rawSmartEv = useSmartAuto ? (at?.smartEv ?? 0) : 0;
+    const smartEv = rawSmartEv > 0 ? Math.min(rawSmartEv, getSmartEvCap(stockSpec)) : rawSmartEv;
     const smartShadow = useSmartAuto ? (at?.smartShadow ?? 0) * smartScale : 0;
     const smartHighlight = useSmartAuto ? (at?.smartHighlight ?? 0) : 0;
     const smartLocalContrast = useSmartAuto ? (at?.localContrast ?? 0) * smartScale : 0;
+    const autoWbTemp = useSmartAuto && (recipe.temp ?? 50) === 50 ? (at?.wbTemp ?? 0) : 0;
+    const autoWbTint = useSmartAuto && (recipe.tint ?? 50) === 50 ? (at?.wbTint ?? 0) : 0;
+    const autoCon = useSmartAuto && (recipe.contrast ?? 50) === 50 ? (at?.autoContrast ?? 0) : 0;
     const legacyAtEv = !useSmartAuto ? (at?.ev ?? 0) : 0;
     const legacyAtHighlights = !useSmartAuto ? (at?.highlights ?? 0) : 0;
     const legacyAtShadows = !useSmartAuto ? (at?.shadows ?? 0) : 0;
@@ -1072,9 +1080,9 @@ export function renderFilmFrameToCanvas(
       smartShadow,
       smartHighlight,
       smartLocalContrast,
-      temp: ((recipe.temp ?? 50) - 50) / 50,
-      tint: ((recipe.tint ?? 50) - 50) / 50,
-      contrast: ((recipe.contrast ?? 50) - 50) / 50,
+      temp: ((recipe.temp ?? 50) - 50) / 50 + autoWbTemp,
+      tint: ((recipe.tint ?? 50) - 50) / 50 + autoWbTint,
+      contrast: ((recipe.contrast ?? 50) - 50) / 50 + autoCon,
       highlights: ((recipe.highlights ?? 50) - 50) / 50 + legacyAtHighlights,
       shadows: ((recipe.shadows ?? 50) - 50) / 50 + legacyAtShadows,
       fade: clamp01(recipe.fade / 100),
@@ -1495,6 +1503,7 @@ export interface NativeExportPayload {
   grain: number;
   vignette: number;
   preGrainSoften: number;
+  organicClarity?: number;
   smartLight?: boolean;
   smartLightScale?: number;
   flashFired?: boolean;
@@ -1651,8 +1660,14 @@ export function isPureOriginalRecipe(
  * (preserving 12/24/48MP resolution, Display P3, EXIF/MakerApple, and Apple HDR Gain Map).
  * Web-only light leak / optical flare / lens / patina overlays fall back cleanly to WebGL2 export.
  */
-export function canUseNativePhotoExport(recipe: RecipeValues): boolean {
-  return !hasAnyOpticsOverlay(recipe.optics);
+export function canUseNativePhotoExport(
+  recipe: RecipeValues,
+  options?: { hasSubjectMask?: boolean },
+): boolean {
+  if (hasAnyOpticsOverlay(recipe.optics)) return false;
+  // Flash shots with a subject mask depend on WebGL2 applySubjectXenonFlash (-0.85 EV background falloff).
+  if (recipe.flashFired && options?.hasSubjectMask) return false;
+  return true;
 }
 
 /**
@@ -1721,6 +1736,7 @@ export function bakeNativeExportPayload(
       grain: 0,
       vignette: 0,
       preGrainSoften: 0,
+      organicClarity: 0,
       smartLight: false,
       gainMapScale: 1.0,
       ...(dateStampText
@@ -1761,10 +1777,8 @@ export function bakeNativeExportPayload(
     !linear && !isCcdStock && grain > 0.005
       ? clamp01((0.78 - userSharpen * 0.7) * lookMix)
       : 0;
-  const gainMapScale =
-    recipe.base === "original"
-      ? 1.0
-      : Math.round((1.0 - 0.28 * lookMix) * 1000) / 1000;
+  // Graded photos run through SDR Display P3 LUTs; omitting the HDR Gain Map prevents Double-HDR brightening in Photos.
+  const gainMapScale = 0;
 
   const custom = recipe.customLutData ? decodeCustomLut(recipe.customLutData) : undefined;
   const floatLut = custom?.floatLut ?? (!linear ? getV3PrintLutFloat(recipe, stockSpec, V3_LUT_SIZE) : undefined);
@@ -1774,10 +1788,14 @@ export function bakeNativeExportPayload(
   const at = autoToneActive ? recipe.autoTone : undefined;
   const useSmartAuto = Boolean(at && at.version === 2 && !recipe.flashFired);
   const smartScale = getSmartLightScale(stockSpec);
-  const sEv = useSmartAuto ? (at?.smartEv ?? 0) : 0;
+  const rawSEv = useSmartAuto ? (at?.smartEv ?? 0) : 0;
+  const sEv = rawSEv > 0 ? Math.min(rawSEv, getSmartEvCap(stockSpec)) : rawSEv;
   const sSh = useSmartAuto ? (at?.smartShadow ?? 0) * smartScale : 0;
   const sHi = useSmartAuto ? (at?.smartHighlight ?? 0) : 0;
   const hasSmartAuto = useSmartAuto && (Math.abs(sEv) > 0.0005 || sSh > 0.0005 || Math.abs(sHi) > 0.0005);
+  const autoWbTemp = useSmartAuto && (recipe.temp ?? 50) === 50 ? (at?.wbTemp ?? 0) : 0;
+  const autoWbTint = useSmartAuto && (recipe.tint ?? 50) === 50 ? (at?.wbTint ?? 0) : 0;
+  const autoCon = useSmartAuto && (recipe.contrast ?? 50) === 50 ? (at?.autoContrast ?? 0) : 0;
 
   const legacyAtEv = !useSmartAuto ? (at?.ev ?? 0) : 0;
   const legacyAtShadows = !useSmartAuto ? (at?.shadows ?? 0) : 0;
@@ -1785,8 +1803,8 @@ export function bakeNativeExportPayload(
 
   const exposure = ((recipe.light ?? 50) - 50) / 46 + legacyAtEv;
   const whitePoint = Math.max(1, 2 ** Math.max(0, exposure + sEv));
-  const temp = ((recipe.temp ?? 50) - 50) / 50;
-  const tint = ((recipe.tint ?? 50) - 50) / 50;
+  const temp = ((recipe.temp ?? 50) - 50) / 50 + autoWbTemp;
+  const tint = ((recipe.tint ?? 50) - 50) / 50 + autoWbTint;
   const expGain = 2 ** exposure;
   const rGain = expGain * 2 ** (temp * 0.36 + tint * 0.12);
   const gGain = expGain * 2 ** (-tint * 0.20);
@@ -1799,7 +1817,7 @@ export function bakeNativeExportPayload(
   const hasSat = Math.abs(userSat) > 0.001;
   const vib = (at?.vibrance ?? 0) + clamp01((recipe.vibrance ?? 0) / 100) * 0.6;
   const hasVib = vib > 0.001;
-  const userContrast = ((recipe.contrast ?? 50) - 50) / 50;
+  const userContrast = ((recipe.contrast ?? 50) - 50) / 50 + autoCon;
   const hasContrast = Math.abs(userContrast) > 0.001;
   const contrastAmt = userContrast * 0.9;
   const fade = clamp01((recipe.fade ?? 0) / 100) * 0.17;
@@ -1968,6 +1986,7 @@ export function bakeNativeExportPayload(
     grain,
     vignette,
     preGrainSoften,
+    organicClarity: linear ? 0 : Math.round((stockSpec.detail ?? 0) * lookMix * 1000) / 1000,
     smartLight: false,
     smartLightScale: smartScale,
     ...(recipe.flashFired ? { flashFired: true } : {}),

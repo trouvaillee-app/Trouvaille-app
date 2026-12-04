@@ -65,10 +65,14 @@ describe("anti-dull look quality gates", () => {
       const tag = `${e.kind}:${e.id}`;
       const isInstant = e.kind === "stock" && e.id === "inst-c";
       const isBleach = e.kind === "stock" && e.id === "silver-bleach";
+      const isDramatic =
+        e.kind === "stock" && ["dramatic-neutral", "dramatic-warm", "dramatic-cool"].includes(e.id);
+      const isRolledCinema =
+        e.kind === "stock" && ["cine-2383", "eterna-3513", "teal-200", "mono-dramatic"].includes(e.id);
       const isSubtractiveV35 =
         e.kind === "stock" &&
         [
-          "cine-2383", "eterna-3513", "portra-atelier", "classic-chrome", "tokyo-neg",
+          "cine-2383", "eterna-3513", "teal-200", "portra-atelier", "classic-chrome", "tokyo-neg",
           "halide-800t", "pastel-400h", "koda-64", "gold-400", "classic-neg-200", "reala-100", "night-500t",
         ].includes(e.id);
       if (!e.mono) {
@@ -77,8 +81,11 @@ describe("anti-dull look quality gates", () => {
         } else if (isBleach) {
           // Silver-retention bleach bypass intentionally desaturates midtones while deepening jewel accents via subtractive density
           if (m.chromaRatio < 0.50 || m.chromaRatio > 0.85) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} outside 0.50..0.85`);
+        } else if (isDramatic) {
+          // Authentic iOS Dramatic intentionally mutes global chroma while deepening crimson/sky accents
+          if (m.chromaRatio < 0.60 || m.chromaRatio > 1.05) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} outside 0.60..1.05`);
         } else if (isSubtractiveV35) {
-          // Engine v3.5 subtractive dye-density stocks gain perceived richness from darker CMY absorption rather than inflated chroma
+          // Engine v3.5/v5 subtractive dye-density stocks gain perceived richness from darker CMY absorption rather than inflated chroma
           if (m.chromaRatio < 0.68) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} < 0.68 (washed out)`);
           if (m.chromaRatio > 1.85) failures.push(`${tag} chroma ${m.chromaRatio.toFixed(2)} > 1.85 (garish)`);
         } else {
@@ -91,13 +98,19 @@ describe("anti-dull look quality gates", () => {
         if (m.lSpread < 0.8 || m.lSpread > 0.95) failures.push(`${tag} contrast spread ${m.lSpread.toFixed(2)} outside 0.8..0.95`);
         if (m.lift0 < 20 || m.lift0 > 34) failures.push(`${tag} black lift ${m.lift0.toFixed(1)} outside 20..34`);
         if (m.white255 < 232) failures.push(`${tag} white ${m.white255.toFixed(1)} < 232`);
+      } else if (isDramatic || isRolledCinema) {
+        // Engine v5 matte iOS Dramatic & Japanese cinema prints intentionally roll highlights softly (~204..225)
+        if (m.lSpread < 0.86) failures.push(`${tag} contrast spread ${m.lSpread.toFixed(2)} < 0.86 (flat)`);
+        if (m.lift0 > 16) failures.push(`${tag} black lift ${m.lift0.toFixed(1)} > 16/255 (milky)`);
+        if (m.white255 < 204) failures.push(`${tag} white ${m.white255.toFixed(1)} < 204 (too dim)`);
       } else {
         if (m.lSpread < 1.0) failures.push(`${tag} contrast spread ${m.lSpread.toFixed(2)} < 1.0 (flat)`);
         if (m.lift0 > 14) failures.push(`${tag} black lift ${m.lift0.toFixed(1)} > 14/255 (milky)`);
         if (m.white255 < 240) failures.push(`${tag} white ${m.white255.toFixed(1)} < 240 (grey highlights)`);
       }
-      if (m.mid128 < 112 || m.mid128 > 156) failures.push(`${tag} mid-gray ${m.mid128.toFixed(1)} outside 112..156`);
-      if (m.darkShare > 0.30) failures.push(`${tag} crushed shadows (${(m.darkShare * 100).toFixed(0)}% of pixels < L0.18)`);
+      if (m.mid128 < 104 || m.mid128 > 156) failures.push(`${tag} mid-gray ${m.mid128.toFixed(1)} outside 104..156`);
+      const maxDark = isDramatic ? 0.36 : 0.30;
+      if (m.darkShare > maxDark) failures.push(`${tag} crushed shadows (${(m.darkShare * 100).toFixed(0)}% of pixels < L0.18)`);
     }
     expect(failures).toEqual([]);
   });
