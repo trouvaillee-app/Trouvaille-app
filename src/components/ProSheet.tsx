@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { PURCHASES_ERROR_CODE, type PurchasesPackage } from "@revenuecat/purchases-capacitor";
-import { Aperture, ArrowUpRight, Check, Film, ImageUp, LoaderCircle, ShieldCheck } from "lucide-react";
+import { Aperture, ArrowUpRight, Check, Film, ImageUp, LoaderCircle } from "lucide-react";
 import {
   ANONYMOUS_BILLING_OWNER,
   MANAGE_APP_STORE_SUBSCRIPTIONS_URL,
@@ -46,8 +46,8 @@ function getHeroCopy(context?: ProPaywallContext | null): { title: string; subti
       };
     default:
       return {
-        title: "The Complete Analog Atelier",
-        subtitle: "Support Trouvaille and unlock unlimited full-resolution prints across every film stock & frame.",
+        title: "",
+        subtitle: "12–48MP prints, 19 film stocks & 70 frames.",
       };
   }
 }
@@ -218,7 +218,7 @@ export function ProSheet({
       <div className="pro-content">
         {!active && !activation && (
           <div className="pro-hero">
-            <h3 className="pro-hero-title">{hero.title}</h3>
+            {hero.title && <h3 className="pro-hero-title">{hero.title}</h3>}
             <p className="pro-hero-sub">{hero.subtitle}</p>
           </div>
         )}
@@ -232,32 +232,16 @@ export function ProSheet({
 
         <ul className="pro-benefits" aria-label="Trouvaille Pro benefits">
           <li>
-            <span className="pro-benefit-icon"><Film size={15} aria-hidden="true" /></span>
-            <span>
-              <strong>Unlimited Clean Prints</strong>
-              <small>Export photos, videos &amp; 70 editorial frames with zero watermarks.</small>
-            </span>
+            <ImageUp size={14} aria-hidden="true" />
+            <span>Native 12–48MP photos &amp; 10-bit HEVC reels</span>
           </li>
           <li>
-            <span className="pro-benefit-icon"><ImageUp size={15} aria-hidden="true" /></span>
-            <span>
-              <strong>Full Source Resolution</strong>
-              <small>Save native 12–48MP photos &amp; 10-bit HEVC cinema reels.</small>
-            </span>
+            <Aperture size={14} aria-hidden="true" />
+            <span>19 film emulsions, 14 optics &amp; custom .cube LUTs</span>
           </li>
           <li>
-            <span className="pro-benefit-icon"><Aperture size={15} aria-hidden="true" /></span>
-            <span>
-              <strong>Complete Analog Atelier</strong>
-              <small>All 19 emulsions, 14 GPU optics, SuperRAW &amp; custom .cube LUTs.</small>
-            </span>
-          </li>
-          <li>
-            <span className="pro-benefit-icon"><ShieldCheck size={15} aria-hidden="true" /></span>
-            <span>
-              <strong>Private &amp; Account-Free</strong>
-              <small>Works directly with your Apple Account; Lifetime option available.</small>
-            </span>
+            <Film size={14} aria-hidden="true" />
+            <span>Unlimited clean prints across 70 editorial frames</span>
           </li>
         </ul>
 
@@ -303,6 +287,12 @@ export function ProSheet({
                 const priceLabel = isStoreConfigured
                   ? (item?.product.priceString ?? (loading ? "…" : "Unavailable"))
                   : "iPhone";
+                const planSub = isYearly
+                  ? (monthlyEquiv ? `${monthlyEquiv} · 7d free` : "per year")
+                  : isLifetime
+                    ? "pay once"
+                    : "per month";
+                const planTag = isYearly ? (intro?.badge ?? "-58%") : isLifetime ? "Once" : null;
 
                 return (
                   <button
@@ -317,23 +307,13 @@ export function ProSheet({
                       void triggerSelectionHaptic();
                     }}
                   >
-                    <span className="pro-plan-radio" aria-hidden="true">
-                      {selected && <Check size={11} strokeWidth={3} />}
-                    </span>
-                    <span className="pro-plan-main">
-                      <span className="pro-plan-head">
-                        <strong>{plan.label}</strong>
-                        {isYearly && (
-                          <span className="pro-plan-badge">{intro?.badge ?? "BEST VALUE"}</span>
-                        )}
-                        {isYearly && <span className="pro-plan-tag">SAVE 58%</span>}
-                        {isLifetime && <span className="pro-plan-tag">PAY ONCE</span>}
-                      </span>
-                      <span className="pro-plan-term">{plan.term}</span>
+                    <span className="pro-plan-top">
+                      <strong>{plan.label}</strong>
+                      {planTag && <span className="pro-plan-tag">{planTag}</span>}
                     </span>
                     <span className="pro-plan-price">
                       <strong>{priceLabel}</strong>
-                      {monthlyEquiv && <small>{monthlyEquiv}</small>}
+                      <small>{planSub}</small>
                     </span>
                   </button>
                 );

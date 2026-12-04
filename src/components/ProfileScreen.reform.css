@@ -623,163 +623,74 @@
 
 .profile-sheet-body {
   display: grid;
-  gap: 12px;
-  padding-top: 10px;
+  gap: 14px;
+  padding-top: 12px;
 }
 
-.profile-sheet-section {
-  display: grid;
-  gap: 6px;
-}
-
-.profile-sheet-kicker {
-  margin: 0;
-  padding-inline: 4px;
-  font-size: 10.5px;
-  font-weight: 620;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+.profile-sheet-legal-inline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
   color: rgba(255, 255, 255, 0.52);
 }
 
-.profile-sheet.glass-sheet-light .profile-sheet-kicker {
-  color: rgba(18, 20, 25, 0.52);
+.profile-sheet-legal-inline a {
+  padding: 4px 3px;
+  color: rgba(255, 255, 255, 0.72);
+  transition: color 140ms ease;
 }
 
-/* Grouped Glass List inside Sheets */
-.profile-sheet-group {
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  overflow: hidden;
+.profile-sheet-legal-inline a:active {
+  color: #ffffff;
 }
 
-.profile-sheet.glass-sheet-light .profile-sheet-group {
-  background: rgba(255, 255, 255, 0.68);
-  border-color: rgba(15, 20, 32, 0.10);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+.profile-sheet.glass-sheet-light .profile-sheet-legal-inline {
+  color: rgba(18, 20, 25, 0.46);
 }
 
-.profile-sheet-row,
-.profile-sheet-link {
-  width: 100%;
-  min-height: 41px;
-  padding: 7px 13px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  text-align: left;
-  font-size: 13px;
-  font-weight: 540;
-  transition: background-color 140ms ease;
+.profile-sheet.glass-sheet-light .profile-sheet-legal-inline a {
+  color: rgba(18, 20, 25, 0.72);
 }
 
-.profile-sheet-dual {
+.profile-sheet-quiet-foot {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  justify-items: center;
+  gap: 3px;
+  text-align: center;
 }
 
-.profile-sheet.glass-sheet-light .profile-sheet-dual {
-  border-top-color: rgba(15, 20, 32, 0.08);
-}
-
-.profile-sheet-dual > button {
-  min-height: 41px;
-  padding: 7px 11px;
+.profile-sheet-quiet-foot p {
+  margin: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 7px;
-  font-size: 12.5px;
-  font-weight: 560;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: background-color 140ms ease;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.48);
 }
 
-.profile-sheet-dual > button:active {
-  background: rgba(255, 255, 255, 0.08);
+.profile-sheet-quiet-foot svg {
+  flex: none;
+  opacity: 0.72;
 }
 
-.profile-sheet-dual > button + button {
-  border-left: 1px solid rgba(255, 255, 255, 0.09);
+.profile-sheet-ver {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.36);
+  font-variant-numeric: tabular-nums;
 }
 
-.profile-sheet.glass-sheet-light .profile-sheet-dual > button + button {
-  border-left-color: rgba(15, 20, 32, 0.08);
+.profile-sheet.glass-sheet-light .profile-sheet-quiet-foot p {
+  color: rgba(18, 20, 25, 0.54);
 }
 
-.profile-sheet-dual svg {
-  flex-shrink: 0;
-  opacity: 0.78;
-}
-
-/* Compact 3-pill Legal & Support Bar */
-.profile-sheet-legal-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.profile-sheet-legal-pill {
-  min-height: 38px;
-  padding: 0 8px;
-  border-radius: 14px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  font-size: 11.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
-  transition: background-color 140ms ease;
-}
-
-.profile-sheet-legal-pill:active {
-  background: rgba(255, 255, 255, 0.14);
-}
-
-.profile-sheet.glass-sheet-light .profile-sheet-legal-pill {
-  background: rgba(255, 255, 255, 0.72);
-  border-color: rgba(15, 20, 32, 0.10);
-  color: #121419;
-  box-shadow: inset 0 1px 0 #ffffff;
-}
-
-.profile-sheet-legal-pill svg {
-  flex-shrink: 0;
-  opacity: 0.74;
-}
-
-.profile-sheet-row:active,
-.profile-sheet-link:active {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-.profile-sheet.glass-sheet-light .profile-sheet-row:active,
-.profile-sheet.glass-sheet-light .profile-sheet-link:active {
-  background: rgba(15, 20, 32, 0.05);
-}
-
-.profile-sheet-row + .profile-sheet-row,
-.profile-sheet-row + .profile-sheet-link,
-.profile-sheet-link + .profile-sheet-row,
-.profile-sheet-link + .profile-sheet-link {
-  border-top: 1px solid rgba(255, 255, 255, 0.09);
-}
-
-.profile-sheet.glass-sheet-light .profile-sheet-row + .profile-sheet-row,
-.profile-sheet.glass-sheet-light .profile-sheet-row + .profile-sheet-link,
-.profile-sheet.glass-sheet-light .profile-sheet-link + .profile-sheet-row,
-.profile-sheet.glass-sheet-light .profile-sheet-link + .profile-sheet-link {
-  border-top-color: rgba(15, 20, 32, 0.08);
+.profile-sheet.glass-sheet-light .profile-sheet-ver {
+  color: rgba(18, 20, 25, 0.40);
 }
 
 .profile-sheet-row-label {
@@ -825,11 +736,11 @@
   color: rgba(18, 20, 25, 0.58);
 }
 
-.profile-sheet-row.profile-delete-action {
+.profile-delete-action {
   color: #ffb4a8;
 }
 
-.profile-sheet.glass-sheet-light .profile-sheet-row.profile-delete-action {
+.profile-sheet.glass-sheet-light .profile-delete-action {
   color: #b42318;
 }
 
@@ -964,28 +875,11 @@
   color: rgba(18, 20, 25, 0.58);
 }
 
-.profile-sheet-version {
-  margin: 2px 0 0;
-  text-align: center;
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.42);
-  font-variant-numeric: tabular-nums;
-}
-
-.profile-sheet.glass-sheet-light .profile-sheet-version {
-  color: rgba(18, 20, 25, 0.46);
-}
-
 /* Parked Rolls strip inside Settings Film Locker */
 .profile-sheet-parked {
-  padding: 10px 14px 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  padding: 10px 2px;
   display: grid;
   gap: 8px;
-}
-
-.profile-sheet.glass-sheet-light .profile-sheet-parked {
-  border-top-color: rgba(15, 20, 32, 0.08);
 }
 
 .profile-sheet-parked-label {

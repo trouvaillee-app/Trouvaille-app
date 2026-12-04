@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, CircleDot, ClipboardPaste, Contrast, Copy, Crop, Download, Droplet, Focus, Layers2, Maximize2, Minimize2, Palette, Pause, Play, QrCode, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload, Volume2, VolumeX, X } from "lucide-react";
+import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CircleDot, ClipboardPaste, Contrast, Copy, Crop, Download, Droplet, Focus, Layers2, Maximize2, Minimize2, Palette, Pause, Play, QrCode, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload, Volume2, VolumeX, X } from "lucide-react";
 import type { ExportFormat, FilmMoodId, FilmStockId, FilmToneId, HslBandId, RecipeCrop, RecipeValues, RollPhotoItem, SavedLookPreset, VideoMediaMeta } from "@/types";
 import { cloneColorGrade, hasActiveHsl, hasActiveSplitTone, HSL_BANDS, SPLIT_TONE_SWATCHES } from "@/lib/colorGrade";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock, getStocksForTab } from "@/lib/filmStocks";
@@ -1794,7 +1794,7 @@ export function DevelopScreen({
             {colorPanel === "split" ? (
               <div className="develop-grade-panel">
                 <div className="develop-grade-row">
-                  <div className="develop-grade-seg" role="group" aria-label="Split tone zone">
+                  <div className="develop-grade-tabs" role="group" aria-label="Split tone zone">
                     <button
                       type="button"
                       aria-pressed={splitZone === "shadow"}
@@ -1837,37 +1837,42 @@ export function DevelopScreen({
                   </div>
                 </div>
                 <div className="develop-grade-sliders">
-                  <input
-                    aria-label={`${splitZone === "shadow" ? "Shadow" : "Highlight"} hue`}
-                    className="develop-hue-range"
-                    type="range"
-                    min="0"
-                    max="360"
-                    value={Math.round(activeSplitHue)}
-                    onChange={(event) => {
-                      const hue = Number(event.target.value);
-                      setOriginal(false);
-                      updateSplitTone(
-                        splitZone === "shadow"
-                          ? { shadowHue: hue, shadowAmount: activeSplitAmount > 0 ? activeSplitAmount : 28 }
-                          : { highlightHue: hue, highlightAmount: activeSplitAmount > 0 ? activeSplitAmount : 28 },
-                      );
-                    }}
-                  />
-                  <input
-                    id="develop-adjustment"
-                    aria-label={`${splitZone === "shadow" ? "Shadow" : "Highlight"} amount`}
-                    className="develop-range"
-                    type="range"
-                    min="0"
-                    max="100"
-                    value={Math.round(activeSplitAmount)}
-                    onChange={(event) => {
-                      const amt = Number(event.target.value);
-                      setOriginal(false);
-                      updateSplitTone(splitZone === "shadow" ? { shadowAmount: amt } : { highlightAmount: amt });
-                    }}
-                  />
+                  <div className="develop-hue-wrap">
+                    <input
+                      aria-label={`${splitZone === "shadow" ? "Shadow" : "Highlight"} hue`}
+                      className="develop-hue-range"
+                      type="range"
+                      min="0"
+                      max="360"
+                      value={Math.round(activeSplitHue)}
+                      onChange={(event) => {
+                        const hue = Number(event.target.value);
+                        setOriginal(false);
+                        updateSplitTone(
+                          splitZone === "shadow"
+                            ? { shadowHue: hue, shadowAmount: activeSplitAmount > 0 ? activeSplitAmount : 28 }
+                            : { highlightHue: hue, highlightAmount: activeSplitAmount > 0 ? activeSplitAmount : 28 },
+                        );
+                      }}
+                    />
+                    <span className="develop-hue-deg">{Math.round(activeSplitHue)}°</span>
+                  </div>
+                  <div className="develop-ticks">
+                    <input
+                      id="develop-adjustment"
+                      aria-label={`${splitZone === "shadow" ? "Shadow" : "Highlight"} amount`}
+                      className="develop-range"
+                      type="range"
+                      min="0"
+                      max="100"
+                      value={Math.round(activeSplitAmount)}
+                      onChange={(event) => {
+                        const amt = Number(event.target.value);
+                        setOriginal(false);
+                        updateSplitTone(splitZone === "shadow" ? { shadowAmount: amt } : { highlightAmount: amt });
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
             ) : colorPanel === "hsl" ? (
@@ -2333,37 +2338,58 @@ export function DevelopScreen({
               </div>
             </>
           ) : (
-            <>
-              <p className="editor-note my-3">Save directly to Photos or share in full quality with your current edits and crop.</p>
-              <div className="grid gap-2">
+            <div className="grid gap-3 pt-3">
+              <button
+                type="button"
+                className="control-primary w-full"
+                onClick={() => {
+                  setExportOpen(false);
+                  void saveDirectToPhotos();
+                }}
+              >
+                <Download size={16} aria-hidden="true" /> Save to Photos
+              </button>
+              <div className="sheet-hairline-list">
                 <button
                   type="button"
-                  className="control-primary w-full"
-                  onClick={() => {
-                    setExportOpen(false);
-                    void saveDirectToPhotos();
-                  }}
+                  className="sheet-hairline-row"
+                  onClick={() => void exportPhoto("standard")}
                 >
-                  <Download size={16} aria-hidden="true" /> Save to Photos
-                </button>
-                <button type="button" className="control-quiet w-full" onClick={() => void exportPhoto("standard")}>
-                  Share Standard · up to {FREE_PHOTO_MAX_EDGE} px
-                </button>
-                <button type="button" className="control-quiet w-full" onClick={() => void exportPhoto("high")}>
-                  Share Full Resolution{canExportFullResolution ? "" : " · Pro"}
+                  <span>Share Standard</span>
+                  <span className="sheet-hairline-meta">
+                    up to {FREE_PHOTO_MAX_EDGE} px
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </span>
                 </button>
                 <button
                   type="button"
-                  className="control-quiet w-full"
+                  className="sheet-hairline-row"
+                  onClick={() => void exportPhoto("high")}
+                >
+                  <span>Share Full Resolution</span>
+                  <span className="sheet-hairline-meta">
+                    {canExportFullResolution ? "Native" : "Pro"}
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="sheet-hairline-row"
                   onClick={() => {
                     setExportOpen(false);
                     setRecipeCardOpen(true);
                   }}
                 >
-                  <QrCode size={15} aria-hidden="true" /> Share Recipe Card + QR
+                  <span className="sheet-hairline-label">
+                    <QrCode size={15} aria-hidden="true" />
+                    <span>Share Recipe Card + QR</span>
+                  </span>
+                  <span className="sheet-hairline-meta">
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </span>
                 </button>
               </div>
-            </>
+            </div>
           )}
         </GlassSheet>
       )}

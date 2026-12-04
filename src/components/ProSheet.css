@@ -1,46 +1,50 @@
 .pro-sheet {
-  --pro-surface: rgba(255, 255, 255, 0.065);
-  --pro-surface-strong: rgba(255, 255, 255, 0.11);
-  --pro-border: rgba(255, 255, 255, 0.14);
+  --pro-surface: rgba(255, 255, 255, 0.05);
+  --pro-surface-strong: rgba(255, 255, 255, 0.14);
+  --pro-border: rgba(255, 255, 255, 0.12);
   --pro-secondary-ink: rgba(246, 245, 242, 0.72);
-  --pro-muted-ink: rgba(246, 245, 242, 0.54);
-  --pro-accent: #f5b461;
-  --pro-accent-soft: rgba(245, 180, 97, 0.18);
-  --pro-accent-border: rgba(245, 194, 126, 0.56);
-  --pro-cta-bg: #fffaf0;
-  --pro-cta-ink: #111318;
+  --pro-muted-ink: rgba(246, 245, 242, 0.50);
+  --pro-accent: #ffffff;
+  --pro-accent-soft: rgba(255, 255, 255, 0.16);
+  --pro-accent-border: rgba(255, 255, 255, 0.56);
+  --pro-cta-bg: linear-gradient(180deg, #ffffff 0%, #efeeea 100%);
+  --pro-cta-ink: #0b0c0f;
 }
 
 .pro-sheet:not(.glass-sheet-light) {
-  --glass-base: rgba(16, 20, 29, 0.92);
+  --glass-base: rgba(15, 17, 22, 0.88);
 }
 
 .pro-sheet.glass-sheet-light {
-  --pro-surface: rgba(255, 255, 255, 0.68);
-  --pro-surface-strong: rgba(255, 255, 255, 0.88);
-  --pro-border: rgba(18, 19, 22, 0.12);
+  --pro-surface: rgba(255, 255, 255, 0.62);
+  --pro-surface-strong: rgba(255, 255, 255, 0.92);
+  --pro-border: rgba(18, 19, 22, 0.11);
   --pro-secondary-ink: #4a4b52;
   --pro-muted-ink: #6a6c75;
-  --pro-accent: #b87324;
-  --pro-accent-soft: rgba(184, 115, 36, 0.12);
-  --pro-accent-border: rgba(184, 115, 36, 0.44);
+  --pro-accent: #14161c;
+  --pro-accent-soft: rgba(18, 20, 26, 0.08);
+  --pro-accent-border: rgba(18, 20, 26, 0.44);
   --pro-cta-bg: #14161c;
   --pro-cta-ink: #ffffff;
 }
 
+.pro-sheet .glass-sheet-content {
+  padding: 18px 18px calc(18px + env(safe-area-inset-bottom, 0px));
+}
+
 .pro-content {
   display: grid;
-  gap: 11px;
-  margin-top: 6px;
+  gap: 13px;
+  margin-top: 4px;
 }
 
 .pro-hero {
   display: grid;
-  gap: 3px;
+  gap: 4px;
 }
 
 .pro-hero-title {
-  font: 640 18.5px/1.2 var(--font-ui);
+  font: 620 17px/1.2 var(--font-ui);
   letter-spacing: -0.02em;
   margin: 0;
 }
@@ -49,69 +53,49 @@
   margin: 0;
   color: var(--pro-secondary-ink);
   font-size: 12.5px;
-  line-height: 1.4;
+  line-height: 1.35;
 }
 
 .pro-benefits {
   display: grid;
-  gap: 0;
-  padding: 2px 12px;
-  background: var(--pro-surface);
-  border: 1px solid var(--pro-border);
-  border-radius: 16px;
+  gap: 8px;
+  padding: 2px 0;
 }
 
 .pro-benefits li {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 0;
-  border-bottom: 1px solid var(--pro-border);
-}
-
-.pro-benefits li:last-child {
-  border-bottom: 0;
-}
-
-.pro-benefit-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  flex: none;
-  background: var(--pro-accent-soft);
-  color: var(--pro-accent);
-}
-
-.pro-benefits strong {
-  display: block;
-  font: 620 13px/1.2 var(--font-ui);
-}
-
-.pro-benefits small {
-  display: block;
-  margin-top: 1px;
-  color: var(--pro-secondary-ink);
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1.35;
+  color: rgba(246, 245, 242, 0.88);
+}
+
+.pro-sheet.glass-sheet-light .pro-benefits li {
+  color: rgba(18, 20, 25, 0.86);
+}
+
+.pro-benefits svg {
+  flex: none;
+  opacity: 0.68;
 }
 
 .pro-plans {
   display: grid;
-  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
 }
 
 .pro-plan-card {
   position: relative;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
+  align-content: space-between;
   gap: 10px;
   width: 100%;
-  min-height: 58px;
-  padding: 10px 13px;
-  border-radius: 15px;
+  min-width: 0;
+  min-height: 92px;
+  padding: 11px 9px 10px;
+  border-radius: 16px;
   background: var(--pro-surface);
   border: 1px solid var(--pro-border);
   text-align: left;
@@ -126,98 +110,52 @@
   background: linear-gradient(180deg, var(--pro-accent-soft) 0%, var(--pro-surface-strong) 100%);
   border-color: var(--pro-accent-border);
   box-shadow:
-    inset 0 1px 0.5px rgba(255, 232, 198, 0.32),
-    0 6px 18px rgba(0, 0, 0, 0.24);
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.42),
+    0 8px 20px rgba(0, 0, 0, 0.28);
 }
 
-.pro-plan-radio {
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  border: 1.5px solid var(--pro-border);
-  display: grid;
-  place-items: center;
-  flex: none;
-  transition: border-color 140ms ease, background-color 140ms ease;
-}
-
-.pro-plan-card[aria-checked="true"] .pro-plan-radio {
-  border-color: var(--pro-accent);
-  background: var(--pro-accent);
-  color: #131210;
-}
-
-.pro-plan-main {
-  min-width: 0;
-  display: grid;
-  gap: 2px;
-}
-
-.pro-plan-head {
+.pro-plan-top {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 5px;
+  gap: 3px 4px;
 }
 
-.pro-plan-head strong {
-  font: 640 14px/1.15 var(--font-ui);
-  white-space: nowrap;
-}
-
-.pro-plan-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 6px;
-  border-radius: 999px;
-  font: 700 9.5px/1 var(--font-ui);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  background: var(--pro-accent);
-  color: #16130f;
+.pro-plan-top strong {
+  font: 600 12.5px/1.15 var(--font-ui);
 }
 
 .pro-plan-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 6px;
-  border-radius: 999px;
-  font: 650 9.5px/1 var(--font-ui);
-  letter-spacing: 0.04em;
+  font: 600 9px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
-  white-space: nowrap;
-  background: var(--pro-surface-strong);
-  border: 1px solid var(--pro-border);
   color: var(--pro-secondary-ink);
-}
-
-.pro-plan-term {
-  color: var(--pro-secondary-ink);
-  font-size: 11.5px;
-  line-height: 1.25;
 }
 
 .pro-plan-price {
-  text-align: right;
-  flex: none;
-  flex-shrink: 0;
-  white-space: nowrap;
   display: grid;
-  gap: 1px;
+  gap: 2px;
+  min-width: 0;
 }
 
 .pro-plan-price strong {
-  font: 660 14.5px/1.15 var(--font-ui);
+  font: 640 15px/1.1 var(--font-ui);
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pro-plan-price small {
-  color: var(--pro-secondary-ink);
-  font-size: 11px;
+  color: var(--pro-muted-ink);
+  font-size: 10px;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pro-cta-stack {

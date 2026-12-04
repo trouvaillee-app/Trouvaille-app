@@ -131,24 +131,24 @@ it("renders the Spatial Glass 3-row group and exposes Appearance, Instrument, Le
     act(() => host.querySelector<HTMLButtonElement>("dialog button[aria-label='Close']")!.click());
     expect(host.querySelector("dialog")).toBeNull();
 
-    // Row 3 opens Settings & Privacy sheet with Appearance, Instrument, Pro, and Legal links
+    // Row 3 opens compact half-sheet Settings & Privacy without duplicated camera controls or studio shortcuts
     act(() => (rowButtons[2] as HTMLButtonElement).click());
     const dialog = host.querySelector("dialog")!;
     expect(dialog.querySelector("h2")?.textContent).toBe("Settings & Privacy");
-    expect(dialog.textContent).toContain("Appearance");
-    expect(dialog.textContent).toContain("Viewfinder");
-    expect(dialog.textContent).toContain("Shutter acoustics");
+    expect(dialog.querySelector('[aria-label="Appearance"]')).toBeTruthy();
     expect(dialog.textContent).toContain("Trouvaille Pro");
+    expect(dialog.textContent).toContain("Sign in");
     expect(dialog.textContent).toContain("Privacy Policy");
     expect(dialog.textContent).toContain("Terms of Use");
+    expect(dialog.textContent).toContain("Support");
+    expect(dialog.textContent).not.toContain("Viewfinder");
+    expect(dialog.textContent).not.toContain("Shutter acoustics");
+    expect(dialog.textContent).not.toContain("Photo library");
+    expect(dialog.textContent).not.toContain("Templates");
 
     const lightBtn = [...dialog.querySelectorAll("button")].find((el) => el.textContent?.trim() === "Light")!;
     act(() => lightBtn.click());
     expect(onChangeTheme).toHaveBeenCalledWith("light");
-
-    const soundBtn = [...dialog.querySelectorAll("button")].find((el) => el.textContent?.includes("Shutter acoustics"))!;
-    act(() => soundBtn.click());
-    expect(onToggleSound).toHaveBeenCalledWith(false);
   } finally {
     act(() => root.unmount());
     host.remove();

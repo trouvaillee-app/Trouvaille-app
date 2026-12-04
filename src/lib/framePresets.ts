@@ -61,8 +61,8 @@ export interface CameraFrameSpec {
 }
 
 export const TEMPLATE_CATEGORIES: readonly { id: TemplateCategory; label: string }[] = [
-  { id: "all", label: "All" },
   { id: "picks", label: "Editorial Picks" },
+  { id: "all", label: "All" },
   { id: "film", label: "Film" },
   { id: "cinema", label: "Cinema" },
   { id: "editorial", label: "Editorial" },

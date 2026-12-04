@@ -3,26 +3,19 @@ import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import {
   Aperture,
-  ArrowUpRight,
   Check,
   ChevronRight,
   Copy,
   FileText,
   Film,
-  FlipHorizontal2,
-  Images,
-  LayoutTemplate,
   LogIn,
   LogOut,
   QrCode,
-  Scan,
   Settings,
   ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
-  Vibrate,
-  Volume2,
 } from "lucide-react";
 import { version } from "../../package.json";
 import type {
@@ -99,27 +92,15 @@ export function ProfileScreen({
   savedLooks,
   photoCount,
   rollCount = 1,
-  pieceCount = 0,
   latestPhoto,
   activeRoll,
   parkedRolls = [],
-  finderStyle = "glass",
-  mirrorCamera = true,
-  soundEnabled = true,
-  hapticsEnabled = true,
-  preserveCameraSettings = false,
   colophonEnabled = true,
-  onChangeFinderStyle,
-  onToggleMirror,
-  onToggleSound,
-  onToggleHaptics,
-  onTogglePreserveCameraSettings,
   onToggleColophon,
   onImportLook,
   onResumeParkedRoll,
   onOpenContactSheet,
   onOpenRoll,
-  onOpenGallery,
   hasPro,
   onOpenPro,
   theme,
@@ -251,14 +232,6 @@ export function ProfileScreen({
   const savedLooksMeta = savedLooks.length > 0
     ? `${savedLooks.length} ${savedLooks.length === 1 ? "look" : "looks"} · .cube`
     : ".cube · TRV1";
-
-  const hasInstrumentSettings = Boolean(
-    onChangeFinderStyle
-      || onToggleMirror
-      || onToggleSound
-      || onToggleHaptics
-      || onTogglePreserveCameraSettings,
-  );
 
   return (
     <main
@@ -455,7 +428,7 @@ export function ProfileScreen({
                 <span>Settings &amp; Privacy</span>
               </span>
               <span className="profile-unified-right">
-                <span className="profile-unified-meta">Appearance · Camera · Legal</span>
+                <span className="profile-unified-meta">Appearance · Account · Legal</span>
                 <ChevronRight size={14} aria-hidden="true" />
               </span>
             </button>
@@ -666,316 +639,166 @@ export function ProfileScreen({
           title="Settings & Privacy"
           className="profile-sheet"
           appearance={appearance}
-          footer={<p className="profile-sheet-version">Trouvaille {appVersion}</p>}
           onClose={() => setSettingsSheetOpen(false)}
         >
           <div className="profile-sheet-body">
-            {/* Appearance */}
-            <section className="profile-sheet-section" aria-labelledby="profile-settings-appearance">
-              <h3 id="profile-settings-appearance" className="profile-sheet-kicker">
-                {t.profile.appearanceLabel}
-              </h3>
-              <div className="profile-sheet-segment" role="group" aria-label={t.profile.appearanceLabel}>
-                {themes.map((option) => (
-                  <button
-                    type="button"
-                    key={option}
-                    aria-pressed={option === theme}
-                    onClick={() => {
-                      void triggerSelectionHaptic();
-                      onChangeTheme(option);
-                    }}
-                  >
-                    {t.profile.themes[option]}
-                  </button>
-                ))}
-              </div>
-            </section>
-
-            {/* Instrument / Camera Settings */}
-            {hasInstrumentSettings && (
-              <section className="profile-sheet-section" aria-labelledby="profile-settings-instrument">
-                <h3 id="profile-settings-instrument" className="profile-sheet-kicker">
-                  Instrument
-                </h3>
-                <div className="profile-sheet-group">
-                  {onChangeFinderStyle && (
-                    <button
-                      type="button"
-                      className="profile-sheet-row"
-                      onClick={() => {
-                        onChangeFinderStyle(finderStyle === "rangefinder" ? "glass" : "rangefinder");
-                        void triggerSelectionHaptic();
-                      }}
-                    >
-                      <span className="profile-sheet-row-label">
-                        <Scan size={15} aria-hidden="true" />
-                        <strong>Viewfinder</strong>
-                      </span>
-                      <span className="profile-sheet-row-value">
-                        {finderStyle === "rangefinder" ? "Rangefinder" : "Liquid Glass"}
-                      </span>
-                    </button>
-                  )}
-                  {onToggleMirror && (
-                    <button
-                      type="button"
-                      className="profile-sheet-row"
-                      aria-pressed={mirrorCamera}
-                      onClick={() => {
-                        onToggleMirror(!mirrorCamera);
-                        void triggerSelectionHaptic();
-                      }}
-                    >
-                      <span className="profile-sheet-row-label">
-                        <FlipHorizontal2 size={15} aria-hidden="true" />
-                        <strong>Mirror front camera</strong>
-                      </span>
-                      <span className="profile-sheet-row-value">{mirrorCamera ? "On" : "Off"}</span>
-                    </button>
-                  )}
-                  {onToggleSound && (
-                    <button
-                      type="button"
-                      className="profile-sheet-row"
-                      aria-pressed={soundEnabled}
-                      onClick={() => {
-                        onToggleSound(!soundEnabled);
-                        void triggerSelectionHaptic();
-                      }}
-                    >
-                      <span className="profile-sheet-row-label">
-                        <Volume2 size={15} aria-hidden="true" />
-                        <strong>Shutter acoustics</strong>
-                      </span>
-                      <span className="profile-sheet-row-value">{soundEnabled ? "On" : "Off"}</span>
-                    </button>
-                  )}
-                  {onToggleHaptics && (
-                    <button
-                      type="button"
-                      className="profile-sheet-row"
-                      aria-pressed={hapticsEnabled}
-                      onClick={() => {
-                        onToggleHaptics(!hapticsEnabled);
-                        void triggerSelectionHaptic();
-                      }}
-                    >
-                      <span className="profile-sheet-row-label">
-                        <Vibrate size={15} aria-hidden="true" />
-                        <strong>Tactile haptics</strong>
-                      </span>
-                      <span className="profile-sheet-row-value">{hapticsEnabled ? "On" : "Off"}</span>
-                    </button>
-                  )}
-                  {onTogglePreserveCameraSettings && (
-                    <button
-                      type="button"
-                      className="profile-sheet-row"
-                      aria-pressed={preserveCameraSettings}
-                      onClick={() => {
-                        onTogglePreserveCameraSettings(!preserveCameraSettings);
-                        void triggerSelectionHaptic();
-                      }}
-                    >
-                      <span className="profile-sheet-row-label">
-                        <Aperture size={15} aria-hidden="true" />
-                        <strong>Preserve camera settings</strong>
-                      </span>
-                      <span className="profile-sheet-row-value">
-                        {preserveCameraSettings ? "On" : "Off"}
-                      </span>
-                    </button>
-                  )}
-                </div>
-              </section>
-            )}
-
-            {/* Membership & Studio */}
-            <section className="profile-sheet-section" aria-labelledby="profile-settings-studio">
-              <h3 id="profile-settings-studio" className="profile-sheet-kicker">
-                Subscription &amp; Studio
-              </h3>
-              <div className="profile-sheet-group">
+            <div className="profile-sheet-segment" role="group" aria-label={t.profile.appearanceLabel}>
+              {themes.map((option) => (
                 <button
                   type="button"
-                  className="profile-sheet-row"
+                  key={option}
+                  aria-pressed={option === theme}
                   onClick={() => {
-                    setSettingsSheetOpen(false);
                     void triggerSelectionHaptic();
-                    onOpenPro();
+                    onChangeTheme(option);
                   }}
                 >
-                  <span className="profile-sheet-row-label">
-                    <Sparkles size={15} aria-hidden="true" />
-                    <span>
-                      <strong>Trouvaille Pro</strong>
-                      <span className="profile-sheet-row-sub">
-                        {hasPro ? "Active · Manage membership" : "Plans & Restore Purchases"}
-                      </span>
+                  {t.profile.themes[option]}
+                </button>
+              ))}
+            </div>
+
+            <div className="sheet-hairline-list">
+              <button
+                type="button"
+                className="sheet-hairline-row"
+                onClick={() => {
+                  setSettingsSheetOpen(false);
+                  void triggerSelectionHaptic();
+                  onOpenPro();
+                }}
+              >
+                <span className="profile-sheet-row-label">
+                  <Sparkles size={15} aria-hidden="true" />
+                  <span>
+                    <strong>Trouvaille Pro</strong>
+                    <span className="profile-sheet-row-sub">
+                      {hasPro ? "Active · Manage membership" : "Plans & Restore Purchases"}
                     </span>
                   </span>
-                  <span className="profile-sheet-row-value">
-                    {hasPro ? "Active" : "Upgrade"}
-                    <ChevronRight size={14} aria-hidden="true" />
-                  </span>
-                </button>
-                <div className="profile-sheet-dual">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSettingsSheetOpen(false);
-                      onOpenRoll();
-                    }}
-                  >
-                    <Images size={14} aria-hidden="true" />
-                    <span>Photo library ({photoCount})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSettingsSheetOpen(false);
-                      onOpenGallery();
-                    }}
-                  >
-                    <LayoutTemplate size={14} aria-hidden="true" />
-                    <span>Templates ({pieceCount})</span>
-                  </button>
-                </div>
-                {parkedRolls.length > 0 && (
-                  <div className="profile-sheet-parked" role="group" aria-label="Parked rolls">
-                    <span className="profile-sheet-parked-label">Parked rolls</span>
-                    <div className="profile-parked-strip">
-                      {parkedRolls.map((roll) => {
-                        const st = getFilmStock(roll.stock);
-                        return (
-                          <button
-                            key={roll.id}
-                            type="button"
-                            className="profile-parked-pill"
-                            onClick={() => {
-                              setSettingsSheetOpen(false);
-                              onResumeParkedRoll?.(roll.stock);
-                              void triggerSelectionHaptic();
-                            }}
-                          >
-                            <Film size={13} aria-hidden="true" />
-                            <span>{st.name}</span>
-                            <small>{roll.frameIds.length}/{roll.frameLimit}</small>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </section>
+                </span>
+                <span className="profile-sheet-row-value">
+                  {hasPro ? "Active" : "Upgrade"}
+                  <ChevronRight size={14} aria-hidden="true" />
+                </span>
+              </button>
 
-            {/* Account */}
-            <section className="profile-sheet-section" aria-labelledby="profile-settings-account">
-              <h3 id="profile-settings-account" className="profile-sheet-kicker">
-                Account
-              </h3>
-              <div className="profile-sheet-group">
-                {profile?.isSignedIn ? (
-                  <>
-                    {onToggleColophon && profile.handle && (
-                      <button
-                        type="button"
-                        className="profile-sheet-row"
-                        aria-pressed={colophonEnabled}
-                        onClick={() => {
-                          onToggleColophon(!colophonEnabled);
-                          void triggerSelectionHaptic();
-                        }}
-                      >
-                        <span className="profile-sheet-row-label">
-                          <FileText size={15} aria-hidden="true" />
-                          <strong>Sign prints as @{profile.handle}</strong>
-                        </span>
-                        <span className="profile-sheet-row-value">
-                          {colophonEnabled ? "On" : "Off"}
-                        </span>
-                      </button>
-                    )}
+              {parkedRolls.length > 0 && (
+                <div className="profile-sheet-parked" role="group" aria-label="Parked rolls">
+                  <span className="profile-sheet-parked-label">Parked rolls</span>
+                  <div className="profile-parked-strip">
+                    {parkedRolls.map((roll) => {
+                      const st = getFilmStock(roll.stock);
+                      return (
+                        <button
+                          key={roll.id}
+                          type="button"
+                          className="profile-parked-pill"
+                          onClick={() => {
+                            setSettingsSheetOpen(false);
+                            onResumeParkedRoll?.(roll.stock);
+                            void triggerSelectionHaptic();
+                          }}
+                        >
+                          <Film size={13} aria-hidden="true" />
+                          <span>{st.name}</span>
+                          <small>{roll.frameIds.length}/{roll.frameLimit}</small>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {profile?.isSignedIn ? (
+                <>
+                  {onToggleColophon && profile.handle && (
                     <button
                       type="button"
-                      className="profile-sheet-row"
+                      role="switch"
+                      aria-checked={colophonEnabled}
+                      className="sheet-hairline-row"
                       onClick={() => {
-                        setSettingsSheetOpen(false);
-                        onUpdateProfile(null);
+                        onToggleColophon(!colophonEnabled);
+                        void triggerSelectionHaptic();
                       }}
                     >
                       <span className="profile-sheet-row-label">
-                        <LogOut size={15} aria-hidden="true" />
-                        <span>{t.profile.signOut}</span>
+                        <FileText size={15} aria-hidden="true" />
+                        <strong>Sign prints as @{profile.handle}</strong>
                       </span>
+                      <span className="sheet-ios-switch" aria-hidden="true" />
                     </button>
-                    <button
-                      type="button"
-                      className="profile-sheet-row profile-delete-action"
-                      onClick={() => {
-                        setSettingsSheetOpen(false);
-                        setDeleteError(false);
-                        setDeleteConfirmed(false);
-                        setDeletingProfileId(profile.id);
-                      }}
-                    >
-                      <span className="profile-sheet-row-label">
-                        <Trash2 size={15} aria-hidden="true" />
-                        <span>{t.profile.deleteAccount}</span>
-                      </span>
-                      <ChevronRight size={15} aria-hidden="true" />
-                    </button>
-                  </>
-                ) : (
+                  )}
                   <button
                     type="button"
-                    className="profile-sheet-row"
+                    className="sheet-hairline-row"
                     onClick={() => {
                       setSettingsSheetOpen(false);
-                      onOpenAuth();
+                      onUpdateProfile(null);
                     }}
                   >
                     <span className="profile-sheet-row-label">
-                      <LogIn size={15} aria-hidden="true" />
-                      <span>
-                        <strong>Sign in</strong>
-                        <span className="profile-sheet-row-sub">
-                          Manage handle, Pro &amp; account deletion
-                        </span>
+                      <LogOut size={15} aria-hidden="true" />
+                      <span>{t.profile.signOut}</span>
+                    </span>
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="sheet-hairline-row profile-delete-action"
+                    onClick={() => {
+                      setSettingsSheetOpen(false);
+                      setDeleteError(false);
+                      setDeleteConfirmed(false);
+                      setDeletingProfileId(profile.id);
+                    }}
+                  >
+                    <span className="profile-sheet-row-label">
+                      <Trash2 size={15} aria-hidden="true" />
+                      <span>{t.profile.deleteAccount}</span>
+                    </span>
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="sheet-hairline-row"
+                  onClick={() => {
+                    setSettingsSheetOpen(false);
+                    onOpenAuth();
+                  }}
+                >
+                  <span className="profile-sheet-row-label">
+                    <LogIn size={15} aria-hidden="true" />
+                    <span>
+                      <strong>Sign in</strong>
+                      <span className="profile-sheet-row-sub">
+                        Manage handle &amp; account
                       </span>
                     </span>
-                    <ChevronRight size={15} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            </section>
+                  </span>
+                  <ChevronRight size={14} aria-hidden="true" />
+                </button>
+              )}
+            </div>
 
-            {/* Help & Privacy / Legal */}
-            <section className="profile-sheet-section" aria-labelledby="profile-settings-legal">
-              <h3 id="profile-settings-legal" className="profile-sheet-kicker">
-                Help &amp; Privacy
-              </h3>
-              <nav className="profile-sheet-legal-grid" aria-label="Support and policies">
-                <a className="profile-sheet-legal-pill" href={privacyUrl} target="_blank" rel="noreferrer">
-                  <span>Privacy Policy</span>
-                  <ArrowUpRight size={12} aria-hidden="true" />
-                </a>
-                <a className="profile-sheet-legal-pill" href={termsUrl} target="_blank" rel="noreferrer">
-                  <span>Terms of Use</span>
-                  <ArrowUpRight size={12} aria-hidden="true" />
-                </a>
-                <a className="profile-sheet-legal-pill" href={supportUrl} target="_blank" rel="noreferrer">
-                  <span>Support</span>
-                  <ArrowUpRight size={12} aria-hidden="true" />
-                </a>
-              </nav>
-              <p className="profile-sheet-note">
-                <ShieldCheck size={14} aria-hidden="true" />
+            <nav className="profile-sheet-legal-inline" aria-label="Support and policies">
+              <a href={privacyUrl} target="_blank" rel="noreferrer">Privacy Policy</a>
+              <span aria-hidden="true">·</span>
+              <a href={termsUrl} target="_blank" rel="noreferrer">Terms of Use</a>
+              <span aria-hidden="true">·</span>
+              <a href={supportUrl} target="_blank" rel="noreferrer">Support</a>
+            </nav>
+
+            <div className="profile-sheet-quiet-foot">
+              <p>
+                <ShieldCheck size={13} aria-hidden="true" />
                 <span>{t.profile.localPrivacyNote}</span>
               </p>
-            </section>
+              <span className="profile-sheet-ver">Trouvaille {appVersion}</span>
+            </div>
           </div>
         </GlassSheet>
       )}

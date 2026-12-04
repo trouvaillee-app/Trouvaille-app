@@ -11,7 +11,6 @@ import {
   Images,
   Maximize2,
   Minimize2,
-  Palette,
   Pause,
   Pencil,
   Play,
@@ -2284,12 +2283,13 @@ export function ComposeScreen({
 
             <button
               type="button"
-              className="control-quiet w-full"
-              aria-pressed={showCredits}
+              role="switch"
+              aria-checked={showCredits}
+              className="sheet-hairline-row sheet-hairline-single"
               onClick={() => { update({ showCredits: !showCredits }); void triggerSelectionHaptic(); }}
             >
-              <Palette size={14} aria-hidden="true" />
-              Credits {showCredits ? "On" : "Off"}
+              <span>Film border credits</span>
+              <span className="sheet-ios-switch" aria-hidden="true" />
             </button>
           </div>
         </GlassSheet>

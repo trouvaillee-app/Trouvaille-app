@@ -1057,7 +1057,6 @@
 
 .compose-reform .compose-look-pill,
 .compose-reform .compose-aspect-pill,
-.compose-reform .compose-paper-swatches button,
 .compose-reform .compose-stage-zone-pill,
 .compose-reform .compose-stage-font-chip {
   border: 1px solid transparent;
@@ -1073,7 +1072,6 @@
 
 .compose-reform .compose-look-pill:hover,
 .compose-reform .compose-aspect-pill:hover,
-.compose-reform .compose-paper-swatches button:hover,
 .compose-reform .compose-stage-zone-pill:hover,
 .compose-reform .compose-stage-font-chip:hover {
   color: #ffffff;
@@ -1091,7 +1089,6 @@
 
 .compose-reform .compose-look-pill[aria-pressed="true"],
 .compose-reform .compose-aspect-pill[aria-pressed="true"],
-.compose-reform .compose-paper-swatches button[aria-pressed="true"],
 .compose-reform .compose-stage-zone-pill[aria-selected="true"],
 .compose-reform .compose-stage-font-chip[aria-pressed="true"] {
   color: #ffffff;

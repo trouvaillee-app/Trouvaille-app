@@ -11,21 +11,21 @@ export interface HslBandSpec {
 }
 
 export const HSL_BANDS: readonly HslBandSpec[] = [
-  { id: "red", label: "Red", swatch: "#e04848", hueCenter: 24, sigma: 28, maxHueShift: 26 },
-  { id: "orange", label: "Skin", swatch: "#e88c42", hueCenter: 55, sigma: 24, maxHueShift: 18 },
-  { id: "yellow", label: "Yellow", swatch: "#e3c349", hueCenter: 92, sigma: 26, maxHueShift: 26 },
-  { id: "green", label: "Green", swatch: "#4ca66b", hueCenter: 142, sigma: 32, maxHueShift: 28 },
-  { id: "blue", label: "Blue", swatch: "#4b89dc", hueCenter: 242, sigma: 38, maxHueShift: 28 },
-  { id: "purple", label: "Purple", swatch: "#9b6be0", hueCenter: 310, sigma: 34, maxHueShift: 26 },
+  { id: "red", label: "Red", swatch: "#b4534e", hueCenter: 24, sigma: 28, maxHueShift: 26 },
+  { id: "orange", label: "Skin", swatch: "#c28456", hueCenter: 55, sigma: 24, maxHueShift: 18 },
+  { id: "yellow", label: "Yellow", swatch: "#bda664", hueCenter: 92, sigma: 26, maxHueShift: 26 },
+  { id: "green", label: "Green", swatch: "#5d876a", hueCenter: 142, sigma: 32, maxHueShift: 28 },
+  { id: "blue", label: "Blue", swatch: "#5578a4", hueCenter: 242, sigma: 38, maxHueShift: 28 },
+  { id: "purple", label: "Purple", swatch: "#82689b", hueCenter: 310, sigma: 34, maxHueShift: 26 },
 ];
 
 export const SPLIT_TONE_SWATCHES: readonly { label: string; hue: number; color: string }[] = [
-  { label: "Amber", hue: 38, color: "#e59a4c" },
-  { label: "Gold", hue: 68, color: "#d8bd58" },
-  { label: "Emerald", hue: 148, color: "#4da37c" },
-  { label: "Teal", hue: 196, color: "#4898b0" },
-  { label: "Cobalt", hue: 242, color: "#587cd6" },
-  { label: "Rose", hue: 344, color: "#d46a88" },
+  { label: "Amber", hue: 38, color: "#b58458" },
+  { label: "Gold", hue: 68, color: "#afa068" },
+  { label: "Emerald", hue: 148, color: "#5b8570" },
+  { label: "Teal", hue: 196, color: "#527f91" },
+  { label: "Cobalt", hue: 242, color: "#5c719e" },
+  { label: "Rose", hue: 344, color: "#a6687a" },
 ];
 
 const clamp01 = (v: number): number => (v <= 0 ? 0 : v >= 1 ? 1 : v);
