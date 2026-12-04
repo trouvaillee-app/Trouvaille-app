@@ -89,7 +89,7 @@ private struct TrouvailleWidgetView: View {
         case .accessoryCircular:
             ZStack {
                 Circle()
-                    .strokeBorder(.primary.opacity(0.35), lineWidth: 1.5)
+                    .strokeBorder(Color.primary.opacity(0.35), lineWidth: 1.5)
                 Image(systemName: "camera.aperture")
                     .font(.system(size: 24, weight: .regular))
             }
@@ -125,9 +125,9 @@ private struct TrouvailleWidgetView: View {
                     Text("35MM QUICK SHOOT")
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                         .tracking(1.1)
-                        .foregroundStyle(.white.opacity(0.58))
+                        .foregroundColor(Color.white.opacity(0.58))
                 }
-                .foregroundStyle(.white)
+                .foregroundColor(Color.white)
 
                 HStack(spacing: 8) {
                     ForEach(featuredStocks) { stock in
@@ -147,25 +147,25 @@ private struct TrouvailleWidgetView: View {
                                         Spacer()
                                         Image(systemName: "arrow.up.right")
                                             .font(.system(size: 9, weight: .semibold))
-                                            .foregroundStyle(.white.opacity(0.5))
+                                            .foregroundColor(Color.white.opacity(0.5))
                                     }
                                     Spacer(minLength: 0)
                                     Text(stock.name)
                                         .font(.system(size: 13.5, weight: .semibold))
-                                        .foregroundStyle(.white)
+                                        .foregroundColor(Color.white)
                                         .lineLimit(1)
                                     Text(stock.iso)
                                         .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                                        .foregroundStyle(.white.opacity(0.6))
+                                        .foregroundColor(Color.white.opacity(0.6))
                                 }
                                 .padding(10)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                                 .background(
                                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(.white.opacity(0.08))
+                                        .fill(Color.white.opacity(0.08))
                                         .overlay(
                                             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                                .strokeBorder(.white.opacity(0.16), lineWidth: 1)
+                                                .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
                                         )
                                 )
                             }
@@ -182,20 +182,20 @@ private struct TrouvailleWidgetView: View {
                 HStack {
                     Image(systemName: "camera.aperture")
                         .font(.system(size: 22, weight: .regular))
-                        .foregroundStyle(.white)
+                        .foregroundColor(Color.white)
                     Spacer()
                     Text("35MM")
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                         .tracking(1.2)
-                        .foregroundStyle(.white.opacity(0.58))
+                        .foregroundColor(Color.white.opacity(0.58))
                 }
                 Spacer()
                 Text("Trouvaille")
                     .font(.custom("Georgia-Italic", size: 22))
-                    .foregroundStyle(.white)
+                    .foregroundColor(Color.white)
                 Text("Tap to shoot")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundColor(Color.white.opacity(0.65))
             }
             .padding(2)
             .widgetGlassBackground()

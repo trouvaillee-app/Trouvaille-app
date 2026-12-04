@@ -117,11 +117,12 @@ async function main() {
 
   // 3. Reuse active IOS_APP_STORE profile for this bundle + certificate, or create one
   const profiles = await asc(
-    `/bundleIds/${bundle.id}/profiles?filter[profileType]=IOS_APP_STORE&filter[profileState]=ACTIVE&include=certificates&limit=20`,
+    "/profiles?filter[profileType]=IOS_APP_STORE&filter[profileState]=ACTIVE&include=bundleId,certificates&limit=100",
   );
   let chosen = (profiles.data ?? []).find((p) => {
+    const pBundleId = p.relationships?.bundleId?.data?.id;
     const pCerts = p.relationships?.certificates?.data?.map((c) => c.id) ?? [];
-    return certIds.some((id) => pCerts.includes(id));
+    return pBundleId === bundle.id && certIds.some((id) => pCerts.includes(id));
   });
 
   if (!chosen) {

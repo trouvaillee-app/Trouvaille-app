@@ -11,7 +11,7 @@ struct OpenTrouvailleCameraIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         if let url = URL(string: "trouvaille://camera") {
-            await UIApplication.shared.open(url)
+            _ = await UIApplication.shared.open(url, options: [:])
         }
         return .result()
     }
