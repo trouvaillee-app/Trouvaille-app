@@ -83,7 +83,8 @@ import {
 import { ProSheet } from "./components/ProSheet";
 import { RECIPE_SAMPLE_IMAGE, STUDIO_FRAME_TITLE } from "@/lib/samplePhotos";
 import { createFramePreviewPhotos, getCameraFramePreset, getDefaultTextFields, getPresetPhotoBounds } from "@/lib/framePresets";
-import { createDefaultRecipe, getFilmStock } from "@/lib/filmStocks";
+import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
+import { decodeRecipeCode } from "@/lib/recipeCard";
 import { analyzeAutoTone } from "@/lib/autoTone";
 import { bakeNativeExportPayload, canUseNativePhotoExport, loadSubjectMaskImage, renderPhotoForExport } from "@/lib/filmEngine";
 import { extensionForImageDataUrl, saveImageToGallery } from "@/lib/saveToGallery";
@@ -302,6 +303,56 @@ export default function App() {
       }
     };
   }, [enqueueSave]);
+
+  useEffect(() => {
+    const handleIncomingUrl = (rawUrl: string) => {
+      if (!rawUrl || !rawUrl.startsWith("trouvaille://")) return;
+      try {
+        const parsed = new URL(rawUrl);
+        const host = parsed.hostname.toLowerCase();
+        if (host === "recipe") {
+          const decoded = decodeRecipeCode(rawUrl);
+          if (!decoded) return;
+          void updateState((prev) => addSavedLook(prev, decoded.name, decoded.recipe), true);
+          handleOpenStudioPhoto({
+            id: `studio-frame-${Date.now()}`,
+            originalDataUrl: RECIPE_SAMPLE_IMAGE,
+            caption: decoded.name,
+            source: "import",
+            createdAt: new Date().toISOString(),
+            recipe: decoded.recipe,
+          });
+          setNotice(`Loaded recipe: ${decoded.name}`);
+          return;
+        }
+        if (host === "camera") {
+          const requestedStock = parsed.searchParams.get("stock")?.trim();
+          if (requestedStock && FILM_STOCKS.some((s) => s.id === requestedStock)) {
+            void updateState((prev) => confirmSwitchRollStock(prev, requestedStock as FilmStockId), true);
+            setCaptureLooks([{ kind: "stock" }]);
+          }
+          setPreviousTab("capture");
+          setScreen("capture");
+          setResumeCamera(true);
+        }
+      } catch {
+        // Ignore malformed deep links
+      }
+    };
+
+    const urlSub = CapacitorApp.addListener("appUrlOpen", ({ url }) => {
+      handleIncomingUrl(url);
+    });
+    void CapacitorApp.getLaunchUrl()
+      .then((res) => {
+        if (res?.url) handleIncomingUrl(res.url);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      void urlSub.then((handle) => handle.remove()).catch(() => undefined);
+    };
+  }, [updateState]);
 
   // Apply system & user theme preference
   useEffect(() => {
@@ -1202,6 +1253,7 @@ export default function App() {
             getExportAccess={getExportAccess}
             onCommitExport={commitExport}
             copiedRecipe={copiedRecipe}
+            authorHandle={state.profile?.handle}
             onCopyRecipe={(rec) => {
               setCopiedRecipe(rec);
               setNotice("Look copied. Paste in Develop or onto multiple photos in Roll.");

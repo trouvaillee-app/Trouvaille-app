@@ -180,6 +180,15 @@ jobs:
           rm -f "$RAW_PROFILE" "$PROFILE_PLIST"
           echo "Installed profile '$NAME' ($UUID) for team $TEAM"
 
+      - name: Ensure Widget Extension Provisioning Profile
+        env:
+          APPLE_WIDGET_PROVISION_PROFILE_BASE64: ${{ secrets.APPLE_WIDGET_PROVISION_PROFILE_BASE64 }}
+          APPSTORE_API_KEY_BASE64: ${{ secrets.APPSTORE_API_KEY_BASE64 }}
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          PROFILE_NAME: ${{ env.PROFILE_NAME }}
+        run: node scripts/ensure-widget-profile.mjs
+
       - name: Resolve Swift Package Dependencies
         run: xcodebuild -resolvePackageDependencies -project ios/App/App.xcodeproj
 
@@ -188,6 +197,7 @@ jobs:
           BUILD_NUMBER_INPUT: ${{ github.event.inputs.build_number }}
           MARKETING_VERSION_INPUT: ${{ github.event.inputs.marketing_version }}
           PROFILE_NAME: ${{ env.PROFILE_NAME }}
+          WIDGET_PROFILE_NAME: ${{ env.WIDGET_PROFILE_NAME }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || env.APPLE_TEAM_ID }}
         run: |
           BUILD_NUM="$BUILD_NUMBER_INPUT"
@@ -204,6 +214,8 @@ jobs:
 
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUM" ios/App/App/Info.plist || true
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $MKT_VER" ios/App/App/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUM" ios/App/TrouvailleWidget/Info.plist || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $MKT_VER" ios/App/TrouvailleWidget/Info.plist || true
 
       - name: Archive Xcode Project
         run: |
@@ -225,6 +237,7 @@ jobs:
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || env.APPLE_TEAM_ID }}
           PROFILE_NAME: ${{ env.PROFILE_NAME }}
+          WIDGET_PROFILE_NAME: ${{ env.WIDGET_PROFILE_NAME }}
         run: |
           cat <<EOF > ExportOptions.plist
           <?xml version="1.0" encoding="UTF-8"?>
@@ -243,6 +256,8 @@ jobs:
               <dict>
                   <key>com.syntheticae.trouvaille</key>
                   <string>${PROFILE_NAME}</string>
+                  <key>com.syntheticae.trouvaille.widget</key>
+                  <string>${WIDGET_PROFILE_NAME}</string>
               </dict>
               <key>destination</key>
               <string>export</string>

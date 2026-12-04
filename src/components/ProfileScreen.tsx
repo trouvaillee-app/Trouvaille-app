@@ -14,6 +14,7 @@ import {
   LayoutTemplate,
   LogIn,
   LogOut,
+  QrCode,
   Scan,
   Settings,
   ShieldCheck,
@@ -46,6 +47,7 @@ import { useTranslation } from "@/lib/i18n";
 import { RECIPE_SAMPLE_IMAGE } from "@/lib/samplePhotos";
 import { FilmCanvas } from "./FilmCanvas";
 import { GlassSheet } from "./GlassSheet";
+import { RecipeCardSheet } from "./RecipeCardSheet";
 import "./ProfileScreen.reform.css";
 
 interface ProfileScreenProps {
@@ -145,6 +147,7 @@ export function ProfileScreen({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState(false);
   const [copiedLookId, setCopiedLookId] = useState<string>();
+  const [cardLook, setCardLook] = useState<SavedLookPreset | null>(null);
   const [recipeCodeInput, setRecipeCodeInput] = useState("");
   const [recipeCodeError, setRecipeCodeError] = useState("");
   const [heroImgFailed, setHeroImgFailed] = useState(false);
@@ -610,6 +613,18 @@ export function ProfileScreen({
                       >
                         {isCopied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
                       </button>
+                      <button
+                        type="button"
+                        className="capture-saved-copy"
+                        style={{ left: 36 }}
+                        aria-label={`Share Recipe Card QR for ${look.name}`}
+                        onClick={() => {
+                          void triggerSelectionHaptic();
+                          setCardLook(look);
+                        }}
+                      >
+                        <QrCode size={11} aria-hidden="true" />
+                      </button>
                       {onDeleteSavedLook && (
                         <button
                           type="button"
@@ -637,6 +652,15 @@ export function ProfileScreen({
       )}
 
       {/* Settings & Privacy Liquid Glass Sheet — Full Compliance & Controls */}
+      {cardLook && (
+        <RecipeCardSheet
+          photoUrl={heroBgSrc}
+          recipe={cardLook.recipe}
+          initialName={cardLook.name}
+          authorHandle={profile?.handle}
+          onClose={() => setCardLook(null)}
+        />
+      )}
       {settingsSheetOpen && (
         <GlassSheet
           title="Settings & Privacy"

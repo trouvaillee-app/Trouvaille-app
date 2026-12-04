@@ -19,7 +19,35 @@
 		AFA100022FEA000100000002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AFA100012FEA000100000001 /* PrivacyInfo.xcprivacy */; };
 		AFA100052FEA000100000005 /* TrouvailleCameraPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFA100042FEA000100000004 /* TrouvailleCameraPlugin.swift */; };
 		AFA100072FEA000100000007 /* TrouvailleFilmShaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = AFA100062FEA000100000006 /* TrouvailleFilmShaders.metal */; };
+		AFA200022FEA000200000002 /* TrouvailleAppIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFA200012FEA000200000001 /* TrouvailleAppIntents.swift */; };
+		AFA200042FEA000200000004 /* TrouvailleWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFA200032FEA000200000003 /* TrouvailleWidget.swift */; };
+		AFA200072FEA000200000007 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AFA200062FEA000200000006 /* PrivacyInfo.xcprivacy */; };
+		AFA200092FEA000200000009 /* TrouvailleWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AFA200082FEA000200000008 /* TrouvailleWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		AFA200192FEA000200000019 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AFA200152FEA000200000015;
+			remoteInfo = TrouvailleWidgetExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		AFA200142FEA000200000014 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				AFA200092FEA000200000009 /* TrouvailleWidgetExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
@@ -37,6 +65,11 @@
 		AFA100032FEA000100000003 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		AFA100042FEA000100000004 /* TrouvailleCameraPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrouvailleCameraPlugin.swift; sourceTree = "<group>"; };
 		AFA100062FEA000100000006 /* TrouvailleFilmShaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = TrouvailleFilmShaders.metal; sourceTree = "<group>"; };
+		AFA200012FEA000200000001 /* TrouvailleAppIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrouvailleAppIntents.swift; sourceTree = "<group>"; };
+		AFA200032FEA000200000003 /* TrouvailleWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrouvailleWidget.swift; sourceTree = "<group>"; };
+		AFA200052FEA000200000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		AFA200062FEA000200000006 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		AFA200082FEA000200000008 /* TrouvailleWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TrouvailleWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -48,6 +81,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AFA200122FEA000200000012 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -56,6 +96,7 @@
 			children = (
 				958DCC722DB07C7200EA8C5F /* debug.xcconfig */,
 				504EC3061FED79650016851F /* App */,
+				AFA200102FEA000200000010 /* TrouvailleWidget */,
 				504EC3051FED79650016851F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -64,6 +105,7 @@
 			isa = PBXGroup;
 			children = (
 				504EC3041FED79650016851F /* App.app */,
+				AFA200082FEA000200000008 /* TrouvailleWidgetExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -74,6 +116,7 @@
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				AFA100042FEA000100000004 /* TrouvailleCameraPlugin.swift */,
 				AFA100062FEA000100000006 /* TrouvailleFilmShaders.metal */,
+				AFA200012FEA000200000001 /* TrouvailleAppIntents.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -88,6 +131,16 @@
 			path = App;
 			sourceTree = "<group>";
 		};
+		AFA200102FEA000200000010 /* TrouvailleWidget */ = {
+			isa = PBXGroup;
+			children = (
+				AFA200032FEA000200000003 /* TrouvailleWidget.swift */,
+				AFA200052FEA000200000005 /* Info.plist */,
+				AFA200062FEA000200000006 /* PrivacyInfo.xcprivacy */,
+			);
+			path = TrouvailleWidget;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -98,10 +151,12 @@
 				504EC3001FED79650016851F /* Sources */,
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
+				AFA200142FEA000200000014 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				AFA200202FEA000200000020 /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -110,6 +165,23 @@
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
 			productType = "com.apple.product-type.application";
+		};
+		AFA200152FEA000200000015 /* TrouvailleWidgetExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AFA200162FEA000200000016 /* Build configuration list for PBXNativeTarget "TrouvailleWidgetExtension" */;
+			buildPhases = (
+				AFA200112FEA000200000011 /* Sources */,
+				AFA200122FEA000200000012 /* Frameworks */,
+				AFA200132FEA000200000013 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TrouvailleWidgetExtension;
+			productName = TrouvailleWidgetExtension;
+			productReference = AFA200082FEA000200000008 /* TrouvailleWidgetExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -123,6 +195,10 @@
 					504EC3031FED79650016851F = {
 						CreatedOnToolsVersion = 9.2;
 						LastSwiftMigration = 1100;
+						ProvisioningStyle = Automatic;
+					};
+					AFA200152FEA000200000015 = {
+						CreatedOnToolsVersion = 16.0;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -144,6 +220,7 @@
 			projectRoot = "";
 			targets = (
 				504EC3031FED79650016851F /* App */,
+				AFA200152FEA000200000015 /* TrouvailleWidgetExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -163,6 +240,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		AFA200132FEA000200000013 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AFA200072FEA000200000007 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -174,10 +259,27 @@
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				AFA100052FEA000100000005 /* TrouvailleCameraPlugin.swift in Sources */,
 				AFA100072FEA000100000007 /* TrouvailleFilmShaders.metal in Sources */,
+				AFA200022FEA000200000002 /* TrouvailleAppIntents.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AFA200112FEA000200000011 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AFA200042FEA000200000004 /* TrouvailleWidget.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		AFA200202FEA000200000020 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AFA200152FEA000200000015 /* TrouvailleWidgetExtension */;
+			targetProxy = AFA200192FEA000200000019 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
 		504EC30B1FED79650016851F /* Main.storyboard */ = {
@@ -356,6 +458,56 @@
 			};
 			name = Release;
 		};
+		AFA200172FEA000200000017 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = VU4PP3SY5B;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = TrouvailleWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.9.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.syntheticae.trouvaille.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		AFA200182FEA000200000018 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = VU4PP3SY5B;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = TrouvailleWidget/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.9.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.syntheticae.trouvaille.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -373,6 +525,15 @@
 			buildConfigurations = (
 				504EC3171FED79650016851F /* Debug */,
 				504EC3181FED79650016851F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AFA200162FEA000200000016 /* Build configuration list for PBXNativeTarget "TrouvailleWidgetExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AFA200172FEA000200000017 /* Debug */,
+				AFA200182FEA000200000018 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

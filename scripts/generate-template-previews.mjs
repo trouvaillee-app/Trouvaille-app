@@ -144,11 +144,13 @@ async function main() {
       return framePresetsMod.CAMERA_FRAME_PRESETS.map((p) => p.id);
     });
 
-    console.log(`[generate-template-previews] Rendering ${presetIds.length} templates at scale 0.34...`);
+    const filterIds = process.argv.slice(2);
+    const targetIds = filterIds.length ? presetIds.filter((id) => filterIds.includes(id)) : presetIds;
+    console.log(`[generate-template-previews] Rendering ${targetIds.length} templates at scale 0.34...`);
     let totalBytes = 0;
 
-    for (let i = 0; i < presetIds.length; i++) {
-      const id = presetIds[i];
+    for (let i = 0; i < targetIds.length; i++) {
+      const id = targetIds[i];
       const { width, height, dataUrl } = await page.evaluate(
         (presetId) => window.__renderTemplatePreview(presetId),
         id,
@@ -159,7 +161,7 @@ async function main() {
       await fs.writeFile(outPath, buf);
       totalBytes += buf.byteLength;
       console.log(
-        `  [${String(i + 1).padStart(2, "0")}/${presetIds.length}] ${id}.jpg (${width}x${height}, ${(buf.byteLength / 1024).toFixed(1)} KB)`,
+        `  [${String(i + 1).padStart(2, "0")}/${targetIds.length}] ${id}.jpg (${width}x${height}, ${(buf.byteLength / 1024).toFixed(1)} KB)`,
       );
     }
 

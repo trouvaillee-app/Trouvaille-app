@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, CircleDot, ClipboardPaste, Contrast, Copy, Crop, Download, Droplet, Focus, Layers2, Maximize2, Minimize2, Palette, Pause, Play, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload, Volume2, VolumeX, X } from "lucide-react";
+import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, CircleDot, ClipboardPaste, Contrast, Copy, Crop, Download, Droplet, Focus, Layers2, Maximize2, Minimize2, Palette, Pause, Play, QrCode, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload, Volume2, VolumeX, X } from "lucide-react";
 import type { ExportFormat, FilmMoodId, FilmStockId, FilmToneId, HslBandId, RecipeCrop, RecipeValues, RollPhotoItem, SavedLookPreset, VideoMediaMeta } from "@/types";
 import { cloneColorGrade, hasActiveHsl, hasActiveSplitTone, HSL_BANDS, SPLIT_TONE_SWATCHES } from "@/lib/colorGrade";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock, getStocksForTab } from "@/lib/filmStocks";
@@ -49,6 +49,7 @@ import { OpticPresetPicker } from "./OpticPresetPicker";
 import { GlassSheet } from "./GlassSheet";
 import { DateStampSheet } from "./DateStampControls";
 import { InteractiveCropStage } from "./InteractiveCropStage";
+import { RecipeCardSheet } from "./RecipeCardSheet";
 import "./DevelopSpatial.css";
 
 const toolGroups = ["Light", "Color", "Effects"] as const;
@@ -102,6 +103,7 @@ export function DevelopScreen({
   onCommitExport,
   copiedRecipe,
   onCopyRecipe,
+  authorHandle,
   onUpdateRecipe,
   onUpdateVideoMeta,
   onBack,
@@ -120,6 +122,7 @@ export function DevelopScreen({
   onCommitExport?: (itemId: string) => void;
   copiedRecipe?: RecipeValues;
   onCopyRecipe?: (recipe: RecipeValues) => void;
+  authorHandle?: string;
   onUpdateRecipe: (recipe: RecipeValues) => void;
   onUpdateVideoMeta?: (patch: Partial<VideoMediaMeta>) => void;
   onBack: () => void;
@@ -133,6 +136,7 @@ export function DevelopScreen({
   const [savingDirect, setSavingDirect] = useState(false);
   const [savedDirectNotice, setSavedDirectNotice] = useState("");
   const [exportOpen, setExportOpen] = useState(false);
+  const [recipeCardOpen, setRecipeCardOpen] = useState(false);
   const [exportError, setExportError] = useState("");
   const [videoExportProgress, setVideoExportProgress] = useState<number | null>(null);
   const videoExportAbortRef = useRef<AbortController | null>(null);
@@ -2348,10 +2352,30 @@ export function DevelopScreen({
                 <button type="button" className="control-quiet w-full" onClick={() => void exportPhoto("high")}>
                   Share Full Resolution{canExportFullResolution ? "" : " · Pro"}
                 </button>
+                <button
+                  type="button"
+                  className="control-quiet w-full"
+                  onClick={() => {
+                    setExportOpen(false);
+                    setRecipeCardOpen(true);
+                  }}
+                >
+                  <QrCode size={15} aria-hidden="true" /> Share Recipe Card + QR
+                </button>
               </div>
             </>
           )}
         </GlassSheet>
+      )}
+      {recipeCardOpen && (
+        <RecipeCardSheet
+          photoUrl={photo.originalDataUrl}
+          recipe={photo.recipe}
+          initialName={photo.caption}
+          authorHandle={authorHandle}
+          capturedAt={photo.createdAt}
+          onClose={() => setRecipeCardOpen(false)}
+        />
       )}
     </main>
   );

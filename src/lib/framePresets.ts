@@ -5265,8 +5265,8 @@ export function getComposedTextZones(
         {
           id: "kicker",
           label: "Header Kicker",
-          placeholder: "Dokumentasi",
-          defaultText: "Dokumentasi",
+          placeholder: "Documentation",
+          defaultText: "Documentation",
           maxLength: 28,
           x: 0.08,
           y: 0.085,
@@ -5276,8 +5276,8 @@ export function getComposedTextZones(
         {
           id: "pills",
           label: "Header Pills (3, | separated)",
-          placeholder: "Galeri | Album | Camera",
-          defaultText: "Galeri | Album | Camera",
+          placeholder: "Gallery | Album | Camera",
+          defaultText: "Gallery | Album | Camera",
           maxLength: 48,
           x: 0.08,
           y: 0.122,
