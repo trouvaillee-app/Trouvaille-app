@@ -119,6 +119,7 @@ export interface CameraPreservedSettings {
   zebraEnabled?: boolean;
   captureProfile?: CaptureProfileMode;
   autoMotion180?: boolean;
+  appleLog?: boolean;
   focusPeaking?: boolean;
   flashMode?: FlashMode;
   photoResolution?: 24 | 48;

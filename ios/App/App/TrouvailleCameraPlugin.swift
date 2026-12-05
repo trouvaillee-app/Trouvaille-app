@@ -1722,6 +1722,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   // Shared lock for videoDataQueue reads of session state
   private let cameraStateLock = NSLock()
   private var sharedCurrentDevice: AVCaptureDevice?
+  private var sharedAppleLogActive = false
   private var sharedZoomFactor: Double = 1.0
   private var sharedFrontCamera = false
   private var sharedExposureBias: Float = 0.0
@@ -1730,6 +1731,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     cameraStateLock.lock()
     defer { cameraStateLock.unlock() }
     return sharedCurrentDevice
+  }
+
+  private func lockedAppleLogActive() -> Bool {
+    cameraStateLock.lock()
+    defer { cameraStateLock.unlock() }
+    return sharedAppleLogActive
   }
   private var lastEncodedTime: CFTimeInterval = 0
   private var lastTelemetryEmitTime: CFTimeInterval = 0
@@ -1754,6 +1761,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var videoModeAudioReady = false
   private var videoModeRequestedFps: Int = 24
   private var videoModeAutoMotion180 = false
+  private var videoModeAppleLog = false
+  private var savedPhotoFormatBeforeLog: AVCaptureDevice.Format?
   private var recordingLockedWhiteBalance = false
   // 10-bit Video Mode YCbCr -> 64RGBAHalf transfer resources (owned on videoDataQueue)
   private var vtTransferSessionObj: AnyObject?
@@ -1779,6 +1788,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var recordingCodec: String = "hevc10"
   private var recordingUsesHalfFloatBuffer = false
   private var recordingBakeFilmLook = false
+  private var recordingAppleLog = false
   private var recordingHasAudio = false
   private var recordingNeedsSoftwarePacing = false
   private var recordingSessionStarted = false
@@ -2211,11 +2221,13 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           self?.smartLightAnalyzer.reset()
         }
         self.updateRawFormatSelection(pOut: pOut, profile: self.captureProfile)
+        self.savedPhotoFormatBeforeLog = nil
         if self.videoModePrepared {
           self.applyPreparedVideoModeOnSessionQueue(
             withAudio: self.videoModeAudioReady,
             fps: self.videoModeRequestedFps,
-            autoMotion180: self.videoModeAutoMotion180
+            autoMotion180: self.videoModeAutoMotion180,
+            appleLog: self.videoModeAppleLog
           )
         }
 
@@ -2283,8 +2295,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.previewLock.unlock()
       self.cameraStateLock.lock()
       self.sharedCurrentDevice = nil
+      self.sharedAppleLogActive = false
       self.sharedExposureBias = 0.0
       self.cameraStateLock.unlock()
+      self.videoModeAppleLog = false
+      self.savedPhotoFormatBeforeLog = nil
       self.videoDataQueue.async { [weak self] in
         guard let self else { return }
         self.smartLightAnalyzer.reset()
@@ -3799,6 +3814,14 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     }
   }
 
+  private func deviceSupportsAppleLog(_ device: AVCaptureDevice?) -> Bool {
+    guard #available(iOS 17.0, *), let device else { return false }
+    return device.formats.contains { format in
+      let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+      return dims.width >= 3840 && format.supportedColorSpaces.contains(.appleLog)
+    }
+  }
+
   private func buildSessionStartPayload(
     session: AVCaptureSession,
     device: AVCaptureDevice,
@@ -3860,6 +3883,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       "activeCaptureProfile": activeProfileStr,
       "maxPhotoMegapixels": maxMp,
       "constantColorSupported": constantColorSupported,
+      "appleLogSupported": deviceSupportsAppleLog(device),
       "lensFocalLength35mm": computeFocalLength35mm(for: device, uiZoom: Double(self.uiZoomFactor)),
       "minIso": Double(device.activeFormat.minISO),
       "maxIso": Double(device.activeFormat.maxISO),
@@ -3950,10 +3974,15 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       }
     }
     if !transferred {
-      let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
-        ?? CGColorSpace(name: CGColorSpace.sRGB)
-        ?? CGColorSpaceCreateDeviceRGB()
-      ciContext.render(CIImage(cvPixelBuffer: pb), to: dstPB, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: p3Space)
+      if lockedAppleLogActive() {
+        let logImg = CIImage(cvPixelBuffer: pb, options: [.colorSpace: NSNull()])
+        ciContext.render(logImg, to: dstPB, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: nil)
+      } else {
+        let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
+          ?? CGColorSpace(name: CGColorSpace.sRGB)
+          ?? CGColorSpaceCreateDeviceRGB()
+        ciContext.render(CIImage(cvPixelBuffer: pb), to: dstPB, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: p3Space)
+      }
     }
     CVBufferPropagateAttachments(pb, dstPB)
     return dstPB
@@ -6340,6 +6369,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let rawFps = call.getInt("fps") ?? Int(call.getDouble("fps") ?? 24)
     let fps = trouvailleSnapCadenceFps(Double(rawFps))
     let autoMotion180 = call.getBool("autoMotion180") ?? false
+    let appleLog = call.getBool("appleLog") ?? false
 
     if !enabled {
       sessionQueue.async { [weak self] in
@@ -6358,7 +6388,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         let hasAudio = self.applyPreparedVideoModeOnSessionQueue(
           withAudio: canRecordAudio,
           fps: fps,
-          autoMotion180: autoMotion180
+          autoMotion180: autoMotion180,
+          appleLog: appleLog
         )
         call.resolve(["ready": true, "hasAudio": hasAudio])
       }
@@ -6378,12 +6409,92 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     }
   }
 
+  private func restoreAppleLogFormatIfNeededOnSessionQueue() {
+    let wasActive = (savedPhotoFormatBeforeLog != nil) || lockedAppleLogActive()
+    guard wasActive else { return }
+
+    if let session = captureSession {
+      session.beginConfiguration()
+      if session.canSetSessionPreset(.photo) {
+        session.sessionPreset = .photo
+      }
+      session.commitConfiguration()
+    }
+    if let device = currentDevice {
+      do {
+        try device.lockForConfiguration()
+        if let prior = savedPhotoFormatBeforeLog, device.formats.contains(prior) {
+          device.activeFormat = prior
+        }
+        if device.activeFormat.supportedColorSpaces.contains(.P3_D65) {
+          device.activeColorSpace = .P3_D65
+        }
+        device.unlockForConfiguration()
+      } catch {
+        // Best-effort format/color-space restore.
+      }
+      if let pOut = photoOutput {
+        configurePhotoOutputCapabilities(pOut: pOut, device: device, profile: captureProfile, highRes: highResExportEnabled)
+      }
+    }
+    savedPhotoFormatBeforeLog = nil
+    cameraStateLock.lock()
+    sharedAppleLogActive = false
+    cameraStateLock.unlock()
+  }
+
   @discardableResult
-  private func applyPreparedVideoModeOnSessionQueue(withAudio: Bool, fps: Int, autoMotion180: Bool) -> Bool {
+  private func applyPreparedVideoModeOnSessionQueue(withAudio: Bool, fps: Int, autoMotion180: Bool, appleLog: Bool = false) -> Bool {
     guard let session = captureSession, let device = currentDevice else { return false }
     videoModePrepared = true
     videoModeRequestedFps = fps
     videoModeAutoMotion180 = autoMotion180
+    videoModeAppleLog = appleLog
+
+    if appleLog, #available(iOS 17.0, *), deviceSupportsAppleLog(device) {
+      let targetFpsDouble = Double(fps)
+      let logFormats = device.formats.filter { format in
+        let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+        return dims.width >= 3840 && format.supportedColorSpaces.contains(.appleLog)
+      }
+      let fpsMatched = logFormats.filter { format in
+        format.videoSupportedFrameRateRanges.contains { range in
+          targetFpsDouble >= range.minFrameRate - 0.01 && targetFpsDouble <= range.maxFrameRate + 0.01
+        }
+      }
+      let pool = fpsMatched.isEmpty ? logFormats : fpsMatched
+      let bestLogFormat = pool.max { a, b in
+        let da = CMVideoFormatDescriptionGetDimensions(a.formatDescription)
+        let db = CMVideoFormatDescriptionGetDimensions(b.formatDescription)
+        let a10 = CMFormatDescriptionGetMediaSubType(a.formatDescription) == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+        let b10 = CMFormatDescriptionGetMediaSubType(b.formatDescription) == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+        if a10 != b10 { return !a10 && b10 }
+        return Int64(da.width) * Int64(da.height) < Int64(db.width) * Int64(db.height)
+      }
+      if let bestLogFormat {
+        if savedPhotoFormatBeforeLog == nil {
+          savedPhotoFormatBeforeLog = device.activeFormat
+        }
+        session.beginConfiguration()
+        session.sessionPreset = .inputPriority
+        session.commitConfiguration()
+        do {
+          try device.lockForConfiguration()
+          device.activeFormat = bestLogFormat
+          device.activeColorSpace = .appleLog
+          device.unlockForConfiguration()
+          cameraStateLock.lock()
+          sharedAppleLogActive = true
+          cameraStateLock.unlock()
+        } catch {
+          restoreAppleLogFormatIfNeededOnSessionQueue()
+        }
+      } else {
+        restoreAppleLogFormatIfNeededOnSessionQueue()
+      }
+    } else {
+      restoreAppleLogFormatIfNeededOnSessionQueue()
+    }
 
     // Request 10-bit 4:2:0 video output in Video Mode on iOS 16+ so HEVC Main10 gets true >8-bit source gradation.
     if #available(iOS 16.0, *), let vOut = videoOutput {
@@ -6465,6 +6576,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private func teardownPreparedVideoModeOnSessionQueue() {
     videoModePrepared = false
     videoModeAutoMotion180 = false
+    videoModeAppleLog = false
+    restoreAppleLogFormatIfNeededOnSessionQueue()
     detachAudioOnSessionQueue()
 
     if let vOut = videoOutput {
@@ -6561,6 +6674,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let codec = (call.getString("codec") ?? "hevc10").lowercased()
     let highRes = call.getBool("highResExport") ?? highResExportEnabled
     let bakeFilmLook = call.getBool("bakeFilmLook") ?? false
+    let appleLog = call.getBool("appleLog") ?? videoModeAppleLog
 
     if withAudio {
       let audioStatus = AVCaptureDevice.authorizationStatus(for: .audio)
@@ -6577,6 +6691,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
               codec: codec,
               highRes: highRes,
               bakeFilmLook: bakeFilmLook,
+              appleLog: appleLog,
               call: call
             )
           }
@@ -6595,6 +6710,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           codec: codec,
           highRes: highRes,
           bakeFilmLook: bakeFilmLook,
+          appleLog: appleLog,
           call: call
         )
       }
@@ -6610,6 +6726,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           codec: codec,
           highRes: highRes,
           bakeFilmLook: bakeFilmLook,
+          appleLog: appleLog,
           call: call
         )
       }
@@ -6626,6 +6743,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     codec: String,
     highRes: Bool,
     bakeFilmLook: Bool,
+    appleLog: Bool,
     call: CAPPluginCall
   ) {
     guard let session = captureSession, session.isRunning, let device = currentDevice else {
@@ -6643,9 +6761,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
     // Ensure audio & stabilization are ready (zero session mutation if prepareVideoMode was already called!).
     var actualHasAudio = videoModeAudioReady && withAudio
-    if !videoModePrepared || (withAudio && !videoModeAudioReady) {
-      actualHasAudio = applyPreparedVideoModeOnSessionQueue(withAudio: withAudio, fps: fps, autoMotion180: autoMotion180)
+    if !videoModePrepared || (withAudio && !videoModeAudioReady) || (appleLog != videoModeAppleLog) {
+      actualHasAudio = applyPreparedVideoModeOnSessionQueue(withAudio: withAudio, fps: fps, autoMotion180: autoMotion180, appleLog: appleLog)
     }
+    let effectiveAppleLog = appleLog && lockedAppleLogActive()
+    let effectiveBakeFilmLook = effectiveAppleLog ? false : bakeFilmLook
     let needsSoftwarePacing = configureVideoCadenceAndAutoMotion(device: device, fps: fps, autoMotion180: autoMotion180)
     if device.whiteBalanceMode == .continuousAutoWhiteBalance && device.isWhiteBalanceModeSupported(.locked) {
       do {
@@ -6707,6 +6827,18 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     var vInput: AVAssetWriterInput?
 
     if wantHevc10 {
+      let recommendedColorProps = videoOutput?.recommendedVideoSettingsForAssetWriter(writingTo: .mov)?[AVVideoColorPropertiesKey] as? [String: Any]
+      let hevcColorProps: [String: Any] = effectiveAppleLog
+        ? (recommendedColorProps ?? [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_2020,
+          ])
+        : [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_P3_D65,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+          ]
       let hevcSettings: [String: Any] = [
         AVVideoCodecKey: AVVideoCodecType.hevc,
         AVVideoWidthKey: targetW,
@@ -6716,11 +6848,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main10_AutoLevel as String,
           AVVideoMaxKeyFrameIntervalKey: fps,
         ],
-        AVVideoColorPropertiesKey: [
-          AVVideoColorPrimariesKey: AVVideoColorPrimaries_P3_D65,
-          AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-          AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
-        ],
+        AVVideoColorPropertiesKey: hevcColorProps,
       ]
       let candidate = AVAssetWriterInput(mediaType: .video, outputSettings: hevcSettings)
       candidate.expectsMediaDataInRealTime = true
@@ -6824,7 +6952,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.recordingRotationDegrees = captureRotation
       self.recordingCodec = chosenCodec
       self.recordingUsesHalfFloatBuffer = usesHalfFloat
-      self.recordingBakeFilmLook = bakeFilmLook
+      self.recordingBakeFilmLook = effectiveBakeFilmLook
+      self.recordingAppleLog = effectiveAppleLog
       self.recordingHasAudio = actualHasAudio
       self.recordingNeedsSoftwarePacing = needsSoftwarePacing
       self.recordingSessionStarted = false
@@ -7075,7 +7204,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       }
 
       if !renderedWithMetal {
-        var img = CIImage(cvPixelBuffer: pixelBuffer)
+        var img = recordingAppleLog
+          ? CIImage(cvPixelBuffer: pixelBuffer, options: [.colorSpace: NSNull()])
+          : CIImage(cvPixelBuffer: pixelBuffer)
         let iw = img.extent.width
         let ih = img.extent.height
         guard iw > 1, ih > 1 else { return }
@@ -7094,10 +7225,19 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           img = img.transformed(by: CGAffineTransform(scaleX: -1, y: 1).translatedBy(x: -targetW, y: 0))
         }
 
-        let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
-          ?? CGColorSpace(name: CGColorSpace.sRGB)
-          ?? CGColorSpaceCreateDeviceRGB()
-        ciContext.render(img, to: outputBuffer, bounds: targetBounds, colorSpace: p3Space)
+        if recordingAppleLog {
+          ciContext.render(img, to: outputBuffer, bounds: targetBounds, colorSpace: nil)
+          CVBufferSetAttachment(outputBuffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_2020, .shouldPropagate)
+          CVBufferSetAttachment(outputBuffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_2020, .shouldPropagate)
+          if #available(iOS 17.2, *) {
+            CVBufferSetAttachment(outputBuffer, kCVImageBufferLogTransferFunctionKey, kCVImageBufferLogTransferFunction_AppleLog, .shouldPropagate)
+          }
+        } else {
+          let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
+            ?? CGColorSpace(name: CGColorSpace.sRGB)
+            ?? CGColorSpaceCreateDeviceRGB()
+          ciContext.render(img, to: outputBuffer, bounds: targetBounds, colorSpace: p3Space)
+        }
       }
 
       // Generate Frame-0 poster asynchronously OFF writerQueue so video writing never stalls.

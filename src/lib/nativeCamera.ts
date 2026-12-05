@@ -39,6 +39,7 @@ export interface NativeCameraStartResult {
   activeCaptureProfile?: NativeCaptureProfile;
   maxPhotoMegapixels?: number;
   constantColorSupported?: boolean;
+  appleLogSupported?: boolean;
   lensFocalLength35mm?: number;
   minIso?: number;
   maxIso?: number;
@@ -207,6 +208,7 @@ export interface NativeVideoRecordingOptions {
   codec?: NativeVideoCodec;
   highResExport?: boolean;
   bakeFilmLook?: boolean;
+  appleLog?: boolean;
 }
 
 export interface NativeVideoEffectsOptions {
@@ -364,6 +366,7 @@ export interface TrouvailleCameraPluginInterface {
     withAudio?: boolean;
     fps?: 18 | 24 | 30 | 60;
     autoMotion180?: boolean;
+    appleLog?: boolean;
   }): Promise<{ ready: boolean; hasAudio: boolean }>;
   capturePhoto(options: NativeCameraCaptureOptions): Promise<NativeCameraCaptureResult>;
   exportPhotoNative(options: NativePhotoExportOptions): Promise<NativePhotoExportResult>;
@@ -447,6 +450,7 @@ export function prepareNativeVideoMode(opts: {
   withAudio?: boolean;
   fps?: 18 | 24 | 30 | 60;
   autoMotion180?: boolean;
+  appleLog?: boolean;
 }): Promise<{ ready: boolean; hasAudio: boolean }> {
   return TrouvailleCamera.prepareVideoMode(opts);
 }

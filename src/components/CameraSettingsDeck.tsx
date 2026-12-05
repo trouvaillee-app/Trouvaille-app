@@ -186,6 +186,9 @@ interface CameraSettingsDeckProps {
   onToggleVideoShutterFlicker?: (enabled: boolean) => void;
   autoMotion180?: boolean;
   onToggleAutoMotion180?: (enabled: boolean) => void;
+  appleLogSupported?: boolean;
+  appleLog?: boolean;
+  onToggleAppleLog?: (enabled: boolean) => void;
   onSaveLook: () => void;
   onImportPhoto: () => void;
   onOpenTemplates: () => void;
@@ -328,6 +331,9 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     onToggleVideoShutterFlicker,
     autoMotion180 = true,
     onToggleAutoMotion180,
+    appleLogSupported = false,
+    appleLog = false,
+    onToggleAppleLog,
     onSaveLook,
     onImportPhoto,
     onOpenTemplates,
@@ -385,6 +391,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     if (autoMotion180) parts.push("180°");
     if (videoGateWeave) parts.push("WEAVE");
     if (videoShutterFlicker) parts.push("FLICKER");
+    if (appleLogSupported && appleLog) parts.push("LOG");
     return parts.length > 0 ? parts.join(" · ") : "CINEMA";
   })();
 
@@ -422,7 +429,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     video: {
       kicker: "MOTION REEL",
       value: videoDisplay,
-      modified: Boolean(videoGateWeave || videoShutterFlicker || !autoMotion180),
+      modified: Boolean(videoGateWeave || videoShutterFlicker || !autoMotion180 || (appleLogSupported && appleLog)),
       resetLabel: "Reset motion controls to Cinema 24",
     },
     wb: { kicker: "WHITE BALANCE", value: wbDisplay, modified: wbIsCustom, resetLabel: "Reset white balance to Auto" },
@@ -447,6 +454,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
       onToggleVideoGateWeave?.(false);
       onToggleVideoShutterFlicker?.(false);
       onToggleAutoMotion180?.(true);
+      onToggleAppleLog?.(false);
     } else if (mode === "wb") {
       onSelectWbPreset("auto");
     } else if (mode === "ev") {
@@ -594,6 +602,21 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                 <span>Flicker</span>
                 <small>{videoShutterFlicker ? "On" : "Off"}</small>
               </button>
+              {usingNativeIos && appleLogSupported && onToggleAppleLog && (
+                <button
+                  type="button"
+                  className="capture-tile capture-tile-wide"
+                  aria-pressed={appleLog}
+                  onClick={() => {
+                    onToggleAppleLog(!appleLog);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <Film size={15} strokeWidth={1.65} aria-hidden="true" />
+                  <span>Apple Log</span>
+                  <small>{appleLog ? "Ungraded" : "Off"}</small>
+                </button>
+              )}
             </div>
           </>
         )}

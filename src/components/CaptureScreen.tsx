@@ -296,6 +296,9 @@ export function CaptureScreen({
   const [flashStyle, setFlashStyle] = useState<"film" | "true-color">(() => initialPrefs?.flashStyle ?? "film");
   const [rearMaxPhotoMp, setRearMaxPhotoMp] = useState<number>(0);
   const [constantColorSupported, setConstantColorSupported] = useState(false);
+  const [appleLogSupported, setAppleLogSupported] = useState(false);
+  const [appleLog, setAppleLog] = useState<boolean>(() => Boolean(preserveCameraSettings && savedCameraPrefs?.appleLog));
+  const recordingAppleLogRef = useRef(false);
   const [rearRawAvailable, setRearRawAvailable] = useState(false);
   const [rearProRawAvailable, setRearProRawAvailable] = useState(false);
   const [lensFocalLength35mm, setLensFocalLength35mm] = useState<number>();
@@ -612,6 +615,7 @@ export function CaptureScreen({
           }
         }
         setConstantColorSupported(Boolean(res.constantColorSupported));
+        setAppleLogSupported(Boolean(res.appleLogSupported));
         if (res.width && res.height) setVideoRatio(res.width / res.height);
         nativePhotoSizeRef.current = {
           width: res.photoWidth || res.width || 3024,
@@ -1370,6 +1374,8 @@ export function CaptureScreen({
     fullFrame,
   ]);
 
+  const effectiveAppleLog = usingNative && videoMode && appleLogSupported && appleLog;
+
   useEffect(() => {
     if (!usingNative || !live) return;
     void prepareNativeVideoMode({
@@ -1377,8 +1383,9 @@ export function CaptureScreen({
       withAudio: micEnabled,
       fps: videoFps,
       autoMotion180,
+      appleLog: effectiveAppleLog,
     }).catch(() => undefined);
-  }, [usingNative, live, videoMode, micEnabled, videoFps, autoMotion180]);
+  }, [usingNative, live, videoMode, micEnabled, videoFps, autoMotion180, effectiveAppleLog]);
 
   useEffect(() => {
     if (!usingNative || !live) return;
@@ -2298,6 +2305,7 @@ export function CaptureScreen({
     if (usingNative) {
       setVideoPhase("starting");
       try {
+        recordingAppleLogRef.current = effectiveAppleLog;
         const res = await startNativeVideoRecording({
           fps: videoFps,
           withAudio: micEnabled,
@@ -2307,7 +2315,8 @@ export function CaptureScreen({
           autoMotion180,
           codec: "hevc10",
           highResExport,
-          bakeFilmLook: true,
+          bakeFilmLook: !effectiveAppleLog,
+          appleLog: effectiveAppleLog,
         });
         if (!res.started) throw new Error("Could not start video recording.");
         nativeRecordingRef.current = true;
@@ -2408,11 +2417,15 @@ export function CaptureScreen({
           ...(videoGateWeave ? { gateWeave: true } : {}),
           ...(videoShutterFlicker ? { shutterFlicker: true } : {}),
         };
-        // Native recording already bakes the live Metal film look into the MP4;
-        // persist a neutral recipe (keeping unbaked dateStamp/optics) so Roll/Develop never double-grade.
+        // Native recording bakes film look unless Apple Log ungraded mode is active;
+        // persist a clean Original v3 recipe for Apple Log clips and neutral recipe for baked clips.
+        const wasAppleLog = recordingAppleLogRef.current;
+        recordingAppleLogRef.current = false;
         const saved = onCaptureVideo?.({
           posterDataUrl: res.posterDataUrl,
-          recipe: recipeForBakedNativeClip(recipe),
+          recipe: wasAppleLog
+            ? { ...createLookRecipe(stockId, { kind: "original" }, false), engineVersion: 3 }
+            : recipeForBakedNativeClip(recipe),
           videoUri: res.webPath,
           videoFilePath: res.filePath,
           videoMeta,
@@ -3028,6 +3041,9 @@ export function CaptureScreen({
               onToggleVideoShutterFlicker={setVideoShutterFlicker}
               autoMotion180={autoMotion180}
               onToggleAutoMotion180={setAutoMotion180}
+              appleLogSupported={appleLogSupported}
+              appleLog={appleLog}
+              onToggleAppleLog={setAppleLog}
               onSaveLook={() => {
                 const label = getRecipeLookName(recipe, false);
                 onSaveLook(label, recipe);
@@ -3468,6 +3484,7 @@ export function CaptureScreen({
                             }
                           }
                           setConstantColorSupported(Boolean(res.constantColorSupported));
+        setAppleLogSupported(Boolean(res.appleLogSupported));
                           if (res.width && res.height) setVideoRatio(res.width / res.height);
                           nativePhotoSizeRef.current = {
                             width: res.photoWidth || res.width || 3024,
