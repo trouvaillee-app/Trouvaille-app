@@ -1748,7 +1748,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var videoModeAutoMotion180 = false
   private var recordingLockedWhiteBalance = false
   // 10-bit Video Mode YCbCr -> 64RGBAHalf transfer resources (owned on videoDataQueue)
-  private var vtTransferSession: VTPixelTransferSession?
+  private var vtTransferSessionObj: AnyObject?
   private var videoHalfPool: CVPixelBufferPool?
   private var videoHalfPoolWidth = 0
   private var videoHalfPoolHeight = 0
@@ -2277,9 +2277,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.videoDataQueue.async { [weak self] in
         guard let self else { return }
         self.smartLightAnalyzer.reset()
-        if let s = self.vtTransferSession {
+        if #available(iOS 16.0, *), let obj = self.vtTransferSessionObj {
+          let s = obj as! VTPixelTransferSession
           VTPixelTransferSessionInvalidate(s)
-          self.vtTransferSession = nil
+          self.vtTransferSessionObj = nil
+        } else {
+          self.vtTransferSessionObj = nil
         }
         self.videoHalfPool = nil
         self.videoHalfPoolWidth = 0
@@ -3913,12 +3916,21 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           let dstPB = dstOpt else {
       return pb
     }
-    if vtTransferSession == nil {
-      VTPixelTransferSessionCreate(allocator: kCFAllocatorDefault, pixelTransferSessionOut: &vtTransferSession)
-    }
     var transferred = false
-    if let vt = vtTransferSession, VTPixelTransferSessionTransferImage(vt, from: pb, to: dstPB) == noErr {
-      transferred = true
+    if #available(iOS 16.0, *) {
+      if vtTransferSessionObj == nil {
+        var created: VTPixelTransferSession?
+        if VTPixelTransferSessionCreate(allocator: kCFAllocatorDefault, pixelTransferSessionOut: &created) == noErr,
+           let created {
+          vtTransferSessionObj = created
+        }
+      }
+      if let obj = vtTransferSessionObj {
+        let vt = obj as! VTPixelTransferSession
+        if VTPixelTransferSessionTransferImage(vt, from: pb, to: dstPB) == noErr {
+          transferred = true
+        }
+      }
     }
     if !transferred {
       let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
