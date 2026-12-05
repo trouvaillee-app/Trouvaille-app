@@ -7,6 +7,7 @@ interface FilmCanvasProps {
   subjectMaskUrl?: string;
   recipe: RecipeValues;
   showOriginal?: boolean;
+  preserveCropOnOriginal?: boolean;
   createdAt?: string;
   targetWidth?: number;
   targetHeight?: number;
@@ -32,7 +33,7 @@ function getThumbKey(
 }
 
 export function FilmCanvas({
-  sourceUrl, subjectMaskUrl, recipe, showOriginal = false, createdAt, targetWidth = 540,
+  sourceUrl, subjectMaskUrl, recipe, showOriginal = false, preserveCropOnOriginal = false, createdAt, targetWidth = 540,
   targetHeight = 720, fitSource = false, className = "", style,
 }: FilmCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -66,7 +67,11 @@ export function FilmCanvas({
   }, [subjectMaskUrl]);
 
   const effDims = fitSource && image
-    ? getEffectiveCropDimensions(image.naturalWidth, image.naturalHeight, showOriginal ? undefined : recipe.crop)
+    ? getEffectiveCropDimensions(
+        image.naturalWidth,
+        image.naturalHeight,
+        showOriginal && !preserveCropOnOriginal ? undefined : recipe.crop,
+      )
     : undefined;
   const ratio = effDims?.ratio;
   const retinaMaxEdge =
@@ -108,6 +113,7 @@ export function FilmCanvas({
       }
       renderFilmFrameToCanvas(canvas, image, recipe, {
         showOriginal,
+        preserveCropOnOriginal,
         targetWidth: width,
         targetHeight: height,
         subjectMask: maskImage,
@@ -125,13 +131,14 @@ export function FilmCanvas({
 
     renderFilmFrameToCanvas(canvas, image, recipe, {
       showOriginal,
+      preserveCropOnOriginal,
       targetWidth: width,
       targetHeight: height,
       subjectMask: maskImage,
       dateText: createdAt ? formatFilmDateStamp(createdAt, recipe.dateStyle) : undefined,
     });
     setRendered(true);
-  }, [image, maskImage, sourceUrl, subjectMaskUrl, recipe, showOriginal, createdAt, width, height, isThumb]);
+  }, [image, maskImage, sourceUrl, subjectMaskUrl, recipe, showOriginal, preserveCropOnOriginal, createdAt, width, height, isThumb]);
 
   const mergedStyle: CSSProperties = rendered
     ? { ...style }

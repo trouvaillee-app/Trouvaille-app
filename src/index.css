@@ -1741,8 +1741,11 @@ html.native-preview-active .capture-preview {
 .develop-screen.develop-spatial .develop-utility-group {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
+}
+.develop-screen.develop-spatial .develop-utility-pill {
+  padding-inline: 9px;
 }
 .develop-screen.develop-spatial .develop-utility-pill.is-auto {
   color: rgba(255, 253, 248, 0.72);
@@ -2205,6 +2208,71 @@ html.native-preview-active .capture-preview {
   inset: calc(var(--top-inset) + 56px) 0 250px 0;
   z-index: 1;
   touch-action: pan-y;
+}
+.develop-split-overlay {
+  position: absolute;
+  inset: calc(var(--top-inset) + 56px) 0 250px 0;
+  z-index: 2;
+  touch-action: none;
+  cursor: ew-resize;
+  user-select: none;
+}
+.develop-screen[data-minimized] .develop-split-overlay {
+  inset: calc(var(--top-inset) + 56px) 0 84px 0;
+}
+.develop-split-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 0 12px rgba(0, 0, 0, 0.45);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.develop-split-handle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: rgba(12, 13, 16, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  backdrop-filter: blur(12px);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.38);
+}
+.develop-split-tag {
+  position: absolute;
+  top: 12px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(10, 11, 14, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(10px);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: rgba(246, 245, 241, 0.92);
+  pointer-events: none;
+}
+.develop-split-tag.is-left { left: 14px; }
+.develop-split-tag.is-right { right: 14px; }
+.develop-utility-pill.is-icon-only {
+  width: 32px;
+  min-width: 32px;
+  padding-inline: 0;
+  padding: 0;
+  justify-content: center;
+}
+.develop-utility-pill.is-icon-only[aria-pressed="true"] {
+  border-color: rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
 }
 .develop-heading { min-width: 0; display: grid; place-items: center; }
 .develop-look-pill {

@@ -304,12 +304,41 @@ export default function App() {
     };
   }, [enqueueSave]);
 
+  const handledImportUrlRef = useRef<string | undefined>(undefined);
+
   useEffect(() => {
     const handleIncomingUrl = (rawUrl: string) => {
       if (!rawUrl || !rawUrl.startsWith("trouvaille://")) return;
       try {
         const parsed = new URL(rawUrl);
         const host = parsed.hostname.toLowerCase();
+        if (host === "import-file") {
+          if (handledImportUrlRef.current === rawUrl) return;
+          handledImportUrlRef.current = rawUrl;
+          const masterUri = parsed.searchParams.get("master")?.trim();
+          const previewUrl = parsed.searchParams.get("preview")?.trim() || masterUri;
+          if (!previewUrl) return;
+          const importedStock = getActiveRoll(latestState.current).stock;
+          const res = importPhotoToRoll(
+            latestState.current,
+            previewUrl,
+            importedStock,
+            undefined,
+            undefined,
+            undefined,
+            {
+              photoFileUri: masterUri || undefined,
+              masterFileUri: masterUri || undefined,
+            },
+          );
+          void updateState(() => res.nextState, true);
+          analyzeImportedPhotoBestEffort(res.photo.id, previewUrl);
+          setActivePhotoId(res.photo.id);
+          setDevelopFrom("roll");
+          setScreen("develop");
+          setNotice("Photo opened in Develop");
+          return;
+        }
         if (host === "recipe") {
           const decoded = decodeRecipeCode(rawUrl);
           if (!decoded) return;

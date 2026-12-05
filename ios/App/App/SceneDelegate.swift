@@ -1,6 +1,8 @@
 import UIKit
 import Capacitor
 import AuthenticationServices
+import CoreImage
+import ImageIO
 import WebKit
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -13,15 +15,114 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window?.rootViewController = TrouvailleBridgeViewController()
         window?.makeKeyAndVisible()
 
+        let fileContexts = connectionOptions.urlContexts.filter { $0.url.isFileURL }
+        if !fileContexts.isEmpty {
+            let nonFileContexts = connectionOptions.urlContexts.subtracting(fileContexts)
+            if !nonFileContexts.isEmpty {
+                SceneDelegateProxy.shared.scene(scene, openURLContexts: nonFileContexts)
+            }
+            for ctx in fileContexts {
+                Self.handleSharedImageFileURL(ctx.url)
+            }
+            return
+        }
+
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-        SceneDelegateProxy.shared.scene(scene, openURLContexts: URLContexts)
+        let fileContexts = URLContexts.filter { $0.url.isFileURL }
+        let otherContexts = URLContexts.subtracting(fileContexts)
+        if !otherContexts.isEmpty {
+            SceneDelegateProxy.shared.scene(scene, openURLContexts: otherContexts)
+        }
+        for ctx in fileContexts {
+            Self.handleSharedImageFileURL(ctx.url)
+        }
     }
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
         SceneDelegateProxy.shared.scene(scene, continue: userActivity)
+    }
+
+    private static func handleSharedImageFileURL(_ fileURL: URL) {
+        let accessed = fileURL.startAccessingSecurityScopedResource()
+        let rawData: Data?
+        do {
+            rawData = try Data(contentsOf: fileURL)
+        } catch {
+            rawData = nil
+        }
+        if accessed {
+            fileURL.stopAccessingSecurityScopedResource()
+        }
+        if fileURL.path.contains("/Documents/Inbox/") {
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+        guard let data = rawData, !data.isEmpty,
+              let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            return
+        }
+
+        let photosDir = docs.appendingPathComponent("photos", isDirectory: true)
+        try? FileManager.default.createDirectory(at: photosDir, withIntermediateDirectories: true)
+
+        let rawExt = fileURL.pathExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let ext: String
+        switch rawExt {
+        case "heic", "heif": ext = "heic"
+        case "png": ext = "png"
+        case "dng": ext = "dng"
+        default: ext = "jpg"
+        }
+
+        let importId = "share-\(UUID().uuidString.lowercased())"
+        let masterName = "\(importId)-master.\(ext)"
+        let masterURL = photosDir.appendingPathComponent(masterName)
+        do {
+            try data.write(to: masterURL, options: .atomic)
+        } catch {
+            return
+        }
+
+        var previewWebPath = "trouvaille-cam://media/photos/\(masterName)"
+        if let src = CGImageSourceCreateWithData(data as CFData, nil) {
+            let thumbOpts: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1440,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+            ]
+            if let thumbCG = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary) {
+                let p3 = CGColorSpace(name: CGColorSpace.displayP3)
+                    ?? CGColorSpace(name: CGColorSpace.sRGB)
+                    ?? CGColorSpaceCreateDeviceRGB()
+                let ctx = CIContext(options: [.workingColorSpace: p3, .outputColorSpace: p3])
+                if let jpeg = ctx.jpegRepresentation(
+                    of: CIImage(cgImage: thumbCG),
+                    colorSpace: p3,
+                    options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.86]
+                ) {
+                    let previewName = "\(importId)-preview.jpg"
+                    let previewURL = photosDir.appendingPathComponent(previewName)
+                    if (try? jpeg.write(to: previewURL, options: .atomic)) != nil {
+                        previewWebPath = "trouvaille-cam://media/photos/\(previewName)"
+                    }
+                }
+            }
+        }
+
+        var comps = URLComponents()
+        comps.scheme = "trouvaille"
+        comps.host = "import-file"
+        comps.queryItems = [
+            URLQueryItem(name: "master", value: masterURL.absoluteString),
+            URLQueryItem(name: "preview", value: previewWebPath),
+            URLQueryItem(name: "name", value: fileURL.deletingPathExtension().lastPathComponent),
+        ]
+        if let deepLink = comps.url {
+            _ = ApplicationDelegateProxy.shared.application(UIApplication.shared, open: deepLink, options: [:])
+        }
     }
 }
 

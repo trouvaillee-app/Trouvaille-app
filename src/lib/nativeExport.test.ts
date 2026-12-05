@@ -434,4 +434,24 @@ describe("Native 16-bit Photo Export & Pure Original Pass-Through", () => {
     expect(metalSource).toContain("if (u.motionAndFlags.w > 0.5f && grainAmt <= 0.005f)");
     expect(metalSource).toContain("smoothstep(0.025f, 0.12f, length(base - avg1)) * 0.22f");
   });
+
+  it("wires v1.9.1 iOS Open-in-Trouvaille image import and Lock Screen / Action Button stock shortcuts", () => {
+    const plist = readFileSync(resolve(process.cwd(), "ios/App/App/Info.plist"), "utf8");
+    const sceneDelegate = readFileSync(resolve(process.cwd(), "ios/App/App/SceneDelegate.swift"), "utf8");
+    const intents = readFileSync(resolve(process.cwd(), "ios/App/App/TrouvailleAppIntents.swift"), "utf8");
+    const widget = readFileSync(resolve(process.cwd(), "ios/App/TrouvailleWidget/TrouvailleWidget.swift"), "utf8");
+
+    expect(plist).toContain("CFBundleDocumentTypes");
+    expect(plist).toContain("public.image");
+    expect(plist).toContain("LSSupportsOpeningDocumentsInPlace");
+    expect(sceneDelegate).toContain("handleSharedImageFileURL");
+    expect(sceneDelegate).toContain('comps.host = "import-file"');
+    expect(sceneDelegate).toContain("ApplicationDelegateProxy.shared.application");
+    expect(intents).toContain("enum TrouvailleQuickStock");
+    expect(intents).toContain('case meraki = "cine-2383"');
+    expect(intents).toContain("trouvaille://camera?stock=");
+    expect(widget).toContain("AppIntentControlConfiguration");
+    expect(widget).toContain("OpenURLIntent(");
+    expect(widget).toContain("TrouvailleControlStock");
+  });
 });

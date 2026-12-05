@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
-import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CircleDot, ClipboardPaste, Contrast, Copy, Crop, Download, Droplet, Focus, Layers2, Maximize2, Minimize2, Palette, Pause, Play, QrCode, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload, Volume2, VolumeX, X } from "lucide-react";
+import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CircleDot, ClipboardPaste, Columns2, Contrast, Copy, Crop, Download, Droplet, Focus, Layers2, Maximize2, Minimize2, Palette, Pause, Play, QrCode, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload, Volume2, VolumeX, X } from "lucide-react";
 import type { ExportFormat, FilmMoodId, FilmStockId, FilmToneId, HslBandId, RecipeCrop, RecipeValues, RollPhotoItem, SavedLookPreset, VideoMediaMeta } from "@/types";
 import { cloneColorGrade, hasActiveHsl, hasActiveSplitTone, HSL_BANDS, SPLIT_TONE_SWATCHES } from "@/lib/colorGrade";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock, getStocksForTab } from "@/lib/filmStocks";
@@ -30,6 +30,7 @@ import {
   renderPhotoForExport,
 } from "@/lib/filmEngine";
 import { isNativeIosCameraSupported, TrouvailleCamera } from "@/lib/nativeCamera";
+import { exportBeforeAfterWipeVideo } from "@/lib/beforeAfterExport";
 import { getPhotoMasterFileUri } from "@/lib/rollStorage";
 import { FREE_PHOTO_MAX_EDGE, type ProPaywallContext } from "@/lib/proCatalog";
 import type { ExportAccessDecision } from "@/lib/exportQuota";
@@ -147,6 +148,8 @@ export function DevelopScreen({
   const [videoSeekTime, setVideoSeekTime] = useState<number | null>(null);
   const [localVideoMeta, setLocalVideoMeta] = useState<Partial<VideoMediaMeta>>({});
   const [hudMinimized, setHudMinimized] = useState(false);
+  const [splitCompare, setSplitCompare] = useState(false);
+  const [splitPos, setSplitPos] = useState(0.5);
   const [colorPanel, setColorPanel] = useState<"split" | "hsl" | null>(null);
   const [splitZone, setSplitZone] = useState<"shadow" | "highlight">("shadow");
   const [hslBand, setHslBand] = useState<HslBandId>("red");
@@ -169,6 +172,8 @@ export function DevelopScreen({
       setPast([]);
       setFuture([]);
       setHudMinimized(false);
+      setSplitCompare(false);
+      setSplitPos(0.5);
       setCustomStampDate(undefined);
       setVideoPlaying(true);
       setVideoTime(photo.videoMeta?.trimStart ?? 0);
@@ -701,6 +706,61 @@ export function DevelopScreen({
       setSavingDirect(false);
     }
   };
+  const exportBeforeAfterClip = async (mode: "save" | "share") => {
+    if (isVideo || exporting || savingDirect) return;
+    setExportOpen(false);
+    setExporting(true);
+    setExportError("");
+    setVideoExportProgress(0);
+    const controller = new AbortController();
+    videoExportAbortRef.current = controller;
+    try {
+      const result = await exportBeforeAfterWipeVideo({
+        sourceUrl: photo.originalDataUrl,
+        subjectMaskUrl: photo.subjectMaskDataUrl,
+        recipe: photo.recipe,
+        stockLabel: recipe.customLutName ?? displayedLook,
+        createdAt: effectiveStampDate,
+        saveToPhotos: mode === "save",
+        signal: controller.signal,
+        onProgress: (p) => setVideoExportProgress(p),
+      });
+      if (result.nativeFilePath) {
+        if (mode === "share") {
+          const uri = result.nativeFilePath.startsWith("file://")
+            ? result.nativeFilePath
+            : `file://${result.nativeFilePath}`;
+          await Share.share({ files: [uri] });
+        } else {
+          setSavedDirectNotice(result.savedToPhotos ? "Saved 3s clip to Photos" : "Saved 3s clip");
+          window.clearTimeout(directSaveTimer.current);
+          directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2400);
+        }
+        void triggerSuccessHaptic();
+        return;
+      }
+      if (result.blob) {
+        const url = URL.createObjectURL(result.blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = result.filename;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+        setSavedDirectNotice("Exported 3s wipe clip");
+        window.clearTimeout(directSaveTimer.current);
+        directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2400);
+      }
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
+        setExportError(err instanceof Error ? err.message : "Couldn’t export before/after clip.");
+      }
+    } finally {
+      videoExportAbortRef.current = null;
+      setVideoExportProgress(null);
+      setExporting(false);
+    }
+  };
+
   const exportPhoto = async (quality: "standard" | "high") => {
     if (exporting) return;
     setExportOpen(false);
@@ -1257,17 +1317,69 @@ export function DevelopScreen({
             }}
           />
         ) : (
-          <FilmCanvas
-            sourceUrl={photo.originalDataUrl}
-            subjectMaskUrl={photo.subjectMaskDataUrl}
-            createdAt={effectiveStampDate}
-            recipe={recipe}
-            showOriginal={original}
-            fitSource
-            className="develop-photo"
-          />
+          <>
+            <FilmCanvas
+              sourceUrl={photo.originalDataUrl}
+              subjectMaskUrl={photo.subjectMaskDataUrl}
+              createdAt={effectiveStampDate}
+              recipe={recipe}
+              showOriginal={original}
+              fitSource
+              className="develop-photo"
+            />
+            {splitCompare && !original && (
+              <FilmCanvas
+                sourceUrl={photo.originalDataUrl}
+                subjectMaskUrl={photo.subjectMaskDataUrl}
+                createdAt={effectiveStampDate}
+                recipe={recipe}
+                showOriginal
+                preserveCropOnOriginal
+                fitSource
+                className="develop-photo develop-photo-split-orig"
+                style={{ clipPath: `inset(0 ${((1 - splitPos) * 100).toFixed(2)}% 0 0)` }}
+              />
+            )}
+          </>
         )}
         <div className="develop-shade" aria-hidden="true" />
+        {!isVideo && splitCompare && !original && (
+          <div
+            className="develop-split-overlay"
+            role="slider"
+            aria-label="Before and after split divider"
+            aria-valuemin={5}
+            aria-valuemax={95}
+            aria-valuenow={Math.round(splitPos * 100)}
+            tabIndex={0}
+            onPointerDown={(event) => {
+              event.currentTarget.setPointerCapture(event.pointerId);
+              const rect = event.currentTarget.getBoundingClientRect();
+              if (rect.width > 0) {
+                setSplitPos(Math.max(0.05, Math.min(0.95, (event.clientX - rect.left) / rect.width)));
+              }
+            }}
+            onPointerMove={(event) => {
+              if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+              const rect = event.currentTarget.getBoundingClientRect();
+              if (rect.width > 0) {
+                setSplitPos(Math.max(0.05, Math.min(0.95, (event.clientX - rect.left) / rect.width)));
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowLeft") setSplitPos((p) => Math.max(0.05, p - 0.05));
+              if (event.key === "ArrowRight") setSplitPos((p) => Math.min(0.95, p + 0.05));
+            }}
+          >
+            <div className="develop-split-line" style={{ left: `${(splitPos * 100).toFixed(2)}%` }}>
+              <span className="develop-split-handle" aria-hidden="true">
+                <Columns2 size={13} strokeWidth={2} />
+              </span>
+            </div>
+            <span className="develop-split-tag is-left">Original</span>
+            <span className="develop-split-tag is-right">{recipe.customLutName ?? displayedLook}</span>
+          </div>
+        )}
         <div
           className="develop-swipe-zone"
           aria-hidden="true"
@@ -1452,6 +1564,21 @@ export function DevelopScreen({
                 <Contrast size={14} strokeWidth={1.85} aria-hidden="true" />
                 <span>Original</span>
               </button>
+
+              {!isVideo && (
+                <button
+                  type="button"
+                  className="liquid-glass develop-utility-pill is-icon-only"
+                  aria-label="Toggle split before and after compare"
+                  aria-pressed={splitCompare}
+                  onClick={() => {
+                    setSplitCompare((prev) => !prev);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <Columns2 size={14} strokeWidth={1.85} aria-hidden="true" />
+                </button>
+              )}
 
               {!isVideo && (
                 <button
@@ -2369,6 +2496,20 @@ export function DevelopScreen({
                   <span>Share Full Resolution</span>
                   <span className="sheet-hairline-meta">
                     {canExportFullResolution ? "Native" : "Pro"}
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="sheet-hairline-row"
+                  onClick={() => void exportBeforeAfterClip("share")}
+                >
+                  <span className="sheet-hairline-label">
+                    <Play size={15} aria-hidden="true" />
+                    <span>Before / After Wipe Clip (3s)</span>
+                  </span>
+                  <span className="sheet-hairline-meta">
+                    Reels · Threads
                     <ChevronRight size={14} aria-hidden="true" />
                   </span>
                 </button>

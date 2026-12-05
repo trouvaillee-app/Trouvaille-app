@@ -30,18 +30,18 @@ private struct StockShortcut: Identifiable {
 
 private let featuredStocks: [StockShortcut] = [
     StockShortcut(
-        id: "aster-400",
-        name: "Reverie",
-        iso: "ISO 400",
-        tintA: Color(red: 0.28, green: 0.56, blue: 0.69),
-        tintB: Color(red: 0.88, green: 0.72, blue: 0.46)
+        id: "cine-2383",
+        name: "Meraki",
+        iso: "CINE 250",
+        tintA: Color(red: 0.14, green: 0.36, blue: 0.34),
+        tintB: Color(red: 0.78, green: 0.80, blue: 0.64)
     ),
     StockShortcut(
-        id: "dramatic-warm",
-        name: "Metanoia",
-        iso: "ISO 200",
-        tintA: Color(red: 0.78, green: 0.46, blue: 0.24),
-        tintB: Color(red: 0.94, green: 0.76, blue: 0.45)
+        id: "dramatic-neutral",
+        name: "Nemesis",
+        iso: "DRAMATIC",
+        tintA: Color(red: 0.24, green: 0.25, blue: 0.28),
+        tintB: Color(red: 0.78, green: 0.76, blue: 0.72)
     ),
     StockShortcut(
         id: "mono-dramatic",
@@ -218,25 +218,97 @@ struct TrouvailleCameraWidget: Widget {
 }
 
 @available(iOS 18.0, *)
+enum TrouvailleControlStock: String, AppEnum {
+    case current = "current"
+    case meraki = "cine-2383"
+    case nemesis = "dramatic-neutral"
+    case mirage = "teal-200"
+    case solace = "eterna-3513"
+    case aurelia = "portra-atelier"
+    case voidMono = "mono-dramatic"
+
+    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Film Stock")
+
+    static var caseDisplayRepresentations: [TrouvailleControlStock: DisplayRepresentation] = [
+        .current: DisplayRepresentation(title: "Current Stock"),
+        .meraki: DisplayRepresentation(title: "Meraki"),
+        .nemesis: DisplayRepresentation(title: "Nemesis"),
+        .mirage: DisplayRepresentation(title: "Mirage"),
+        .solace: DisplayRepresentation(title: "Solace"),
+        .aurelia: DisplayRepresentation(title: "Aurelia"),
+        .voidMono: DisplayRepresentation(title: "Void"),
+    ]
+
+    var shortLabel: String {
+        switch self {
+        case .current: return "Trouvaille"
+        case .meraki: return "Meraki"
+        case .nemesis: return "Nemesis"
+        case .mirage: return "Mirage"
+        case .solace: return "Solace"
+        case .aurelia: return "Aurelia"
+        case .voidMono: return "Void"
+        }
+    }
+}
+
+@available(iOS 18.0, *)
+struct TrouvailleControlConfig: ControlConfigurationIntent {
+    static var title: LocalizedStringResource = "Quick Shoot Stock"
+
+    @Parameter(title: "Film Stock", default: .current)
+    var stock: TrouvailleControlStock
+}
+
+@available(iOS 18.0, *)
 struct LaunchTrouvailleControlIntent: AppIntent {
     static var title: LocalizedStringResource = "Open Trouvaille Camera"
     static var openAppWhenRun: Bool = true
 
-    func perform() async throws -> some IntentResult {
-        .result()
+    @Parameter(title: "Film Stock", default: .current)
+    var stock: TrouvailleControlStock
+
+    init() {
+        self.stock = .current
+    }
+
+    init(stock: TrouvailleControlStock) {
+        self.stock = stock
+    }
+
+    func perform() async throws -> some IntentResult & OpensIntent {
+        let urlString = stock == .current
+            ? "trouvaille://camera"
+            : "trouvaille://camera?stock=\(stock.rawValue)"
+        let target = URL(string: urlString) ?? URL(string: "trouvaille://camera")!
+        return .result(opensIntent: OpenURLIntent(target))
+    }
+}
+
+@available(iOS 18.0, *)
+struct TrouvailleControlProvider: AppIntentControlValueProvider {
+    func previewValue(configuration: TrouvailleControlConfig) -> TrouvailleControlStock {
+        configuration.stock
+    }
+
+    func currentValue(configuration: TrouvailleControlConfig) async throws -> TrouvailleControlStock {
+        configuration.stock
     }
 }
 
 @available(iOS 18.0, *)
 struct TrouvailleCameraControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
-        StaticControlConfiguration(kind: "com.syntheticae.trouvaille.control.camera") {
-            ControlWidgetButton(action: LaunchTrouvailleControlIntent()) {
-                Label("Trouvaille", systemImage: "camera.aperture")
+        AppIntentControlConfiguration(
+            kind: "com.syntheticae.trouvaille.control.camera",
+            provider: TrouvailleControlProvider()
+        ) { selectedStock in
+            ControlWidgetButton(action: LaunchTrouvailleControlIntent(stock: selectedStock)) {
+                Label(selectedStock.shortLabel, systemImage: "camera.aperture")
             }
         }
         .displayName("Trouvaille Camera")
-        .description("Open the 35mm film viewfinder immediately.")
+        .description("Launch directly into Trouvaille's 35mm viewfinder or a chosen Engine v5 film stock.")
     }
 }
 

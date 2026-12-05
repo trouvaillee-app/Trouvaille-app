@@ -697,6 +697,7 @@ function initWebGL(canvas: HTMLCanvasElement): WebGLRendererState | null {
 
 export interface RenderFilmOptions {
   showOriginal?: boolean;
+  preserveCropOnOriginal?: boolean;
   dateText?: string;
   targetWidth?: number;
   targetHeight?: number;
@@ -815,7 +816,7 @@ export function renderFilmFrameToCanvas(
           ? Number(source.height) || 960
           : 960;
 
-  const crop = !showOriginal ? recipe.crop : undefined;
+  const crop = !showOriginal || options.preserveCropOnOriginal ? recipe.crop : undefined;
   const cropAspect = crop?.aspect;
   const cropAngle = crop?.angle ?? 0;
   const cropRotation = crop?.rotation ?? 0;
