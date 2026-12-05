@@ -1720,9 +1720,16 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
   // Shared lock for videoDataQueue reads of session state
   private let cameraStateLock = NSLock()
+  private var sharedCurrentDevice: AVCaptureDevice?
   private var sharedZoomFactor: Double = 1.0
   private var sharedFrontCamera = false
   private var sharedExposureBias: Float = 0.0
+
+  private func lockedCurrentDevice() -> AVCaptureDevice? {
+    cameraStateLock.lock()
+    defer { cameraStateLock.unlock() }
+    return sharedCurrentDevice
+  }
   private var lastEncodedTime: CFTimeInterval = 0
   private var lastTelemetryEmitTime: CFTimeInterval = 0
 
@@ -2193,6 +2200,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         self.uiZoomFactor = 1.0
 
         self.cameraStateLock.lock()
+        self.sharedCurrentDevice = newDevice
         self.sharedZoomFactor = 1.0
         self.sharedFrontCamera = isFront
         self.sharedExposureBias = 0.0
@@ -2272,6 +2280,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.previewCcdMode = false
       self.previewLock.unlock()
       self.cameraStateLock.lock()
+      self.sharedCurrentDevice = nil
       self.sharedExposureBias = 0.0
       self.cameraStateLock.unlock()
       self.videoDataQueue.async { [weak self] in
@@ -2747,6 +2756,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         session.addInput(newInput)
         videoInput = newInput
         currentDevice = newDevice
+        cameraStateLock.lock()
+        sharedCurrentDevice = newDevice
+        cameraStateLock.unlock()
         activeFocalStop = focalStop
         usingPhysicalPrimeLens = true
         baseWideZoomFactor = 1.0
@@ -3193,7 +3205,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
   private func computeTrueToneFlashColor() -> UIColor {
     var kelvin: Float = 4800
-    if let device = currentDevice {
+    if let device = lockedCurrentDevice() {
       let gains = device.deviceWhiteBalanceGains
       let maxGain = max(1.0, device.maxWhiteBalanceGain)
       let safeGains = AVCaptureDevice.WhiteBalanceGains(
@@ -3730,6 +3742,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.uiZoomFactor = usingPhysicalPrimeLens ? nativeStopForPhysicalDevice(device) : 1.0
 
       cameraStateLock.lock()
+      sharedCurrentDevice = device
       sharedZoomFactor = Double(self.uiZoomFactor)
       sharedFrontCamera = isFront
       sharedExposureBias = 0.0
@@ -3954,7 +3967,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       return
     }
 
-    if let dev = currentDevice {
+    if let dev = lockedCurrentDevice() {
       emitTelemetryIfDue(device: dev)
     }
 

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -138,5 +140,15 @@ describe("Phase 5 Opt-In HDR Film (P5-C)", () => {
       /HDR Film/i.test(b.textContent ?? ""),
     );
     expect(webSwitch).toBeUndefined();
+  });
+
+  it("guards off-sessionQueue currentDevice reads with sharedCurrentDevice and lockedCurrentDevice() (P5-D)", () => {
+    const pluginSrc = readFileSync(
+      resolve(process.cwd(), "ios/App/App/TrouvailleCameraPlugin.swift"),
+      "utf8",
+    );
+    expect(pluginSrc).toContain("private var sharedCurrentDevice: AVCaptureDevice?");
+    expect(pluginSrc).toContain("private func lockedCurrentDevice() -> AVCaptureDevice?");
+    expect(pluginSrc).toContain("if let dev = lockedCurrentDevice()");
   });
 });
