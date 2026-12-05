@@ -10,6 +10,7 @@ struct TrouvailleStillUniforms {
     float4 u5; // (ccdMode, flashFired, flashFalloffEV, hasMask)
     float4 u6; // (leakMode, leakStrength, flareMode, flareStrength)
     float4 u7; // (lensMode, lensStrength, lutSize, 0)
+    float4 u8; // (smartLocalContrast, clarity, 0, 0)
 };
 
 struct StillBlurParams {
@@ -130,12 +131,32 @@ static inline float3 stillv3_sampleLutTetrahedral(texture3d<half, access::read> 
     }
 }
 
-// MARK: - Pass 1: Still V3 Base (Xenon flash mask + Tetrahedral 3D LUT + Skin Protect)
+// MARK: - Pass 0: Coarse 1/10-Res Log2-Luminance Extractor (for Smart Local Contrast + Clarity)
+kernel void stillv3_luma_extract(
+    texture2d<half, access::sample> srcTex [[texture(0)]],
+    texture2d<half, access::write> dstTex [[texture(1)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint outW = dstTex.get_width();
+    uint outH = dstTex.get_height();
+    if (gid.x >= outW || gid.y >= outH) return;
+
+    constexpr sampler linearClamp(coord::normalized, address::clamp_to_edge, filter::linear);
+    float2 glUv = float2((float(gid.x) + 0.5f) / float(outW), 1.0f - (float(gid.y) + 0.5f) / float(outH));
+    float3 src = clamp(sampleGL(srcTex, linearClamp, glUv).rgb, float3(0.0f), float3(1.0f));
+    float3 lin = max(stillv3_srgbToLinear(src), float3(0.0f));
+    float lum = max(dot(lin, float3(0.2126f, 0.7152f, 0.0722f)), 1e-4f);
+    float enc = clamp((log2(lum) + 13.5f) / 14.0f, 0.0f, 1.0f);
+    dstTex.write(half4(half(enc), half(enc), half(enc), half(1.0h)), gid);
+}
+
+// MARK: - Pass 1: Still V3 Base (Local Contrast/Clarity + Xenon flash mask + Tetrahedral 3D LUT + Skin Protect)
 kernel void stillv3_base(
     texture2d<half, access::sample> srcTex [[texture(0)]],
     texture3d<half, access::read> lutTex [[texture(1)]],
     texture2d<half, access::sample> maskTex [[texture(2)]],
     texture2d<half, access::write> dstTex [[texture(3)]],
+    texture2d<half, access::sample> lumaBlurTex [[texture(4)]],
     constant TrouvailleStillUniforms& U [[buffer(0)]],
     uint2 gid [[thread_position_in_grid]]
 ) {
@@ -152,13 +173,36 @@ kernel void stillv3_base(
     float flashFalloffEV = U.u5.z;
     float hasMask = U.u5.w;
     int lutSize = int(U.u7.z + 0.5f);
+    float smartLocalContrast = U.u8.x;
+    float clarity = U.u8.y;
 
     float mask = hasMask > 0.5f ? clamp(sampleGL(maskTex, linearClamp, glUv).r, 0.0f, 1.0f) : 0.0f;
 
     float3 workRgb = src;
-    if (flashFired > 0.5f && hasMask > 0.5f) {
+    bool needsLocal = (smartLocalContrast > 0.001f || clarity > 0.001f);
+    bool needsXenon = (flashFired > 0.5f && hasMask > 0.5f);
+    if (needsLocal || needsXenon) {
         float3 lin = max(stillv3_srgbToLinear(workRgb), float3(0.0f));
-        lin = applySubjectXenonFlash(lin, mask, flashFalloffEV);
+        if (needsLocal) {
+            float lum = max(dot(lin, float3(0.2126f, 0.7152f, 0.0722f)), 1e-5f);
+            float logL = log2(lum);
+            float encBlur = sampleGL(lumaBlurTex, linearClamp, glUv).r;
+            float blurLogL = encBlur * 14.0f - 13.5f;
+            float detailLog = clamp(logL - blurLogL, -0.75f, 0.75f);
+            float localGain = 0.0f;
+            if (smartLocalContrast > 0.001f) {
+                float shW = 1.0f - smoothstep(-6.4f, -1.5f, logL);
+                localGain += detailLog * smartLocalContrast * shW;
+            }
+            if (clarity > 0.001f) {
+                float midW = smoothstep(-8.0f, -4.0f, logL) * (1.0f - smoothstep(-1.2f, 0.0f, logL));
+                localGain += detailLog * clarity * midW;
+            }
+            lin = max(lin * exp2(localGain), float3(0.0f));
+        }
+        if (needsXenon) {
+            lin = applySubjectXenonFlash(lin, mask, flashFalloffEV);
+        }
         workRgb = clamp(stillv3_linearToSrgb(lin), float3(0.0f), float3(1.0f));
     }
 

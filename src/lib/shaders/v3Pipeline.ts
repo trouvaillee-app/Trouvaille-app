@@ -266,6 +266,7 @@ uniform float u_smartEv;
 uniform float u_smartShadow;
 uniform float u_smartHighlight;
 uniform float u_smartLocalContrast;
+uniform float u_clarity;
 uniform float u_temp;
 uniform float u_tint;
 uniform float u_contrast;
@@ -334,6 +335,16 @@ void main() {
     // Soft linear highlight shoulder > 0.90 preserving silky cloud & white-fabric texture
     vec3 over = max(lin - vec3(0.90), vec3(0.0));
     lin = min(lin, vec3(0.90)) + over / (vec3(1.0) + over * 2.2);
+  }
+
+  if (u_clarity > 0.001) {
+    float cLum = max(dot(lin, vec3(0.2126, 0.7152, 0.0722)), 1e-5);
+    float cLogL = log2(cLum);
+    float cEncBlur = ${tex2D}(u_lumaBlurTex, v_uv).r;
+    float cBlurLogL = cEncBlur * 14.0 - 13.5;
+    float cDetailLog = clamp(cLogL - cBlurLogL, -0.75, 0.75);
+    float midW = smoothstep(-8.0, -4.0, cLogL) * (1.0 - smoothstep(-1.2, 0.0, cLogL));
+    lin = max(lin * exp2(cDetailLog * u_clarity * midW), vec3(0.0));
   }
 
   // 2. White Balance (Temp/Tint) & Exposure in linear space
@@ -1158,6 +1169,7 @@ export interface V3RenderParams {
   smartShadow?: number;
   smartHighlight?: number;
   smartLocalContrast?: number;
+  clarity?: number;
   temp: number; // -1..1
   tint: number; // -1..1
   contrast: number; // -1..1
@@ -1313,7 +1325,9 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   const smartShadow = params.smartShadow ?? 0;
   const smartHighlight = params.smartHighlight ?? 0;
   const smartLocalContrast = params.smartLocalContrast ?? 0;
-  if (smartLocalContrast > 0.001) {
+  const clarity = params.clarity ?? 0;
+  const needsLumaPass = smartLocalContrast > 0.001 || clarity > 0.001;
+  if (needsLumaPass) {
     const lumaW = Math.max(8, Math.round(w / 10));
     const lumaH = Math.max(8, Math.round(h / 10));
     resizeFbo(state, state.lumaA, lumaW, lumaH);
@@ -1364,7 +1378,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.activeTexture(gl.TEXTURE2);
   gl.bindTexture(gl.TEXTURE_2D, state.maskTex);
   gl.activeTexture(gl.TEXTURE3);
-  gl.bindTexture(gl.TEXTURE_2D, smartLocalContrast > 0.001 ? state.lumaA.tex : state.maskTex);
+  gl.bindTexture(gl.TEXTURE_2D, needsLumaPass ? state.lumaA.tex : state.maskTex);
   gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_tex"), 0);
   gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_mask"), 2);
   gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_lumaBlurTex"), 3);
@@ -1378,6 +1392,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_smartShadow"), smartShadow);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_smartHighlight"), smartHighlight);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_smartLocalContrast"), smartLocalContrast);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_clarity"), clarity);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_temp"), params.temp);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_tint"), params.tint);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_contrast"), params.contrast);

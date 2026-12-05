@@ -272,6 +272,7 @@ export interface RecipeValues extends DateStampSettings {
   vignette?: number; // 0..100 optical corner falloff
   vibrance?: number; // 0..100 adaptive chroma lift (skin & saturated hues protected)
   sharpen?: number; // 0..100 edge-aware micro-detail crispness
+  clarity?: number; // 0..100 midtone local contrast (0 neutral)
   dualMix?: number; // 0..100 secondary layer blend when dualPreset is active
   lookIntensity?: number; // 0..100 overall film grade blend with ungraded photo (default 100)
   skinFinish?: number; // 0..100 subtle edge-preserving skin smoothing when subject mask is present

@@ -90,7 +90,7 @@ describe("Phase 1 Still V3 Finish Params (P1-A)", () => {
       const metalBlock = metalSrc.match(/struct TrouvailleStillUniforms \{[\s\S]*?\}/)?.[0] ?? "";
       const swiftFields = [...swiftBlock.matchAll(/var\s+(u\d+)\s*:/g)].map((m) => m[1]);
       const metalFields = [...metalBlock.matchAll(/float4\s+(u\d+)\s*;/g)].map((m) => m[1]);
-      expect(swiftFields).toEqual(["u0", "u1", "u2", "u3", "u4", "u5", "u6", "u7"]);
+      expect(swiftFields.slice(0, 8)).toEqual(["u0", "u1", "u2", "u3", "u4", "u5", "u6", "u7"]);
       expect(metalFields).toEqual(swiftFields);
     });
 

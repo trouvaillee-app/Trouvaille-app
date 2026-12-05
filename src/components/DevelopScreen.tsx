@@ -74,6 +74,7 @@ const tools = [
   { id: "glow", group: "Effects" as ToolGroup, label: "Glow", fullLabel: "Glow", centered: false, Icon: Aperture },
   { id: "vignette", group: "Effects" as ToolGroup, label: "Vignette", fullLabel: "Vignette", centered: false, Icon: CircleDot },
   { id: "sharpen", group: "Effects" as ToolGroup, label: "Sharpen", fullLabel: "Sharpen", centered: false, Icon: Focus },
+  { id: "clarity", group: "Effects" as ToolGroup, label: "Clarity", fullLabel: "Clarity", centered: false, Icon: Focus },
   { id: "skinFinish", group: "Effects" as ToolGroup, label: "Skin", fullLabel: "Skin Finish", centered: false, Icon: Sparkles },
   { id: "dualMix", group: "Effects" as ToolGroup, label: "Mix", fullLabel: "Dual Mix", centered: false, Icon: Layers2 },
 ] as const;
@@ -925,6 +926,7 @@ export function DevelopScreen({
         case "vignette": return moodSpec.vignette;
         case "vibrance":
         case "sharpen":
+        case "clarity":
         case "skinFinish": return 0;
         case "lookIntensity":
         case "dualMix": return 100;
@@ -947,6 +949,7 @@ export function DevelopScreen({
         case "vignette":
         case "vibrance":
         case "sharpen":
+        case "clarity":
         case "skinFinish": return 0;
         case "lookIntensity":
         case "dualMix": return 100;
@@ -962,6 +965,7 @@ export function DevelopScreen({
       case "vignette": return Math.round((stockSpec.vignette ?? 0.22) * 100);
       case "vibrance":
       case "sharpen":
+      case "clarity":
       case "skinFinish": return 0;
       case "lookIntensity":
       case "dualMix": return 100;
@@ -1086,7 +1090,7 @@ export function DevelopScreen({
   const isV3Tool = (id: ToolId) =>
     id === "temp" || id === "tint" || id === "contrast" || id === "highlights"
     || id === "shadows" || id === "glow" || id === "grainSize"
-    || id === "vignette" || id === "vibrance" || id === "sharpen"
+    || id === "vignette" || id === "vibrance" || id === "sharpen" || id === "clarity"
     || id === "skinFinish" || id === "dualMix";
   const applyToolValue = (id: ToolId, value: number) => {
     const nextVersion = isV3Tool(id) ? 3 : recipe.engineVersion;

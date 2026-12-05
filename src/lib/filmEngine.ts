@@ -777,6 +777,7 @@ export function renderFilmFrameToCanvas(
     (recipe.vignette !== undefined && recipe.vignette > 0) ||
     (recipe.vibrance !== undefined && recipe.vibrance > 0) ||
     (recipe.sharpen !== undefined && recipe.sharpen > 0) ||
+    (recipe.clarity !== undefined && recipe.clarity > 0) ||
     (recipe.skinFinish !== undefined && recipe.skinFinish > 0);
   const autoToneActive = Boolean(recipe.autoTone) && recipe.autoToneEnabled !== false;
   const adjusted =
@@ -1030,7 +1031,7 @@ export function renderFilmFrameToCanvas(
     const smartEv = rawSmartEv > 0 ? Math.min(rawSmartEv, getSmartEvCap(stockSpec)) : rawSmartEv;
     const smartShadow = useSmartAuto ? (at?.smartShadow ?? 0) * smartScale : 0;
     const smartHighlight = useSmartAuto ? (at?.smartHighlight ?? 0) : 0;
-    const smartLocalContrast = useSmartAuto ? (at?.localContrast ?? 0) * smartScale : 0;
+    const smartLocalContrast = finish.smartLocalContrast;
     const autoWbTemp = useSmartAuto && (recipe.temp ?? 50) === 50 ? (at?.wbTemp ?? 0) : 0;
     const autoWbTint = useSmartAuto && (recipe.tint ?? 50) === 50 ? (at?.wbTint ?? 0) : 0;
     const autoCon = useSmartAuto && (recipe.contrast ?? 50) === 50 ? (at?.autoContrast ?? 0) : 0;
@@ -1058,6 +1059,7 @@ export function renderFilmFrameToCanvas(
       smartShadow,
       smartHighlight,
       smartLocalContrast,
+      clarity: finish.clarity,
       temp: ((recipe.temp ?? 50) - 50) / 50 + autoWbTemp,
       tint: ((recipe.tint ?? 50) - 50) / 50 + autoWbTint,
       contrast: ((recipe.contrast ?? 50) - 50) / 50 + autoCon,
@@ -1534,6 +1536,8 @@ export interface V3FinishParams {
   flareStrength: number;
   lensMode: number;
   lensStrength: number;
+  smartLocalContrast: number;
+  clarity: number;
   seed: number;
 }
 
@@ -1628,6 +1632,18 @@ export function computeV3FinishParams(
     !linear && !isCcdStock && grain > 0.04
       ? clamp01((0.78 - userSharpen * 0.7) * lookIntensity)
       : 0;
+  const at = autoToneActive ? recipe.autoTone : undefined;
+  const useSmartAuto = Boolean(at && at.version === 2 && !recipe.flashFired);
+  const smartScale = getSmartLightScale(stockSpec);
+  const rawSmartEv = useSmartAuto ? (at?.smartEv ?? 0) : 0;
+  const smartEvVal = rawSmartEv > 0 ? Math.min(rawSmartEv, getSmartEvCap(stockSpec)) : rawSmartEv;
+  const smartShadowVal = useSmartAuto ? (at?.smartShadow ?? 0) * smartScale : 0;
+  const smartHighlightVal = useSmartAuto ? (at?.smartHighlight ?? 0) : 0;
+  const hasSmartTone =
+    useSmartAuto &&
+    (Math.abs(smartEvVal) > 0.0005 || smartShadowVal > 0.0005 || Math.abs(smartHighlightVal) > 0.0005);
+  const smartLocalContrast = hasSmartTone ? (at?.localContrast ?? 0) * smartScale : 0;
+  const clarity = clamp01((recipe.clarity ?? 0) / 100) * 0.6;
 
   return {
     frameRect,
@@ -1652,6 +1668,8 @@ export function computeV3FinishParams(
     flareStrength: flareMode > 0 ? opticsAlpha : 0,
     lensMode,
     lensStrength: lensMode > 0 ? opticsAlpha : 0,
+    smartLocalContrast,
+    clarity,
     seed: opts.seed ?? recipe.opticsSeed ?? 73,
   };
 }
@@ -1750,6 +1768,7 @@ function hasNonNeutralColorOrEffects(recipe: RecipeValues): boolean {
   if (recipe.vignette !== undefined && recipe.vignette > 0.001) return true;
   if (recipe.vibrance !== undefined && recipe.vibrance > 0.001) return true;
   if (recipe.sharpen !== undefined && recipe.sharpen > 0.001) return true;
+  if (recipe.clarity !== undefined && recipe.clarity > 0.5) return true;
   if (recipe.skinFinish !== undefined && recipe.skinFinish > 0.001) return true;
   if (hasCustomColorGrade(recipe)) return true;
   return false;

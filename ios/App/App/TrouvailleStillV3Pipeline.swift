@@ -11,6 +11,7 @@ struct TrouvailleStillUniforms {
   var u5: SIMD4<Float> // (ccdMode, flashFired, flashFalloffEV, hasMask)
   var u6: SIMD4<Float> // (leakMode, leakStrength, flareMode, flareStrength)
   var u7: SIMD4<Float> // (lensMode, lensStrength, lutSize, 0)
+  var u8: SIMD4<Float> // (smartLocalContrast, clarity, 0, 0)
 }
 
 struct StillBlurParams {
@@ -25,6 +26,7 @@ final class TrouvailleStillV3Pipeline {
   let device: MTLDevice
   let commandQueue: MTLCommandQueue
 
+  private let lumaExtractPSO: MTLComputePipelineState
   private let basePSO: MTLComputePipelineState
   private let extractPSO: MTLComputePipelineState
   private let blurPSO: MTLComputePipelineState
@@ -36,16 +38,19 @@ final class TrouvailleStillV3Pipeline {
     self.device = device
     self.commandQueue = commandQueue
     guard let library = device.makeDefaultLibrary(),
+          let fLuma = library.makeFunction(name: "stillv3_luma_extract"),
           let fBase = library.makeFunction(name: "stillv3_base"),
           let fExtract = library.makeFunction(name: "stillv3_extract"),
           let fBlur = library.makeFunction(name: "stillv3_blur"),
           let fComp = library.makeFunction(name: "stillv3_composite"),
+          let psoLuma = try? device.makeComputePipelineState(function: fLuma),
           let psoBase = try? device.makeComputePipelineState(function: fBase),
           let psoExtract = try? device.makeComputePipelineState(function: fExtract),
           let psoBlur = try? device.makeComputePipelineState(function: fBlur),
           let psoComp = try? device.makeComputePipelineState(function: fComp) else {
       return nil
     }
+    self.lumaExtractPSO = psoLuma
     self.basePSO = psoBase
     self.extractPSO = psoExtract
     self.blurPSO = psoBlur
@@ -175,12 +180,31 @@ final class TrouvailleStillV3Pipeline {
     let halStep = max(0.25, (shortEdge * 0.25) / 280.0)
     let bloomStep = max(0.25, (shortEdge * 0.125) / 72.0)
 
-    // Pass 1: Base grade (Xenon flash + Tetrahedral 3D LUT + Skin protect) -> baseTex
+    // Pass 0: Coarse 1/10-res blurred log2-luminance (only when Smart Local Contrast or Clarity is active)
+    var lumaBlurTex: MTLTexture = dummyMaskTexture
+    if u.u8.x > 0.001 || u.u8.y > 0.001 {
+      let lumaW = max(8, Int(round(Double(dstW) / 10.0)))
+      let lumaH = max(8, Int(round(Double(dstH) / 10.0)))
+      if let lumaA = makePrivateTexture(width: lumaW, height: lumaH),
+         let lumaB = makePrivateTexture(width: lumaW, height: lumaH),
+         let encLuma = commandBuffer.makeComputeCommandEncoder() {
+        encLuma.setTexture(source, index: 0)
+        encLuma.setTexture(lumaA, index: 1)
+        dispatch(encoder: encLuma, pso: lumaExtractPSO, width: lumaW, height: lumaH)
+        encodeBlur(encoder: encLuma, source: lumaA, destination: lumaB, dirX: 1.0 / Float(lumaW), dirY: 0.0, step: 1.65)
+        encodeBlur(encoder: encLuma, source: lumaB, destination: lumaA, dirX: 0.0, dirY: 1.0 / Float(lumaH), step: 1.65)
+        encLuma.endEncoding()
+        lumaBlurTex = lumaA
+      }
+    }
+
+    // Pass 1: Base grade (Local Contrast/Clarity + Xenon flash + Tetrahedral 3D LUT + Skin protect) -> baseTex
     guard let enc1 = commandBuffer.makeComputeCommandEncoder() else { return false }
     enc1.setTexture(source, index: 0)
     enc1.setTexture(lut ?? dummyLutTexture, index: 1)
     enc1.setTexture(mask ?? dummyMaskTexture, index: 2)
     enc1.setTexture(baseTex, index: 3)
+    enc1.setTexture(lumaBlurTex, index: 4)
     enc1.setBytes(&u, length: MemoryLayout<TrouvailleStillUniforms>.stride, index: 0)
     dispatch(encoder: enc1, pso: basePSO, width: dstW, height: dstH)
     enc1.endEncoding()

@@ -5873,6 +5873,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           || trouvailleJsDouble(f, "leakMode", default: 0) > 0.5
           || trouvailleJsDouble(f, "flareMode", default: 0) > 0.5
           || trouvailleJsDouble(f, "lensMode", default: 0) > 0.5
+          || trouvailleJsDouble(f, "smartLocalContrast", default: 0) > 0.001
+          || trouvailleJsDouble(f, "clarity", default: 0) > 0.001
       }()
       let needsFilmPipeline = !isOriginalPassThrough
         && (hasLut || hasFinishEffects || halation > 0.005 || bloom > 0.005 || grain > 0.005 || vignette > 0.001 || smartLight || sharpenDetail > 0.001)
@@ -6000,6 +6002,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
                   Float(trouvailleJsDouble(finish, "lensMode", default: 0.0)),
                   Float(trouvailleJsDouble(finish, "lensStrength", default: 0.0)),
                   Float(lutPair?.size ?? lutDimension),
+                  0.0
+                ),
+                u8: SIMD4<Float>(
+                  Float(trouvailleJsDouble(finish, "smartLocalContrast", default: 0.0)),
+                  Float(trouvailleJsDouble(finish, "clarity", default: 0.0)),
+                  0.0,
                   0.0
                 )
               )
