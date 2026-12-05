@@ -18,7 +18,7 @@ import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe,
 import { drawFilmOptics, hasRenderableOptics, type OpticsFrame } from "@/lib/filmOpticsRenderer";
 import { bakeNativePreviewLook, DATE_STAMP_COLORS, formatFilmDateStamp, loadSubjectMaskImage, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
 import { triggerHaptic, triggerMechanicalDetent, triggerSelectionHaptic, triggerShutterHaptic } from "@/lib/haptics";
-import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setNativeFocusPeaking, setNativeManualFocus, setNativeTorch, setNativeVideoEffects, startNativeVideoRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
+import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setNativeFocusPeaking, setNativeManualFocus, setNativeScopes, setNativeTorch, setNativeVideoEffects, startNativeVideoRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
 import { queueNativeCameraOperation } from "@/lib/nativeCameraSession";
 import { playDialTick, playFilmAdvance, playShutterSound } from "@/lib/soundEffects";
 import { useTranslation } from "@/lib/i18n";
@@ -264,6 +264,7 @@ export function CaptureScreen({
   const [opticsSeed, setOpticsSeed] = useState(() => Math.floor(Math.random() * 0xffffffff));
   const [lookVersion, setLookVersion] = useState<RecipeValues["engineVersion"]>(3);
   const [opticPreviewUrl, setOpticPreviewUrl] = useState<string>();
+  const [nativeHistogram, setNativeHistogram] = useState<{ bins: number[]; clipHi: number } | null>(null);
   const [doubleExposure, setDoubleExposure] = useState(() => Boolean(initialPrefs?.doubleExposure));
   const [doubleBlend, setDoubleBlend] = useState<"screen" | "lighten" | "soft-light">("screen");
   const [doubleOpacity, setDoubleOpacity] = useState<number>(0.65);
@@ -1310,6 +1311,44 @@ export function CaptureScreen({
     if (!usingNative || !live) return;
     void setNativeFocusPeaking(focusPeaking).catch(() => undefined);
   }, [usingNative, live, focusPeaking]);
+
+  useEffect(() => {
+    if (!usingNative || !live || !nativePreviewActive) {
+      if (usingNative && live) {
+        void setNativeScopes({ histogram: false, zebra: false }).catch(() => undefined);
+      }
+      return;
+    }
+    const wantHist = histogramEnabled && !panel;
+    const wantZebra = zebraEnabled && !panel;
+    void setNativeScopes({ histogram: wantHist, zebra: wantZebra }).catch(() => undefined);
+    return () => {
+      void setNativeScopes({ histogram: false, zebra: false }).catch(() => undefined);
+    };
+  }, [usingNative, live, nativePreviewActive, histogramEnabled, zebraEnabled, panel]);
+
+  useEffect(() => {
+    if (!usingNative || !live || !nativePreviewActive || !histogramEnabled || Boolean(panel)) {
+      setNativeHistogram(null);
+      return;
+    }
+    let cancelled = false;
+    let handle: { remove: () => Promise<void> } | undefined;
+    void TrouvailleCamera.addListener("cameraHistogram", ({ bins, clipHi }) => {
+      if (cancelled || !Array.isArray(bins)) return;
+      setNativeHistogram({ bins, clipHi: typeof clipHi === "number" ? clipHi : 0 });
+    }).then((h) => {
+      if (cancelled) {
+        void h.remove();
+      } else {
+        handle = h;
+      }
+    }).catch(() => undefined);
+    return () => {
+      cancelled = true;
+      void handle?.remove();
+    };
+  }, [usingNative, live, nativePreviewActive, histogramEnabled, panel]);
 
   useEffect(() => {
     if (!usingNative || !live) return;
@@ -2381,7 +2420,12 @@ export function CaptureScreen({
         {retinaFlash && <div className="capture-retina-flash" aria-hidden="true" />}
         <canvas ref={viewfinder} className="capture-preview" aria-label={live ? "Live viewfinder" : "Studio preview"} />
         <CaptureZebraOverlay sourceCanvasRef={viewfinder} active={zebraEnabled && !panel && !nativePreviewActive} />
-        <CaptureHistogram sourceCanvasRef={viewfinder} active={histogramEnabled && !panel && !nativePreviewActive} />
+        <CaptureHistogram
+          sourceCanvasRef={viewfinder}
+          bins={nativePreviewActive ? (nativeHistogram?.bins ?? []) : undefined}
+          clipHi={nativePreviewActive ? nativeHistogram?.clipHi : undefined}
+          active={histogramEnabled && !panel}
+        />
         <div className="capture-frame-space" data-full={fullFrame || undefined}>
           <div className="capture-frame-wrap" style={{ "--frame-ratio": captureRatio } as CSSProperties}>
             {showFocalTag && !fullFrame && !preset && (

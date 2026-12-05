@@ -270,6 +270,12 @@ export interface NativeShutterExposedEvent {
   flashFired: boolean;
 }
 
+export interface NativeCameraHistogramEvent {
+  bins: number[];
+  clipHi: number;
+  clipLo: number;
+}
+
 export interface TrouvailleCameraPluginInterface {
   start(options: NativeCameraStartOptions): Promise<NativeCameraStartResult>;
   switchCamera(options: { facing: "environment" | "user"; highResExport?: boolean }): Promise<NativeCameraStartResult>;
@@ -303,6 +309,11 @@ export interface TrouvailleCameraPluginInterface {
     auto?: boolean;
   }): Promise<{ iso: number; exposureDurationSec: number; locked: boolean }>;
   setFocusPeaking(options: { enabled: boolean; threshold?: number }): Promise<{ enabled: boolean }>;
+  setNativeScopes(options: {
+    histogram: boolean;
+    zebra: boolean;
+    zebraThreshold?: number;
+  }): Promise<{ histogram: boolean; zebra: boolean; zebraThreshold: number }>;
   prepareVideoMode(options: {
     enabled: boolean;
     withAudio?: boolean;
@@ -353,6 +364,10 @@ export interface TrouvailleCameraPluginInterface {
   addListener(
     eventName: "cameraTelemetry",
     listenerFunc: (info: NativeCameraTelemetryEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: "cameraHistogram",
+    listenerFunc: (info: NativeCameraHistogramEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: "deviceOrientation",
@@ -432,6 +447,14 @@ export function setNativeFocusPeaking(
   threshold?: number,
 ): Promise<{ enabled: boolean }> {
   return TrouvailleCamera.setFocusPeaking({ enabled, threshold });
+}
+
+export function setNativeScopes(options: {
+  histogram: boolean;
+  zebra: boolean;
+  zebraThreshold?: number;
+}): Promise<{ histogram: boolean; zebra: boolean; zebraThreshold: number }> {
+  return TrouvailleCamera.setNativeScopes(options);
 }
 
 export function pickNativeVideo(): Promise<NativePickedVideoResult> {

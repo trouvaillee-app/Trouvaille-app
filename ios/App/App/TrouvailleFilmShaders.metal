@@ -382,6 +382,14 @@ kernel void trouvaille_composite_finish(
         rgb *= falloff;
     }
 
+    // Optional live highlight clipping zebra stripes (live viewfinder only; finishB.z = threshold, 0 = off).
+    if (u.finishB.z > 0.001f) {
+        float zLum = dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
+        if (zLum >= u.finishB.z && fract(float(gid.x + gid.y) / 12.0f) < 0.5f) {
+            rgb = mix(rgb, float3(1.0f, 0.25f, 0.85f), 0.55f);
+        }
+    }
+
     // Optional Sobel Amber Focus Peaking overlay (live viewfinder only).
     if (u.effectsB.y > 0.5f) {
         float3 lumaW = float3(0.2126f, 0.7152f, 0.0722f);

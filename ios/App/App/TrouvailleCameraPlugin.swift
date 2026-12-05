@@ -1558,6 +1558,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "setManualFocus", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setExposureManual", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setFocusPeaking", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "setNativeScopes", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "prepareVideoMode", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "capturePhoto", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "segmentImage", returnType: CAPPluginReturnPromise),
@@ -1652,6 +1653,10 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var previewShutterFlicker = false
   private var previewFocusPeaking = false
   private var previewFocusPeakingThreshold: Double = 0.18
+  private var previewHistogramEnabled = false
+  private var previewZebraEnabled = false
+  private var previewZebraThreshold: Double = 0.95
+  private var lastHistogramEmitTime: CFTimeInterval = 0
   private var previewCcdMode = false
   private var previewSmartLightEnabled: Bool = true
   private var previewSmartLightScale: Float = 1.0
@@ -2929,6 +2934,64 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     call.resolve(["enabled": enabled])
   }
 
+  @objc func setNativeScopes(_ call: CAPPluginCall) {
+    let histogram = call.getBool("histogram") ?? false
+    let zebra = call.getBool("zebra") ?? false
+    let zebraThreshold = max(0.5, min(1.0, call.getDouble("zebraThreshold") ?? 0.95))
+    previewLock.lock()
+    previewHistogramEnabled = histogram
+    previewZebraEnabled = zebra
+    previewZebraThreshold = zebraThreshold
+    previewLock.unlock()
+    call.resolve(["histogram": histogram, "zebra": zebra, "zebraThreshold": zebraThreshold])
+  }
+
+  private func emitHistogramSample(from pixelBuffer: CVPixelBuffer) {
+    guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA else { return }
+    CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+    guard let baseAddr = CVPixelBufferGetBaseAddress(pixelBuffer) else { return }
+    let width = CVPixelBufferGetWidth(pixelBuffer)
+    let height = CVPixelBufferGetHeight(pixelBuffer)
+    let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+    guard width >= 8, height >= 8, bytesPerRow >= width * 4 else { return }
+
+    let ptr = baseAddr.assumingMemoryBound(to: UInt8.self)
+    var bins = [Int](repeating: 0, count: 64)
+    var total = 0
+    var clipHiCount = 0
+    var clipLoCount = 0
+
+    var y = 0
+    while y < height {
+      let rowOffset = y * bytesPerRow
+      var x = 0
+      while x < width {
+        let off = rowOffset + x * 4
+        let b = Double(ptr[off])
+        let g = Double(ptr[off + 1])
+        let r = Double(ptr[off + 2])
+        let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        let binIdx = max(0, min(63, Int(luma * (64.0 / 256.0))))
+        bins[binIdx] += 1
+        if luma >= 250.0 { clipHiCount += 1 }
+        if luma <= 5.0 { clipLoCount += 1 }
+        total += 1
+        x += 8
+      }
+      y += 8
+    }
+
+    guard total > 0 else { return }
+    let clipHi = Double(clipHiCount) / Double(total)
+    let clipLo = Double(clipLoCount) / Double(total)
+    notifyListeners("cameraHistogram", data: [
+      "bins": bins,
+      "clipHi": clipHi,
+      "clipLo": clipLo,
+    ])
+  }
+
   @objc func triggerMechanicalHaptic(_ call: CAPPluginCall) {
     let kind = call.getString("kind") ?? "detent"
     let intensity = call.getDouble("intensity").map { Float($0) }
@@ -3723,6 +3786,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let shutterFlicker = previewShutterFlicker
     let focusPeaking = previewFocusPeaking
     let focusPeakingThreshold = previewFocusPeakingThreshold
+    let histogramEnabled = previewHistogramEnabled
+    let zebraEnabled = previewZebraEnabled
+    let zebraThreshold = previewZebraThreshold
     let ccdMode = previewCcdMode
     let smartLightEnabled = previewSmartLightEnabled
     let smartLightScale = previewSmartLightScale
@@ -3733,6 +3799,13 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     if let layer, pixelSize.width > 1, pixelSize.height > 1 {
       guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
       CameraFrameBufferStore.shared.updateLivePixelBuffer(pixelBuffer, mirror: mirror, zoom: zoom)
+      if histogramEnabled {
+        let nowHist = CACurrentMediaTime()
+        if nowHist - lastHistogramEmitTime >= 0.15 {
+          lastHistogramEmitTime = nowHist
+          emitHistogramSample(from: pixelBuffer)
+        }
+      }
 
       // Primary 60fps Zero-Copy Metal Compute Pipeline (Display P3 / rgba16Float)
       if let pipeline = metalFilmPipeline,
@@ -3777,7 +3850,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           motionAndFlags: SIMD4<Float>(weaveX, weaveY, mirror ? 1.0 : 0.0, lutTex != nil ? 1.0 : 0.0),
           extra: SIMD4<Float>(Float(frameIdx % 4096), Float(lutSize), blurRadiusPx, ccdMode ? 1.0 : 0.0),
           smartLight: smartLightUniform,
-          finishB: SIMD4<Float>(0.0, 1.0, 0.0, 0.0)
+          finishB: SIMD4<Float>(0.0, 1.0, zebraEnabled ? Float(zebraThreshold) : 0.0, 0.0)
         )
 
         if pipeline.encode(
