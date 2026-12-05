@@ -312,6 +312,10 @@ export interface NativeCameraHistogramEvent {
   clipLo: number;
 }
 
+export interface NativeCameraThermalEvent {
+  state: "nominal" | "fair" | "serious" | "critical";
+}
+
 export interface TrouvailleCameraPluginInterface {
   start(options: NativeCameraStartOptions): Promise<NativeCameraStartResult>;
   switchCamera(options: {
@@ -422,6 +426,10 @@ export interface TrouvailleCameraPluginInterface {
   addListener(
     eventName: "shutterExposed",
     listenerFunc: (info: NativeShutterExposedEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: "cameraThermal",
+    listenerFunc: (info: NativeCameraThermalEvent) => void,
   ): Promise<PluginListenerHandle>;
 }
 

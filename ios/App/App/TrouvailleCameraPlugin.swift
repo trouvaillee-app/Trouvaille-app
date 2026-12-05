@@ -1699,6 +1699,17 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   // Hardware interactions (iOS 17.2 Volume shutter / iOS 18 Camera Control)
   private var captureEventInteractionObj: AnyObject?
   private var cameraControlsProxy: AnyObject?
+  private var thermalObserver: NSObjectProtocol?
+
+  private static func thermalStateName(_ state: ProcessInfo.ThermalState) -> String {
+    switch state {
+    case .nominal: return "nominal"
+    case .fair: return "fair"
+    case .serious: return "serious"
+    case .critical: return "critical"
+    @unknown default: return "nominal"
+    }
+  }
 
   // Pre-configured Video Mode state (eliminates mid-Record session mutation)
   private var videoModePrepared = false
@@ -1820,6 +1831,10 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   }
 
   deinit {
+    if let obs = thermalObserver {
+      NotificationCenter.default.removeObserver(obs)
+      thermalObserver = nil
+    }
     NotificationCenter.default.removeObserver(self)
   }
 
@@ -2228,6 +2243,10 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       }
       CameraFrameBufferStore.shared.resetFrames()
       DispatchQueue.main.async {
+        if let obs = self.thermalObserver {
+          NotificationCenter.default.removeObserver(obs)
+          self.thermalObserver = nil
+        }
         self.removeHardwareShutterInteractionOnMain()
         self.teardownNativePreview()
       }
@@ -3666,7 +3685,25 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       session.startRunning()
 
       DispatchQueue.main.async { [weak self] in
-        self?.installHardwareShutterInteractionOnMain()
+        guard let self else { return }
+        if let obs = self.thermalObserver {
+          NotificationCenter.default.removeObserver(obs)
+          self.thermalObserver = nil
+        }
+        self.thermalObserver = NotificationCenter.default.addObserver(
+          forName: ProcessInfo.thermalStateDidChangeNotification,
+          object: nil,
+          queue: .main
+        ) { [weak self] _ in
+          guard let self else { return }
+          self.notifyListeners("cameraThermal", data: [
+            "state": Self.thermalStateName(ProcessInfo.processInfo.thermalState),
+          ])
+        }
+        self.notifyListeners("cameraThermal", data: [
+          "state": Self.thermalStateName(ProcessInfo.processInfo.thermalState),
+        ])
+        self.installHardwareShutterInteractionOnMain()
       }
 
       call.resolve(buildSessionStartPayload(
@@ -6462,7 +6499,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let outputURL: URL
     do {
       let dir = try trouvailleDocumentsSubdir("videos")
-      outputURL = dir.appendingPathComponent("\(UUID().uuidString.lowercased()).mp4")
+      outputURL = dir.appendingPathComponent("\(UUID().uuidString.lowercased()).mov")
       if FileManager.default.fileExists(atPath: outputURL.path) {
         try? FileManager.default.removeItem(at: outputURL)
       }
@@ -6474,8 +6511,10 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
     let writer: AVAssetWriter
     do {
-      writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
-      writer.shouldOptimizeForNetworkUse = true
+      writer = try AVAssetWriter(outputURL: outputURL, fileType: .mov)
+      writer.shouldOptimizeForNetworkUse = false
+      // Fragmented QuickTime: a crash/kill keeps everything up to the last fragment playable.
+      writer.movieFragmentInterval = CMTime(seconds: 2, preferredTimescale: 600)
     } catch {
       restoreCameraAfterVideoRecordingOnSessionQueue()
       call.reject(error.localizedDescription, "WRITER_INIT_FAILED")

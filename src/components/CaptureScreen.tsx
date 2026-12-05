@@ -348,6 +348,7 @@ export function CaptureScreen({
   videoShutterFlickerRef.current = videoShutterFlicker;
   recordingSecondsRef.current = recordingSeconds;
   const swipeStartY = useRef<number | null>(null);
+  const stopVideoRecordingRef = useRef<() => void>(() => undefined);
   const [delay, setDelay] = useState(() => initialPrefs?.delay ?? 0);
   const [remaining, setRemaining] = useState(0);
   const [studioStock, setStudioStock] = useState(activeRoll.stock);
@@ -582,6 +583,7 @@ export function CaptureScreen({
     let telemetryListener: { remove: () => Promise<void> } | undefined;
     let maskReadyListener: { remove: () => Promise<void> } | undefined;
     let shutterExposedListener: { remove: () => Promise<void> } | undefined;
+    let thermalListener: { remove: () => Promise<void> } | undefined;
     const video = videoRef.current;
 
     async function connectNative() {
@@ -635,7 +637,7 @@ export function CaptureScreen({
         setManualTint(0);
         setCamera("live");
         onCameraConnected(true);
-        const [interruptedHandle, shutterHandle, controlHandle, telemetryHandle, maskHandle, exposedHandle] = await Promise.all([
+        const [interruptedHandle, shutterHandle, controlHandle, telemetryHandle, maskHandle, exposedHandle, thermalHandle] = await Promise.all([
           TrouvailleCamera.addListener("cameraInterrupted", ({ interrupted }) => {
             if (cancelled) return;
             if (interrupted) {
@@ -696,6 +698,21 @@ export function CaptureScreen({
             setFlash(true);
             flashTimer.current = window.setTimeout(() => setFlash(false), 150);
           }),
+          TrouvailleCamera.addListener("cameraThermal", ({ state }) => {
+            if (cancelled) return;
+            if (state === "serious") {
+              setCameraNotice("Device is hot — recording quality may drop");
+              window.clearTimeout(cameraNoticeTimer.current);
+              cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 2600);
+            } else if (state === "critical") {
+              setCameraNotice("Device overheated — stopping recording");
+              window.clearTimeout(cameraNoticeTimer.current);
+              cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 2600);
+              if (nativeRecordingRef.current) {
+                stopVideoRecordingRef.current();
+              }
+            }
+          }),
         ]);
         interruptedListener = interruptedHandle;
         hardwareShutterListener = shutterHandle;
@@ -703,6 +720,7 @@ export function CaptureScreen({
         telemetryListener = telemetryHandle;
         maskReadyListener = maskHandle;
         shutterExposedListener = exposedHandle;
+        thermalListener = thermalHandle;
         if (cancelled) {
           void interruptedListener.remove();
           void hardwareShutterListener.remove();
@@ -710,12 +728,14 @@ export function CaptureScreen({
           void telemetryListener.remove();
           void maskReadyListener.remove();
           void shutterExposedListener.remove();
+          void thermalListener.remove();
           interruptedListener = undefined;
           hardwareShutterListener = undefined;
           cameraControlListener = undefined;
           telemetryListener = undefined;
           maskReadyListener = undefined;
           shutterExposedListener = undefined;
+          thermalListener = undefined;
         }
       } catch (error) {
         if (!cancelled) {
@@ -831,6 +851,7 @@ export function CaptureScreen({
       void telemetryListener?.remove();
       void maskReadyListener?.remove();
       void shutterExposedListener?.remove();
+      void thermalListener?.remove();
       deferredShutterMapRef.current.clear();
       setMeteringFlash(false);
       if (usingNative) {
@@ -2434,6 +2455,9 @@ export function CaptureScreen({
     }, 90);
   };
   pressShutterRef.current = pressShutter;
+  stopVideoRecordingRef.current = () => {
+    void stopVideoRecording();
+  };
 
   const shutterLabel = videoPhase === "finishing" ? "Finishing clip"
     : recording ? "Stop recording"
