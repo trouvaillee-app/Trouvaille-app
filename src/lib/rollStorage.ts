@@ -1214,6 +1214,7 @@ export function applyRecipeToPhotos(
     optics: recipe.optics ? { ...recipe.optics } : undefined,
     splitTone: clonedGrade.splitTone,
     hsl: clonedGrade.hsl,
+    curve: clonedGrade.curve,
     crop: undefined, // Keep each photo's own crop/straighten untouched during batch paste
     autoTone: undefined,
   };

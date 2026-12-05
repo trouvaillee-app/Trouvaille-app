@@ -195,7 +195,7 @@ export function computeFilmPixelTransform(
     }
 
     if (hasCustomColorGrade(recipe)) {
-      const [gr, gg, gb] = applyColorGradeRgb(sr, sg, sb, recipe.hsl, recipe.splitTone);
+      const [gr, gg, gb] = applyColorGradeRgb(sr, sg, sb, recipe.hsl, recipe.splitTone, recipe.curve);
       sr = gr;
       sg = gg;
       sb = gb;
@@ -1443,7 +1443,7 @@ export function bakeNativePreviewLook(recipe: RecipeValues): {
         }
 
         if (hasCustomGrade) {
-          const [gr, gg, gb] = applyColorGradeRgb(sr, sg, sb, recipe.hsl, recipe.splitTone);
+          const [gr, gg, gb] = applyColorGradeRgb(sr, sg, sb, recipe.hsl, recipe.splitTone, recipe.curve);
           sr = gr;
           sg = gg;
           sb = gb;
@@ -1763,7 +1763,7 @@ function getGradedFloatLut(
   linear: boolean,
   custom?: { floatLut: Float32Array; size: number },
 ): Float32Array | undefined {
-  const gradeKey = colorGradeCacheKey(recipe.hsl, recipe.splitTone);
+  const gradeKey = colorGradeCacheKey(recipe.hsl, recipe.splitTone, recipe.curve);
   if (!gradeKey) return undefined;
   const key = [
     linear ? "orig" : stockSpec.id,
@@ -1805,7 +1805,7 @@ function getGradedFloatLut(
             sb = tmp[2];
           }
         }
-        const [gr, gg, gb] = applyColorGradeRgb(sr, sg, sb, recipe.hsl, recipe.splitTone);
+        const [gr, gg, gb] = applyColorGradeRgb(sr, sg, sb, recipe.hsl, recipe.splitTone, recipe.curve);
         const at = ((b * size + g) * size + r) * 4;
         out[at] = gr;
         out[at + 1] = gg;
@@ -2111,7 +2111,7 @@ export function bakeNativeExportPayload(
         }
 
         if (hasCustomGrade) {
-          const [gr, gg, gb] = applyColorGradeRgb(sr, sg, sb, recipe.hsl, recipe.splitTone);
+          const [gr, gg, gb] = applyColorGradeRgb(sr, sg, sb, recipe.hsl, recipe.splitTone, recipe.curve);
           sr = gr;
           sg = gg;
           sb = gb;

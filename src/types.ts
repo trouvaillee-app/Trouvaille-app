@@ -277,6 +277,12 @@ export interface RecipeValues extends DateStampSettings {
   skinFinish?: number; // 0..100 subtle edge-preserving skin smoothing when subject mask is present
   splitTone?: SplitToneValues;
   hsl?: Partial<Record<HslBandId, HslBandAdjustment>>;
+  curve?: {
+    shadows: number; // -100..100 (0 neutral)
+    darks: number; // -100..100 (0 neutral)
+    lights: number; // -100..100 (0 neutral)
+    highlights: number; // -100..100 (0 neutral)
+  };
   raw?: {
     exposure: number; // -2.0..+2.0 EV (0 neutral)
     highlights: number; // 0..100 highlight recovery

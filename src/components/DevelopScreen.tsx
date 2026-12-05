@@ -4,7 +4,7 @@ import { Directory, Filesystem } from "@capacitor/filesystem";
 import { Share } from "@capacitor/share";
 import { Aperture, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CircleDot, ClipboardPaste, Columns2, Contrast, Copy, Crop, Download, Droplet, Focus, Layers2, Maximize2, Minimize2, Palette, Pause, Play, QrCode, Redo2, RotateCcw, Share2, SlidersHorizontal, Sparkles, Sun, SunDim, Thermometer, Undo2, Upload, Volume2, VolumeX, X } from "lucide-react";
 import type { ExportFormat, FilmMoodId, FilmStockId, FilmToneId, HslBandId, RecipeCrop, RecipeValues, RollPhotoItem, SavedLookPreset, VideoMediaMeta } from "@/types";
-import { cloneColorGrade, hasActiveHsl, hasActiveSplitTone, HSL_BANDS, SPLIT_TONE_SWATCHES } from "@/lib/colorGrade";
+import { cloneColorGrade, hasActiveCurve, hasActiveHsl, hasActiveSplitTone, HSL_BANDS, SPLIT_TONE_SWATCHES } from "@/lib/colorGrade";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock, getStocksForTab } from "@/lib/filmStocks";
 import { ACTIVE_FINISHING_WASHES, getFilmMood } from "@/lib/filmMoods";
 import { analyzeAutoTone } from "@/lib/autoTone";
@@ -161,7 +161,7 @@ export function DevelopScreen({
   const singleTapTimerRef = useRef<number>(undefined);
   const [splitCompare, setSplitCompare] = useState(false);
   const [splitPos, setSplitPos] = useState(0.5);
-  const [colorPanel, setColorPanel] = useState<"split" | "hsl" | null>(null);
+  const [colorPanel, setColorPanel] = useState<"split" | "hsl" | "curve" | null>(null);
   const [splitZone, setSplitZone] = useState<"shadow" | "highlight">("shadow");
   const [hslBand, setHslBand] = useState<HslBandId>("red");
   const [hslChannel, setHslChannel] = useState<"hue" | "sat" | "lum">("sat");
@@ -994,6 +994,7 @@ export function DevelopScreen({
   const hasActiveOptics = Boolean(recipe.optics?.leak || recipe.optics?.flare || recipe.optics?.lens);
   const hasActiveSplit = hasActiveSplitTone(recipe.splitTone);
   const hasActiveHslVal = hasActiveHsl(recipe.hsl);
+  const hasActiveCurveVal = hasActiveCurve(recipe.curve);
   const canRawDevelop = !isVideo && Boolean(photo.rawFileUri);
   const visibleToolGroups = canRawDevelop ? toolGroups : (["Light", "Color", "Effects"] as const);
   const hasActiveRaw = hasNonNeutralRawDevelop(recipe.raw);
@@ -1130,6 +1131,7 @@ export function DevelopScreen({
     hasActiveOptics ||
     hasActiveSplit ||
     hasActiveHslVal ||
+    hasActiveCurveVal ||
     hasActiveRaw ||
     visibleTools.some((item) => getToolValue(item.id) !== getToolDefault(item.id));
   const updateSplitTone = (patch: Partial<NonNullable<RecipeValues["splitTone"]>>) => {
@@ -1168,6 +1170,26 @@ export function DevelopScreen({
     else delete next.hsl;
     commitRecipe(next);
   };
+  const updateCurve = (patch: Partial<NonNullable<RecipeValues["curve"]>>) => {
+    const nextCurve = {
+      shadows: 0,
+      darks: 0,
+      lights: 0,
+      highlights: 0,
+      ...recipe.curve,
+      ...patch,
+    };
+    commitRecipe({ ...recipe, engineVersion: 3, curve: hasActiveCurve(nextCurve) ? nextCurve : undefined }, true);
+  };
+  const resetCurve = () => {
+    const next: RecipeValues = { ...recipe };
+    delete next.curve;
+    commitRecipe(next);
+  };
+  const curveShadows = Math.round(recipe.curve?.shadows ?? 0);
+  const curveDarks = Math.round(recipe.curve?.darks ?? 0);
+  const curveLights = Math.round(recipe.curve?.lights ?? 0);
+  const curveHighlights = Math.round(recipe.curve?.highlights ?? 0);
   const activeSplitHue = splitZone === "shadow" ? (recipe.splitTone?.shadowHue ?? 210) : (recipe.splitTone?.highlightHue ?? 42);
   const activeSplitAmount = splitZone === "shadow" ? (recipe.splitTone?.shadowAmount ?? 0) : (recipe.splitTone?.highlightAmount ?? 0);
   const activeHslSpec = HSL_BANDS.find((b) => b.id === hslBand) ?? HSL_BANDS[0];
@@ -1185,6 +1207,7 @@ export function DevelopScreen({
         optics: copiedRecipe.optics ? { ...copiedRecipe.optics } : undefined,
         splitTone: cloned.splitTone,
         hsl: cloned.hsl,
+        curve: cloned.curve,
         crop: recipe.crop,
       }),
     );
@@ -2111,11 +2134,13 @@ export function DevelopScreen({
               <label htmlFor="develop-adjustment">
                 {toolGroup === "RAW"
                   ? "RAW Develop"
-                  : colorPanel === "split"
-                    ? `Split Tone · ${splitZone === "shadow" ? "Shadows" : "Highlights"}`
-                    : colorPanel === "hsl"
-                      ? `Color Mix · ${activeHslSpec.label}`
-                      : label}
+                  : colorPanel === "curve"
+                    ? "Tone Curve"
+                    : colorPanel === "split"
+                      ? `Split Tone · ${splitZone === "shadow" ? "Shadows" : "Highlights"}`
+                      : colorPanel === "hsl"
+                        ? `Color Mix · ${activeHslSpec.label}`
+                        : label}
               </label>
               <div className="develop-value-meta">
                 <div className="develop-history-btns" role="group" aria-label="Edit history">
@@ -2172,6 +2197,22 @@ export function DevelopScreen({
                       onClick={() => {
                         setOriginal(false);
                         resetRawDevelop();
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      <RotateCcw size={12} />
+                      <span>Reset</span>
+                    </button>
+                  ) : null
+                ) : colorPanel === "curve" ? (
+                  hasActiveCurveVal ? (
+                    <button
+                      type="button"
+                      aria-label="Reset Tone Curve"
+                      className="develop-reset-btn"
+                      onClick={() => {
+                        setOriginal(false);
+                        resetCurve();
                         void triggerSelectionHaptic();
                       }}
                     >
@@ -2239,11 +2280,13 @@ export function DevelopScreen({
                 <output htmlFor="develop-adjustment">
                   {toolGroup === "RAW"
                     ? `${rawExposure >= 0 ? "+" : ""}${rawExposure.toFixed(1)} EV`
-                    : colorPanel === "split"
-                      ? `${Math.round(activeSplitAmount)}%`
-                      : colorPanel === "hsl"
-                        ? (activeHslValue > 0 ? `+${activeHslValue}` : String(activeHslValue))
-                        : formatToolValue(activeToolSpec, currentToolValue)}
+                    : colorPanel === "curve"
+                      ? (hasActiveCurveVal ? "Custom" : "Linear")
+                      : colorPanel === "split"
+                        ? `${Math.round(activeSplitAmount)}%`
+                        : colorPanel === "hsl"
+                          ? (activeHslValue > 0 ? `+${activeHslValue}` : String(activeHslValue))
+                          : formatToolValue(activeToolSpec, currentToolValue)}
                 </output>
               </div>
             </div>
@@ -2355,6 +2398,46 @@ export function DevelopScreen({
                       }}
                     />
                   </div>
+                </div>
+              </div>
+            ) : colorPanel === "curve" ? (
+              <div className="develop-grade-panel" role="group" aria-label="Tone Curve controls">
+                <div className="develop-grade-sliders">
+                  {(
+                    [
+                      { key: "shadows", id: "develop-curve-shadows", label: "Shadows", value: curveShadows },
+                      { key: "darks", id: "develop-curve-darks", label: "Darks", value: curveDarks },
+                      { key: "lights", id: "develop-curve-lights", label: "Lights", value: curveLights },
+                      { key: "highlights", id: "develop-curve-highlights", label: "Highlights", value: curveHighlights },
+                    ] as const
+                  ).map((row) => (
+                    <div key={row.key} className="develop-ticks">
+                      <div className="develop-value">
+                        <label htmlFor={row.id}>{row.label}</label>
+                        <output htmlFor={row.id}>{row.value > 0 ? `+${row.value}` : String(row.value)}</output>
+                      </div>
+                      <input
+                        id={row.id}
+                        aria-label={`Curve ${row.label}`}
+                        className="develop-range"
+                        type="range"
+                        min="-100"
+                        max="100"
+                        step="1"
+                        value={row.value}
+                        onDoubleClick={() => {
+                          setOriginal(false);
+                          updateCurve({ [row.key]: 0 });
+                          void triggerSelectionHaptic();
+                        }}
+                        onChange={(event) => {
+                          const val = Number(event.target.value);
+                          setOriginal(false);
+                          updateCurve({ [row.key]: val });
+                        }}
+                      />
+                    </div>
+                  ))}
                 </div>
               </div>
             ) : colorPanel === "split" ? (
@@ -2570,6 +2653,18 @@ export function DevelopScreen({
                     <span>{shortLabel}</span>
                   </button>
                 ))}
+              {toolGroup === "Light" && (
+                <button
+                  type="button"
+                  className="develop-param-chip"
+                  aria-label="Tone Curve"
+                  aria-pressed={colorPanel === "curve"}
+                  data-modified={hasActiveCurveVal ? "" : undefined}
+                  onClick={() => { setColorPanel("curve"); setOriginal(false); void triggerSelectionHaptic(); }}
+                >
+                  <span>Curve</span>
+                </button>
+              )}
               {toolGroup === "Color" && (
                 <>
                   <button
@@ -2614,6 +2709,7 @@ export function DevelopScreen({
                 const groupTools = visibleTools.filter((item) => item.group === group);
                 const hasModified =
                   groupTools.some((item) => getToolValue(item.id) !== getToolDefault(item.id)) ||
+                  (group === "Light" && hasActiveCurveVal) ||
                   (group === "Color" && (hasActiveSplit || hasActiveHslVal)) ||
                   (group === "Effects" && hasActiveOptics) ||
                   (group === "RAW" && hasActiveRaw);
@@ -2625,7 +2721,12 @@ export function DevelopScreen({
                     data-active-layer={hasModified ? "" : undefined}
                     onClick={() => {
                       setToolGroup(group);
-                      if (group !== "Color") setColorPanel(null);
+                      if (
+                        (colorPanel === "curve" && group !== "Light") ||
+                        ((colorPanel === "split" || colorPanel === "hsl") && group !== "Color")
+                      ) {
+                        setColorPanel(null);
+                      }
                       if (!groupTools.some((item) => item.id === tool) && groupTools[0]) {
                         setTool(groupTools[0].id);
                       }

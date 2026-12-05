@@ -86,13 +86,24 @@ export function hasActiveSplitTone(splitTone?: SplitToneValues): boolean {
   return (splitTone.shadowAmount ?? 0) > 0.5 || (splitTone.highlightAmount ?? 0) > 0.5;
 }
 
-export function hasCustomColorGrade(recipe: Pick<RecipeValues, "hsl" | "splitTone">): boolean {
-  return hasActiveHsl(recipe.hsl) || hasActiveSplitTone(recipe.splitTone);
+export function hasActiveCurve(curve?: RecipeValues["curve"]): boolean {
+  if (!curve) return false;
+  return (
+    Math.abs(curve.shadows) > 0.5 ||
+    Math.abs(curve.darks) > 0.5 ||
+    Math.abs(curve.lights) > 0.5 ||
+    Math.abs(curve.highlights) > 0.5
+  );
 }
 
-export function cloneColorGrade(recipe: Pick<RecipeValues, "hsl" | "splitTone">): {
+export function hasCustomColorGrade(recipe: Pick<RecipeValues, "hsl" | "splitTone" | "curve">): boolean {
+  return hasActiveHsl(recipe.hsl) || hasActiveSplitTone(recipe.splitTone) || hasActiveCurve(recipe.curve);
+}
+
+export function cloneColorGrade(recipe: Pick<RecipeValues, "hsl" | "splitTone" | "curve">): {
   splitTone?: SplitToneValues;
   hsl?: Partial<Record<HslBandId, HslBandAdjustment>>;
+  curve?: RecipeValues["curve"];
 } {
   const splitTone = hasActiveSplitTone(recipe.splitTone)
     ? { ...recipe.splitTone }
@@ -107,12 +118,14 @@ export function cloneColorGrade(recipe: Pick<RecipeValues, "hsl" | "splitTone">)
       }
     }
   }
-  return { splitTone, hsl };
+  const curve = hasActiveCurve(recipe.curve) && recipe.curve ? { ...recipe.curve } : undefined;
+  return { splitTone, hsl, curve };
 }
 
 export function colorGradeCacheKey(
   hsl?: Partial<Record<HslBandId, HslBandAdjustment>>,
   splitTone?: SplitToneValues,
+  curve?: RecipeValues["curve"],
 ): string {
   const parts: string[] = [];
   if (hasActiveHsl(hsl) && hsl) {
@@ -132,11 +145,31 @@ export function colorGradeCacheKey(
     const hiH = Math.round(splitTone.highlightHue ?? 42);
     parts.push(`st:${shH},${shA},${hiH},${hiA}`);
   }
+  if (hasActiveCurve(curve) && curve) {
+    parts.push(
+      `cv:${Math.round(curve.shadows)},${Math.round(curve.darks)},${Math.round(curve.lights)},${Math.round(curve.highlights)}`,
+    );
+  }
   return parts.join("|");
 }
 
+// Lightroom-style parametric tone regions; smooth bell weights with pinned 0/1 endpoints, monotonic for |amount| <= 100.
+function applyParametricCurveChannel(v: number, c: NonNullable<RecipeValues["curve"]>): number {
+  const bell = (x: number, center: number, width: number) => Math.exp(-(((x - center) / width) ** 2));
+  const u = 2 * v - 1;
+  const u2 = u * u;
+  const taper = 1 - u2 * u2 * u2;
+  const delta =
+    ((c.shadows / 100) * 0.078 * bell(v, 0.12, 0.12) +
+      (c.darks / 100) * 0.078 * bell(v, 0.35, 0.14) +
+      (c.lights / 100) * 0.078 * bell(v, 0.65, 0.14) +
+      (c.highlights / 100) * 0.078 * bell(v, 0.88, 0.12)) *
+    taper;
+  return clamp01(v + delta);
+}
+
 /**
- * Applies perceptual OKLCh 6-band HSL Color Mix and sculpted darkroom Split-Tone in display sRGB [0, 1].
+ * Applies Parametric Tone Curve, perceptual OKLCh 6-band HSL Color Mix, and sculpted darkroom Split-Tone in display sRGB [0, 1].
  * Shared identically by CPU pixel transforms, WebGL2 preview LUTs, and 16-bit native Metal export LUTs.
  */
 export function applyColorGradeRgb(
@@ -145,10 +178,17 @@ export function applyColorGradeRgb(
   bIn: number,
   hsl?: Partial<Record<HslBandId, HslBandAdjustment>>,
   splitTone?: SplitToneValues,
+  curve?: RecipeValues["curve"],
 ): [number, number, number] {
   let r = clamp01(rIn);
   let g = clamp01(gIn);
   let b = clamp01(bIn);
+
+  if (hasActiveCurve(curve) && curve) {
+    r = applyParametricCurveChannel(r, curve);
+    g = applyParametricCurveChannel(g, curve);
+    b = applyParametricCurveChannel(b, curve);
+  }
 
   const doHsl = hasActiveHsl(hsl);
   const doSplit = hasActiveSplitTone(splitTone);
