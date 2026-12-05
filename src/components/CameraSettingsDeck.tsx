@@ -137,6 +137,8 @@ interface CameraSettingsDeckProps {
   onTogglePuristRollMode?: (enabled: boolean) => void;
   autoSaveToPhotos?: boolean;
   onToggleAutoSaveToPhotos?: (enabled: boolean) => void;
+  hdrFilm?: boolean;
+  onToggleHdrFilm?: (enabled: boolean) => void;
   preserveCameraSettings: boolean;
   onTogglePreserveCameraSettings: (enabled: boolean) => void;
   usingNativeIos?: boolean;
@@ -280,6 +282,8 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     onTogglePuristRollMode,
     autoSaveToPhotos = false,
     onToggleAutoSaveToPhotos,
+    hdrFilm = false,
+    onToggleHdrFilm,
     preserveCameraSettings,
     onTogglePreserveCameraSettings,
     usingNativeIos = false,
@@ -480,7 +484,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     ...(usingNativeIos && !videoMode
       ? [{ id: "pro" as const, label: "Pro", Icon: Gauge, dot: proIsCustom }]
       : []),
-    { id: "prefs", label: "Prefs", Icon: Settings2, dot: mirrorCamera || doubleExposure || preserveCameraSettings || puristRollMode || autoSaveToPhotos },
+    { id: "prefs", label: "Prefs", Icon: Settings2, dot: mirrorCamera || doubleExposure || preserveCameraSettings || puristRollMode || autoSaveToPhotos || hdrFilm },
   ];
 
   const exportFormatHint =
@@ -1400,6 +1404,28 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                     <span className="settings-pref-left">
                       <span className="settings-pref-icon"><Film size={14} strokeWidth={1.75} aria-hidden="true" /></span>
                       <span className="settings-pref-title">Purist 24-Roll</span>
+                    </span>
+                    <span className="settings-pref-switch" aria-hidden="true" />
+                  </button>
+                )}
+
+                {usingNativeIos && onToggleHdrFilm && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={hdrFilm}
+                    className="settings-pref-row"
+                    onClick={() => {
+                      onToggleHdrFilm(!hdrFilm);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <span className="settings-pref-left">
+                      <span className="settings-pref-icon"><Sun size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                      <span className="settings-pref-copy">
+                        <span className="settings-pref-title">HDR Film</span>
+                        <span className="settings-pref-sub">Keep Apple HDR highlights on graded photos</span>
+                      </span>
                     </span>
                     <span className="settings-pref-switch" aria-hidden="true" />
                   </button>

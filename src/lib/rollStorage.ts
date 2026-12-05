@@ -225,6 +225,7 @@ function loadLegacyAppState(): AppStorageState {
           : getDefaultExportFormat(),
       puristRollMode: Boolean(parsed.puristRollMode),
       autoSaveToPhotos: Boolean(parsed.autoSaveToPhotos),
+      ...(typeof parsed.hdrFilm === "boolean" ? { hdrFilm: parsed.hdrFilm } : {}),
       soundEnabled: parsed.soundEnabled !== false,
       hapticsEnabled: parsed.hapticsEnabled !== false,
       showFocalTag: parsed.showFocalTag !== false,
@@ -1335,6 +1336,13 @@ export function setAutoSaveToPhotosPreference(
   autoSaveToPhotos: boolean,
 ): AppStorageState {
   return { ...state, autoSaveToPhotos };
+}
+
+export function setHdrFilmPreference(
+  state: AppStorageState,
+  hdrFilm: boolean,
+): AppStorageState {
+  return { ...state, hdrFilm };
 }
 
 export function setExportFormatPreference(

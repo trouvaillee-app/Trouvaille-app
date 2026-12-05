@@ -39,6 +39,7 @@ import {
   loadAppState,
   saveAppState,
   setAutoSaveToPhotosPreference,
+  setHdrFilmPreference,
   setCreatorProfile,
   setColophonPreference,
   setDualPresetPreference,
@@ -417,6 +418,7 @@ export default function App() {
   const exportFormat = state.exportFormat ?? defaultExportFormat;
   const puristRollMode = Boolean(state.puristRollMode);
   const autoSaveToPhotos = Boolean(state.autoSaveToPhotos);
+  const hdrFilm = Boolean(state.hdrFilm);
   const website = "https://trouvaille-web.trouvaillee-app.workers.dev";
   const privacyUrl = import.meta.env.VITE_PRIVACY_POLICY_URL?.startsWith("https://")
     ? import.meta.env.VITE_PRIVACY_POLICY_URL : `${website}/privacy`;
@@ -665,6 +667,7 @@ export default function App() {
         ) {
           const payload = bakeNativeExportPayload(capturedPhoto.recipe, {
             stampDate: new Date(capturedPhoto.createdAt),
+            hdrFilm: Boolean(snapshot.hdrFilm),
           });
           void TrouvailleCamera.exportPhotoNative({
             sourceFileUri: masterUri,
@@ -1198,6 +1201,8 @@ export default function App() {
           onTogglePuristRollMode={(val) => void updateState((prev) => setPuristRollModePreference(prev, val))}
           autoSaveToPhotos={autoSaveToPhotos}
           onToggleAutoSaveToPhotos={(val) => void updateState((prev) => setAutoSaveToPhotosPreference(prev, val))}
+          hdrFilm={hdrFilm}
+          onToggleHdrFilm={(val) => void updateState((prev) => setHdrFilmPreference(prev, val))}
           mirrorCamera={state.mirrorCamera !== false}
           preserveCameraSettings={preserveCameraSettings}
           onTogglePreserveCameraSettings={(val) => void updateState((prev) => setPreserveCameraSettingsPreference(prev, val))}
@@ -1322,6 +1327,7 @@ export default function App() {
             dualPreset={dualPreset}
             canExportFullResolution={hasPro}
             exportFormat={exportFormat}
+            hdrFilm={hdrFilm}
             savedLooks={state.savedLooks ?? []}
             onSaveLook={(name, recipe) => handleSaveLook(name, recipe)}
             onOpenPro={openPro}

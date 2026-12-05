@@ -109,6 +109,8 @@ interface CaptureScreenProps {
   onTogglePuristRollMode?: (enabled: boolean) => void;
   autoSaveToPhotos?: boolean;
   onToggleAutoSaveToPhotos?: (enabled: boolean) => void;
+  hdrFilm?: boolean;
+  onToggleHdrFilm?: (enabled: boolean) => void;
   preserveCameraSettings: boolean;
   onTogglePreserveCameraSettings: (enabled: boolean) => void;
   savedCameraPrefs?: CameraPreservedSettings;
@@ -182,7 +184,7 @@ function getViewfinderFrame(
 export function CaptureScreen({
   activeRoll, lastPhoto, resumeCamera, onCameraConnected, onCaptureFrame, onAttachCaptureMetadata, onCaptureVideo, onDevelopPhoto, onOpenVideoInCompose: _onOpenVideoInCompose, onTryStudio, onImportPhoto, onRequestSwitchStock,
   onConfirmSwitchStock, onOpenContactSheet, onOpenRoll, onOpenTemplates,
-  framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, finishingWash: controlledFinishingWash, onChangeFinishingWash, dualPreset, hasPro = false, onToggleDualPreset, smartLightEnabled = true, soundEnabled, onToggleSound, hapticsEnabled, onToggleHaptics, showFocalTag, onToggleShowFocalTag, histogramEnabled = false, onToggleHistogram, zebraEnabled = false, onToggleZebra, finderStyle = "glass", onChangeFinderStyle, mirrorCamera = true, cameraDateStamp = defaultDateStamp, onChangeDateStamp, onToggleMirror, highResExport, exportFormat = "heic", onChangeExportFormat, puristRollMode = false, onTogglePuristRollMode, autoSaveToPhotos = false, onToggleAutoSaveToPhotos, preserveCameraSettings, onTogglePreserveCameraSettings, savedCameraPrefs, onChangeSavedCameraPrefs, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
+  framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, finishingWash: controlledFinishingWash, onChangeFinishingWash, dualPreset, hasPro = false, onToggleDualPreset, smartLightEnabled = true, soundEnabled, onToggleSound, hapticsEnabled, onToggleHaptics, showFocalTag, onToggleShowFocalTag, histogramEnabled = false, onToggleHistogram, zebraEnabled = false, onToggleZebra, finderStyle = "glass", onChangeFinderStyle, mirrorCamera = true, cameraDateStamp = defaultDateStamp, onChangeDateStamp, onToggleMirror, highResExport, exportFormat = "heic", onChangeExportFormat, puristRollMode = false, onTogglePuristRollMode, autoSaveToPhotos = false, onToggleAutoSaveToPhotos, hdrFilm = false, onToggleHdrFilm, preserveCameraSettings, onTogglePreserveCameraSettings, savedCameraPrefs, onChangeSavedCameraPrefs, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
 }: CaptureScreenProps) {
   const { t } = useTranslation();
   const usingNative = isNativeIosCameraSupported();
@@ -2974,6 +2976,8 @@ export function CaptureScreen({
               onTogglePuristRollMode={onTogglePuristRollMode}
               autoSaveToPhotos={autoSaveToPhotos}
               onToggleAutoSaveToPhotos={onToggleAutoSaveToPhotos}
+              hdrFilm={hdrFilm}
+              onToggleHdrFilm={onToggleHdrFilm}
               preserveCameraSettings={preserveCameraSettings}
               onTogglePreserveCameraSettings={onTogglePreserveCameraSettings}
               usingNativeIos={usingNative}

@@ -1740,6 +1740,7 @@ export interface NativeExportPayloadOptions {
   rotation?: number;
   mirror?: boolean;
   seed?: number;
+  hdrFilm?: boolean;
 }
 
 export interface NativeExportPayload {
@@ -2056,8 +2057,8 @@ export function bakeNativeExportPayload(
     !linear && !isCcdStock && grain > 0.005
       ? clamp01((0.78 - userSharpen * 0.7) * lookMix)
       : 0;
-  // Graded photos run through SDR Display P3 LUTs; omitting the HDR Gain Map prevents Double-HDR brightening in Photos.
-  const gainMapScale = 0;
+  // Graded photos default to SDR Display P3 (gainMapScale = 0); opt-in HDR Film retains a 0.6 scaled Apple gain map.
+  const gainMapScale = options?.hdrFilm ? 0.6 : 0;
 
   const custom = recipe.customLutData ? decodeCustomLut(recipe.customLutData) : undefined;
   const floatLut = custom?.floatLut ?? (!linear ? getV3PrintLutFloat(recipe, stockSpec, V3_LUT_SIZE) : undefined);

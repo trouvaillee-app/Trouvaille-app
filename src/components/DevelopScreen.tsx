@@ -101,6 +101,7 @@ export function DevelopScreen({
   dualPreset = false,
   canExportFullResolution,
   exportFormat = "heic",
+  hdrFilm = false,
   savedLooks = [],
   onSaveLook,
   onOpenPro,
@@ -120,6 +121,7 @@ export function DevelopScreen({
   dualPreset?: boolean;
   canExportFullResolution: boolean;
   exportFormat?: ExportFormat;
+  hdrFilm?: boolean;
   savedLooks?: SavedLookPreset[];
   onSaveLook?: (name: string, recipe: RecipeValues) => void;
   onOpenPro: (context?: ProPaywallContext) => void;
@@ -700,6 +702,7 @@ export function DevelopScreen({
       if (canExportPhotoViaNativeMetal(masterUri, quality)) {
         const payload = bakeNativeExportPayload(photo.recipe, {
           stampDate: new Date(effectiveStampDate),
+          hdrFilm,
         });
         const res = await TrouvailleCamera.exportPhotoNative({
           sourceFileUri: masterUri,
@@ -845,6 +848,7 @@ export function DevelopScreen({
       if (canExportPhotoViaNativeMetal(masterUri, quality)) {
         const payload = bakeNativeExportPayload(photo.recipe, {
           stampDate: new Date(effectiveStampDate),
+          hdrFilm,
         });
         const res = await TrouvailleCamera.exportPhotoNative({
           sourceFileUri: masterUri,
