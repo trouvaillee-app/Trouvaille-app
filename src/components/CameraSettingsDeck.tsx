@@ -43,7 +43,7 @@ import { triggerMechanicalDetent, triggerSelectionHaptic } from "@/lib/haptics";
 import { playDialTick } from "@/lib/soundEffects";
 import { VIDEO_PRESETS, type VideoPreset } from "@/lib/videoPresets";
 
-export type SettingsMode = "video" | "wb" | "ev" | "timer" | "guides" | "tune" | "prefs";
+export type SettingsMode = "video" | "wb" | "ev" | "timer" | "guides" | "tune" | "pro" | "prefs";
 export type SettingsDial = "grain" | "fade" | "halation" | "bloom" | "vignette" | "contrast";
 export type FrameGuide = "off" | "grid" | "center";
 
@@ -149,6 +149,23 @@ interface CameraSettingsDeckProps {
   onToggleFocusPeaking?: (enabled: boolean) => void;
   manualFocus?: number | null;
   onChangeManualFocus?: (lensPosition: number | null) => void;
+  minIso?: number;
+  maxIso?: number;
+  minExposureDurationSec?: number;
+  maxExposureDurationSec?: number;
+  manualIso?: number | null;
+  manualShutterSec?: number | null;
+  manualKelvin?: number | null;
+  manualTint?: number;
+  telemetry?: {
+    iso?: number;
+    exposureDurationSec?: number;
+    kelvin?: number;
+    evBias?: number;
+  };
+  onChangeManualIso?: (iso: number | null) => void;
+  onChangeManualShutter?: (durationSec: number | null) => void;
+  onChangeManualWb?: (kelvin: number | null, tint?: number) => void;
   videoMode?: boolean;
   activeVideoPresetId?: string;
   onSelectVideoPreset?: (preset: VideoPreset) => void;
@@ -185,6 +202,12 @@ function formatEv(offset: number): string {
   const ev = offset / 12;
   if (Math.abs(ev) < 0.05) return "0.0 EV";
   return `${ev > 0 ? "+" : ""}${ev.toFixed(1)} EV`;
+}
+
+function formatShutterSpeed(sec?: number | null): string {
+  if (!sec || !Number.isFinite(sec) || sec <= 0) return "—";
+  if (sec >= 0.45) return `${sec.toFixed(1)}s`;
+  return `1/${Math.max(1, Math.round(1 / sec))}s`;
 }
 
 /**
@@ -262,6 +285,18 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     onToggleFocusPeaking,
     manualFocus = null,
     onChangeManualFocus,
+    minIso = 50,
+    maxIso = 3200,
+    minExposureDurationSec = 1 / 8000,
+    maxExposureDurationSec = 0.5,
+    manualIso = null,
+    manualShutterSec = null,
+    manualKelvin = null,
+    manualTint = 0,
+    telemetry,
+    onChangeManualIso,
+    onChangeManualShutter,
+    onChangeManualWb,
     videoMode = false,
     activeVideoPresetId,
     onSelectVideoPreset,
@@ -331,6 +366,36 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     return parts.length > 0 ? parts.join(" · ") : "CINEMA";
   })();
 
+  const safeMinIso = Math.max(16, minIso);
+  const safeMaxIso = Math.max(safeMinIso * 2, maxIso);
+  const safeMinShutter = Math.max(1 / 8000, Math.min(minExposureDurationSec, 1 / 4));
+  const safeMaxShutter = Math.max(safeMinShutter * 2, Math.min(0.5, maxExposureDurationSec));
+  const isoToSlider = (iso: number) =>
+    Math.round(
+      (Math.log(Math.max(safeMinIso, Math.min(safeMaxIso, iso)) / safeMinIso) /
+        Math.log(safeMaxIso / safeMinIso)) *
+        1000,
+    );
+  const sliderToIso = (val: number) =>
+    Math.round(safeMinIso * Math.pow(safeMaxIso / safeMinIso, Math.max(0, Math.min(1000, val)) / 1000));
+  const shutterToSlider = (sec: number) =>
+    Math.round(
+      (Math.log(Math.max(safeMinShutter, Math.min(safeMaxShutter, sec)) / safeMinShutter) /
+        Math.log(safeMaxShutter / safeMinShutter)) *
+        1000,
+    );
+  const sliderToShutter = (val: number) =>
+    safeMinShutter * Math.pow(safeMaxShutter / safeMinShutter, Math.max(0, Math.min(1000, val)) / 1000);
+  const proIsCustom = manualIso !== null || manualShutterSec !== null || manualKelvin !== null;
+  const evLockedByManual = manualIso !== null && manualShutterSec !== null;
+  const proDisplay = (() => {
+    const parts: string[] = [];
+    if (manualIso !== null) parts.push(`ISO ${Math.round(manualIso)}`);
+    if (manualShutterSec !== null) parts.push(formatShutterSpeed(manualShutterSec).toUpperCase());
+    if (manualKelvin !== null) parts.push(`${Math.round(manualKelvin)}K`);
+    return parts.length > 0 ? parts.join(" · ") : "AUTO";
+  })();
+
   const modeMeta: Record<SettingsMode, { kicker: string; value: string; modified: boolean; resetLabel: string }> = {
     video: {
       kicker: "MOTION REEL",
@@ -348,6 +413,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
       resetLabel: "Turn guides, peaking and level off",
     },
     tune: { kicker: "LOOK FINE-TUNE", value: `${activeDial.label.toUpperCase()} · ${activeDial.value}`, modified: anyTuneCustom, resetLabel: "Reset all look adjustments" },
+    pro: { kicker: "PRO MANUAL", value: proDisplay, modified: proIsCustom, resetLabel: "Reset manual ISO, shutter and Kelvin to Auto" },
     prefs: { kicker: "CAMERA", value: "PREFERENCES", modified: false, resetLabel: "Save current look" },
   };
 
@@ -380,6 +446,10 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
       onChangeBloom(undefined);
       onChangeVignette(undefined);
       onChangeContrast(undefined);
+    } else if (mode === "pro") {
+      onChangeManualIso?.(null);
+      onChangeManualShutter?.(null);
+      onChangeManualWb?.(null, 0);
     } else {
       onSaveLook();
     }
@@ -394,6 +464,9 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     { id: "timer", label: "Timer", Icon: Timer, dot: delay > 0 },
     { id: "guides", label: "Guides", Icon: Grid2x2, dot: modeMeta.guides.modified },
     { id: "tune", label: "Tune", Icon: SlidersHorizontal, dot: anyTuneCustom },
+    ...(usingNativeIos && !videoMode
+      ? [{ id: "pro" as const, label: "Pro", Icon: Gauge, dot: proIsCustom }]
+      : []),
     { id: "prefs", label: "Prefs", Icon: Settings2, dot: mirrorCamera || doubleExposure || preserveCameraSettings || puristRollMode || autoSaveToPhotos },
   ];
 
@@ -557,11 +630,11 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
         )}
 
         {mode === "ev" && (
-          <div className="settings-fine-slider">
+          <div className="settings-fine-slider" style={evLockedByManual ? { opacity: 0.45 } : undefined}>
             <div className="settings-fine-labels" aria-hidden="true">
               <span>-2.0</span>
               <span>-1.0</span>
-              <label htmlFor={rangeId}>0.0</label>
+              <label htmlFor={rangeId}>{evLockedByManual ? "Manual ISO & SS" : "0.0"}</label>
               <span>+1.0</span>
               <span>+2.0</span>
             </div>
@@ -573,6 +646,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                 min={-24}
                 max={24}
                 step={1}
+                disabled={evLockedByManual}
                 value={lightOffset}
                 aria-label="Exposure compensation"
                 aria-valuetext={formatEv(lightOffset)}
@@ -826,6 +900,148 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
               <small>{dualPreset ? "On" : "Off"}</small>
             </button>
           </>
+        )}
+
+        {mode === "pro" && usingNativeIos && !videoMode && (
+          <div className="settings-prefs-stack" aria-label="Pro manual controls">
+            <div
+              className="settings-fine-labels"
+              aria-label="Live sensor telemetry"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              <span>ISO {Math.round(manualIso ?? telemetry?.iso ?? safeMinIso)}</span>
+              <span>{formatShutterSpeed(manualShutterSec ?? telemetry?.exposureDurationSec)}</span>
+              <span>{Math.round(manualKelvin ?? telemetry?.kelvin ?? 5200)}K</span>
+              <span>
+                {typeof telemetry?.evBias === "number"
+                  ? `${telemetry.evBias >= 0 ? "+" : ""}${telemetry.evBias.toFixed(1)} EV`
+                  : formatEv(lightOffset)}
+              </span>
+            </div>
+
+            <div className="settings-fine-slider">
+              <div className="settings-fine-labels">
+                <span>ISO {manualIso !== null ? Math.round(manualIso) : `Auto (${Math.round(telemetry?.iso ?? safeMinIso)})`}</span>
+                <button
+                  type="button"
+                  className="control-quiet"
+                  aria-pressed={manualIso === null}
+                  onClick={() => {
+                    onChangeManualIso?.(null);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  Auto ISO
+                </button>
+              </div>
+              <div className="develop-ticks">
+                <input
+                  className="develop-range"
+                  type="range"
+                  min={0}
+                  max={1000}
+                  step={5}
+                  value={isoToSlider(manualIso ?? telemetry?.iso ?? safeMinIso)}
+                  aria-label="Manual ISO"
+                  onChange={(e) => {
+                    const iso = sliderToIso(Number(e.target.value));
+                    playDialTick();
+                    void triggerMechanicalDetent(0.32);
+                    onChangeManualIso?.(iso);
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="settings-fine-slider">
+              <div className="settings-fine-labels">
+                <span>
+                  Shutter {manualShutterSec !== null ? formatShutterSpeed(manualShutterSec) : `Auto (${formatShutterSpeed(telemetry?.exposureDurationSec)})`}
+                </span>
+                <button
+                  type="button"
+                  className="control-quiet"
+                  aria-pressed={manualShutterSec === null}
+                  onClick={() => {
+                    onChangeManualShutter?.(null);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  Auto SS
+                </button>
+              </div>
+              <div className="develop-ticks">
+                <input
+                  className="develop-range"
+                  type="range"
+                  min={0}
+                  max={1000}
+                  step={5}
+                  value={shutterToSlider(manualShutterSec ?? telemetry?.exposureDurationSec ?? 1 / 120)}
+                  aria-label="Manual shutter speed"
+                  onChange={(e) => {
+                    const dur = sliderToShutter(Number(e.target.value));
+                    playDialTick();
+                    void triggerMechanicalDetent(0.32);
+                    onChangeManualShutter?.(dur);
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="settings-fine-slider">
+              <div className="settings-fine-labels">
+                <span>
+                  WB {manualKelvin !== null ? `${Math.round(manualKelvin)}K · ${manualTint >= 0 ? `+${manualTint}` : manualTint}` : `Auto (${Math.round(telemetry?.kelvin ?? 5200)}K)`}
+                </span>
+                <button
+                  type="button"
+                  className="control-quiet"
+                  aria-pressed={manualKelvin === null}
+                  onClick={() => {
+                    onChangeManualWb?.(null, 0);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  Auto WB
+                </button>
+              </div>
+              <div className="develop-ticks">
+                <input
+                  className="develop-range"
+                  type="range"
+                  min={2500}
+                  max={10000}
+                  step={50}
+                  value={Math.round(manualKelvin ?? telemetry?.kelvin ?? 5200)}
+                  aria-label="Manual white balance Kelvin"
+                  onChange={(e) => {
+                    const k = Number(e.target.value);
+                    playDialTick();
+                    void triggerMechanicalDetent(0.32);
+                    onChangeManualWb?.(k, manualTint);
+                  }}
+                />
+              </div>
+              <div className="develop-ticks">
+                <input
+                  className="develop-range"
+                  type="range"
+                  min={-50}
+                  max={50}
+                  step={1}
+                  value={manualTint}
+                  aria-label="Manual white balance tint"
+                  onChange={(e) => {
+                    const t = Number(e.target.value);
+                    playDialTick();
+                    void triggerMechanicalDetent(t === 0 ? 0.8 : 0.3);
+                    onChangeManualWb?.(manualKelvin ?? Math.round(telemetry?.kelvin ?? 5200), t);
+                  }}
+                />
+              </div>
+            </div>
+          </div>
         )}
 
         {mode === "prefs" && (

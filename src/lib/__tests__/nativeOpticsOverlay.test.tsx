@@ -25,11 +25,13 @@ vi.mock("@/lib/nativeCamera", () => ({
   fetchNativeFrameBitmap: vi.fn().mockResolvedValue(null),
   resolveNativeFileSrc: (u: string) => u,
   prepareNativeVideoMode: vi.fn().mockResolvedValue({ ready: true, hasAudio: true }),
+  setNativeExposureManual: vi.fn().mockResolvedValue({ iso: 100, exposureDurationSec: 1 / 120, locked: false }),
   setNativeFocusPeaking: vi.fn().mockResolvedValue({ enabled: false }),
   setNativeManualFocus: vi.fn().mockResolvedValue({ lensPosition: 0.5, locked: false, focusPeaking: false }),
   setNativeScopes: vi.fn().mockResolvedValue({ histogram: false, zebra: false, zebraThreshold: 0.95 }),
   setNativeTorch: vi.fn().mockResolvedValue({ enabled: false }),
   setNativeVideoEffects: (...args: unknown[]) => setNativeVideoEffectsMock(...args),
+  setNativeWhiteBalanceKelvin: vi.fn().mockResolvedValue({ kelvin: 5200, tint: 0, locked: false }),
   startNativeVideoRecording: vi.fn().mockResolvedValue({ started: false }),
   stopNativeVideoRecording: vi.fn().mockResolvedValue({}),
   TrouvailleCamera: {

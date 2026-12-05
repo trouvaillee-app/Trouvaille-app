@@ -106,7 +106,7 @@ function clickButton(container: HTMLElement, matcher: RegExp | string) {
 
 describe("CameraSettingsDeck", () => {
   it("omits the redundant Stamp tab from the camera settings rail", () => {
-    const host = renderDeck();
+    const host = renderDeck({ usingNativeIos: false });
     const railLabels = Array.from(host.querySelectorAll(".settings-mode-rail button")).map((b) =>
       (b.textContent ?? "").trim(),
     );
@@ -258,5 +258,40 @@ describe("CameraSettingsDeck", () => {
     });
     clickButton(webHost, "Prefs");
     expect(webHost.querySelector('[aria-label="Capture profile"]')).toBeNull();
+  });
+
+  it("shows Pro manual tab before Prefs on native iOS photo mode and invokes ISO callback", () => {
+    const onChangeManualIso = vi.fn();
+    const host = renderDeck({
+      usingNativeIos: true,
+      videoMode: false,
+      minIso: 50,
+      maxIso: 3200,
+      telemetry: { iso: 125, exposureDurationSec: 1 / 250, kelvin: 5400, evBias: 0.3 },
+      onChangeManualIso,
+    });
+
+    const railLabels = Array.from(host.querySelectorAll(".settings-mode-rail button")).map((b) =>
+      (b.textContent ?? "").trim(),
+    );
+    expect(railLabels).toEqual(["WB", "EV", "Timer", "Guides", "Tune", "Pro", "Prefs"]);
+
+    clickButton(host, "Pro");
+    expect(host.textContent).toContain("ISO 125");
+    expect(host.textContent).toContain("1/250s");
+    expect(host.textContent).toContain("5400K");
+
+    const isoSlider = host.querySelector('input[aria-label="Manual ISO"]') as HTMLInputElement | null;
+    expect(isoSlider).not.toBeNull();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(isoSlider!, "500");
+      isoSlider!.dispatchEvent(new Event("input", { bubbles: true }));
+      isoSlider!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(onChangeManualIso).toHaveBeenCalledTimes(1);
+    const isoArg = onChangeManualIso.mock.calls[0][0] as number;
+    expect(isoArg).toBeGreaterThanOrEqual(50);
+    expect(isoArg).toBeLessThanOrEqual(3200);
   });
 });

@@ -18,7 +18,7 @@ import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe,
 import { drawFilmOptics, hasRenderableOptics, type OpticsFrame } from "@/lib/filmOpticsRenderer";
 import { bakeNativePreviewLook, DATE_STAMP_COLORS, formatFilmDateStamp, loadSubjectMaskImage, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
 import { triggerHaptic, triggerMechanicalDetent, triggerSelectionHaptic, triggerShutterHaptic } from "@/lib/haptics";
-import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setNativeFocusPeaking, setNativeManualFocus, setNativeScopes, setNativeTorch, setNativeVideoEffects, startNativeVideoRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
+import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setNativeExposureManual, setNativeFocusPeaking, setNativeManualFocus, setNativeScopes, setNativeTorch, setNativeVideoEffects, setNativeWhiteBalanceKelvin, startNativeVideoRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
 import { queueNativeCameraOperation } from "@/lib/nativeCameraSession";
 import { playDialTick, playFilmAdvance, playShutterSound } from "@/lib/soundEffects";
 import { useTranslation } from "@/lib/i18n";
@@ -265,6 +265,22 @@ export function CaptureScreen({
   const [lookVersion, setLookVersion] = useState<RecipeValues["engineVersion"]>(3);
   const [opticPreviewUrl, setOpticPreviewUrl] = useState<string>();
   const [nativeHistogram, setNativeHistogram] = useState<{ bins: number[]; clipHi: number } | null>(null);
+  const [sensorRanges, setSensorRanges] = useState({
+    minIso: 50,
+    maxIso: 3200,
+    minExposureDurationSec: 1 / 8000,
+    maxExposureDurationSec: 0.5,
+  });
+  const [liveTelemetry, setLiveTelemetry] = useState<{
+    iso?: number;
+    exposureDurationSec?: number;
+    kelvin?: number;
+    evBias?: number;
+  }>({});
+  const [manualIso, setManualIso] = useState<number | null>(null);
+  const [manualShutterSec, setManualShutterSec] = useState<number | null>(null);
+  const [manualKelvin, setManualKelvin] = useState<number | null>(null);
+  const [manualTint, setManualTint] = useState<number>(0);
   const [doubleExposure, setDoubleExposure] = useState(() => Boolean(initialPrefs?.doubleExposure));
   const [doubleBlend, setDoubleBlend] = useState<"screen" | "lighten" | "soft-light">("screen");
   const [doubleOpacity, setDoubleOpacity] = useState<number>(0.65);
@@ -585,6 +601,14 @@ export function CaptureScreen({
         if (typeof res.lensFocalLength35mm === "number" && res.lensFocalLength35mm > 0) {
           setLensFocalLength35mm(res.lensFocalLength35mm);
         }
+        setSensorRanges({
+          minIso: res.minIso && res.minIso > 0 ? res.minIso : 50,
+          maxIso: res.maxIso && res.maxIso > 0 ? res.maxIso : 3200,
+          minExposureDurationSec:
+            res.minExposureDurationSec && res.minExposureDurationSec > 0 ? res.minExposureDurationSec : 1 / 8000,
+          maxExposureDurationSec:
+            res.maxExposureDurationSec && res.maxExposureDurationSec > 0 ? res.maxExposureDurationSec : 0.5,
+        });
         setUltraWideAvailable(res.ultraWideAvailable);
         setMaxHardwareZoom(Math.max(1, res.maxZoom || MAX_CAMERA_ZOOM));
         setHasTorch(res.hasTorch);
@@ -592,6 +616,10 @@ export function CaptureScreen({
         setAppliedLensZoom(1);
         setZoom(1);
         setManualFocus(null);
+        setManualIso(null);
+        setManualShutterSec(null);
+        setManualKelvin(null);
+        setManualTint(0);
         setCamera("live");
         onCameraConnected(true);
         const [interruptedHandle, shutterHandle, controlHandle, telemetryHandle, maskHandle, exposedHandle] = await Promise.all([
@@ -616,11 +644,17 @@ export function CaptureScreen({
               setLightOffset(Math.max(-24, Math.min(24, Math.round(value * 12))));
             }
           }),
-          TrouvailleCamera.addListener("cameraTelemetry", ({ focalLength35mm }) => {
+          TrouvailleCamera.addListener("cameraTelemetry", ({ focalLength35mm, iso, exposureDurationSec, kelvin, evBias }) => {
             if (cancelled) return;
             if (typeof focalLength35mm === "number" && focalLength35mm > 0) {
               setLensFocalLength35mm(focalLength35mm);
             }
+            setLiveTelemetry({
+              ...(typeof iso === "number" && iso > 0 ? { iso } : {}),
+              ...(typeof exposureDurationSec === "number" && exposureDurationSec > 0 ? { exposureDurationSec } : {}),
+              ...(typeof kelvin === "number" && kelvin > 0 ? { kelvin } : {}),
+              ...(typeof evBias === "number" && Number.isFinite(evBias) ? { evBias } : {}),
+            });
           }),
           TrouvailleCamera.addListener("subjectMaskReady", ({ captureId, maskFileUri, maskUrl }) => {
             if (cancelled || !captureId) return;
@@ -1358,6 +1392,69 @@ export function CaptureScreen({
     }
     void setNativeManualFocus({ auto: false, lensPosition: manualFocus, focusPeaking }).catch(() => undefined);
   }, [usingNative, live, manualFocus, focusPeaking]);
+
+  useEffect(() => {
+    if (!videoMode) return;
+    setManualIso(null);
+    setManualShutterSec(null);
+    setManualKelvin(null);
+    setManualTint(0);
+    if (usingNative && live) {
+      void setNativeExposureManual({ auto: true }).catch(() => undefined);
+      void setNativeWhiteBalanceKelvin({ auto: true }).catch(() => undefined);
+    }
+  }, [videoMode, usingNative, live]);
+
+  const handleChangeManualIso = useCallback(
+    (iso: number | null) => {
+      setManualIso(iso);
+      if (!usingNative || !live) return;
+      if (iso === null && manualShutterSec === null) {
+        void setNativeExposureManual({ auto: true }).catch(() => undefined);
+        return;
+      }
+      void setNativeExposureManual({
+        auto: false,
+        iso: iso ?? liveTelemetry.iso ?? sensorRanges.minIso,
+        exposureDurationSec: manualShutterSec ?? liveTelemetry.exposureDurationSec ?? 1 / 120,
+      }).catch(() => undefined);
+    },
+    [usingNative, live, manualShutterSec, liveTelemetry.iso, liveTelemetry.exposureDurationSec, sensorRanges.minIso],
+  );
+
+  const handleChangeManualShutter = useCallback(
+    (durationSec: number | null) => {
+      setManualShutterSec(durationSec);
+      if (!usingNative || !live) return;
+      if (manualIso === null && durationSec === null) {
+        void setNativeExposureManual({ auto: true }).catch(() => undefined);
+        return;
+      }
+      void setNativeExposureManual({
+        auto: false,
+        iso: manualIso ?? liveTelemetry.iso ?? sensorRanges.minIso,
+        exposureDurationSec: durationSec ?? liveTelemetry.exposureDurationSec ?? 1 / 120,
+      }).catch(() => undefined);
+    },
+    [usingNative, live, manualIso, liveTelemetry.iso, liveTelemetry.exposureDurationSec, sensorRanges.minIso],
+  );
+
+  const handleChangeManualWb = useCallback(
+    (kelvin: number | null, tint = 0) => {
+      setManualKelvin(kelvin);
+      setManualTint(tint);
+      if (!usingNative || !live) return;
+      if (kelvin === null) {
+        void setNativeWhiteBalanceKelvin({ auto: true }).catch(() => undefined);
+        return;
+      }
+      setWbPreset("auto");
+      setTempOverride(undefined);
+      setTintOverride(undefined);
+      void setNativeWhiteBalanceKelvin({ auto: false, kelvin, tint }).catch(() => undefined);
+    },
+    [usingNative, live],
+  );
 
   useEffect(() => {
     if (videoMode) return;
@@ -2828,6 +2925,18 @@ export function CaptureScreen({
               onToggleFocusPeaking={setFocusPeaking}
               manualFocus={manualFocus}
               onChangeManualFocus={setManualFocus}
+              minIso={sensorRanges.minIso}
+              maxIso={sensorRanges.maxIso}
+              minExposureDurationSec={sensorRanges.minExposureDurationSec}
+              maxExposureDurationSec={sensorRanges.maxExposureDurationSec}
+              manualIso={manualIso}
+              manualShutterSec={manualShutterSec}
+              manualKelvin={manualKelvin}
+              manualTint={manualTint}
+              telemetry={liveTelemetry}
+              onChangeManualIso={handleChangeManualIso}
+              onChangeManualShutter={handleChangeManualShutter}
+              onChangeManualWb={handleChangeManualWb}
               videoMode={videoMode}
               activeVideoPresetId={activeVideoPresetId}
               onSelectVideoPreset={(vp: VideoPreset) => {
@@ -3252,6 +3361,14 @@ export function CaptureScreen({
                     setHasTorch(false);
                     setTorchEnabled(false);
                     setZoom(1);
+                    setManualIso(null);
+                    setManualShutterSec(null);
+                    setManualKelvin(null);
+                    setManualTint(0);
+                    if (usingNative && live) {
+                      void setNativeExposureManual({ auto: true }).catch(() => undefined);
+                      void setNativeWhiteBalanceKelvin({ auto: true }).catch(() => undefined);
+                    }
                     closeZoomDial();
                     const nextFacing = facing === "environment" ? "user" : "environment";
                     setFacing(nextFacing);
@@ -3278,6 +3395,18 @@ export function CaptureScreen({
                           if (typeof res.lensFocalLength35mm === "number" && res.lensFocalLength35mm > 0) {
                             setLensFocalLength35mm(res.lensFocalLength35mm);
                           }
+                          setSensorRanges({
+                            minIso: res.minIso && res.minIso > 0 ? res.minIso : 50,
+                            maxIso: res.maxIso && res.maxIso > 0 ? res.maxIso : 3200,
+                            minExposureDurationSec:
+                              res.minExposureDurationSec && res.minExposureDurationSec > 0
+                                ? res.minExposureDurationSec
+                                : 1 / 8000,
+                            maxExposureDurationSec:
+                              res.maxExposureDurationSec && res.maxExposureDurationSec > 0
+                                ? res.maxExposureDurationSec
+                                : 0.5,
+                          });
                           setUltraWideAvailable(res.ultraWideAvailable);
                           setMaxHardwareZoom(Math.max(1, res.maxZoom || MAX_CAMERA_ZOOM));
                           setHasTorch(res.hasTorch);
