@@ -1716,6 +1716,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var videoModeAudioReady = false
   private var videoModeRequestedFps: Int = 24
   private var videoModeAutoMotion180 = false
+  private var recordingLockedWhiteBalance = false
 
   // Native video recording state (writer properties owned exclusively on writerQueue)
   private let recordingStateLock = NSLock()
@@ -6478,6 +6479,16 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       actualHasAudio = applyPreparedVideoModeOnSessionQueue(withAudio: withAudio, fps: fps, autoMotion180: autoMotion180)
     }
     let needsSoftwarePacing = configureVideoCadenceAndAutoMotion(device: device, fps: fps, autoMotion180: autoMotion180)
+    if device.whiteBalanceMode == .continuousAutoWhiteBalance && device.isWhiteBalanceModeSupported(.locked) {
+      do {
+        try device.lockForConfiguration()
+        device.whiteBalanceMode = .locked
+        device.unlockForConfiguration()
+        recordingLockedWhiteBalance = true
+      } catch {
+        // Keep current white balance mode if lock fails.
+      }
+    }
 
     let sensorDims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
     let sensorPortraitW = min(Int(sensorDims.width), Int(sensorDims.height))
@@ -6783,7 +6794,21 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     }
   }
 
+  private func restoreRecordingWhiteBalanceOnSessionQueue() {
+    guard recordingLockedWhiteBalance else { return }
+    recordingLockedWhiteBalance = false
+    guard let device = currentDevice, device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) else { return }
+    do {
+      try device.lockForConfiguration()
+      device.whiteBalanceMode = .continuousAutoWhiteBalance
+      device.unlockForConfiguration()
+    } catch {
+      // Best-effort AWB restore after recording.
+    }
+  }
+
   private func restoreCameraAfterVideoRecordingOnSessionQueue() {
+    restoreRecordingWhiteBalanceOnSessionQueue()
     // If Video Mode remains prepared, keep audio & stabilization hot so the next clip starts with 0ms lag!
     if videoModePrepared {
       return

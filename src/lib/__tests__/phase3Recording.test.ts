@@ -29,3 +29,11 @@ describe("Phase 3-A: crash-safe fragmented .mov recording & thermal guard", () =
     ).toBe("trouvaille-cam://media/videos/take-1.mov");
   });
 });
+
+describe("Phase 3-B: white balance lock during video takes", () => {
+  it("locks continuous AWB on recording start and restores via restoreRecordingWhiteBalanceOnSessionQueue", () => {
+    expect(swiftPluginSrc).toContain("recordingLockedWhiteBalance");
+    expect(swiftPluginSrc).toContain("restoreRecordingWhiteBalanceOnSessionQueue");
+    expect(swiftPluginSrc).toContain("device.whiteBalanceMode == .continuousAutoWhiteBalance");
+  });
+});
