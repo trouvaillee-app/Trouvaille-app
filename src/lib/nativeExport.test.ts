@@ -260,10 +260,12 @@ describe("Native 16-bit Photo Export & Pure Original Pass-Through", () => {
     const stock = createDefaultRecipe("aster-400", true);
     expect(canUseNativePhotoExport(stock)).toBe(true);
     expect(canUseNativePhotoExport({ ...stock, flashFired: true }, { hasSubjectMask: false })).toBe(true);
-    expect(canUseNativePhotoExport({ ...stock, flashFired: true }, { hasSubjectMask: true })).toBe(false);
-    expect(canUseNativePhotoExport({ ...stock, optics: { leak: "edge-leak" } })).toBe(false);
-    expect(canUseNativePhotoExport({ ...stock, optics: { flare: "blue-streak" } })).toBe(false);
-    expect(canUseNativePhotoExport({ ...stock, optics: { lens: "holga" } })).toBe(false);
+    expect(canUseNativePhotoExport({ ...stock, flashFired: true }, { hasSubjectMask: true })).toBe(true);
+    expect(canUseNativePhotoExport({ ...stock, optics: { leak: "edge-leak" } })).toBe(true);
+    expect(canUseNativePhotoExport({ ...stock, optics: { flare: "blue-streak" } })).toBe(true);
+    expect(canUseNativePhotoExport({ ...stock, optics: { lens: "holga" } })).toBe(true);
+    expect(canUseNativePhotoExport({ ...stock, optics: { patina: "fine-dust" } })).toBe(false);
+    expect(canUseNativePhotoExport({ ...stock, optics: { flare: "chroma-shift" } })).toBe(false);
 
     // JPEG data URLs must NEVER get a .png or .heic download extension
     expect(extensionForImageDataUrl("data:image/jpeg;base64,/9j/4AAQ", "png")).toBe(".jpg");

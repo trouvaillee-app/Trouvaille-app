@@ -84,15 +84,22 @@ describe("Phase 0 Quality-Leak Hotfix", () => {
       expect(canUseNativePhotoExport(plainStock, { quality: "high" })).toBe(true);
 
       const withOptics = { ...plainStock, optics: { leak: "red-edge" as const } };
-      expect(canUseNativePhotoExport(withOptics, { quality: "high" })).toBe(false);
-      expect(canUseNativePhotoExport(withOptics, { quality: "standard" })).toBe(false);
+      expect(canUseNativePhotoExport(withOptics, { quality: "high" })).toBe(true);
+      expect(canUseNativePhotoExport(withOptics, { quality: "standard" })).toBe(true);
+
+      const withPatina = { ...plainStock, optics: { patina: "fine-dust" as const } };
+      expect(canUseNativePhotoExport(withPatina, { quality: "high" })).toBe(false);
+      expect(canUseNativePhotoExport(withPatina, { quality: "standard" })).toBe(false);
+
+      const withCanvasOnlyFlare = { ...plainStock, optics: { flare: "chroma-shift" as const } };
+      expect(canUseNativePhotoExport(withCanvasOnlyFlare, { quality: "high" })).toBe(false);
 
       const flashPortrait = { ...plainStock, flashFired: true };
-      expect(canUseNativePhotoExport(flashPortrait, { hasSubjectMask: true, quality: "high" })).toBe(false);
-      expect(canUseNativePhotoExport(flashPortrait, { hasSubjectMask: true, quality: "standard" })).toBe(false);
+      expect(canUseNativePhotoExport(flashPortrait, { hasSubjectMask: true, quality: "high" })).toBe(true);
+      expect(canUseNativePhotoExport(flashPortrait, { hasSubjectMask: true, quality: "standard" })).toBe(true);
 
       const skinPortrait = { ...plainStock, skinFinish: 45 };
-      expect(canUseNativePhotoExport(skinPortrait, { hasSubjectMask: true, quality: "standard" })).toBe(false);
+      expect(canUseNativePhotoExport(skinPortrait, { hasSubjectMask: true, quality: "standard" })).toBe(true);
       expect(canUseNativePhotoExport(skinPortrait, { hasSubjectMask: true, quality: "high" })).toBe(true);
 
       const withCa = { ...plainStock, chromaticAberration: 35 };

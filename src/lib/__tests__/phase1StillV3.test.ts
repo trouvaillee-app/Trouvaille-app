@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { bakeNativeExportPayload, computeV3FinishParams } from "../filmEngine";
 import { createLookRecipe } from "../cameraLooks";
@@ -53,5 +55,50 @@ describe("Phase 1 Still V3 Finish Params (P1-A)", () => {
     expect(gradedPayload.finish).toBeDefined();
     expect(gradedPayload.finish!.frameRect).toEqual([0, 0, 1, 1]);
     expect(gradedPayload.finish!.detail).toBeGreaterThanOrEqual(0.25);
+  });
+
+  describe("Still V3 Metal & Swift source guards (P1-B)", () => {
+    const metalSrc = readFileSync(resolve(process.cwd(), "ios/App/App/TrouvailleStillV3.metal"), "utf8");
+    const pipelineSrc = readFileSync(resolve(process.cwd(), "ios/App/App/TrouvailleStillV3Pipeline.swift"), "utf8");
+    const pluginSrc = readFileSync(resolve(process.cwd(), "ios/App/App/TrouvailleCameraPlugin.swift"), "utf8");
+    const pbxSrc = readFileSync(resolve(process.cwd(), "ios/App/App.xcodeproj/project.pbxproj"), "utf8");
+
+    it("contains all required Still V3 kernels and ported WebGL finish functions without fmod", () => {
+      for (const sym of [
+        "stillv3_base",
+        "stillv3_extract",
+        "stillv3_blur",
+        "stillv3_composite",
+        "applyOrganicFilmGrain",
+        "applyCcdSensorNoise",
+        "applyGpuLightLeak",
+        "computeGpuOpticalFlare",
+        "applyGpuGelAndDust",
+        "sampleLensBase",
+        "applySubjectXenonFlash",
+        "skinHueWeight",
+        "glmod",
+        "sampleGL",
+      ]) {
+        expect(metalSrc).toContain(sym);
+      }
+      expect(metalSrc).not.toContain("fmod(");
+    });
+
+    it("keeps TrouvailleStillUniforms field-name order identical between Swift and MSL", () => {
+      const swiftBlock = pipelineSrc.match(/struct TrouvailleStillUniforms \{[\s\S]*?\}/)?.[0] ?? "";
+      const metalBlock = metalSrc.match(/struct TrouvailleStillUniforms \{[\s\S]*?\}/)?.[0] ?? "";
+      const swiftFields = [...swiftBlock.matchAll(/var\s+(u\d+)\s*:/g)].map((m) => m[1]);
+      const metalFields = [...metalBlock.matchAll(/float4\s+(u\d+)\s*;/g)].map((m) => m[1]);
+      expect(swiftFields).toEqual(["u0", "u1", "u2", "u3", "u4", "u5", "u6", "u7"]);
+      expect(metalFields).toEqual(swiftFields);
+    });
+
+    it("registers both Still V3 files in project.pbxproj and wires finish + maskFileUri in exportPhotoNative", () => {
+      expect((pbxSrc.match(/TrouvailleStillV3\.metal/g) ?? []).length).toBeGreaterThanOrEqual(4);
+      expect((pbxSrc.match(/TrouvailleStillV3Pipeline\.swift/g) ?? []).length).toBeGreaterThanOrEqual(4);
+      expect(pluginSrc).toContain('getObject("finish")');
+      expect(pluginSrc).toContain("maskFileUri");
+    });
   });
 });

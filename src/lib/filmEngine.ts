@@ -1839,16 +1839,15 @@ export function isPureOriginalRecipe(
  */
 export function canUseNativePhotoExport(
   recipe: RecipeValues,
-  options?: { hasSubjectMask?: boolean; quality?: "standard" | "high" },
+  _options?: { hasSubjectMask?: boolean; quality?: "standard" | "high" },
 ): boolean {
-  if (hasAnyOpticsOverlay(recipe.optics)) return false;
-  // Flash shots with a subject mask depend on WebGL2 applySubjectXenonFlash (-0.85 EV background falloff).
-  if (recipe.flashFired && options?.hasSubjectMask) return false;
-  // Phase 1 ports skinFinish and stock-default chromaticAberration (no UI slider) to Metal;
-  // until then route skinFinish to WebGL2 only when it costs no resolution.
-  if ((recipe.skinFinish ?? 0) > 0.5 && options?.hasSubjectMask) {
-    return options?.quality === "high";
-  }
+  const optics = recipe.optics;
+  if (!optics) return true;
+  // Patina overlays remain Canvas2D-only; GPU leaks/flares/lenses run natively in Still V3 Metal.
+  if (optics.patina) return false;
+  if (optics.leak && mapLeakIdToGpuMode(optics.leak) === 0) return false;
+  if (optics.flare && mapFlareIdToGpuMode(optics.flare) === 0) return false;
+  if (optics.lens && mapLensIdToGpuMode(optics.lens) === 0) return false;
   return true;
 }
 

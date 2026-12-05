@@ -1627,6 +1627,10 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     guard let dev = metalDevice, let q = metalQueue else { return nil }
     return TrouvailleMetalFilmPipeline(device: dev, commandQueue: q)
   }()
+  private lazy var stillV3Pipeline: TrouvailleStillV3Pipeline? = {
+    guard let dev = metalDevice, let q = metalQueue else { return nil }
+    return TrouvailleStillV3Pipeline(device: dev, commandQueue: q)
+  }()
 
   // Native Metal preview state (protected by previewLock)
   private var nativePreviewView: MetalPreviewView?
@@ -5185,6 +5189,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let dateStampColor = call.getString("dateStampColor")
     let dateStampPosition = call.getString("dateStampPosition")
     let dateStampStyle = call.getString("dateStampStyle")
+    let finishObj = call.getObject("finish")
+    let maskFileUri = call.getString("maskFileUri")
 
     processingQueue.async { [weak self] in
       guard let self else {
@@ -5279,10 +5285,26 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       if #available(iOS 17.0, *), gainMapScale > 0.001 {
         gainMap = CIImage(contentsOf: masterURL, options: [.applyOrientationProperty: true, .auxiliaryHDRGainMap: true])
       }
+      var maskImg: CIImage?
+      if let maskUri = maskFileUri,
+         !maskUri.isEmpty,
+         let maskURL = trouvailleResolveLocalFileURL(maskUri),
+         FileManager.default.fileExists(atPath: maskURL.path),
+         let rawMask = CIImage(contentsOf: maskURL, options: [.applyOrientationProperty: true]) {
+        let mNorm = rawMask.transformed(by: CGAffineTransform(translationX: -rawMask.extent.minX, y: -rawMask.extent.minY))
+        if mNorm.extent.width > 1, mNorm.extent.height > 1, decodedBase.extent.width > 1, decodedBase.extent.height > 1 {
+          let sx = decodedBase.extent.width / mNorm.extent.width
+          let sy = decodedBase.extent.height / mNorm.extent.height
+          maskImg = mNorm.transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+        }
+      }
 
       var baseImg = Self.applyExportGeometry(to: decodedBase, crop: cropRect, rotationDeg: rotation, mirror: mirror)
       if let gm = gainMap {
         gainMap = Self.applyExportGeometry(to: gm, crop: cropRect, rotationDeg: rotation, mirror: mirror)
+      }
+      if let mi = maskImg {
+        maskImg = Self.applyExportGeometry(to: mi, crop: cropRect, rotationDeg: rotation, mirror: mirror)
       }
 
       let longest = max(baseImg.extent.width, baseImg.extent.height)
@@ -5291,6 +5313,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         baseImg = Self.scaleImageLanczos(baseImg, scale: scale)
         if let gm = gainMap {
           gainMap = Self.scaleImageLanczos(gm, scale: scale)
+        }
+        if let mi = maskImg {
+          maskImg = Self.scaleImageLanczos(mi, scale: scale)
         }
       }
 
@@ -5306,8 +5331,25 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         ?? CGColorSpaceCreateDeviceRGB()
 
       let hasLut = (lutFloat32Base64?.isEmpty == false) || (lutBase64?.isEmpty == false)
+      let hasFinishEffects: Bool = {
+        guard let f = finishObj else { return false }
+        return trouvailleJsDouble(f, "vignette", default: 0) > 0.001
+          || trouvailleJsDouble(f, "ca", default: 0) > 0.001
+          || trouvailleJsDouble(f, "cornerSoftness", default: 0) > 0.001
+          || trouvailleJsDouble(f, "preGrainSoften", default: 0) > 0.001
+          || trouvailleJsDouble(f, "detail", default: 0) > 0.001
+          || trouvailleJsDouble(f, "skinFinish", default: 0) > 0.001
+          || trouvailleJsDouble(f, "halation", default: 0) > 0.001
+          || trouvailleJsDouble(f, "bloom", default: 0) > 0.001
+          || trouvailleJsDouble(f, "grain", default: 0) > 0.001
+          || trouvailleJsBool(f, "ccdMode", default: false)
+          || trouvailleJsBool(f, "flashFired", default: false)
+          || trouvailleJsDouble(f, "leakMode", default: 0) > 0.5
+          || trouvailleJsDouble(f, "flareMode", default: 0) > 0.5
+          || trouvailleJsDouble(f, "lensMode", default: 0) > 0.5
+      }()
       let needsFilmPipeline = !isOriginalPassThrough
-        && (hasLut || halation > 0.005 || bloom > 0.005 || grain > 0.005 || vignette > 0.001 || smartLight || sharpenDetail > 0.001)
+        && (hasLut || hasFinishEffects || halation > 0.005 || bloom > 0.005 || grain > 0.005 || vignette > 0.001 || smartLight || sharpenDetail > 0.001)
 
       var outputImg = baseImg
       var retainedMetalTex: MTLTexture?
@@ -5341,47 +5383,160 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
             let bounds = CGRect(x: 0, y: 0, width: outW, height: outH)
             metalCI.render(baseImg, to: ioTex, commandBuffer: cb, bounds: bounds, colorSpace: p3Space)
 
-            var smartLightUniform: SIMD4<Float> = smartLight
-              ? TrouvailleSmartLightAnalyzer.analyzeStillImage(
-                  baseImg,
-                  ciContext: self.ciContext,
-                  shadowScale: Float(smartLightScale),
-                  flashFired: flashFired
+            if let finish = finishObj, let stillV3 = self.stillV3Pipeline {
+              var maskTex: MTLTexture?
+              if let mi = maskImg {
+                let maskW = max(4, outW / 4)
+                let maskH = max(4, outH / 4)
+                let mDesc = MTLTextureDescriptor.texture2DDescriptor(
+                  pixelFormat: .rgba8Unorm,
+                  width: maskW,
+                  height: maskH,
+                  mipmapped: false
                 )
-              : .zero
-            // Per-stock organic film micro-contrast driven by JS organicClarity (0.0 on Original).
-            smartLightUniform.w = (lutPair != nil) ? Float(organicClarity) : 0.0
+                mDesc.storageMode = .private
+                mDesc.usage = [.shaderRead, .renderTarget]
+                if let mTex = dev.makeTexture(descriptor: mDesc), mi.extent.width > 1, mi.extent.height > 1 {
+                  let normM = mi.transformed(by: CGAffineTransform(translationX: -mi.extent.minX, y: -mi.extent.minY))
+                  let scaledM = normM.transformed(by: CGAffineTransform(
+                    scaleX: CGFloat(maskW) / normM.extent.width,
+                    y: CGFloat(maskH) / normM.extent.height
+                  ))
+                  let linearMaskSpace = CGColorSpace(name: CGColorSpace.linearSRGB)
+                    ?? CGColorSpaceCreateDeviceRGB()
+                  metalCI.render(
+                    scaledM,
+                    to: mTex,
+                    commandBuffer: cb,
+                    bounds: CGRect(x: 0, y: 0, width: maskW, height: maskH),
+                    colorSpace: linearMaskSpace
+                  )
+                  maskTex = mTex
+                }
+              }
 
-            let shortEdge = max(1.0, min(Float(outW), Float(outH)))
-            let blurRadiusPx = max(1.2, (shortEdge / 1080.0) * 3.2)
-            let seedVal = Float((UInt(bitPattern: masterURL.lastPathComponent.hashValue) % 4093) + 1)
-            let effSoften: Float = grain > 0.005 ? Float(preGrainSoften) : 0.0
+              var fx: Float = 0.0
+              var fy: Float = 0.0
+              var fw: Float = 1.0
+              var fh: Float = 1.0
+              if let rectArr = finish["frameRect"] as? [Any], rectArr.count >= 4 {
+                let asFloat: (Any, Float) -> Float = { val, def in
+                  if let d = val as? Double { return Float(d) }
+                  if let i = val as? Int { return Float(i) }
+                  if let n = val as? NSNumber { return n.floatValue }
+                  return def
+                }
+                fx = asFloat(rectArr[0], 0.0)
+                fy = asFloat(rectArr[1], 0.0)
+                fw = asFloat(rectArr[2], 1.0)
+                fh = asFloat(rectArr[3], 1.0)
+              }
 
-            let uniforms = TrouvailleFilmUniforms(
-              srcSize: SIMD2<Float>(Float(outW), Float(outH)),
-              dstSize: SIMD2<Float>(Float(outW), Float(outH)),
-              cropTransform: SIMD4<Float>(1.0, 1.0, 0.0, 0.0),
-              effectsA: SIMD4<Float>(Float(vignette), Float(halation), Float(bloom), Float(grain)),
-              effectsB: SIMD4<Float>(effSoften, 0.0, 0.18, 0.0),
-              motionAndFlags: SIMD4<Float>(0.0, 0.0, 0.0, lutPair != nil ? 1.0 : 0.0),
-              extra: SIMD4<Float>(seedVal, Float(lutPair?.size ?? lutDimension), blurRadiusPx, 0.0),
-              smartLight: smartLightUniform,
-              finishB: SIMD4<Float>(Float(sharpenDetail), Float(grainSizeRatio), 0.0, 0.0)
-            )
+              let stillUniforms = TrouvailleStillUniforms(
+                u0: SIMD4<Float>(
+                  Float(outW),
+                  Float(outH),
+                  Float(trouvailleJsDouble(finish, "seed", default: 73.0)),
+                  lutPair != nil ? 1.0 : 0.0
+                ),
+                u1: SIMD4<Float>(fx, 1.0 - fy - fh, fw, fh),
+                u2: SIMD4<Float>(
+                  Float(trouvailleJsDouble(finish, "vignette", default: vignette)),
+                  Float(trouvailleJsDouble(finish, "ca", default: 0.0)),
+                  Float(trouvailleJsDouble(finish, "cornerSoftness", default: 0.0)),
+                  Float(trouvailleJsDouble(finish, "preGrainSoften", default: preGrainSoften))
+                ),
+                u3: SIMD4<Float>(
+                  Float(trouvailleJsDouble(finish, "detail", default: sharpenDetail)),
+                  Float(trouvailleJsDouble(finish, "skinFinish", default: 0.0)),
+                  Float(trouvailleJsDouble(finish, "halation", default: halation)),
+                  Float(trouvailleJsDouble(finish, "bloom", default: bloom))
+                ),
+                u4: SIMD4<Float>(
+                  Float(trouvailleJsDouble(finish, "grain", default: grain)),
+                  Float(trouvailleJsDouble(finish, "grainSize", default: 1.0)),
+                  Float(trouvailleJsDouble(finish, "colorGrain", default: 0.14)),
+                  trouvailleJsBool(finish, "mono", default: false) ? 1.0 : 0.0
+                ),
+                u5: SIMD4<Float>(
+                  trouvailleJsBool(finish, "ccdMode", default: false) ? 1.0 : 0.0,
+                  trouvailleJsBool(finish, "flashFired", default: flashFired) ? 1.0 : 0.0,
+                  Float(trouvailleJsDouble(finish, "flashFalloffEV", default: 0.85)),
+                  maskTex != nil ? 1.0 : 0.0
+                ),
+                u6: SIMD4<Float>(
+                  Float(trouvailleJsDouble(finish, "leakMode", default: 0.0)),
+                  Float(trouvailleJsDouble(finish, "leakStrength", default: 0.0)),
+                  Float(trouvailleJsDouble(finish, "flareMode", default: 0.0)),
+                  Float(trouvailleJsDouble(finish, "flareStrength", default: 0.0))
+                ),
+                u7: SIMD4<Float>(
+                  Float(trouvailleJsDouble(finish, "lensMode", default: 0.0)),
+                  Float(trouvailleJsDouble(finish, "lensStrength", default: 0.0)),
+                  Float(lutPair?.size ?? lutDimension),
+                  0.0
+                )
+              )
 
-            if pipeline.encodeStillTexture(
-              sourceTexture: ioTex,
-              destinationTexture: ioTex,
-              lutTexture: lutPair?.texture,
-              uniforms: uniforms,
-              commandBuffer: cb
-            ) {
-              cb.commit()
-              cb.waitUntilCompleted()
-              if cb.error == nil, let mtlCI = CIImage(mtlTexture: ioTex, options: [.colorSpace: p3Space]) {
-                outputImg = mtlCI.cropped(to: bounds)
-                retainedMetalTex = ioTex
-                didRunMetal = true
+              if stillV3.encode(
+                source: ioTex,
+                destination: ioTex,
+                lut: lutPair?.texture,
+                mask: maskTex,
+                uniforms: stillUniforms,
+                commandBuffer: cb
+              ) {
+                cb.commit()
+                cb.waitUntilCompleted()
+                if cb.error == nil, let mtlCI = CIImage(mtlTexture: ioTex, options: [.colorSpace: p3Space]) {
+                  outputImg = mtlCI.cropped(to: bounds)
+                  retainedMetalTex = ioTex
+                  didRunMetal = true
+                }
+              }
+            } else {
+              var smartLightUniform: SIMD4<Float> = smartLight
+                ? TrouvailleSmartLightAnalyzer.analyzeStillImage(
+                    baseImg,
+                    ciContext: self.ciContext,
+                    shadowScale: Float(smartLightScale),
+                    flashFired: flashFired
+                  )
+                : .zero
+              // Per-stock organic film micro-contrast driven by JS organicClarity (0.0 on Original).
+              smartLightUniform.w = (lutPair != nil) ? Float(organicClarity) : 0.0
+
+              let shortEdge = max(1.0, min(Float(outW), Float(outH)))
+              let blurRadiusPx = max(1.2, (shortEdge / 1080.0) * 3.2)
+              let seedVal = Float((UInt(bitPattern: masterURL.lastPathComponent.hashValue) % 4093) + 1)
+              let effSoften: Float = grain > 0.005 ? Float(preGrainSoften) : 0.0
+
+              let uniforms = TrouvailleFilmUniforms(
+                srcSize: SIMD2<Float>(Float(outW), Float(outH)),
+                dstSize: SIMD2<Float>(Float(outW), Float(outH)),
+                cropTransform: SIMD4<Float>(1.0, 1.0, 0.0, 0.0),
+                effectsA: SIMD4<Float>(Float(vignette), Float(halation), Float(bloom), Float(grain)),
+                effectsB: SIMD4<Float>(effSoften, 0.0, 0.18, 0.0),
+                motionAndFlags: SIMD4<Float>(0.0, 0.0, 0.0, lutPair != nil ? 1.0 : 0.0),
+                extra: SIMD4<Float>(seedVal, Float(lutPair?.size ?? lutDimension), blurRadiusPx, 0.0),
+                smartLight: smartLightUniform,
+                finishB: SIMD4<Float>(Float(sharpenDetail), Float(grainSizeRatio), 0.0, 0.0)
+              )
+
+              if pipeline.encodeStillTexture(
+                sourceTexture: ioTex,
+                destinationTexture: ioTex,
+                lutTexture: lutPair?.texture,
+                uniforms: uniforms,
+                commandBuffer: cb
+              ) {
+                cb.commit()
+                cb.waitUntilCompleted()
+                if cb.error == nil, let mtlCI = CIImage(mtlTexture: ioTex, options: [.colorSpace: p3Space]) {
+                  outputImg = mtlCI.cropped(to: bounds)
+                  retainedMetalTex = ioTex
+                  didRunMetal = true
+                }
               }
             }
           }
