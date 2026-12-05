@@ -1,5 +1,38 @@
+import type { RecipeValues } from "@/types";
+import { createLookRecipe } from "./cameraLooks";
+
 /** Preferred H.264 High Profile -> Baseline -> VP9/WebM codecs for video recording & web export. */
 export const VIDEO_RECORDING_BITRATE_BPS = 12_000_000;
+
+/**
+ * Mirrors native Swift `trouvailleRecommendedVideoBitrate` so frame-bridge exports
+ * use 1080p/4K-grade bitrates instead of the 12 Mbps web MediaRecorder fallback.
+ */
+export function recommendedVideoBitrate(width: number, height: number, fps: number): number {
+  const longEdge = Math.max(width, height);
+  if (longEdge >= 2160) return 50_000_000;
+  if (fps >= 50) return 35_000_000;
+  return 24_000_000;
+}
+
+/**
+ * Returns a neutral recipe for a natively recorded clip whose film look was already
+ * baked into the MP4 by Metal (`bakeFilmLook: true`), keeping only unbaked layers
+ * (`dateStamp`, `optics`) so Roll/Develop never double-grade while staying editable.
+ */
+export function recipeForBakedNativeClip(recipe: RecipeValues): RecipeValues {
+  const neutral: RecipeValues = {
+    ...createLookRecipe(recipe.stock, { kind: "original" }, false),
+    engineVersion: 3,
+  };
+  if (recipe.dateStamp !== undefined) neutral.dateStamp = recipe.dateStamp;
+  if (recipe.dateStyle !== undefined) neutral.dateStyle = recipe.dateStyle;
+  if (recipe.dateColor !== undefined) neutral.dateColor = recipe.dateColor;
+  if (recipe.datePosition !== undefined) neutral.datePosition = recipe.datePosition;
+  if (recipe.optics !== undefined) neutral.optics = recipe.optics;
+  if (recipe.opticsIntensity !== undefined) neutral.opticsIntensity = recipe.opticsIntensity;
+  return neutral;
+}
 
 export const PREFERRED_VIDEO_MIME_TYPES: readonly string[] = [
   "video/mp4;codecs=avc1.640028,mp4a.40.2",

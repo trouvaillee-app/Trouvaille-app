@@ -14,6 +14,7 @@ import { agxToneMapRGB, linearToSrgbChannel, srgbToLinearChannel } from "./shade
 import { applyOrganicFilmGrainCPU } from "./shaders/filmGrain";
 import { getCanvas2DContext, getFilmGL, type FilmGLContext } from "./shaders/glContext";
 import { encodeQuartzDateStamp, mapFlareIdToGpuMode, mapLeakIdToGpuMode, mapLensIdToGpuMode, renderV3WebGL, skinHueWeightCPU } from "./shaders/v3Pipeline";
+import { isNativeIosCameraSupported, resolveNativeFileSrc } from "./nativeCamera";
 
 const neutralStock: FilmStockSpec = {
   ...getFilmStock("aster-400"),
@@ -1278,22 +1279,72 @@ export async function renderRecipePreviewToDataUrl(
 }
 
 export const STANDARD_PHOTO_EXPORT_EDGE = 4032;
+export const FALLBACK_EXPORT_MAX_PIXELS = 12_600_000;
+
+export function computeFallbackExportMaxEdge(
+  w: number,
+  h: number,
+  quality: "standard" | "high",
+): number | undefined {
+  if (quality === "standard") return STANDARD_PHOTO_EXPORT_EDGE;
+  const pixels = w * h;
+  if (w <= 0 || h <= 0 || pixels <= FALLBACK_EXPORT_MAX_PIXELS) return undefined;
+  return Math.floor(Math.max(w, h) * Math.sqrt(FALLBACK_EXPORT_MAX_PIXELS / pixels));
+}
+
+export async function loadExportSourceImage(photo: {
+  originalDataUrl: string;
+  masterFileUri?: string;
+  photoFileUri?: string;
+}): Promise<HTMLImageElement> {
+  if (isNativeIosCameraSupported()) {
+    const masterUri = photo.masterFileUri || photo.photoFileUri;
+    if (masterUri) {
+      const resolved = resolveNativeFileSrc(masterUri);
+      if (resolved) {
+        try {
+          const masterImg = new Image();
+          masterImg.crossOrigin = "anonymous";
+          masterImg.src = resolved;
+          await masterImg.decode();
+          return masterImg;
+        } catch {
+          // Fall back to preview sidecar if master codec (e.g. HEIC on older WKWebView) cannot decode.
+        }
+      }
+    }
+  }
+  const image = new Image();
+  image.src = photo.originalDataUrl;
+  await image.decode();
+  return image;
+}
 
 export async function renderPhotoForExport(
-  photo: { originalDataUrl: string; subjectMaskDataUrl?: string; recipe: RecipeValues; createdAt: string },
+  photo: {
+    originalDataUrl: string;
+    masterFileUri?: string;
+    photoFileUri?: string;
+    subjectMaskDataUrl?: string;
+    recipe: RecipeValues;
+    createdAt: string;
+  },
   quality: "standard" | "high",
   format: "heic" | "jpeg" | "png" = "jpeg",
 ) {
-  const image = new Image();
-  image.src = photo.originalDataUrl;
-  const [, subjectMask] = await Promise.all([
-    image.decode(),
+  const [image, subjectMask] = await Promise.all([
+    loadExportSourceImage(photo),
     loadSubjectMaskImage(photo.subjectMaskDataUrl),
   ]);
+  const maxEdge = isNativeIosCameraSupported()
+    ? computeFallbackExportMaxEdge(image.naturalWidth, image.naturalHeight, quality)
+    : quality === "standard"
+      ? STANDARD_PHOTO_EXPORT_EDGE
+      : undefined;
   const canvas = document.createElement("canvas");
   renderFilmFrameToCanvas(canvas, image, photo.recipe, {
     originalResolution: true,
-    maxEdge: quality === "standard" ? STANDARD_PHOTO_EXPORT_EDGE : undefined,
+    maxEdge,
     dateText: formatFilmDateStamp(photo.createdAt, photo.recipe.dateStyle),
     subjectMask,
   });
@@ -1505,6 +1556,8 @@ export interface NativeExportPayload {
   vignette: number;
   preGrainSoften: number;
   organicClarity?: number;
+  sharpenDetail?: number;
+  grainSizeRatio?: number;
   smartLight?: boolean;
   smartLightScale?: number;
   flashFired?: boolean;
@@ -1663,11 +1716,16 @@ export function isPureOriginalRecipe(
  */
 export function canUseNativePhotoExport(
   recipe: RecipeValues,
-  options?: { hasSubjectMask?: boolean },
+  options?: { hasSubjectMask?: boolean; quality?: "standard" | "high" },
 ): boolean {
   if (hasAnyOpticsOverlay(recipe.optics)) return false;
   // Flash shots with a subject mask depend on WebGL2 applySubjectXenonFlash (-0.85 EV background falloff).
   if (recipe.flashFired && options?.hasSubjectMask) return false;
+  // Phase 1 ports skinFinish and stock-default chromaticAberration (no UI slider) to Metal;
+  // until then route skinFinish to WebGL2 only when it costs no resolution.
+  if ((recipe.skinFinish ?? 0) > 0.5 && options?.hasSubjectMask) {
+    return options?.quality === "high";
+  }
   return true;
 }
 
@@ -1738,6 +1796,8 @@ export function bakeNativeExportPayload(
       vignette: 0,
       preGrainSoften: 0,
       organicClarity: 0,
+      sharpenDetail: 0,
+      grainSizeRatio: 1,
       smartLight: false,
       gainMapScale: 1.0,
       ...(dateStampText
@@ -1974,6 +2034,14 @@ export function bakeNativeExportPayload(
 
   const lutFloat32Base64 = encodeBytesToBase64(new Uint8Array(cube.buffer, cube.byteOffset, cube.byteLength));
 
+  const round3 = (v: number) => Math.round(v * 1000) / 1000;
+  const sharpenDetail = round3(userSharpen * 0.5);
+  const grainSizeRatio = round3(
+    recipe.grainSize !== undefined
+      ? (0.50 + (recipe.grainSize / 100) * 1.35) / Math.max(0.4, stockSpec.grainSize)
+      : 1,
+  );
+
   return {
     isOriginalPassThrough: false,
     stockName,
@@ -1988,6 +2056,8 @@ export function bakeNativeExportPayload(
     vignette,
     preGrainSoften,
     organicClarity: linear ? 0 : Math.round((stockSpec.detail ?? 0) * lookMix * 1000) / 1000,
+    sharpenDetail,
+    grainSizeRatio,
     smartLight: false,
     smartLightScale: smartScale,
     ...(recipe.flashFired ? { flashFired: true } : {}),

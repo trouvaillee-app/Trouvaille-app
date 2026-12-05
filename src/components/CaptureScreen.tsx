@@ -4,7 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import type { AutoTone, CameraFramePreset, CameraPreservedSettings, CaptureAspect, CaptureProfileMode, DateStampSettings, ExportFormat, FilmMoodId, FilmRollSession, FilmStockId, FilmStockSpec, FilmToneId, FinderStyle, FinishingWashRef, FlashMode, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, VideoMediaMeta, WhiteBalancePreset } from "@/types";
 import { analyzeAutoTone, getSmartLightScale } from "@/lib/autoTone";
 import { enableContinuousAutofocus, getFocusModes, type FocusMode } from "@/lib/cameraAutofocus";
-import { recordCameraClip } from "@/lib/cameraRecording";
+import { recipeForBakedNativeClip, recordCameraClip } from "@/lib/cameraRecording";
 import { VIDEO_CADENCES, type VideoCadenceFps, type VideoPreset } from "@/lib/videoPresets";
 import { compositeVideoFrame, drawVideoDateStamp, formatVideoDuration, PHOTO_ASPECT_CHOICES, VIDEO_ASPECT_CHOICES, VIDEO_ASPECT_RATIOS, videoRaster, videoSizeForAspect, type VideoTakeSize } from "@/lib/videoExposure";
 import { extractVideoPosterAndMeta, saveWebVideoBlob } from "@/lib/videoStorage";
@@ -2209,9 +2209,11 @@ export function CaptureScreen({
           ...(videoGateWeave ? { gateWeave: true } : {}),
           ...(videoShutterFlicker ? { shutterFlicker: true } : {}),
         };
+        // Native recording already bakes the live Metal film look into the MP4;
+        // persist a neutral recipe (keeping unbaked dateStamp/optics) so Roll/Develop never double-grade.
         const saved = onCaptureVideo?.({
           posterDataUrl: res.posterDataUrl,
-          recipe: { ...recipe },
+          recipe: recipeForBakedNativeClip(recipe),
           videoUri: res.webPath,
           videoFilePath: res.filePath,
           videoMeta,

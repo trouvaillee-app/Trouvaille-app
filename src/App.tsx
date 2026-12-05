@@ -625,7 +625,14 @@ export default function App() {
         const fmt = snapshot.exportFormat ?? defaultExportFormat;
         const quality = hasPro ? (snapshot.exportQuality ?? "high") : "standard";
         const masterUri = getPhotoMasterFileUri(capturedPhoto);
-        if (isNativeIosCameraSupported() && masterUri && canUseNativePhotoExport(capturedPhoto.recipe)) {
+        if (
+          isNativeIosCameraSupported() &&
+          masterUri &&
+          canUseNativePhotoExport(capturedPhoto.recipe, {
+            hasSubjectMask: Boolean(capturedPhoto.subjectMaskDataUrl),
+            quality,
+          })
+        ) {
           const payload = bakeNativeExportPayload(capturedPhoto.recipe, {
             stampDate: new Date(capturedPhoto.createdAt),
           });

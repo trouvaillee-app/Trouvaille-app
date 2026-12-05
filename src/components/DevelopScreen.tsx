@@ -25,6 +25,7 @@ import {
   getEffectiveCropDimensions,
   getFilmCropRatio,
   isFullCropRect,
+  loadExportSourceImage,
   loadSubjectMaskImage,
   renderFilmFrameToCanvas,
   renderPhotoForExport,
@@ -36,7 +37,7 @@ import { FREE_PHOTO_MAX_EDGE, type ProPaywallContext } from "@/lib/proCatalog";
 import type { ExportAccessDecision } from "@/lib/exportQuota";
 import { extensionForImageDataUrl, saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
 import { recordDeliberateSaveAndMaybePromptReview } from "@/lib/reviewPrompt";
-import { captureAudioStreamFromVideo, getSupportedVideoMimeTypes, VIDEO_RECORDING_BITRATE_BPS } from "@/lib/cameraRecording";
+import { captureAudioStreamFromVideo, getSupportedVideoMimeTypes, recommendedVideoBitrate, VIDEO_RECORDING_BITRATE_BPS } from "@/lib/cameraRecording";
 import { compositeVideoFrame, formatVideoDuration, videoRaster } from "@/lib/videoExposure";
 import { resolveVideoPlaybackUrl } from "@/lib/videoStorage";
 import { appendFrame, beginExport, cancelExport, exportGradedVideoNative, finishExport, isNativeSinglePassVideoExportAvailable, isNativeVideoExportAvailable } from "@/lib/nativeVideoExport";
@@ -284,10 +285,8 @@ export function DevelopScreen({
     if (quality === "high") {
       return renderPhotoForExport({ ...photo, createdAt: effectiveStampDate }, "high", format);
     }
-    const image = new Image();
-    image.src = photo.originalDataUrl;
-    const [, subjectMask] = await Promise.all([
-      image.decode(),
+    const [image, subjectMask] = await Promise.all([
+      loadExportSourceImage(photo),
       loadSubjectMaskImage(photo.subjectMaskDataUrl),
     ]);
     const canvas = document.createElement("canvas");
@@ -498,7 +497,8 @@ export function DevelopScreen({
           width: outW,
           height: outH,
           fps,
-          bitrate: VIDEO_RECORDING_BITRATE_BPS,
+          bitrate: recommendedVideoBitrate(outW, outH, fps),
+          codec: "hevc10",
           outputName: `graded-${Date.now()}`,
         });
         nativeJobId = jobId;
@@ -511,7 +511,7 @@ export function DevelopScreen({
           }
           await seekTo(start + i / fps);
           paintFrame(i);
-          const jpegBase64 = exportCanvas.toDataURL("image/jpeg", 0.88).split(",")[1] ?? "";
+          const jpegBase64 = exportCanvas.toDataURL("image/jpeg", 0.95).split(",")[1] ?? "";
           await appendFrame({ jobId, frameIndex: i, jpegBase64 });
           setVideoExportProgress((i + 1) / totalFrames);
         }
@@ -641,9 +641,19 @@ export function DevelopScreen({
     }
   };
 
-  const canExportPhotoViaNativeMetal = (masterUri?: string): masterUri is string => {
+  const canExportPhotoViaNativeMetal = (
+    masterUri: string | undefined,
+    quality: "standard" | "high",
+  ): masterUri is string => {
     if (!isNativeIosCameraSupported() || !masterUri) return false;
-    if (!canUseNativePhotoExport(photo.recipe, { hasSubjectMask: Boolean(photo.subjectMaskDataUrl) })) return false;
+    if (
+      !canUseNativePhotoExport(photo.recipe, {
+        hasSubjectMask: Boolean(photo.subjectMaskDataUrl),
+        quality,
+      })
+    ) {
+      return false;
+    }
     // Legacy aspect-only recipes without explicit normalized rect stay on WebGL crop math.
     if (photo.recipe.crop?.aspect && getFilmCropRatio(photo.recipe.crop.aspect) && !photo.recipe.crop.rect) {
       return false;
@@ -663,7 +673,7 @@ export function DevelopScreen({
     try {
       const quality = canExportFullResolution ? "high" : "standard";
       const masterUri = getPhotoMasterFileUri(photo);
-      if (canExportPhotoViaNativeMetal(masterUri)) {
+      if (canExportPhotoViaNativeMetal(masterUri, quality)) {
         const payload = bakeNativeExportPayload(photo.recipe, {
           stampDate: new Date(effectiveStampDate),
         });
@@ -773,7 +783,7 @@ export function DevelopScreen({
     setExportError("");
     try {
       const masterUri = getPhotoMasterFileUri(photo);
-      if (canExportPhotoViaNativeMetal(masterUri)) {
+      if (canExportPhotoViaNativeMetal(masterUri, quality)) {
         const payload = bakeNativeExportPayload(photo.recipe, {
           stampDate: new Date(effectiveStampDate),
         });
@@ -813,6 +823,9 @@ export function DevelopScreen({
   };
   const [toolGroup, setToolGroup] = useState<ToolGroup>("Light");
   const [tool, setTool] = useState<ToolId>("light");
+  useEffect(() => {
+    sliderBatchRef.current = false;
+  }, [tool]);
   const [original, setOriginal] = useState(false);
   const [stockPicker, setStockPicker] = useState(false);
   const [filmSection, setFilmSection] = useState<(typeof filmSections)[number]>("Film");

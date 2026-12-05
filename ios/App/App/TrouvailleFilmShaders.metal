@@ -10,6 +10,7 @@ struct TrouvailleFilmUniforms {
     float4 motionAndFlags;  // x = weaveX, y = weaveY, z = mirror (0/1), w = hasLut (0/1)
     float4 extra;           // x = frameSeed, y = lutSize (33), z = blurRadiusPx, w = ccdMode (0/1)
     float4 smartLight;      // x = smartEv, y = smartShadow, z = smartHighlight, w = organicClarity (0..0.45, still export)
+    float4 finishB;         // x = userSharpenDetail (0..0.5), y = grainSizeRatio (1 = stock default), zw = reserved
 };
 
 // Display P3 / sRGB piecewise transfer functions preserving unclamped HDR headroom (> 1.0).
@@ -75,6 +76,17 @@ static inline float3 softSmartShoulder(float3 rgb) {
         softSmartShoulderChan(rgb.g),
         softSmartShoulderChan(rgb.b)
     );
+}
+
+// Skin hue protection weight matching WebGL2 `skinHueWeight` in v3Pipeline.ts.
+static inline float skinHueWeight(float3 rgb) {
+    float lum = dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
+    float midWindow = smoothstep(0.14f, 0.30f, lum) * (1.0f - smoothstep(0.72f, 0.90f, lum));
+    float orderMask = step(rgb.g, rgb.r) * step(rgb.b, rgb.g);
+    float rbSpread = clamp((rgb.r - rgb.b) * 3.2f, 0.0f, 1.0f);
+    float gbSpread = clamp((rgb.g - rgb.b) * 4.2f, 0.0f, 1.0f);
+    float rgWindow = clamp(1.0f - abs((rgb.r - rgb.g) - 0.11f) * 4.0f, 0.0f, 1.0f);
+    return orderMask * rbSpread * gbSpread * rgWindow * midWindow;
 }
 
 // MARK: - Pass 1: Crop/Scale/Mirror/Weave + Unclamped 3D LUT in rgba16Float
@@ -310,6 +322,21 @@ kernel void trouvaille_composite_finish(
         base = max(base + float3(delta), float3(0.0f));
     }
 
+    // User edge-aware micro-detail / sharpen parity with WebGL2 (attenuated on skin hues).
+    float sharpenAmt = clamp(u.finishB.x, 0.0f, 0.5f);
+    if (sharpenAmt > 0.001f) {
+        float3 bN = clamp(float3(baseTex.sample(linearClamp, uv + float2(0.0f, -texel.y)).rgb), float3(0.0f), float3(1.0f));
+        float3 bS = clamp(float3(baseTex.sample(linearClamp, uv + float2(0.0f,  texel.y)).rgb), float3(0.0f), float3(1.0f));
+        float3 bE = clamp(float3(baseTex.sample(linearClamp, uv + float2( texel.x, 0.0f)).rgb), float3(0.0f), float3(1.0f));
+        float3 bW = clamp(float3(baseTex.sample(linearClamp, uv + float2(-texel.x, 0.0f)).rgb), float3(0.0f), float3(1.0f));
+        float3 blur4 = (bN + bS + bE + bW) * 0.25f;
+        float3 d = base - blur4;
+        d = sign(d) * max(abs(d) - float3(0.012f), float3(0.0f));
+        float3 delta = clamp(d, float3(-0.08f), float3(0.08f));
+        float skinA = skinHueWeight(base);
+        base = clamp(base + delta * sharpenAmt * 1.45f * (1.0f - 0.72f * skinA), float3(0.0f), float3(1.0f));
+    }
+
     // Composite linear halation + bloom energy before returning to Display P3 gamma.
     float3 lin = max(srgbToLinear(base), float3(0.0f));
     if (u.effectsA.y > 0.005f || u.effectsA.z > 0.005f) {
@@ -330,7 +357,7 @@ kernel void trouvaille_composite_finish(
     // Organic log-density silver-halide grain (strongest in midtones/shadows, gentle in pure blacks/highlights).
     if (grainAmt > 0.005f) {
         float shortEdge = max(1.0f, min(float(outW), float(outH)));
-        float2 grainCoord = float2(gid) * (1080.0f / shortEdge);
+        float2 grainCoord = float2(gid) * (1080.0f / shortEdge) / max(0.4f, u.finishB.y);
         float seed = u.extra.x;
         float gL = organicFilmGrain(grainCoord, seed);
         float gR = organicFilmGrain(grainCoord + float2(1.7f, 0.9f), seed + 17.0f);

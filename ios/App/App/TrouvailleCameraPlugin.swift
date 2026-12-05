@@ -39,6 +39,7 @@ struct TrouvailleFilmUniforms {
   var motionAndFlags: SIMD4<Float>  // x = weaveX, y = weaveY, z = mirror (0/1), w = hasLut (0/1)
   var extra: SIMD4<Float>           // x = frameSeed, y = lutSize, z = blurRadiusPx, w = ccdMode (0/1)
   var smartLight: SIMD4<Float>      // x = smartEv, y = smartShadow, z = smartHighlight, w = organicClarity (still export)
+  var finishB: SIMD4<Float>         // x = userSharpenDetail (0..0.5), y = grainSizeRatio (1 = stock default), zw = reserved
 }
 
 // MARK: - Zero-Alloc Smart Scene-Aware Low-Light Analyzer (5 Hz Sample + Smooth EMA)
@@ -3771,7 +3772,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           ),
           motionAndFlags: SIMD4<Float>(weaveX, weaveY, mirror ? 1.0 : 0.0, lutTex != nil ? 1.0 : 0.0),
           extra: SIMD4<Float>(Float(frameIdx % 4096), Float(lutSize), blurRadiusPx, ccdMode ? 1.0 : 0.0),
-          smartLight: smartLightUniform
+          smartLight: smartLightUniform,
+          finishB: SIMD4<Float>(0.0, 1.0, 0.0, 0.0)
         )
 
         if pipeline.encode(
@@ -4360,6 +4362,15 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
     if reqFmt == "heic" {
       if attachedGainMap {
+        if #available(iOS 18.0, *) {
+          if let heif10 = try? ciContext.heif10Representation(of: image, colorSpace: colorSpace, options: opts),
+             !heif10.isEmpty,
+             let src = CGImageSourceCreateWithData(heif10 as CFData, nil),
+             (CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil
+              || CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kCGImageAuxiliaryDataTypeISOGainMap) != nil) {
+            return (heif10, "heic", "heic", UTType.heic.identifier, true)
+          }
+        }
         if let heif = ciContext.heifRepresentation(of: image, format: .RGBA8, colorSpace: colorSpace, options: opts),
            !heif.isEmpty {
           return (heif, "heic", "heic", UTType.heic.identifier, true)
@@ -5164,6 +5175,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let vignette = max(0.0, min(1.0, call.getDouble("vignette") ?? 0.0))
     let preGrainSoften = max(0.0, min(1.0, call.getDouble("preGrainSoften") ?? 0.0))
     let organicClarity = max(0.0, min(0.45, call.getDouble("organicClarity") ?? 0.18))
+    let sharpenDetail = max(0.0, min(0.5, call.getDouble("sharpenDetail") ?? 0.0))
+    let grainSizeRatio = max(0.4, min(2.5, call.getDouble("grainSizeRatio") ?? 1.0))
     let smartLight = call.getBool("smartLight") ?? false
     let smartLightScale = max(0.0, min(1.0, call.getDouble("smartLightScale") ?? 0.5))
     let flashFired = call.getBool("flashFired") ?? false
@@ -5294,7 +5307,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
       let hasLut = (lutFloat32Base64?.isEmpty == false) || (lutBase64?.isEmpty == false)
       let needsFilmPipeline = !isOriginalPassThrough
-        && (hasLut || halation > 0.005 || bloom > 0.005 || grain > 0.005 || vignette > 0.001 || smartLight)
+        && (hasLut || halation > 0.005 || bloom > 0.005 || grain > 0.005 || vignette > 0.001 || smartLight || sharpenDetail > 0.001)
 
       var outputImg = baseImg
       var retainedMetalTex: MTLTexture?
@@ -5352,7 +5365,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
               effectsB: SIMD4<Float>(effSoften, 0.0, 0.18, 0.0),
               motionAndFlags: SIMD4<Float>(0.0, 0.0, 0.0, lutPair != nil ? 1.0 : 0.0),
               extra: SIMD4<Float>(seedVal, Float(lutPair?.size ?? lutDimension), blurRadiusPx, 0.0),
-              smartLight: smartLightUniform
+              smartLight: smartLightUniform,
+              finishB: SIMD4<Float>(Float(sharpenDetail), Float(grainSizeRatio), 0.0, 0.0)
             )
 
             if pipeline.encodeStillTexture(
@@ -5988,6 +6002,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
           AVVideoMaxKeyFrameIntervalKey: fps,
         ],
+        AVVideoColorPropertiesKey: [
+          AVVideoColorPrimariesKey: AVVideoColorPrimaries_P3_D65,
+          AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+          AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+        ],
       ]
       let candidate = AVAssetWriterInput(mediaType: .video, outputSettings: h264Settings)
       candidate.expectsMediaDataInRealTime = true
@@ -6277,7 +6296,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           effectsB: SIMD4<Float>(Float(soften), 0.0, 0.18, flickerEv),
           motionAndFlags: SIMD4<Float>(weaveX, weaveY, recordingMirrored ? 1.0 : 0.0, lutTex != nil ? 1.0 : 0.0),
           extra: SIMD4<Float>(frameNum, Float(lutSize), max(1.2, (shortEdge / 1080.0) * 3.2), ccd ? 1.0 : 0.0),
-          smartLight: smartLightAnalyzer.currentUniform()
+          smartLight: smartLightAnalyzer.currentUniform(),
+          finishB: SIMD4<Float>(0.0, 1.0, 0.0, 0.0)
         )
         if pipeline.encode(
           sourcePixelBuffer: pixelBuffer,
@@ -7202,6 +7222,11 @@ class TrouvailleVideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
             AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
             AVVideoMaxKeyFrameIntervalKey: fps,
           ],
+          AVVideoColorPropertiesKey: [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_P3_D65,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+          ],
         ]
         let candidate = AVAssetWriterInput(mediaType: .video, outputSettings: h264Settings)
         candidate.expectsMediaDataInRealTime = false
@@ -7404,7 +7429,8 @@ class TrouvailleVideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
               effectsB: SIMD4<Float>(Float(preGrainSoften), 0.0, 0.18, flickerEv),
               motionAndFlags: SIMD4<Float>(weaveX, weaveY, mirrored ? 1.0 : 0.0, lutPair != nil ? 1.0 : 0.0),
               extra: SIMD4<Float>(t, Float(lutPair?.size ?? 33), blurRadiusPx, 0.0),
-              smartLight: .zero
+              smartLight: .zero,
+              finishB: SIMD4<Float>(0.0, 1.0, 0.0, 0.0)
             )
 
             if pipeline.encode(
@@ -7639,6 +7665,11 @@ class TrouvailleVideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
             AVVideoAverageBitRateKey: bitrate,
             AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
             AVVideoMaxKeyFrameIntervalKey: fps,
+          ],
+          AVVideoColorPropertiesKey: [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_P3_D65,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
           ],
         ]
         let candidate = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)

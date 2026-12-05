@@ -120,6 +120,8 @@ export interface NativePhotoExportOptions {
   vignette?: number;
   preGrainSoften?: number;
   organicClarity?: number;
+  sharpenDetail?: number;
+  grainSizeRatio?: number;
   smartLight?: boolean;
   smartLightScale?: number;
   flashFired?: boolean;
