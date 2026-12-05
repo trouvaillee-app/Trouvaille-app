@@ -17,6 +17,7 @@ export interface NativeCameraStartOptions {
   facing: "environment" | "user";
   captureProfile?: NativeCaptureProfile;
   highResExport?: boolean;
+  targetMegapixels?: 12 | 24 | 48;
   videoMode?: boolean;
   withAudio?: boolean;
   focalStop?: number;
@@ -37,6 +38,7 @@ export interface NativeCameraStartResult {
   proRawAvailable?: boolean;
   activeCaptureProfile?: NativeCaptureProfile;
   maxPhotoMegapixels?: number;
+  constantColorSupported?: boolean;
   lensFocalLength35mm?: number;
   minIso?: number;
   maxIso?: number;
@@ -72,6 +74,8 @@ export interface NativeCameraCaptureOptions {
   crop?: NativeNormalizedCrop;
   mirror?: boolean;
   highResExport?: boolean;
+  targetMegapixels?: 12 | 24 | 48;
+  flashStyle?: "film" | "true-color";
   stockName?: string;
   format?: "heic" | "jpeg";
   suppressShutterSound?: boolean;
@@ -89,6 +93,7 @@ export interface NativeCameraCaptureResult {
   width: number;
   height: number;
   flashFired: boolean;
+  constantColor?: boolean;
   frontCamera: boolean;
   rotation?: 0 | 90 | 180 | 270;
   maskUrl?: string;
@@ -278,7 +283,11 @@ export interface NativeCameraHistogramEvent {
 
 export interface TrouvailleCameraPluginInterface {
   start(options: NativeCameraStartOptions): Promise<NativeCameraStartResult>;
-  switchCamera(options: { facing: "environment" | "user"; highResExport?: boolean }): Promise<NativeCameraStartResult>;
+  switchCamera(options: {
+    facing: "environment" | "user";
+    highResExport?: boolean;
+    targetMegapixels?: 12 | 24 | 48;
+  }): Promise<NativeCameraStartResult>;
   stop(): Promise<void>;
   setZoom(options: {
     zoom: number;

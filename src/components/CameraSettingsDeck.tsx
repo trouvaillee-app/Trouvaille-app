@@ -145,6 +145,12 @@ interface CameraSettingsDeckProps {
   proRawSupported?: boolean;
   isFrontCamera?: boolean;
   onChangeCaptureProfile?: (profile: CaptureProfileMode) => void;
+  maxPhotoMegapixels?: number;
+  photoResolution?: 24 | 48;
+  onChangePhotoResolution?: (mp: 24 | 48) => void;
+  constantColorSupported?: boolean;
+  flashStyle?: "film" | "true-color";
+  onChangeFlashStyle?: (style: "film" | "true-color") => void;
   focusPeaking?: boolean;
   onToggleFocusPeaking?: (enabled: boolean) => void;
   manualFocus?: number | null;
@@ -221,6 +227,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     stock,
     recipe,
     live,
+    hasPro = false,
     wbPreset,
     tempOverride,
     tintOverride,
@@ -281,6 +288,12 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     proRawSupported = false,
     isFrontCamera = false,
     onChangeCaptureProfile,
+    maxPhotoMegapixels = 0,
+    photoResolution = 48,
+    onChangePhotoResolution,
+    constantColorSupported = false,
+    flashStyle = "film",
+    onChangeFlashStyle,
     focusPeaking = false,
     onToggleFocusPeaking,
     manualFocus = null,
@@ -1257,6 +1270,80 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                         }}
                       >
                         RAW
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {hasPro && usingNativeIos && maxPhotoMegapixels >= 40 && onChangePhotoResolution && (
+                  <div className="settings-pref-row">
+                    <span className="settings-pref-left">
+                      <span className="settings-pref-icon"><Scan size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                      <span className="settings-pref-copy">
+                        <span className="settings-pref-title">Resolution</span>
+                        <span className="settings-pref-sub">
+                          {photoResolution === 24 ? "24MP · Faster, smaller files" : "48MP · Maximum detail"}
+                        </span>
+                      </span>
+                    </span>
+                    <div className="settings-pref-segment" role="group" aria-label="Resolution">
+                      {([24, 48] as const).map((mp) => (
+                        <button
+                          key={mp}
+                          type="button"
+                          aria-pressed={photoResolution === mp}
+                          aria-label={`Resolution ${mp}MP`}
+                          onClick={() => {
+                            if (photoResolution !== mp) {
+                              onChangePhotoResolution(mp);
+                              void triggerSelectionHaptic();
+                            }
+                          }}
+                        >
+                          {mp}MP
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {usingNativeIos && constantColorSupported && onChangeFlashStyle && (
+                  <div className="settings-pref-row">
+                    <span className="settings-pref-left">
+                      <span className="settings-pref-icon"><Sun size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                      <span className="settings-pref-copy">
+                        <span className="settings-pref-title">Flash color</span>
+                        <span className="settings-pref-sub">
+                          {flashStyle === "true-color" ? "Constant Color · Neutral skin" : "Film · Xenon point-and-shoot"}
+                        </span>
+                      </span>
+                    </span>
+                    <div className="settings-pref-segment" role="group" aria-label="Flash color">
+                      <button
+                        type="button"
+                        aria-pressed={flashStyle === "film"}
+                        aria-label="Flash color Film"
+                        onClick={() => {
+                          if (flashStyle !== "film") {
+                            onChangeFlashStyle("film");
+                            void triggerSelectionHaptic();
+                          }
+                        }}
+                      >
+                        Film
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={flashStyle === "true-color"}
+                        aria-label="Flash color True Color"
+                        onClick={() => {
+                          if (flashStyle !== "true-color") {
+                            onChangeFlashStyle("true-color");
+                            void triggerSelectionHaptic();
+                          }
+                        }}
+                      >
+                        True Color
                       </button>
                     </div>
                   </div>

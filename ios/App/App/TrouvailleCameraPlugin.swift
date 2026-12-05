@@ -1673,6 +1673,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var currentDevice: AVCaptureDevice?
   private var captureProfile: String = "natural"
   private var highResExportEnabled = false
+  private var targetMegapixels: Int = 12
+  private var constantColorSupported = false
+  private var sensorMaxPhotoMegapixels: Double = 12.0
   private var activeFocalStop: CGFloat = 1.0
   private var usingPhysicalPrimeLens = false
   private var isFrontCamera = false
@@ -1746,7 +1749,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let format: String
     let asyncMask: Bool
     let suppressShutterSound: Bool
+    let flashStyle: String
     var wasRawCapture: Bool = false
+    var usedConstantColor: Bool = false
     var screenFlashFired: Bool = false
     var lockedFlashExposure: Bool = false
     var isProcessing: Bool = false
@@ -1763,7 +1768,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       stockName: String?,
       format: String,
       asyncMask: Bool,
-      suppressShutterSound: Bool
+      suppressShutterSound: Bool,
+      flashStyle: String = "film"
     ) {
       self.captureId = captureId
       self.call = call
@@ -1776,6 +1782,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.format = format
       self.asyncMask = asyncMask
       self.suppressShutterSound = suppressShutterSound
+      self.flashStyle = flashStyle
     }
   }
 
@@ -1979,6 +1986,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       .lowercased()
     let profile = rawProfile.isEmpty ? "natural" : rawProfile
     let highRes = call.getBool("highResExport") ?? false
+    let targetMp = call.getInt("targetMegapixels") ?? (highRes ? 48 : 12)
     let enterVideoMode = call.getBool("videoMode") ?? false
     let withAudio = call.getBool("withAudio") ?? true
     let focalStop = CGFloat(call.getDouble("focalStop") ?? 1.0)
@@ -1994,6 +2002,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           facing: facing,
           captureProfile: profile,
           highResExport: highRes,
+          targetMegapixels: targetMp,
           videoMode: enterVideoMode,
           withAudio: withAudio,
           focalStop: focalStop,
@@ -2017,6 +2026,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   @objc func switchCamera(_ call: CAPPluginCall) {
     let facing = call.getString("facing") ?? "environment"
     let requestedHighRes = call.getBool("highResExport")
+    let requestedTargetMp = call.getInt("targetMegapixels")
     sessionQueue.async { [weak self] in
       guard let self else {
         call.reject("CAMERA_UNAVAILABLE")
@@ -2030,6 +2040,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         return
       }
       let highRes = requestedHighRes ?? self.highResExportEnabled
+      let targetMp = requestedTargetMp ?? (requestedHighRes != nil ? (highRes ? 48 : 12) : self.targetMegapixels)
       guard let session = self.captureSession,
             session.isRunning,
             let oldInput = self.videoInput,
@@ -2039,6 +2050,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           facing: facing,
           captureProfile: self.captureProfile,
           highResExport: highRes,
+          targetMegapixels: targetMp,
           videoMode: self.videoModePrepared,
           withAudio: self.videoModeAudioReady,
           focalStop: 1.0,
@@ -2084,10 +2096,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           || newDevice.deviceType == .builtInDualWideCamera
           || newDevice.deviceType == .builtInDualCamera)
         self.highResExportEnabled = highRes
+        self.targetMegapixels = targetMp
         self.activeFocalStop = 1.0
         self.usingPhysicalPrimeLens = !isFront && !isVirtualMultiCam
 
-        self.configurePhotoOutputCapabilities(pOut: pOut, device: newDevice, profile: self.captureProfile, highRes: highRes)
+        self.configurePhotoOutputCapabilities(pOut: pOut, device: newDevice, profile: self.captureProfile, highRes: highRes, targetMegapixels: targetMp)
         self.configureCameraControlsIfSupported(session: session, device: newDevice)
         session.commitConfiguration()
 
@@ -3011,6 +3024,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let format = (call.getString("format") ?? "heic").lowercased()
     let asyncMask = call.getBool("asyncMask") ?? true
     let suppressShutterSound = call.getBool("suppressShutterSound") ?? false
+    let flashStyle = (call.getString("flashStyle") ?? "film").lowercased()
     let captureId = call.getString("captureId") ?? UUID().uuidString.lowercased()
 
     var cropRect: CGRect?
@@ -3046,7 +3060,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         stockName: stockName,
         format: format,
         asyncMask: asyncMask,
-        suppressShutterSound: suppressShutterSound
+        suppressShutterSound: suppressShutterSound,
+        flashStyle: flashStyle
       )
       self.preFireCaptures[captureId] = capture
 
@@ -3262,6 +3277,18 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     } else if photoOutput.supportedFlashModes.contains(.off) {
       settings.flashMode = .off
     }
+    if #available(iOS 18.0, *) {
+      if capture.flashStyle == "true-color",
+         !isRaw,
+         willFireFlash,
+         settings.flashMode != .off,
+         photoOutput.isConstantColorSupported {
+        settings.isConstantColorEnabled = true
+        settings.isConstantColorFallbackPhotoDeliveryEnabled = false
+        settings.photoQualityPrioritization = .quality
+        capture.usedConstantColor = true
+      }
+    }
     if photoOutput.isAutoRedEyeReductionSupported {
       // Disable extra red-eye pre-flash burst (+300-500ms lag & eye-blink reflex), matching modern Camera.app.
       settings.isAutoRedEyeReductionEnabled = false
@@ -3330,17 +3357,27 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     pOut: AVCapturePhotoOutput,
     device: AVCaptureDevice,
     profile: String,
-    highRes: Bool
+    highRes: Bool,
+    targetMegapixels: Int = 12
   ) {
     pOut.maxPhotoQualityPrioritization = .quality
     if pOut.isContentAwareDistortionCorrectionSupported {
       pOut.isContentAwareDistortionCorrectionEnabled = true
     }
 
+    let resolvedTargetMp = targetMegapixels > 0 ? targetMegapixels : (highRes ? 48 : 12)
+    let desiredTargetPx: Int64
+    if resolvedTargetMp <= 12 {
+      desiredTargetPx = 12_600_000
+    } else if resolvedTargetMp <= 24 {
+      desiredTargetPx = 25_000_000
+    } else {
+      desiredTargetPx = 50_000_000
+    }
+
     if #available(iOS 16.0, *) {
       // Verify activeFormat selects a 4:3 Display P3 format exposing the highest synchronous
-      // photo dimensions (8064x6048 on 48MP sensors, 4032x3024 on 12MP sensors) at >=30fps (prefer 60fps).
-      let desiredTargetPx: Int64 = highRes ? 50_000_000 : 12_600_000
+      // photo dimensions (8064x6048 on 48MP sensors, 5712x4284 on 24MP, 4032x3024 on 12MP) at >=30fps (prefer 60fps).
       let currentMaxPx = device.activeFormat.supportedMaxPhotoDimensions
         .map { Int64($0.width) * Int64($0.height) }
         .filter { $0 <= desiredTargetPx }
@@ -3412,11 +3449,18 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
     var photoPortraitW = 0
     var photoPortraitH = 0
+    var sensorMaxPx: Int64 = 0
     if #available(iOS 16.0, *) {
       let supported = device.activeFormat.supportedMaxPhotoDimensions
+      for fmt in device.formats {
+        for dim in fmt.supportedMaxPhotoDimensions {
+          let px = Int64(dim.width) * Int64(dim.height)
+          if px > sensorMaxPx { sensorMaxPx = px }
+        }
+      }
       // Synchronous local Roll capture keeps isAutoDeferredPhotoDeliveryEnabled == false:
-      // 8064x6048 (48MP HEIF Max) delivers synchronously when highRes==true; 4032x3024 (12MP HD) when highRes==false.
-      let maxPixelsCap: Int64 = highRes ? 50_000_000 : 12_600_000
+      // 8064x6048 (48MP HEIF Max), 5712x4284 (24MP), or 4032x3024 (12MP HD) depending on targetMegapixels.
+      let maxPixelsCap: Int64 = desiredTargetPx
       let capped = supported
         .filter { Int64($0.width) * Int64($0.height) <= maxPixelsCap }
         .max { Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height) }
@@ -3431,12 +3475,15 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       if hiDims.width > 0 && hiDims.height > 0 {
         photoPortraitW = min(Int(hiDims.width), Int(hiDims.height))
         photoPortraitH = max(Int(hiDims.width), Int(hiDims.height))
+        sensorMaxPx = Int64(hiDims.width) * Int64(hiDims.height)
       }
     }
     if photoPortraitW > 0 && photoPortraitH > 0 {
       activePhotoPortraitWidth = photoPortraitW
       activePhotoPortraitHeight = photoPortraitH
     }
+    let activePx = Int64(photoPortraitW) * Int64(photoPortraitH)
+    self.sensorMaxPhotoMegapixels = (Double(max(sensorMaxPx, activePx)) / 1_000_000.0).rounded()
     if #available(iOS 17.0, *) {
       if pOut.isAutoDeferredPhotoDeliverySupported {
         pOut.isAutoDeferredPhotoDeliveryEnabled = false
@@ -3450,6 +3497,15 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       if pOut.isFastCapturePrioritizationSupported {
         pOut.isFastCapturePrioritizationEnabled = true
       }
+    }
+    if #available(iOS 18.0, *) {
+      let ccSupported = pOut.isConstantColorSupported
+      self.constantColorSupported = ccSupported
+      if ccSupported {
+        pOut.isConstantColorEnabled = true
+      }
+    } else {
+      self.constantColorSupported = false
     }
   }
 
@@ -3476,6 +3532,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     facing: String,
     captureProfile: String,
     highResExport: Bool,
+    targetMegapixels: Int = 12,
     videoMode: Bool,
     withAudio: Bool,
     focalStop: CGFloat,
@@ -3546,10 +3603,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
       self.captureProfile = captureProfile
       self.highResExportEnabled = highResExport
+      self.targetMegapixels = targetMegapixels
       self.activeFocalStop = focalStop
       self.usingPhysicalPrimeLens = !isFront && !isVirtualMultiCam
 
-      configurePhotoOutputCapabilities(pOut: pOut, device: device, profile: captureProfile, highRes: highResExport)
+      configurePhotoOutputCapabilities(pOut: pOut, device: device, profile: captureProfile, highRes: highResExport, targetMegapixels: targetMegapixels)
       configureCameraControlsIfSupported(session: session, device: device)
       session.commitConfiguration()
 
@@ -3662,7 +3720,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       supportsShutterSuppression = pOut.isShutterSoundSuppressionSupported
     }
 
-    let maxMp = (Double(photoPortraitW) * Double(photoPortraitH) / 1_000_000.0).rounded()
+    let activeMp = (Double(photoPortraitW) * Double(photoPortraitH) / 1_000_000.0).rounded()
+    let maxMp = max(activeMp, sensorMaxPhotoMegapixels)
     let minDur = CMTimeGetSeconds(device.activeFormat.minExposureDuration)
     let maxDur = CMTimeGetSeconds(device.activeFormat.maxExposureDuration)
 
@@ -3681,6 +3740,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       "proRawAvailable": proRawAvail,
       "activeCaptureProfile": activeProfileStr,
       "maxPhotoMegapixels": maxMp,
+      "constantColorSupported": constantColorSupported,
       "lensFocalLength35mm": computeFocalLength35mm(for: device, uiZoom: Double(self.uiZoomFactor)),
       "minIso": Double(device.activeFormat.minISO),
       "maxIso": Double(device.activeFormat.maxISO),
@@ -4254,6 +4314,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         if let previewWebPath {
           payload["photoWebPath"] = previewWebPath
           payload["previewWebPath"] = previewWebPath
+        }
+        if capture.usedConstantColor {
+          payload["constantColor"] = true
         }
         if !exifSummary.isEmpty { payload["exif"] = exifSummary }
 

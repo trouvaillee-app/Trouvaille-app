@@ -286,6 +286,10 @@ export function CaptureScreen({
   const [doubleOpacity, setDoubleOpacity] = useState<number>(0.65);
   const [firstExposure, setFirstExposure] = useState<string>();
   const [captureProfile, setCaptureProfile] = useState<CaptureProfileMode>(() => initialPrefs?.captureProfile ?? "natural");
+  const [photoResolution, setPhotoResolution] = useState<24 | 48>(() => initialPrefs?.photoResolution ?? 48);
+  const [flashStyle, setFlashStyle] = useState<"film" | "true-color">(() => initialPrefs?.flashStyle ?? "film");
+  const [rearMaxPhotoMp, setRearMaxPhotoMp] = useState<number>(0);
+  const [constantColorSupported, setConstantColorSupported] = useState(false);
   const [rearRawAvailable, setRearRawAvailable] = useState(false);
   const [rearProRawAvailable, setRearProRawAvailable] = useState(false);
   const [lensFocalLength35mm, setLensFocalLength35mm] = useState<number>();
@@ -541,12 +545,14 @@ export function CaptureScreen({
       autoMotion180,
       focusPeaking,
       flashMode,
+      photoResolution,
+      flashStyle,
     };
     const serialized = JSON.stringify(nextPrefs);
     if (serialized === lastSavedPrefsJson.current) return;
     lastSavedPrefsJson.current = serialized;
     onChangeSavedCameraPrefs(nextPrefs);
-  }, [preserveCameraSettings, ratio, guide, levelEnabled, showFocalTag, delay, wbPreset, tempOverride, tintOverride, doubleExposure, captureProfile, autoMotion180, focusPeaking, flashMode, onChangeSavedCameraPrefs]);
+  }, [preserveCameraSettings, ratio, guide, levelEnabled, showFocalTag, delay, wbPreset, tempOverride, tintOverride, doubleExposure, captureProfile, autoMotion180, focusPeaking, flashMode, photoResolution, flashStyle, onChangeSavedCameraPrefs]);
 
   useEffect(() => {
     if (!firstExposure) {
@@ -583,6 +589,7 @@ export function CaptureScreen({
             facing: facingRef.current,
             captureProfile,
             highResExport: highResExportRef.current,
+            targetMegapixels: highResExportRef.current ? photoResolution : 12,
             videoMode: videoModeRef.current,
             withAudio: micEnabledRef.current,
           }),
@@ -592,7 +599,11 @@ export function CaptureScreen({
         if (!res.frontCamera) {
           setRearRawAvailable(Boolean(res.rawAvailable || res.proRawAvailable));
           setRearProRawAvailable(Boolean(res.proRawAvailable));
+          if (typeof res.maxPhotoMegapixels === "number" && res.maxPhotoMegapixels > 0) {
+            setRearMaxPhotoMp(res.maxPhotoMegapixels);
+          }
         }
+        setConstantColorSupported(Boolean(res.constantColorSupported));
         if (res.width && res.height) setVideoRatio(res.width / res.height);
         nativePhotoSizeRef.current = {
           width: res.photoWidth || res.width || 3024,
@@ -830,7 +841,7 @@ export function CaptureScreen({
       stream?.getTracks().forEach((track) => track.stop());
       if (video) video.srcObject = null;
     };
-  }, [wantsCamera, attempt, usingNative ? "native" : facing, captureProfile, onCameraConnected, usingNative]);
+  }, [wantsCamera, attempt, usingNative ? "native" : facing, captureProfile, usingNative ? photoResolution : 48, onCameraConnected, usingNative]);
 
   useEffect(() => {
     if (!live || !usingNative) return;
@@ -1727,6 +1738,7 @@ export function CaptureScreen({
     dataUrl,
     image,
     flashFired,
+    constantColor,
     rotation,
     maskDataUrl,
     photoFileUri,
@@ -1737,6 +1749,7 @@ export function CaptureScreen({
     dataUrl: string;
     image?: HTMLCanvasElement | HTMLImageElement;
     flashFired: boolean;
+    constantColor?: boolean;
     rotation?: 0 | 90 | 180 | 270;
     maskDataUrl?: string;
     photoFileUri?: string;
@@ -1745,10 +1758,11 @@ export function CaptureScreen({
     onPhotoCreated?: (photoId: string) => void;
   }) => {
     const usedFlash = flashFired || Boolean(doubleExposure && firstExposure && firstExposureUsedFlash.current);
+    const applyFlashGrade = usedFlash && !constantColor;
     const autoToneActive = recipe.base !== "original" && smartLightEnabled && Math.abs(lightOffset) < 0.05;
     const captureRecipe: RecipeValues = {
       ...recipe,
-      ...(usedFlash ? { flashFired: true } : {}),
+      ...(applyFlashGrade ? { flashFired: true } : {}),
       ...(autoTone && !doubleExposure ? { autoTone, autoToneEnabled: autoToneActive } : {}),
     };
     const jpegQuality = highResExport ? 0.96 : 0.93;
@@ -1906,6 +1920,8 @@ export function CaptureScreen({
             crop: normalizedCrop,
             mirror: mirrorCapture,
             highResExport,
+            targetMegapixels: highResExport ? photoResolution : 12,
+            flashStyle,
             stockName: capturedRecipe.base === "original" ? undefined : stock.name,
             format: "heic",
             asyncMask: true,
@@ -1927,6 +1943,7 @@ export function CaptureScreen({
             commitCaptured({
               dataUrl: resolvedPhotoSrc,
               flashFired: res.flashFired,
+              constantColor: res.constantColor,
               rotation: res.rotation,
               photoFileUri: resolvedMasterFileUri,
               maskFileUri: res.maskFileUri,
@@ -1953,7 +1970,7 @@ export function CaptureScreen({
                     const autoToneEnabled = capturedRecipe.base !== "original" && smartLightEnabled && Math.abs(capturedLightOffset) < 0.05;
                     const recipeWithTone: RecipeValues = {
                       ...capturedRecipe,
-                      ...(res.flashFired ? { flashFired: true } : {}),
+                      ...(res.flashFired && !res.constantColor ? { flashFired: true } : {}),
                       autoTone,
                       autoToneEnabled,
                     };
@@ -1995,6 +2012,7 @@ export function CaptureScreen({
             dataUrl,
             image: decoded,
             flashFired: res.flashFired,
+            constantColor: res.constantColor,
             rotation: res.rotation,
             photoFileUri: resolvedMasterFileUri,
             maskFileUri: res.maskFileUri,
@@ -2921,6 +2939,12 @@ export function CaptureScreen({
               proRawSupported={rearProRawAvailable}
               isFrontCamera={frontCamera}
               onChangeCaptureProfile={(mode) => setCaptureProfile(mode)}
+              maxPhotoMegapixels={rearMaxPhotoMp}
+              photoResolution={photoResolution}
+              onChangePhotoResolution={setPhotoResolution}
+              constantColorSupported={constantColorSupported}
+              flashStyle={flashStyle}
+              onChangeFlashStyle={setFlashStyle}
               focusPeaking={focusPeaking}
               onToggleFocusPeaking={setFocusPeaking}
               manualFocus={manualFocus}
@@ -3379,6 +3403,7 @@ export function CaptureScreen({
                         TrouvailleCamera.switchCamera({
                           facing: nextFacing,
                           highResExport: highResExportRef.current,
+                          targetMegapixels: highResExportRef.current ? photoResolution : 12,
                         }),
                       )
                         .then((res) => {
@@ -3386,7 +3411,11 @@ export function CaptureScreen({
                           if (!res.frontCamera) {
                             setRearRawAvailable(Boolean(res.rawAvailable || res.proRawAvailable));
                             setRearProRawAvailable(Boolean(res.proRawAvailable));
+                            if (typeof res.maxPhotoMegapixels === "number" && res.maxPhotoMegapixels > 0) {
+                              setRearMaxPhotoMp(res.maxPhotoMegapixels);
+                            }
                           }
+                          setConstantColorSupported(Boolean(res.constantColorSupported));
                           if (res.width && res.height) setVideoRatio(res.width / res.height);
                           nativePhotoSizeRef.current = {
                             width: res.photoWidth || res.width || 3024,

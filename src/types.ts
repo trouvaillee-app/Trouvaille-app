@@ -121,6 +121,8 @@ export interface CameraPreservedSettings {
   autoMotion180?: boolean;
   focusPeaking?: boolean;
   flashMode?: FlashMode;
+  photoResolution?: 24 | 48;
+  flashStyle?: "film" | "true-color";
 }
 
 export type FilmToneId =
