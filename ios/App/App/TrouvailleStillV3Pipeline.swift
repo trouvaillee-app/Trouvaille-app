@@ -1,5 +1,6 @@
 import Foundation
 import Metal
+import os
 import simd
 
 struct TrouvailleStillUniforms {
@@ -12,6 +13,7 @@ struct TrouvailleStillUniforms {
   var u6: SIMD4<Float> // (leakMode, leakStrength, flareMode, flareStrength)
   var u7: SIMD4<Float> // (lensMode, lensStrength, lutSize, 0)
   var u8: SIMD4<Float> // (smartLocalContrast, clarity, 0, 0)
+  var u9: SIMD4<Float> // strip tiling: base=(srcY0, writeY0, rows, endY), composite=(stripY0, stripSrcH, dstY0, dstY1), full=(0,0,0,0)
 }
 
 struct StillBlurParams {
@@ -248,9 +250,252 @@ final class TrouvailleStillV3Pipeline {
     encComp.setTexture(bloomA, index: 2)
     encComp.setTexture(skinBlurTex, index: 3)
     encComp.setTexture(destination, index: 4)
+    encComp.setTexture(baseTex, index: 5)
     encComp.setBytes(&u, length: MemoryLayout<TrouvailleStillUniforms>.stride, index: 0)
     dispatch(encoder: encComp, pso: compositePSO, width: dstW, height: dstH)
     encComp.endEncoding()
+
+    return true
+  }
+
+  /// Runs full-frame Still V3 when headroom allows, or memory-safe horizontal strip tiling
+  /// (e.g. 48MP exports under Jetsam pressure). Commits `setupCommandBuffer` internally.
+  @discardableResult
+  func render(
+    source: MTLTexture,
+    destination: MTLTexture,
+    lut: MTLTexture?,
+    mask: MTLTexture?,
+    uniforms inputUniforms: TrouvailleStillUniforms,
+    setupCommandBuffer: MTLCommandBuffer
+  ) -> Bool {
+    let dstW = destination.width
+    let dstH = destination.height
+    guard dstW > 1, dstH > 1 else { return false }
+
+    let needed = UInt64(dstW) * UInt64(dstH) * 8 * 3
+    var avail: UInt64 = UInt64.max
+    if #available(iOS 13.0, *) {
+      avail = UInt64(os_proc_available_memory())
+    }
+
+    if avail > (needed * 13) / 10 {
+      var fullUniforms = inputUniforms
+      fullUniforms.u9 = .zero
+      guard encode(
+        source: source,
+        destination: destination,
+        lut: lut,
+        mask: mask,
+        uniforms: fullUniforms,
+        commandBuffer: setupCommandBuffer
+      ) else {
+        return false
+      }
+      setupCommandBuffer.commit()
+      setupCommandBuffer.waitUntilCompleted()
+      return setupCommandBuffer.error == nil
+    }
+
+    // Finish rendering `source` and `mask` before strip passes read them across command buffers.
+    setupCommandBuffer.commit()
+    setupCommandBuffer.waitUntilCompleted()
+    guard setupCommandBuffer.error == nil else { return false }
+
+    return encodeStripTiled(
+      source: source,
+      destination: destination,
+      lut: lut,
+      mask: mask,
+      uniforms: inputUniforms
+    )
+  }
+
+  /// Strip-tiled Still V3: avoids allocating a full-res `baseTex` (384 MB at 48MP).
+  /// Keeps a 1/2-res base prepass for low-res glow/skin/out-of-margin fallback, then
+  /// processes horizontal strips of `stripH = 1024` px with `margin = 128` px overlap.
+  private func encodeStripTiled(
+    source: MTLTexture,
+    destination: MTLTexture,
+    lut: MTLTexture?,
+    mask: MTLTexture?,
+    uniforms inputUniforms: TrouvailleStillUniforms
+  ) -> Bool {
+    let dstW = destination.width
+    let dstH = destination.height
+    let halfW = max(16, Int(round(Double(dstW) * 0.5)))
+    let halfH = max(16, Int(round(Double(dstH) * 0.5)))
+    let halW = max(16, Int(round(Double(dstW) * 0.25)))
+    let halH = max(16, Int(round(Double(dstH) * 0.25)))
+    let bloomW = max(8, Int(round(Double(dstW) * 0.125)))
+    let bloomH = max(8, Int(round(Double(dstH) * 0.125)))
+
+    // shortcut: glow from half-res base in strip mode; full-res glow when memory allows
+    var prepassResult: (luma: MTLTexture, baseHalf: MTLTexture, hal: MTLTexture, bloom: MTLTexture, skin: MTLTexture)?
+    do {
+      guard let baseHalfTex = makePrivateTexture(width: halfW, height: halfH),
+            let halA = makePrivateTexture(width: halW, height: halH),
+            let halB = makePrivateTexture(width: halW, height: halH),
+            let bloomA = makePrivateTexture(width: bloomW, height: bloomH),
+            let bloomB = makePrivateTexture(width: bloomW, height: bloomH),
+            let preCB = commandQueue.makeCommandBuffer() else {
+        return false
+      }
+
+      var preU = inputUniforms
+      preU.u9 = .zero
+      let shortEdge = max(1.0, Float(min(dstW, dstH)))
+      let halStep = max(0.25, (shortEdge * 0.25) / 280.0)
+      let bloomStep = max(0.25, (shortEdge * 0.125) / 72.0)
+
+      var lumaBlurTex: MTLTexture = dummyMaskTexture
+      if preU.u8.x > 0.001 || preU.u8.y > 0.001 {
+        let lumaW = max(8, Int(round(Double(dstW) / 10.0)))
+        let lumaH = max(8, Int(round(Double(dstH) / 10.0)))
+        if let lumaA = makePrivateTexture(width: lumaW, height: lumaH),
+           let lumaB = makePrivateTexture(width: lumaW, height: lumaH),
+           let encLuma = preCB.makeComputeCommandEncoder() {
+          encLuma.setTexture(source, index: 0)
+          encLuma.setTexture(lumaA, index: 1)
+          dispatch(encoder: encLuma, pso: lumaExtractPSO, width: lumaW, height: lumaH)
+          encodeBlur(encoder: encLuma, source: lumaA, destination: lumaB, dirX: 1.0 / Float(lumaW), dirY: 0.0, step: 1.65)
+          encodeBlur(encoder: encLuma, source: lumaB, destination: lumaA, dirX: 0.0, dirY: 1.0 / Float(lumaH), step: 1.65)
+          encLuma.endEncoding()
+          lumaBlurTex = lumaA
+        }
+      }
+
+      guard let encBase = preCB.makeComputeCommandEncoder() else { return false }
+      encBase.setTexture(source, index: 0)
+      encBase.setTexture(lut ?? dummyLutTexture, index: 1)
+      encBase.setTexture(mask ?? dummyMaskTexture, index: 2)
+      encBase.setTexture(baseHalfTex, index: 3)
+      encBase.setTexture(lumaBlurTex, index: 4)
+      encBase.setBytes(&preU, length: MemoryLayout<TrouvailleStillUniforms>.stride, index: 0)
+      dispatch(encoder: encBase, pso: basePSO, width: halfW, height: halfH)
+      encBase.endEncoding()
+
+      guard let encGlow = preCB.makeComputeCommandEncoder() else { return false }
+      encGlow.setTexture(baseHalfTex, index: 0)
+      encGlow.setTexture(halA, index: 1)
+      dispatch(encoder: encGlow, pso: extractPSO, width: halW, height: halH)
+      encodeBlur(encoder: encGlow, source: halA, destination: halB, dirX: 1.0 / Float(halW), dirY: 0.0, step: halStep)
+      encodeBlur(encoder: encGlow, source: halB, destination: halA, dirX: 0.0, dirY: 1.0 / Float(halH), step: halStep)
+      encodeBlur(encoder: encGlow, source: halA, destination: bloomA, dirX: 1.0 / Float(bloomW), dirY: 0.0, step: bloomStep)
+      encodeBlur(encoder: encGlow, source: bloomA, destination: bloomB, dirX: 0.0, dirY: 1.0 / Float(bloomH), step: bloomStep)
+      encodeBlur(encoder: encGlow, source: bloomB, destination: bloomA, dirX: 1.0 / Float(bloomW), dirY: 0.0, step: bloomStep * 1.35)
+      encodeBlur(encoder: encGlow, source: bloomA, destination: bloomB, dirX: 0.0, dirY: 1.0 / Float(bloomH), step: bloomStep * 1.35)
+      encodeBlur(encoder: encGlow, source: bloomB, destination: bloomA, dirX: 1.0 / Float(bloomW), dirY: 0.0, step: bloomStep * 0.75)
+      encGlow.endEncoding()
+
+      var skinBlurTex: MTLTexture = baseHalfTex
+      if preU.u3.y > 0.001 && preU.u5.w > 0.5 {
+        if let skinA = makePrivateTexture(width: halfW, height: halfH),
+           let skinB = makePrivateTexture(width: halfW, height: halfH),
+           let encSkin = preCB.makeComputeCommandEncoder() {
+          let skinStep = max(0.5, min(2.6, Float(min(halfW, halfH)) / 420.0))
+          encodeBlur(encoder: encSkin, source: baseHalfTex, destination: skinB, dirX: 1.0 / Float(halfW), dirY: 0.0, step: skinStep)
+          encodeBlur(encoder: encSkin, source: skinB, destination: skinA, dirX: 0.0, dirY: 1.0 / Float(halfH), step: skinStep)
+          encSkin.endEncoding()
+          skinBlurTex = skinA
+        }
+      }
+
+      preCB.commit()
+      preCB.waitUntilCompleted()
+      guard preCB.error == nil else { return false }
+      prepassResult = (luma: lumaBlurTex, baseHalf: baseHalfTex, hal: halA, bloom: bloomA, skin: skinBlurTex)
+    }
+
+    guard let pre = prepassResult else { return false }
+
+    let stripH = 1024
+    let margin = 128
+    let maxStripTexH = min(dstH, stripH + margin * 2)
+    guard let baseStripTex = makePrivateTexture(width: dstW, height: maxStripTexH),
+          let baseCarryTex = makePrivateTexture(width: dstW, height: min(margin, dstH)) else {
+      return false
+    }
+
+    var dstY0 = 0
+    while dstY0 < dstH {
+      let dstY1 = min(dstH, dstY0 + stripH)
+      let stripSrcY0 = max(0, dstY0 - margin)
+      let stripSrcY1 = min(dstH, dstY1 + margin)
+      let carryRows = dstY0 - stripSrcY0
+      let baseRowsToCompute = stripSrcY1 - dstY0
+      let stripSrcH = stripSrcY1 - stripSrcY0
+
+      guard let stripCB = commandQueue.makeCommandBuffer() else { return false }
+
+      // Carry the bottom `margin` graded rows from the previous strip so in-place
+      // `source === destination` writes never corrupt the overlap region.
+      if carryRows > 0 {
+        guard let blitIn = stripCB.makeBlitCommandEncoder() else { return false }
+        blitIn.copy(
+          from: baseCarryTex,
+          sourceSlice: 0,
+          sourceLevel: 0,
+          sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+          sourceSize: MTLSize(width: dstW, height: carryRows, depth: 1),
+          to: baseStripTex,
+          destinationSlice: 0,
+          destinationLevel: 0,
+          destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+        )
+        blitIn.endEncoding()
+      }
+
+      var baseU = inputUniforms
+      baseU.u9 = SIMD4<Float>(Float(dstY0), Float(carryRows), Float(baseRowsToCompute), Float(stripSrcY1))
+      guard let encBase = stripCB.makeComputeCommandEncoder() else { return false }
+      encBase.setTexture(source, index: 0)
+      encBase.setTexture(lut ?? dummyLutTexture, index: 1)
+      encBase.setTexture(mask ?? dummyMaskTexture, index: 2)
+      encBase.setTexture(baseStripTex, index: 3)
+      encBase.setTexture(pre.luma, index: 4)
+      encBase.setBytes(&baseU, length: MemoryLayout<TrouvailleStillUniforms>.stride, index: 0)
+      dispatch(encoder: encBase, pso: basePSO, width: dstW, height: baseRowsToCompute)
+      encBase.endEncoding()
+
+      if dstY1 < dstH {
+        let nextCarry = min(margin, dstY1 - stripSrcY0)
+        let carrySrcLocalY = (dstY1 - nextCarry) - stripSrcY0
+        if nextCarry > 0, let blitOut = stripCB.makeBlitCommandEncoder() {
+          blitOut.copy(
+            from: baseStripTex,
+            sourceSlice: 0,
+            sourceLevel: 0,
+            sourceOrigin: MTLOrigin(x: 0, y: carrySrcLocalY, z: 0),
+            sourceSize: MTLSize(width: dstW, height: nextCarry, depth: 1),
+            to: baseCarryTex,
+            destinationSlice: 0,
+            destinationLevel: 0,
+            destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+          )
+          blitOut.endEncoding()
+        }
+      }
+
+      var compU = inputUniforms
+      compU.u9 = SIMD4<Float>(Float(stripSrcY0), Float(stripSrcH), Float(dstY0), Float(dstY1))
+      guard let encComp = stripCB.makeComputeCommandEncoder() else { return false }
+      encComp.setTexture(baseStripTex, index: 0)
+      encComp.setTexture(pre.hal, index: 1)
+      encComp.setTexture(pre.bloom, index: 2)
+      encComp.setTexture(pre.skin, index: 3)
+      encComp.setTexture(destination, index: 4)
+      encComp.setTexture(pre.baseHalf, index: 5)
+      encComp.setBytes(&compU, length: MemoryLayout<TrouvailleStillUniforms>.stride, index: 0)
+      dispatch(encoder: encComp, pso: compositePSO, width: dstW, height: dstY1 - dstY0)
+      encComp.endEncoding()
+
+      stripCB.commit()
+      stripCB.waitUntilCompleted()
+      guard stripCB.error == nil else { return false }
+
+      dstY0 = dstY1
+    }
 
     return true
   }

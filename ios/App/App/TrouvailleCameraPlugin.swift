@@ -6009,20 +6009,19 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
                   Float(trouvailleJsDouble(finish, "clarity", default: 0.0)),
                   0.0,
                   0.0
-                )
+                ),
+                u9: .zero
               )
 
-              if stillV3.encode(
+              if stillV3.render(
                 source: ioTex,
                 destination: ioTex,
                 lut: lutPair?.texture,
                 mask: maskTex,
                 uniforms: stillUniforms,
-                commandBuffer: cb
+                setupCommandBuffer: cb
               ) {
-                cb.commit()
-                cb.waitUntilCompleted()
-                if cb.error == nil, let mtlCI = CIImage(mtlTexture: ioTex, options: [.colorSpace: p3Space]) {
+                if let mtlCI = CIImage(mtlTexture: ioTex, options: [.colorSpace: p3Space]) {
                   outputImg = mtlCI.cropped(to: bounds)
                   retainedMetalTex = ioTex
                   didRunMetal = true

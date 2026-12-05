@@ -11,7 +11,33 @@ struct TrouvailleStillUniforms {
     float4 u6; // (leakMode, leakStrength, flareMode, flareStrength)
     float4 u7; // (lensMode, lensStrength, lutSize, 0)
     float4 u8; // (smartLocalContrast, clarity, 0, 0)
+    float4 u9; // strip tiling: base=(srcY0, writeY0, rows, endY), composite=(stripY0, stripSrcH, dstY0, dstY1), full=(0,0,0,0)
 };
+
+static inline float4 sampleBaseGL(
+    texture2d<half, access::sample> baseTex,
+    texture2d<half, access::sample> fallbackTex,
+    sampler s,
+    float2 glUv,
+    constant TrouvailleStillUniforms& U
+) {
+    if (U.u9.w < 0.5f) {
+        return float4(baseTex.sample(s, float2(glUv.x, 1.0f - glUv.y)));
+    }
+    float globalH = max(U.u0.y, 1.0f);
+    float stripY0 = U.u9.x;
+    float stripSrcH = max(U.u9.y, 1.0f);
+    float py = (1.0f - glUv.y) * globalH;
+    float localPy = py - stripY0;
+    bool aboveStrip = (stripY0 > 0.5f && localPy < 0.5f);
+    bool belowStrip = (stripY0 + stripSrcH < globalH - 0.5f && localPy > stripSrcH - 0.5f);
+    if (aboveStrip || belowStrip) {
+        return float4(fallbackTex.sample(s, float2(glUv.x, 1.0f - glUv.y)));
+    }
+    float texH = max(float(baseTex.get_height()), 1.0f);
+    float v = clamp(localPy, 0.5f, stripSrcH - 0.5f) / texH;
+    return float4(baseTex.sample(s, float2(glUv.x, v)));
+}
 
 struct StillBlurParams {
     float4 p; // (dirX, dirY, step, 0)
@@ -160,12 +186,28 @@ kernel void stillv3_base(
     constant TrouvailleStillUniforms& U [[buffer(0)]],
     uint2 gid [[thread_position_in_grid]]
 ) {
-    uint outW = dstTex.get_width();
-    uint outH = dstTex.get_height();
-    if (gid.x >= outW || gid.y >= outH) return;
+    uint outW;
+    float globalH;
+    float globalY;
+    uint2 writeCoord;
+    if (U.u9.w > 0.5f) {
+        outW = uint(U.u0.x + 0.5f);
+        uint rows = uint(U.u9.z + 0.5f);
+        if (gid.x >= outW || gid.y >= rows) return;
+        globalH = max(U.u0.y, 1.0f);
+        globalY = U.u9.x + float(gid.y);
+        writeCoord = uint2(gid.x, uint(U.u9.y + 0.5f) + gid.y);
+    } else {
+        outW = dstTex.get_width();
+        uint outH = dstTex.get_height();
+        if (gid.x >= outW || gid.y >= outH) return;
+        globalH = float(outH);
+        globalY = float(gid.y);
+        writeCoord = gid;
+    }
 
     constexpr sampler linearClamp(coord::normalized, address::clamp_to_edge, filter::linear);
-    float2 glUv = float2((float(gid.x) + 0.5f) / float(outW), 1.0f - (float(gid.y) + 0.5f) / float(outH));
+    float2 glUv = float2((float(gid.x) + 0.5f) / float(outW), 1.0f - (globalY + 0.5f) / globalH);
 
     float3 src = clamp(sampleGL(srcTex, linearClamp, glUv).rgb, float3(0.0f), float3(1.0f));
     float hasLut = U.u0.w;
@@ -222,7 +264,7 @@ kernel void stillv3_base(
         }
     }
 
-    dstTex.write(half4(half3(max(graded, float3(0.0f))), half(clamp(skinW, 0.0f, 1.0f))), gid);
+    dstTex.write(half4(half3(max(graded, float3(0.0f))), half(clamp(skinW, 0.0f, 1.0f))), writeCoord);
 }
 
 // MARK: - Pass 2: Quarter-Res Unclamped Highlight Extraction (RGB = bloom, A = red-weighted halation)
@@ -690,13 +732,15 @@ static inline float3 computeGpuOpticalFlare(
 
 static inline float3 sampleLensBase(
     texture2d<half, access::sample> baseTex,
+    texture2d<half, access::sample> fallbackTex,
     sampler s,
     float2 screenUv,
     float2 frameUv,
     float4 frameRect,
     int lensMode,
     float strength,
-    float ca
+    float ca,
+    constant TrouvailleStillUniforms& U
 ) {
     float2 centered = frameUv - 0.5f;
     float r2 = dot(centered, centered);
@@ -715,22 +759,22 @@ static inline float3 sampleLensBase(
     float3 c;
     if (caAmt > 0.001f) {
         float2 shift = radialDir * r2 * caAmt * 0.018f * frameRect.zw;
-        float r = sampleGL(baseTex, s, clamp(uv + shift, float2(0.0f), float2(1.0f))).r;
-        float g = sampleGL(baseTex, s, clamp(uv, float2(0.0f), float2(1.0f))).g;
-        float b = sampleGL(baseTex, s, clamp(uv - shift, float2(0.0f), float2(1.0f))).b;
+        float r = sampleBaseGL(baseTex, fallbackTex, s, clamp(uv + shift, float2(0.0f), float2(1.0f)), U).r;
+        float g = sampleBaseGL(baseTex, fallbackTex, s, clamp(uv, float2(0.0f), float2(1.0f)), U).g;
+        float b = sampleBaseGL(baseTex, fallbackTex, s, clamp(uv - shift, float2(0.0f), float2(1.0f)), U).b;
         c = float3(r, g, b);
     } else {
-        c = sampleGL(baseTex, s, clamp(uv, float2(0.0f), float2(1.0f))).rgb;
+        c = sampleBaseGL(baseTex, fallbackTex, s, clamp(uv, float2(0.0f), float2(1.0f)), U).rgb;
     }
 
     if (lensMode == 1 && strength > 0.001f) {
         float2 tang = float2(-centered.y, centered.x);
         float2 smearR = radialDir * edge * 0.036f * strength * frameRect.zw;
         float2 smearT = tang * edge * 0.016f * strength * frameRect.zw;
-        float3 s1 = sampleGL(baseTex, s, clamp(uv + smearR * 0.5f + smearT * 0.5f, float2(0.0f), float2(1.0f))).rgb;
-        float3 s2 = sampleGL(baseTex, s, clamp(uv - smearR * 0.5f - smearT * 0.5f, float2(0.0f), float2(1.0f))).rgb;
-        float3 s3 = sampleGL(baseTex, s, clamp(uv + smearR - smearT * 0.5f, float2(0.0f), float2(1.0f))).rgb;
-        float3 s4 = sampleGL(baseTex, s, clamp(uv - smearR + smearT * 0.5f, float2(0.0f), float2(1.0f))).rgb;
+        float3 s1 = sampleBaseGL(baseTex, fallbackTex, s, clamp(uv + smearR * 0.5f + smearT * 0.5f, float2(0.0f), float2(1.0f)), U).rgb;
+        float3 s2 = sampleBaseGL(baseTex, fallbackTex, s, clamp(uv - smearR * 0.5f - smearT * 0.5f, float2(0.0f), float2(1.0f)), U).rgb;
+        float3 s3 = sampleBaseGL(baseTex, fallbackTex, s, clamp(uv + smearR - smearT * 0.5f, float2(0.0f), float2(1.0f)), U).rgb;
+        float3 s4 = sampleBaseGL(baseTex, fallbackTex, s, clamp(uv - smearR + smearT * 0.5f, float2(0.0f), float2(1.0f)), U).rgb;
         float3 blurred = (c + s1 + s2 + s3 + s4) * 0.20f;
         c = mix(c, blurred, clamp(edge * strength * 0.92f, 0.0f, 0.94f));
         c *= 1.0f - smoothstep(0.12f, 0.62f, r2) * 0.52f * strength;
@@ -738,11 +782,11 @@ static inline float3 sampleLensBase(
         float2 facetA = clamp(uv + float2(0.052f, -0.030f) * strength * frameRect.zw, float2(0.0f), float2(1.0f));
         float2 facetB = clamp(uv + float2(-0.044f, 0.034f) * strength * frameRect.zw, float2(0.0f), float2(1.0f));
         float3 gA = float3(
-            sampleGL(baseTex, s, clamp(facetA + float2(0.007f, 0.0f) * frameRect.zw, float2(0.0f), float2(1.0f))).r,
-            sampleGL(baseTex, s, facetA).g,
-            sampleGL(baseTex, s, clamp(facetA - float2(0.007f, 0.0f) * frameRect.zw, float2(0.0f), float2(1.0f))).b
+            sampleBaseGL(baseTex, fallbackTex, s, clamp(facetA + float2(0.007f, 0.0f) * frameRect.zw, float2(0.0f), float2(1.0f)), U).r,
+            sampleBaseGL(baseTex, fallbackTex, s, facetA, U).g,
+            sampleBaseGL(baseTex, fallbackTex, s, clamp(facetA - float2(0.007f, 0.0f) * frameRect.zw, float2(0.0f), float2(1.0f)), U).b
         );
-        float3 gB = sampleGL(baseTex, s, facetB).rgb;
+        float3 gB = sampleBaseGL(baseTex, fallbackTex, s, facetB, U).rgb;
         float gAL = dot(gA, float3(0.2126f, 0.7152f, 0.0722f));
         gA = mix(float3(gAL), gA, 0.84f);
         float prismMask = smoothstep(0.05f, 0.46f, r2) * 0.42f * strength;
@@ -755,10 +799,10 @@ static inline float3 sampleLensBase(
         float2 radUnit = centered / rLen;
         float2 arcStep = tangUnit * (0.014f + 0.028f * swirlW) * frameRect.zw;
         float2 radStep = radUnit * (0.004f * swirlW) * frameRect.zw;
-        float3 t1 = sampleGL(baseTex, s, clamp(uv + arcStep * 0.55f + radStep, float2(0.0f), float2(1.0f))).rgb;
-        float3 t2 = sampleGL(baseTex, s, clamp(uv - arcStep * 0.55f + radStep, float2(0.0f), float2(1.0f))).rgb;
-        float3 t3 = sampleGL(baseTex, s, clamp(uv + arcStep * 1.15f - radStep * 0.5f, float2(0.0f), float2(1.0f))).rgb;
-        float3 t4 = sampleGL(baseTex, s, clamp(uv - arcStep * 1.15f - radStep * 0.5f, float2(0.0f), float2(1.0f))).rgb;
+        float3 t1 = sampleBaseGL(baseTex, fallbackTex, s, clamp(uv + arcStep * 0.55f + radStep, float2(0.0f), float2(1.0f)), U).rgb;
+        float3 t2 = sampleBaseGL(baseTex, fallbackTex, s, clamp(uv - arcStep * 0.55f + radStep, float2(0.0f), float2(1.0f)), U).rgb;
+        float3 t3 = sampleBaseGL(baseTex, fallbackTex, s, clamp(uv + arcStep * 1.15f - radStep * 0.5f, float2(0.0f), float2(1.0f)), U).rgb;
+        float3 t4 = sampleBaseGL(baseTex, fallbackTex, s, clamp(uv - arcStep * 1.15f - radStep * 0.5f, float2(0.0f), float2(1.0f)), U).rgb;
         float3 swirled = (c * 0.24f + (t1 + t2) * 0.23f + (t3 + t4) * 0.15f);
         c = mix(c, swirled, clamp(swirlW * 0.88f, 0.0f, 0.90f));
         float lumH = dot(swirled, float3(0.2126f, 0.7152f, 0.0722f));
@@ -867,12 +911,16 @@ kernel void stillv3_composite(
     texture2d<half, access::sample> u_bloomTex [[texture(2)]],
     texture2d<half, access::sample> u_skinBlurTex [[texture(3)]],
     texture2d<half, access::write> dstTex [[texture(4)]],
+    texture2d<half, access::sample> u_baseFallbackTex [[texture(5)]],
     constant TrouvailleStillUniforms& U [[buffer(0)]],
     uint2 gid [[thread_position_in_grid]]
 ) {
     uint outW = dstTex.get_width();
     uint outH = dstTex.get_height();
-    if (gid.x >= outW || gid.y >= outH) return;
+    uint globalY = (U.u9.w > 0.5f) ? (uint(U.u9.z + 0.5f) + gid.y) : gid.y;
+    uint dstYLimit = (U.u9.w > 0.5f) ? min(outH, uint(U.u9.w + 0.5f)) : outH;
+    if (gid.x >= outW || globalY >= dstYLimit) return;
+    uint2 writeCoord = uint2(gid.x, globalY);
 
     constexpr sampler linearClamp(coord::normalized, address::clamp_to_edge, filter::linear);
 
@@ -900,8 +948,8 @@ kernel void stillv3_composite(
     int u_lensMode = int(U.u7.x + 0.5f);
     float u_lensStrength = U.u7.y;
 
-    float2 v_uv = float2((float(gid.x) + 0.5f) / float(outW), 1.0f - (float(gid.y) + 0.5f) / float(outH));
-    float2 glFragCoord = float2(float(gid.x) + 0.5f, float(outH) - (float(gid.y) + 0.5f));
+    float2 v_uv = float2((float(gid.x) + 0.5f) / float(outW), 1.0f - (float(globalY) + 0.5f) / float(outH));
+    float2 glFragCoord = float2(float(gid.x) + 0.5f, float(outH) - (float(globalY) + 0.5f));
 
     float2 frameUv = (v_uv - u_frameRect.xy) / max(u_frameRect.zw, float2(0.001f));
     float2 centered = frameUv - 0.5f;
@@ -912,11 +960,11 @@ kernel void stillv3_composite(
     float2 normPx = float2(max(1.0f, shortEdge / 1200.0f)) / max(u_resolution, float2(1.0f));
 
     // 1. Base Sample + Optical Lens Attachment (Holga/Prism/Fisheye/Swirl) + Lateral CA
-    float4 baseSample = sampleGL(u_baseTex, linearClamp, v_uv);
+    float4 baseSample = sampleBaseGL(u_baseTex, u_baseFallbackTex, linearClamp, v_uv, U);
     float3 c = clamp(baseSample.rgb, float3(0.0f), float3(1.0f));
     float skinW = baseSample.a;
     if (frameWeight > 0.0f && (u_ca > 0.001f || (((u_lensMode >= 1 && u_lensMode <= 3) || u_lensMode == 8) && u_lensStrength > 0.001f))) {
-        float3 lens = clamp(sampleLensBase(u_baseTex, linearClamp, v_uv, frameUv, u_frameRect, u_lensMode, u_lensStrength, u_ca), float3(0.0f), float3(1.0f));
+        float3 lens = clamp(sampleLensBase(u_baseTex, u_baseFallbackTex, linearClamp, v_uv, frameUv, u_frameRect, u_lensMode, u_lensStrength, u_ca, U), float3(0.0f), float3(1.0f));
         c = mix(c, lens, frameWeight);
     }
 
@@ -928,10 +976,10 @@ kernel void stillv3_composite(
             float2 offA = (centered * 1.6f + tang * 0.9f) * normPx * 3.2f;
             float2 offB = (centered * 1.6f - tang * 0.9f) * normPx * 3.2f;
             float3 mtf = (
-                clamp(sampleGL(u_baseTex, linearClamp, clamp(v_uv + offA, float2(0.0f), float2(1.0f))).rgb, float3(0.0f), float3(1.0f)) +
-                clamp(sampleGL(u_baseTex, linearClamp, clamp(v_uv - offA, float2(0.0f), float2(1.0f))).rgb, float3(0.0f), float3(1.0f)) +
-                clamp(sampleGL(u_baseTex, linearClamp, clamp(v_uv + offB, float2(0.0f), float2(1.0f))).rgb, float3(0.0f), float3(1.0f)) +
-                clamp(sampleGL(u_baseTex, linearClamp, clamp(v_uv - offB, float2(0.0f), float2(1.0f))).rgb, float3(0.0f), float3(1.0f))
+                clamp(sampleBaseGL(u_baseTex, u_baseFallbackTex, linearClamp, clamp(v_uv + offA, float2(0.0f), float2(1.0f)), U).rgb, float3(0.0f), float3(1.0f)) +
+                clamp(sampleBaseGL(u_baseTex, u_baseFallbackTex, linearClamp, clamp(v_uv - offA, float2(0.0f), float2(1.0f)), U).rgb, float3(0.0f), float3(1.0f)) +
+                clamp(sampleBaseGL(u_baseTex, u_baseFallbackTex, linearClamp, clamp(v_uv + offB, float2(0.0f), float2(1.0f)), U).rgb, float3(0.0f), float3(1.0f)) +
+                clamp(sampleBaseGL(u_baseTex, u_baseFallbackTex, linearClamp, clamp(v_uv - offB, float2(0.0f), float2(1.0f)), U).rgb, float3(0.0f), float3(1.0f))
             ) * 0.25f;
             c = mix(c, mtf, clamp(cornerW * 0.65f, 0.0f, 0.65f));
         }
@@ -941,10 +989,10 @@ kernel void stillv3_composite(
     if (u_preGrainSoften > 0.001f) {
         float2 sp = normPx * 0.48f;
         float3 soft4 = (
-            clamp(sampleGL(u_baseTex, linearClamp, clamp(v_uv + float2( sp.x,  sp.y), float2(0.0f), float2(1.0f))).rgb, float3(0.0f), float3(1.0f)) +
-            clamp(sampleGL(u_baseTex, linearClamp, clamp(v_uv + float2(-sp.x,  sp.y), float2(0.0f), float2(1.0f))).rgb, float3(0.0f), float3(1.0f)) +
-            clamp(sampleGL(u_baseTex, linearClamp, clamp(v_uv + float2( sp.x, -sp.y), float2(0.0f), float2(1.0f))).rgb, float3(0.0f), float3(1.0f)) +
-            clamp(sampleGL(u_baseTex, linearClamp, clamp(v_uv + float2(-sp.x, -sp.y), float2(0.0f), float2(1.0f))).rgb, float3(0.0f), float3(1.0f))
+            clamp(sampleBaseGL(u_baseTex, u_baseFallbackTex, linearClamp, clamp(v_uv + float2( sp.x,  sp.y), float2(0.0f), float2(1.0f)), U).rgb, float3(0.0f), float3(1.0f)) +
+            clamp(sampleBaseGL(u_baseTex, u_baseFallbackTex, linearClamp, clamp(v_uv + float2(-sp.x,  sp.y), float2(0.0f), float2(1.0f)), U).rgb, float3(0.0f), float3(1.0f)) +
+            clamp(sampleBaseGL(u_baseTex, u_baseFallbackTex, linearClamp, clamp(v_uv + float2( sp.x, -sp.y), float2(0.0f), float2(1.0f)), U).rgb, float3(0.0f), float3(1.0f)) +
+            clamp(sampleBaseGL(u_baseTex, u_baseFallbackTex, linearClamp, clamp(v_uv + float2(-sp.x, -sp.y), float2(0.0f), float2(1.0f)), U).rgb, float3(0.0f), float3(1.0f))
         ) * 0.25f;
         c = mix(c, soft4, clamp(u_preGrainSoften * 0.42f, 0.0f, 0.45f));
     }
@@ -952,10 +1000,10 @@ kernel void stillv3_composite(
     // 4. Resolution-normalized edge-aware micro-detail / crispness
     if (u_detail > 0.001f) {
         float3 blur4 = (
-            clamp(sampleGL(u_baseTex, linearClamp, clamp(v_uv + float2( normPx.x, 0.0f), float2(0.0f), float2(1.0f))).rgb, float3(0.0f), float3(1.0f)) +
-            clamp(sampleGL(u_baseTex, linearClamp, clamp(v_uv - float2( normPx.x, 0.0f), float2(0.0f), float2(1.0f))).rgb, float3(0.0f), float3(1.0f)) +
-            clamp(sampleGL(u_baseTex, linearClamp, clamp(v_uv + float2(0.0f,  normPx.y), float2(0.0f), float2(1.0f))).rgb, float3(0.0f), float3(1.0f)) +
-            clamp(sampleGL(u_baseTex, linearClamp, clamp(v_uv - float2(0.0f,  normPx.y), float2(0.0f), float2(1.0f))).rgb, float3(0.0f), float3(1.0f))
+            clamp(sampleBaseGL(u_baseTex, u_baseFallbackTex, linearClamp, clamp(v_uv + float2( normPx.x, 0.0f), float2(0.0f), float2(1.0f)), U).rgb, float3(0.0f), float3(1.0f)) +
+            clamp(sampleBaseGL(u_baseTex, u_baseFallbackTex, linearClamp, clamp(v_uv - float2( normPx.x, 0.0f), float2(0.0f), float2(1.0f)), U).rgb, float3(0.0f), float3(1.0f)) +
+            clamp(sampleBaseGL(u_baseTex, u_baseFallbackTex, linearClamp, clamp(v_uv + float2(0.0f,  normPx.y), float2(0.0f), float2(1.0f)), U).rgb, float3(0.0f), float3(1.0f)) +
+            clamp(sampleBaseGL(u_baseTex, u_baseFallbackTex, linearClamp, clamp(v_uv - float2(0.0f,  normPx.y), float2(0.0f), float2(1.0f)), U).rgb, float3(0.0f), float3(1.0f))
         ) * 0.25f;
         float3 d = c - blur4;
         d = sign(d) * max(abs(d) - float3(0.012f), float3(0.0f));
@@ -1058,5 +1106,5 @@ kernel void stillv3_composite(
     float dither = (stillv3_ditherHash12(glFragCoord + u_seed) - stillv3_ditherHash12(glFragCoord + float2(17.3f, 41.1f) + u_seed)) / 255.0f;
     c += dither;
 
-    dstTex.write(half4(half3(clamp(c, float3(0.0f), float3(1.0f))), half(1.0h)), gid);
+    dstTex.write(half4(half3(clamp(c, float3(0.0f), float3(1.0f))), half(1.0h)), writeCoord);
 }
