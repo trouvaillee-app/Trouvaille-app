@@ -750,6 +750,20 @@
   border-radius: 20px;
 }
 
+.develop-screen.develop-spatial .develop-zoom-layer {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  will-change: transform;
+  transition: transform 120ms ease-out;
+  touch-action: none;
+}
+
+.develop-screen.develop-spatial .develop-zoom-layer.is-gesturing {
+  transition: none;
+}
+
 .develop-screen.develop-spatial .develop-swipe-zone {
   inset: calc(var(--top-inset, 12px) + 50px) 0 calc(var(--bottom-inset, 12px) + 304px) 0;
 }

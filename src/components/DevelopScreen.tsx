@@ -150,6 +150,15 @@ export function DevelopScreen({
   const [videoSeekTime, setVideoSeekTime] = useState<number | null>(null);
   const [localVideoMeta, setLocalVideoMeta] = useState<Partial<VideoMediaMeta>>({});
   const [hudMinimized, setHudMinimized] = useState(false);
+  // shortcut: CSS zoom over preview raster; render higher-res tile when zoom > 2 if users ask
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isGesturing, setIsGesturing] = useState(false);
+  const stagePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchBaseRef = useRef<{ dist: number; zoom: number } | null>(null);
+  const panBaseRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(null);
+  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const singleTapTimerRef = useRef<number>(undefined);
   const [splitCompare, setSplitCompare] = useState(false);
   const [splitPos, setSplitPos] = useState(0.5);
   const [colorPanel, setColorPanel] = useState<"split" | "hsl" | null>(null);
@@ -175,6 +184,14 @@ export function DevelopScreen({
       setPast([]);
       setFuture([]);
       setHudMinimized(false);
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      setIsGesturing(false);
+      stagePointersRef.current.clear();
+      pinchBaseRef.current = null;
+      panBaseRef.current = null;
+      lastTapRef.current = null;
+      window.clearTimeout(singleTapTimerRef.current);
       setSplitCompare(false);
       setSplitPos(0.5);
       setCustomStampDate(undefined);
@@ -193,6 +210,7 @@ export function DevelopScreen({
     videoExportAbortRef.current?.abort();
     window.clearTimeout(directSaveTimer.current);
     window.clearTimeout(sliderBatchTimer.current);
+    window.clearTimeout(singleTapTimerRef.current);
   }, []);
 
   const effectiveStampDate = customStampDate ?? photo.createdAt;
@@ -1432,6 +1450,125 @@ export function DevelopScreen({
     return Number((pct * safeDur).toFixed(2));
   };
 
+  const clampPan = (x: number, y: number, scale: number, el: HTMLElement | null) => {
+    if (scale <= 1.01) return { x: 0, y: 0 };
+    const rect = el?.getBoundingClientRect();
+    const maxX = Math.max(120, rect?.width || 360) * (scale - 1) * 0.5;
+    const maxY = Math.max(120, rect?.height || 480) * (scale - 1) * 0.5;
+    return {
+      x: Math.max(-maxX, Math.min(maxX, x)),
+      y: Math.max(-maxY, Math.min(maxY, y)),
+    };
+  };
+
+  const handlePhotoStagePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (isVideo) return;
+    stagePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (stagePointersRef.current.size === 1) {
+      swipeStartRef.current = { x: event.clientX, y: event.clientY, time: Date.now() };
+      if (zoom > 1) {
+        setIsGesturing(true);
+        panBaseRef.current = { startX: event.clientX, startY: event.clientY, panX: pan.x, panY: pan.y };
+      } else {
+        panBaseRef.current = null;
+      }
+      pinchBaseRef.current = null;
+    } else if (stagePointersRef.current.size === 2) {
+      swipeStartRef.current = null;
+      panBaseRef.current = null;
+      const pts = Array.from(stagePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      pinchBaseRef.current = { dist: Math.max(1, dist), zoom };
+      setIsGesturing(true);
+    }
+  };
+
+  const handlePhotoStagePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (isVideo || !stagePointersRef.current.has(event.pointerId)) return;
+    stagePointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (stagePointersRef.current.size >= 2 && pinchBaseRef.current) {
+      const pts = Array.from(stagePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const nextZoom = Math.max(1, Math.min(4, pinchBaseRef.current.zoom * (dist / pinchBaseRef.current.dist)));
+      setZoom(nextZoom);
+      if (nextZoom <= 1.01) {
+        setPan({ x: 0, y: 0 });
+      } else {
+        setPan((prev) => clampPan(prev.x, prev.y, nextZoom, event.currentTarget));
+      }
+      return;
+    }
+    if (stagePointersRef.current.size === 1 && zoom > 1 && panBaseRef.current) {
+      const dx = event.clientX - panBaseRef.current.startX;
+      const dy = event.clientY - panBaseRef.current.startY;
+      setPan(clampPan(panBaseRef.current.panX + dx, panBaseRef.current.panY + dy, zoom, event.currentTarget));
+    }
+  };
+
+  const handlePhotoStagePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (isVideo) return;
+    const wasMulti = stagePointersRef.current.size >= 2;
+    stagePointersRef.current.delete(event.pointerId);
+    if (stagePointersRef.current.size < 2) {
+      pinchBaseRef.current = null;
+    }
+    if (stagePointersRef.current.size === 0) {
+      setIsGesturing(false);
+      panBaseRef.current = null;
+    }
+    if (wasMulti) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    const dt = Date.now() - start.time;
+    if (Math.hypot(dx, dy) < 12 && dt < 320) {
+      const now = Date.now();
+      const prevTap = lastTapRef.current;
+      if (prevTap && now - prevTap.time < 300 && Math.hypot(event.clientX - prevTap.x, event.clientY - prevTap.y) < 24) {
+        lastTapRef.current = null;
+        window.clearTimeout(singleTapTimerRef.current);
+        const nextZoom = zoom > 1.05 ? 1 : 2.5;
+        setZoom(nextZoom);
+        setPan({ x: 0, y: 0 });
+        void triggerSelectionHaptic();
+        return;
+      }
+      lastTapRef.current = { time: now, x: event.clientX, y: event.clientY };
+      if (zoom <= 1.01) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = window.setTimeout(() => {
+          setHudMinimized((prev) => !prev);
+          void triggerSelectionHaptic();
+        }, 260);
+      }
+      return;
+    }
+    if (zoom > 1) return;
+    if (Math.abs(dx) < 52 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    if (dx > 0 && onPrevPhoto) {
+      onPrevPhoto();
+      void triggerSelectionHaptic();
+    } else if (dx < 0 && onNextPhoto) {
+      onNextPhoto();
+      void triggerSelectionHaptic();
+    }
+  };
+
+  const handlePhotoStagePointerCancel = (event: React.PointerEvent<HTMLDivElement>) => {
+    stagePointersRef.current.delete(event.pointerId);
+    if (stagePointersRef.current.size === 0) {
+      setIsGesturing(false);
+      pinchBaseRef.current = null;
+      panBaseRef.current = null;
+      swipeStartRef.current = null;
+    }
+  };
+
   return (
     <main
       className="screen-dark-locked editor-screen develop-screen develop-spatial"
@@ -1466,7 +1603,17 @@ export function DevelopScreen({
             }}
           />
         ) : (
-          <>
+          <div
+            className={`develop-zoom-layer${isGesturing ? " is-gesturing" : ""}`}
+            style={{
+              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+              transformOrigin: "center center",
+            }}
+            onPointerDown={handlePhotoStagePointerDown}
+            onPointerMove={handlePhotoStagePointerMove}
+            onPointerUp={handlePhotoStagePointerUp}
+            onPointerCancel={handlePhotoStagePointerCancel}
+          >
             <FilmCanvas
               sourceUrl={rawPreviewSrc ?? photo.originalDataUrl}
               subjectMaskUrl={photo.subjectMaskDataUrl}
@@ -1489,7 +1636,7 @@ export function DevelopScreen({
                 style={{ clipPath: `inset(0 ${((1 - splitPos) * 100).toFixed(2)}% 0 0)` }}
               />
             )}
-          </>
+          </div>
         )}
         <div className="develop-shade" aria-hidden="true" />
         {!isVideo && splitCompare && !original && (
@@ -1501,7 +1648,9 @@ export function DevelopScreen({
             aria-valuemax={95}
             aria-valuenow={Math.round(splitPos * 100)}
             tabIndex={0}
+            style={zoom > 1 ? { pointerEvents: "none" } : undefined}
             onPointerDown={(event) => {
+              if (zoom > 1) return;
               event.currentTarget.setPointerCapture(event.pointerId);
               const rect = event.currentTarget.getBoundingClientRect();
               if (rect.width > 0) {
@@ -1509,6 +1658,7 @@ export function DevelopScreen({
               }
             }}
             onPointerMove={(event) => {
+              if (zoom > 1) return;
               if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
               const rect = event.currentTarget.getBoundingClientRect();
               if (rect.width > 0) {
@@ -1532,10 +1682,22 @@ export function DevelopScreen({
         <div
           className="develop-swipe-zone"
           aria-hidden="true"
+          style={!isVideo ? { touchAction: "none" } : undefined}
           onPointerDown={(event) => {
+            if (!isVideo) {
+              handlePhotoStagePointerDown(event);
+              return;
+            }
             swipeStartRef.current = { x: event.clientX, y: event.clientY, time: Date.now() };
           }}
+          onPointerMove={(event) => {
+            if (!isVideo) handlePhotoStagePointerMove(event);
+          }}
           onPointerUp={(event) => {
+            if (!isVideo) {
+              handlePhotoStagePointerUp(event);
+              return;
+            }
             const start = swipeStartRef.current;
             swipeStartRef.current = null;
             if (!start) return;
@@ -1543,12 +1705,8 @@ export function DevelopScreen({
             const dy = event.clientY - start.y;
             const dt = Date.now() - start.time;
             if (Math.hypot(dx, dy) < 12 && dt < 320) {
-              if (isVideo) {
-                const next = videoCanvasRef.current ? videoCanvasRef.current.togglePlay() : !videoPlaying;
-                setVideoPlaying(next);
-              } else {
-                setHudMinimized((prev) => !prev);
-              }
+              const next = videoCanvasRef.current ? videoCanvasRef.current.togglePlay() : !videoPlaying;
+              setVideoPlaying(next);
               void triggerSelectionHaptic();
               return;
             }
@@ -1561,7 +1719,10 @@ export function DevelopScreen({
               void triggerSelectionHaptic();
             }
           }}
-          onPointerCancel={() => { swipeStartRef.current = null; }}
+          onPointerCancel={(event) => {
+            if (!isVideo) handlePhotoStagePointerCancel(event);
+            swipeStartRef.current = null;
+          }}
         />
 
         <header className="editor-header">
