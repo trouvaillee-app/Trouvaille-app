@@ -669,6 +669,14 @@ export default function App() {
           void TrouvailleCamera.exportPhotoNative({
             sourceFileUri: masterUri,
             maskFileUri: capturedPhoto.maskFileUri,
+            ...(capturedPhoto.rawFileUri ? { rawFileUri: capturedPhoto.rawFileUri } : {}),
+            ...(capturedPhoto.rawCaptureGeometry?.crop ? { captureCrop: capturedPhoto.rawCaptureGeometry.crop } : {}),
+            ...(capturedPhoto.rawCaptureGeometry
+              ? {
+                  captureRotation: capturedPhoto.rawCaptureGeometry.rotation,
+                  captureMirror: capturedPhoto.rawCaptureGeometry.mirror,
+                }
+              : {}),
             saveToLibrary: true,
             format: fmt,
             maxEdge: quality === "high" ? 0 : FREE_PHOTO_MAX_EDGE,

@@ -110,8 +110,35 @@ export interface NativeCameraCaptureResult {
 
 export type NativeCaptureResult = NativeCameraCaptureResult;
 
+export interface NativeRawDevelopValues {
+  exposure: number;
+  highlights: number;
+  shadows: number;
+  noise: number;
+}
+
+export interface NativeRawDevelopOptions extends NativeRawDevelopValues {
+  rawFileUri: string;
+  captureCrop?: NativeNormalizedCrop;
+  captureRotation?: number;
+  captureMirror?: boolean;
+  maxEdge?: number;
+  outputName?: string;
+}
+
+export interface NativeRawDevelopResult {
+  webPath: string;
+  width: number;
+  height: number;
+}
+
 export interface NativePhotoExportOptions {
   sourceFileUri: string;
+  rawFileUri?: string;
+  raw?: NativeRawDevelopValues;
+  captureCrop?: NativeNormalizedCrop;
+  captureRotation?: number;
+  captureMirror?: boolean;
   saveToLibrary?: boolean;
   format?: "heic" | "jpeg" | "png";
   quality?: number;
@@ -349,6 +376,7 @@ export interface TrouvailleCameraPluginInterface {
   setNativePreviewLook(options: NativePreviewLookPayload): Promise<void>;
   saveImageToLibrary(options: NativeSaveImageOptions): Promise<{ saved: boolean; format?: NativePhotoFormat }>;
   saveRawToLibrary(options: { rawFileUri: string }): Promise<{ saved: boolean }>;
+  renderRawDevelop(options: NativeRawDevelopOptions): Promise<NativeRawDevelopResult>;
   startVideoRecording(options: NativeVideoRecordingOptions): Promise<{ started: boolean }>;
   stopVideoRecording(): Promise<NativeVideoCaptureResult>;
   setTorch(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
@@ -600,6 +628,10 @@ function safeWriteLocalStorage(key: string, value: string): void {
 
 export function saveRawToLibrary(options: { rawFileUri: string }): Promise<{ saved: boolean }> {
   return TrouvailleCamera.saveRawToLibrary(options);
+}
+
+export function renderRawDevelop(options: NativeRawDevelopOptions): Promise<NativeRawDevelopResult> {
+  return TrouvailleCamera.renderRawDevelop(options);
 }
 
 export async function readQuotaKeychain(key: string): Promise<string | null> {

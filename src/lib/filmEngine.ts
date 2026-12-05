@@ -1689,6 +1689,12 @@ export interface NativeExportPayload {
   dateStampPosition?: string;
   dateStampStyle?: string;
   finish?: V3FinishParams;
+  raw?: {
+    exposure: number;
+    highlights: number;
+    shadows: number;
+    noise: number;
+  };
 }
 
 function encodeBytesToBase64(bytes: Uint8Array): string {
@@ -1713,7 +1719,18 @@ function isNonFullNormalizedCrop(crop?: { x: number; y: number; width: number; h
   return crop.x > 0.001 || crop.y > 0.001 || crop.width < 0.999 || crop.height < 0.999;
 }
 
+export function hasNonNeutralRawDevelop(raw?: RecipeValues["raw"]): boolean {
+  if (!raw) return false;
+  return (
+    Math.abs(raw.exposure ?? 0) > 0.001 ||
+    (raw.highlights ?? 0) > 0.5 ||
+    (raw.shadows ?? 0) > 0.5 ||
+    (raw.noise ?? 0) > 0.5
+  );
+}
+
 function hasNonNeutralColorOrEffects(recipe: RecipeValues): boolean {
+  if (hasNonNeutralRawDevelop(recipe.raw)) return true;
   if (recipe.base !== "original") return true;
   if (recipe.mood || recipe.tone || recipe.customLutData) return true;
   if (hasAnyOpticsOverlay(recipe.optics)) return true;
@@ -2195,6 +2212,16 @@ export function bakeNativeExportPayload(
     gainMapScale,
     ...(dateStampText
       ? { dateStampText, dateStampColor, dateStampPosition, dateStampStyle }
+      : {}),
+    ...(hasNonNeutralRawDevelop(recipe.raw)
+      ? {
+          raw: {
+            exposure: recipe.raw!.exposure,
+            highlights: recipe.raw!.highlights,
+            shadows: recipe.raw!.shadows,
+            noise: recipe.raw!.noise,
+          },
+        }
       : {}),
     finish,
   };

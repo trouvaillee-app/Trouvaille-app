@@ -1566,6 +1566,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "setNativePreviewLook", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "saveImageToLibrary", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "saveRawToLibrary", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "renderRawDevelop", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "exportPhotoNative", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "storeImportedPhotoNative", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setVideoEffects", returnType: CAPPluginReturnPromise),
@@ -4966,6 +4967,141 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     }
   }
 
+  private static func decodeRawWithDevelop(
+    rawURL: URL,
+    exposure: Double,
+    highlights: Double,
+    shadows: Double,
+    noise: Double,
+    captureCrop: CGRect?,
+    captureRotation: Double,
+    captureMirror: Bool
+  ) -> CIImage? {
+    let filterOpt: CIRAWFilter?
+    if let f = CIRAWFilter(imageURL: rawURL) {
+      filterOpt = f
+    } else if let data = try? Data(contentsOf: rawURL) {
+      filterOpt = CIRAWFilter(imageData: data, identifierHint: "com.adobe.raw-image")
+    } else {
+      filterOpt = nil
+    }
+    guard let rawFilter = filterOpt else { return nil }
+    rawFilter.boostAmount = 0.25
+    rawFilter.sharpnessAmount = 0.15
+    rawFilter.luminanceNoiseReductionAmount = 0.12
+    rawFilter.colorNoiseReductionAmount = 0.55
+    rawFilter.isLensCorrectionEnabled = true
+    rawFilter.extendedDynamicRangeAmount = 0.0
+    if rawFilter.isLocalToneMapSupported {
+      rawFilter.localToneMapAmount = 0.25
+    }
+
+    rawFilter.exposure = Float(max(-2.0, min(2.0, exposure)))
+    let h = Float(max(0.0, min(100.0, highlights)) / 100.0)
+    if rawFilter.isLocalToneMapSupported {
+      rawFilter.localToneMapAmount = 0.25 + 0.65 * h
+    }
+    rawFilter.boostAmount = 0.25 * (1.0 - 0.6 * h)
+
+    let s = Float(max(0.0, min(100.0, shadows)) / 100.0)
+    let defaultShadow = rawFilter.boostShadowAmount
+    rawFilter.boostShadowAmount = defaultShadow * (1.0 + s)
+
+    let n = Float(max(0.0, min(100.0, noise)) / 100.0)
+    rawFilter.luminanceNoiseReductionAmount = 0.12 + 0.6 * n
+    rawFilter.colorNoiseReductionAmount = min(1.0, 0.55 + 0.4 * n)
+
+    guard let rawOut = rawFilter.outputImage else { return nil }
+    return Self.applyCaptureGeometry(
+      to: rawOut,
+      crop: captureCrop,
+      rotationDeg: Int(round(captureRotation)),
+      mirror: captureMirror
+    )
+  }
+
+  @objc func renderRawDevelop(_ call: CAPPluginCall) {
+    guard let rawUri = call.getString("rawFileUri"), !rawUri.isEmpty else {
+      call.reject("Missing rawFileUri", "RAW_NOT_FOUND")
+      return
+    }
+    let exposure = call.getDouble("exposure") ?? 0.0
+    let highlights = call.getDouble("highlights") ?? 0.0
+    let shadows = call.getDouble("shadows") ?? 0.0
+    let noise = call.getDouble("noise") ?? 0.0
+    let captureRotation = call.getDouble("captureRotation") ?? 0.0
+    let captureMirror = call.getBool("captureMirror") ?? false
+    let maxEdge = max(256, min(4096, call.getInt("maxEdge") ?? 1440))
+    let rawOutputName = call.getString("outputName") ?? UUID().uuidString.lowercased()
+    var captureCrop: CGRect?
+    if let cropObj = call.getObject("captureCrop") {
+      let cx = trouvailleJsDouble(cropObj, "x", default: 0.0)
+      let cy = trouvailleJsDouble(cropObj, "y", default: 0.0)
+      let cw = trouvailleJsDouble(cropObj, "width", default: 0.0)
+      let ch = trouvailleJsDouble(cropObj, "height", default: 0.0)
+      if cw > 0.001, ch > 0.001 {
+        captureCrop = CGRect(x: cx, y: cy, width: cw, height: ch)
+      }
+    }
+
+    processingQueue.async { [weak self] in
+      guard let self else {
+        call.reject("RAW_DEVELOP_FAILED")
+        return
+      }
+      guard let rawURL = trouvailleResolveLocalFileURL(rawUri),
+            FileManager.default.fileExists(atPath: rawURL.path) else {
+        call.reject("RAW DNG file not found", "RAW_NOT_FOUND")
+        return
+      }
+      guard var developed = Self.decodeRawWithDevelop(
+        rawURL: rawURL,
+        exposure: exposure,
+        highlights: highlights,
+        shadows: shadows,
+        noise: noise,
+        captureCrop: captureCrop,
+        captureRotation: captureRotation,
+        captureMirror: captureMirror
+      ) else {
+        call.reject("Could not decode RAW DNG", "RAW_DECODE_FAILED")
+        return
+      }
+      let longest = max(developed.extent.width, developed.extent.height)
+      if longest > CGFloat(maxEdge) {
+        developed = Self.scaleImageLanczos(developed, scale: CGFloat(maxEdge) / longest)
+      }
+      let outW = Int(round(developed.extent.width))
+      let outH = Int(round(developed.extent.height))
+      let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
+        ?? CGColorSpace(name: CGColorSpace.sRGB)
+        ?? CGColorSpaceCreateDeviceRGB()
+      guard let jpeg = self.ciContext.jpegRepresentation(
+        of: developed,
+        colorSpace: p3Space,
+        options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.88]
+      ) else {
+        call.reject("Could not encode RAW develop preview", "RAW_ENCODE_FAILED")
+        return
+      }
+      do {
+        let dir = try trouvailleDocumentsSubdir("photos")
+        let safeName = Self.sanitizedFileId(rawOutputName)
+        let fileName = "\(safeName)-rawdev.jpg"
+        let outURL = dir.appendingPathComponent(fileName)
+        try jpeg.write(to: outURL, options: .atomic)
+        let ts = Int(Date().timeIntervalSince1970 * 1000)
+        call.resolve([
+          "webPath": "trouvaille-cam://media/photos/\(fileName)?v=\(ts)",
+          "width": outW,
+          "height": outH,
+        ])
+      } catch {
+        call.reject(error.localizedDescription, "RAW_WRITE_FAILED")
+      }
+    }
+  }
+
   // MARK: - Native 16-Bit Metal Still Photo Export & Bit-for-Bit Original Pass-Through
 
   private static func requestPhotosAddAuthorization(_ completion: @escaping (Bool) -> Void) {
@@ -5379,6 +5515,25 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let dateStampStyle = call.getString("dateStampStyle")
     let finishObj = call.getObject("finish")
     let maskFileUri = call.getString("maskFileUri")
+    let rawFileUri = call.getString("rawFileUri")
+    let rawObj = call.getObject("raw")
+    var rawCaptureCrop: CGRect?
+    if let rawCropObj = call.getObject("captureCrop") {
+      let cx = trouvailleJsDouble(rawCropObj, "x", default: 0.0)
+      let cy = trouvailleJsDouble(rawCropObj, "y", default: 0.0)
+      let cw = trouvailleJsDouble(rawCropObj, "width", default: 0.0)
+      let ch = trouvailleJsDouble(rawCropObj, "height", default: 0.0)
+      if cw > 0.001, ch > 0.001 {
+        rawCaptureCrop = CGRect(x: cx, y: cy, width: cw, height: ch)
+      }
+    }
+    let rawCaptureRotation = call.getDouble("captureRotation") ?? 0.0
+    let rawCaptureMirror = call.getBool("captureMirror") ?? false
+    let rawExp = rawObj.map { trouvailleJsDouble($0, "exposure", default: 0.0) } ?? 0.0
+    let rawHi = rawObj.map { trouvailleJsDouble($0, "highlights", default: 0.0) } ?? 0.0
+    let rawSh = rawObj.map { trouvailleJsDouble($0, "shadows", default: 0.0) } ?? 0.0
+    let rawNoise = rawObj.map { trouvailleJsDouble($0, "noise", default: 0.0) } ?? 0.0
+    let hasNonNeutralRaw = rawObj != nil && (abs(rawExp) > 0.001 || rawHi > 0.5 || rawSh > 0.5 || rawNoise > 0.5)
 
     processingQueue.async { [weak self] in
       guard let self else {
@@ -5390,6 +5545,14 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         call.reject("Source master photo file not found", "SOURCE_NOT_FOUND")
         return
       }
+      let resolvedRawURL: URL? = {
+        guard hasNonNeutralRaw,
+              let uri = rawFileUri,
+              !uri.isEmpty,
+              let url = trouvailleResolveLocalFileURL(uri),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+      }()
 
       let srcInfo: (width: Int, height: Int, format: String, ext: String, properties: [String: Any]?, hasGainMap: Bool)
       if let imgSrc = CGImageSourceCreateWithURL(masterURL as CFURL, nil) {
@@ -5408,7 +5571,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       let formatMatchesSource = (requestedFormat == srcInfo.format)
 
       // Fast-Path A1: Pure Original bit-for-bit pass-through (ZERO re-encode, 100% native iPhone Camera.app parity!)
-      if isOriginalPassThrough && !hasNonIdentityCrop && !hasRotation && !mirror && !hasDateStamp && formatMatchesSource && withinMaxEdge && gainMapScale >= 0.999 {
+      if isOriginalPassThrough && resolvedRawURL == nil && !hasNonIdentityCrop && !hasRotation && !mirror && !hasDateStamp && formatMatchesSource && withinMaxEdge && gainMapScale >= 0.999 {
         let byteSize = (try? FileManager.default.attributesOfItem(atPath: masterURL.path)[.size] as? NSNumber)?.intValue ?? 0
         if saveToLibrary {
           Self.requestPhotosAddAuthorization { granted in
@@ -5461,17 +5624,34 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       }
 
       // Decode full-res SDR Display P3 base explicitly (never auto-expand HDR into SDR film pipeline).
-      var decodeOpts: [CIImageOption: Any] = [.applyOrientationProperty: true]
-      if #available(iOS 17.0, *) {
-        decodeOpts[.expandToHDR] = false
-      }
-      guard let decodedBase = CIImage(contentsOf: masterURL, options: decodeOpts) else {
-        call.reject("Could not decode source master photo", "DECODE_FAILED")
-        return
-      }
+      let decodedBase: CIImage
       var gainMap: CIImage?
-      if #available(iOS 17.0, *), gainMapScale > 0.001 {
-        gainMap = CIImage(contentsOf: masterURL, options: [.applyOrientationProperty: true, .auxiliaryHDRGainMap: true])
+      if let rawURL = resolvedRawURL,
+         let rawDecoded = Self.decodeRawWithDevelop(
+           rawURL: rawURL,
+           exposure: rawExp,
+           highlights: rawHi,
+           shadows: rawSh,
+           noise: rawNoise,
+           captureCrop: rawCaptureCrop,
+           captureRotation: rawCaptureRotation,
+           captureMirror: rawCaptureMirror
+         ) {
+        decodedBase = rawDecoded
+        gainMap = nil
+      } else {
+        var decodeOpts: [CIImageOption: Any] = [.applyOrientationProperty: true]
+        if #available(iOS 17.0, *) {
+          decodeOpts[.expandToHDR] = false
+        }
+        guard let masterDecoded = CIImage(contentsOf: masterURL, options: decodeOpts) else {
+          call.reject("Could not decode source master photo", "DECODE_FAILED")
+          return
+        }
+        decodedBase = masterDecoded
+        if #available(iOS 17.0, *), gainMapScale > 0.001 {
+          gainMap = CIImage(contentsOf: masterURL, options: [.applyOrientationProperty: true, .auxiliaryHDRGainMap: true])
+        }
       }
       var maskImg: CIImage?
       if let maskUri = maskFileUri,

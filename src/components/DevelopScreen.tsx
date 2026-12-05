@@ -24,13 +24,14 @@ import {
   formatFilmDateStamp,
   getEffectiveCropDimensions,
   getFilmCropRatio,
+  hasNonNeutralRawDevelop,
   isFullCropRect,
   loadExportSourceImage,
   loadSubjectMaskImage,
   renderFilmFrameToCanvas,
   renderPhotoForExport,
 } from "@/lib/filmEngine";
-import { isNativeIosCameraSupported, saveRawToLibrary, TrouvailleCamera } from "@/lib/nativeCamera";
+import { isNativeIosCameraSupported, renderRawDevelop, saveRawToLibrary, TrouvailleCamera } from "@/lib/nativeCamera";
 import { exportBeforeAfterWipeVideo } from "@/lib/beforeAfterExport";
 import { getPhotoMasterFileUri } from "@/lib/rollStorage";
 import { FREE_PHOTO_MAX_EDGE, type ProPaywallContext } from "@/lib/proCatalog";
@@ -54,7 +55,7 @@ import { InteractiveCropStage } from "./InteractiveCropStage";
 import { RecipeCardSheet } from "./RecipeCardSheet";
 import "./DevelopSpatial.css";
 
-const toolGroups = ["Light", "Color", "Effects"] as const;
+const toolGroups = ["Light", "Color", "Effects", "RAW"] as const;
 type ToolGroup = (typeof toolGroups)[number];
 
 const tools = [
@@ -156,6 +157,7 @@ export function DevelopScreen({
   const [hslBand, setHslBand] = useState<HslBandId>("red");
   const [hslChannel, setHslChannel] = useState<"hue" | "sat" | "lum">("sat");
   const [customStampDate, setCustomStampDate] = useState<string>();
+  const [rawPreviewSrc, setRawPreviewSrc] = useState<string>();
   const [autoAnalyzing, setAutoAnalyzing] = useState(false);
   const [past, setPast] = useState<RecipeValues[]>([]);
   const [future, setFuture] = useState<RecipeValues[]>([]);
@@ -176,6 +178,7 @@ export function DevelopScreen({
       setSplitCompare(false);
       setSplitPos(0.5);
       setCustomStampDate(undefined);
+      setRawPreviewSrc(undefined);
       setVideoPlaying(true);
       setVideoTime(photo.videoMeta?.trimStart ?? 0);
       setVideoDuration(photo.videoMeta?.durationSec ?? 0);
@@ -680,6 +683,14 @@ export function DevelopScreen({
         const res = await TrouvailleCamera.exportPhotoNative({
           sourceFileUri: masterUri,
           maskFileUri: photo.maskFileUri,
+          ...(photo.rawFileUri ? { rawFileUri: photo.rawFileUri } : {}),
+          ...(photo.rawCaptureGeometry?.crop ? { captureCrop: photo.rawCaptureGeometry.crop } : {}),
+          ...(photo.rawCaptureGeometry
+            ? {
+                captureRotation: photo.rawCaptureGeometry.rotation,
+                captureMirror: photo.rawCaptureGeometry.mirror,
+              }
+            : {}),
           saveToLibrary: true,
           format: exportFormat,
           maxEdge: quality === "high" ? 0 : FREE_PHOTO_MAX_EDGE,
@@ -817,6 +828,14 @@ export function DevelopScreen({
         const res = await TrouvailleCamera.exportPhotoNative({
           sourceFileUri: masterUri,
           maskFileUri: photo.maskFileUri,
+          ...(photo.rawFileUri ? { rawFileUri: photo.rawFileUri } : {}),
+          ...(photo.rawCaptureGeometry?.crop ? { captureCrop: photo.rawCaptureGeometry.crop } : {}),
+          ...(photo.rawCaptureGeometry
+            ? {
+                captureRotation: photo.rawCaptureGeometry.rotation,
+                captureMirror: photo.rawCaptureGeometry.mirror,
+              }
+            : {}),
           saveToLibrary: false,
           format: exportFormat,
           maxEdge: quality === "high" ? 0 : FREE_PHOTO_MAX_EDGE,
@@ -957,6 +976,93 @@ export function DevelopScreen({
   const hasActiveOptics = Boolean(recipe.optics?.leak || recipe.optics?.flare || recipe.optics?.lens);
   const hasActiveSplit = hasActiveSplitTone(recipe.splitTone);
   const hasActiveHslVal = hasActiveHsl(recipe.hsl);
+  const canRawDevelop = !isVideo && Boolean(photo.rawFileUri);
+  const visibleToolGroups = canRawDevelop ? toolGroups : (["Light", "Color", "Effects"] as const);
+  const hasActiveRaw = hasNonNeutralRawDevelop(recipe.raw);
+  const rawExposure = recipe.raw?.exposure ?? 0;
+  const rawHighlights = recipe.raw?.highlights ?? 0;
+  const rawShadows = recipe.raw?.shadows ?? 0;
+  const rawNoise = recipe.raw?.noise ?? 0;
+  const rawKey = hasActiveRaw
+    ? `${rawExposure.toFixed(2)}|${Math.round(rawHighlights)}|${Math.round(rawShadows)}|${Math.round(rawNoise)}`
+    : "";
+
+  useEffect(() => {
+    if (!canRawDevelop && toolGroup === "RAW") {
+      setToolGroup("Light");
+    }
+  }, [canRawDevelop, toolGroup]);
+
+  useEffect(() => {
+    if (!canRawDevelop || !rawKey || !photo.rawFileUri) {
+      setRawPreviewSrc(undefined);
+      return;
+    }
+    if (!isNativeIosCameraSupported()) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void renderRawDevelop({
+        rawFileUri: photo.rawFileUri!,
+        exposure: rawExposure,
+        highlights: rawHighlights,
+        shadows: rawShadows,
+        noise: rawNoise,
+        captureCrop: photo.rawCaptureGeometry?.crop,
+        captureRotation: photo.rawCaptureGeometry?.rotation ?? 0,
+        captureMirror: photo.rawCaptureGeometry?.mirror ?? false,
+        maxEdge: 1440,
+        outputName: photo.id,
+      })
+        .then((res) => {
+          if (!cancelled && res.webPath) {
+            setRawPreviewSrc(res.webPath);
+          }
+        })
+        .catch(() => {
+          // Keep existing preview if native RAW develop render fails.
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    canRawDevelop,
+    photo.id,
+    photo.rawFileUri,
+    photo.rawCaptureGeometry,
+    rawExposure,
+    rawHighlights,
+    rawKey,
+    rawNoise,
+    rawShadows,
+  ]);
+
+  const updateRawDevelop = (patch: Partial<NonNullable<RecipeValues["raw"]>>) => {
+    const nextRaw = {
+      exposure: 0,
+      highlights: 0,
+      shadows: 0,
+      noise: 0,
+      ...recipe.raw,
+      ...patch,
+    };
+    commitRecipe(
+      {
+        ...recipe,
+        engineVersion: 3,
+        raw: hasNonNeutralRawDevelop(nextRaw) ? nextRaw : undefined,
+      },
+      true,
+    );
+  };
+
+  const resetRawDevelop = () => {
+    const next: RecipeValues = { ...recipe };
+    delete next.raw;
+    setRawPreviewSrc(undefined);
+    commitRecipe(next);
+  };
   const hasDateStamp = Boolean(recipe.dateStamp);
   const isV3Tool = (id: ToolId) =>
     id === "temp" || id === "tint" || id === "contrast" || id === "highlights"
@@ -1006,6 +1112,7 @@ export function DevelopScreen({
     hasActiveOptics ||
     hasActiveSplit ||
     hasActiveHslVal ||
+    hasActiveRaw ||
     visibleTools.some((item) => getToolValue(item.id) !== getToolDefault(item.id));
   const updateSplitTone = (patch: Partial<NonNullable<RecipeValues["splitTone"]>>) => {
     const nextSplit = {
@@ -1096,6 +1203,7 @@ export function DevelopScreen({
     datePosition: recipe.datePosition,
     crop: recipe.crop,
     flashFired: recipe.flashFired,
+    ...(recipe.raw ? { raw: recipe.raw } : {}),
     autoTone: recipe.autoTone,
     ...(recipe.autoToneEnabled !== undefined ? { autoToneEnabled: recipe.autoToneEnabled } : {}),
     opticsSeed: recipe.opticsSeed ?? getOpticsSeed(photo.id),
@@ -1360,7 +1468,7 @@ export function DevelopScreen({
         ) : (
           <>
             <FilmCanvas
-              sourceUrl={photo.originalDataUrl}
+              sourceUrl={rawPreviewSrc ?? photo.originalDataUrl}
               subjectMaskUrl={photo.subjectMaskDataUrl}
               createdAt={effectiveStampDate}
               recipe={recipe}
@@ -1840,11 +1948,13 @@ export function DevelopScreen({
           <div className="liquid-glass editor-panel develop-unified-tray">
             <div className="develop-value">
               <label htmlFor="develop-adjustment">
-                {colorPanel === "split"
-                  ? `Split Tone · ${splitZone === "shadow" ? "Shadows" : "Highlights"}`
-                  : colorPanel === "hsl"
-                    ? `Color Mix · ${activeHslSpec.label}`
-                    : label}
+                {toolGroup === "RAW"
+                  ? "RAW Develop"
+                  : colorPanel === "split"
+                    ? `Split Tone · ${splitZone === "shadow" ? "Shadows" : "Highlights"}`
+                    : colorPanel === "hsl"
+                      ? `Color Mix · ${activeHslSpec.label}`
+                      : label}
               </label>
               <div className="develop-value-meta">
                 <div className="develop-history-btns" role="group" aria-label="Edit history">
@@ -1892,7 +2002,23 @@ export function DevelopScreen({
                     </button>
                   )}
                 </div>
-                {colorPanel === "split" ? (
+                {toolGroup === "RAW" ? (
+                  hasActiveRaw ? (
+                    <button
+                      type="button"
+                      aria-label="Reset RAW Develop"
+                      className="develop-reset-btn"
+                      onClick={() => {
+                        setOriginal(false);
+                        resetRawDevelop();
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      <RotateCcw size={12} />
+                      <span>Reset</span>
+                    </button>
+                  ) : null
+                ) : colorPanel === "split" ? (
                   hasActiveSplit ? (
                     <button
                       type="button"
@@ -1950,16 +2076,127 @@ export function DevelopScreen({
                   </button>
                 ) : null}
                 <output htmlFor="develop-adjustment">
-                  {colorPanel === "split"
-                    ? `${Math.round(activeSplitAmount)}%`
-                    : colorPanel === "hsl"
-                      ? (activeHslValue > 0 ? `+${activeHslValue}` : String(activeHslValue))
-                      : formatToolValue(activeToolSpec, currentToolValue)}
+                  {toolGroup === "RAW"
+                    ? `${rawExposure >= 0 ? "+" : ""}${rawExposure.toFixed(1)} EV`
+                    : colorPanel === "split"
+                      ? `${Math.round(activeSplitAmount)}%`
+                      : colorPanel === "hsl"
+                        ? (activeHslValue > 0 ? `+${activeHslValue}` : String(activeHslValue))
+                        : formatToolValue(activeToolSpec, currentToolValue)}
                 </output>
               </div>
             </div>
 
-            {colorPanel === "split" ? (
+            {toolGroup === "RAW" && canRawDevelop ? (
+              <div className="develop-grade-panel" role="group" aria-label="RAW Develop controls">
+                <div className="develop-grade-sliders">
+                  <div className="develop-ticks">
+                    <div className="develop-value">
+                      <label htmlFor="develop-raw-exposure">Exposure</label>
+                      <output htmlFor="develop-raw-exposure">{`${rawExposure >= 0 ? "+" : ""}${rawExposure.toFixed(1)} EV`}</output>
+                    </div>
+                    <input
+                      id="develop-raw-exposure"
+                      aria-label="RAW Exposure"
+                      className="develop-range"
+                      type="range"
+                      min="-2"
+                      max="2"
+                      step="0.1"
+                      value={rawExposure}
+                      onDoubleClick={() => {
+                        setOriginal(false);
+                        updateRawDevelop({ exposure: 0 });
+                        void triggerSelectionHaptic();
+                      }}
+                      onChange={(event) => {
+                        const val = Math.round(Number(event.target.value) * 10) / 10;
+                        setOriginal(false);
+                        updateRawDevelop({ exposure: val });
+                      }}
+                    />
+                  </div>
+                  <div className="develop-ticks">
+                    <div className="develop-value">
+                      <label htmlFor="develop-raw-highlights">Highlights</label>
+                      <output htmlFor="develop-raw-highlights">{Math.round(rawHighlights)}</output>
+                    </div>
+                    <input
+                      id="develop-raw-highlights"
+                      aria-label="RAW Highlights"
+                      className="develop-range"
+                      type="range"
+                      min="0"
+                      max="100"
+                      step="1"
+                      value={Math.round(rawHighlights)}
+                      onDoubleClick={() => {
+                        setOriginal(false);
+                        updateRawDevelop({ highlights: 0 });
+                        void triggerSelectionHaptic();
+                      }}
+                      onChange={(event) => {
+                        const val = Number(event.target.value);
+                        setOriginal(false);
+                        updateRawDevelop({ highlights: val });
+                      }}
+                    />
+                  </div>
+                  <div className="develop-ticks">
+                    <div className="develop-value">
+                      <label htmlFor="develop-raw-shadows">Shadows</label>
+                      <output htmlFor="develop-raw-shadows">{Math.round(rawShadows)}</output>
+                    </div>
+                    <input
+                      id="develop-raw-shadows"
+                      aria-label="RAW Shadows"
+                      className="develop-range"
+                      type="range"
+                      min="0"
+                      max="100"
+                      step="1"
+                      value={Math.round(rawShadows)}
+                      onDoubleClick={() => {
+                        setOriginal(false);
+                        updateRawDevelop({ shadows: 0 });
+                        void triggerSelectionHaptic();
+                      }}
+                      onChange={(event) => {
+                        const val = Number(event.target.value);
+                        setOriginal(false);
+                        updateRawDevelop({ shadows: val });
+                      }}
+                    />
+                  </div>
+                  <div className="develop-ticks">
+                    <div className="develop-value">
+                      <label htmlFor="develop-raw-noise">Noise</label>
+                      <output htmlFor="develop-raw-noise">{Math.round(rawNoise)}</output>
+                    </div>
+                    <input
+                      id="develop-raw-noise"
+                      aria-label="RAW Noise"
+                      className="develop-range"
+                      type="range"
+                      min="0"
+                      max="100"
+                      step="1"
+                      value={Math.round(rawNoise)}
+                      onDoubleClick={() => {
+                        setOriginal(false);
+                        updateRawDevelop({ noise: 0 });
+                        void triggerSelectionHaptic();
+                      }}
+                      onChange={(event) => {
+                        const val = Number(event.target.value);
+                        setOriginal(false);
+                        updateRawDevelop({ noise: val });
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : colorPanel === "split" ? (
               <div className="develop-grade-panel">
                 <div className="develop-grade-row">
                   <div className="develop-grade-tabs" role="group" aria-label="Split tone zone">
@@ -2212,12 +2449,13 @@ export function DevelopScreen({
             </div>
 
             <div className="develop-group-tabs" role="group" aria-label="Adjustment groups">
-              {toolGroups.map((group) => {
+              {visibleToolGroups.map((group) => {
                 const groupTools = visibleTools.filter((item) => item.group === group);
                 const hasModified =
                   groupTools.some((item) => getToolValue(item.id) !== getToolDefault(item.id)) ||
                   (group === "Color" && (hasActiveSplit || hasActiveHslVal)) ||
-                  (group === "Effects" && hasActiveOptics);
+                  (group === "Effects" && hasActiveOptics) ||
+                  (group === "RAW" && hasActiveRaw);
                 return (
                   <button
                     key={group}

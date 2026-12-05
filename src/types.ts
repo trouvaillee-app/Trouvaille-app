@@ -277,6 +277,12 @@ export interface RecipeValues extends DateStampSettings {
   skinFinish?: number; // 0..100 subtle edge-preserving skin smoothing when subject mask is present
   splitTone?: SplitToneValues;
   hsl?: Partial<Record<HslBandId, HslBandAdjustment>>;
+  raw?: {
+    exposure: number; // -2.0..+2.0 EV (0 neutral)
+    highlights: number; // 0..100 highlight recovery
+    shadows: number; // 0..100 shadow lift
+    noise: number; // 0..100 luminance/chroma NR
+  };
   flashFired?: boolean;
   autoTone?: AutoTone;
   /** Non-destructive toggle for Smart Scene-Aware Light (defaults to true when autoTone is present). */
