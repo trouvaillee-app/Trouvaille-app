@@ -7863,45 +7863,76 @@ class TrouvailleVideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
         try? FileManager.default.removeItem(at: tempVideoURL)
       }
 
-      // Configure AVAssetReader
-      let reader: AVAssetReader
-      do {
-        reader = try AVAssetReader(asset: srcAsset)
-        reader.timeRange = timeRange
-      } catch {
-        call.reject(error.localizedDescription, "READER_INIT_FAILED")
-        return
+      // 10-bit reader with BGRA fallback
+      let buildReader: (OSType) throws -> (AVAssetReader, AVAssetReaderTrackOutput, AVAssetReaderTrackOutput?)? = { pixelFmt in
+        let r = try AVAssetReader(asset: srcAsset)
+        r.timeRange = timeRange
+        let vSettings: [String: Any] = [
+          kCVPixelBufferPixelFormatTypeKey as String: pixelFmt,
+          kCVPixelBufferMetalCompatibilityKey as String: true,
+        ]
+        let vOut = AVAssetReaderTrackOutput(track: srcVideoTrack, outputSettings: vSettings)
+        vOut.alwaysCopiesSampleData = false
+        guard r.canAdd(vOut) else { return nil }
+        r.add(vOut)
+
+        var aOutOpt: AVAssetReaderTrackOutput?
+        if useDirectSinglePassAudio, let srcAudioTrack = srcAsset.tracks(withMediaType: .audio).first {
+          let pcmSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: 48_000,
+            AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+          ]
+          let aOut = AVAssetReaderTrackOutput(track: srcAudioTrack, outputSettings: pcmSettings)
+          aOut.alwaysCopiesSampleData = false
+          if r.canAdd(aOut) {
+            r.add(aOut)
+            aOutOpt = aOut
+          }
+        }
+        return (r, vOut, aOutOpt)
       }
 
-      let videoReadSettings: [String: Any] = [
-        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-        kCVPixelBufferMetalCompatibilityKey as String: true,
-      ]
-      let videoReaderOutput = AVAssetReaderTrackOutput(track: srcVideoTrack, outputSettings: videoReadSettings)
-      videoReaderOutput.alwaysCopiesSampleData = false
-      guard reader.canAdd(videoReaderOutput) else {
+      var activeReaderOpt: AVAssetReader?
+      var activeVideoOutOpt: AVAssetReaderTrackOutput?
+      var audioReaderOutput: AVAssetReaderTrackOutput?
+      var firstVideoSample: CMSampleBuffer?
+
+      if let halfTuple = try? buildReader(kCVPixelFormatType_64RGBAHalf),
+         halfTuple.0.startReading(),
+         let firstSample = halfTuple.1.copyNextSampleBuffer() {
+        activeReaderOpt = halfTuple.0
+        activeVideoOutOpt = halfTuple.1
+        audioReaderOutput = halfTuple.2
+        firstVideoSample = firstSample
+      } else {
+        do {
+          guard let bgraTuple = try buildReader(kCVPixelFormatType_32BGRA) else {
+            call.reject("READER_VIDEO_UNSUPPORTED")
+            return
+          }
+          guard bgraTuple.0.startReading() else {
+            bgraTuple.0.cancelReading()
+            call.reject(bgraTuple.0.error?.localizedDescription ?? "READER_START_FAILED")
+            return
+          }
+          activeReaderOpt = bgraTuple.0
+          activeVideoOutOpt = bgraTuple.1
+          audioReaderOutput = bgraTuple.2
+          firstVideoSample = bgraTuple.1.copyNextSampleBuffer()
+        } catch {
+          call.reject(error.localizedDescription, "READER_INIT_FAILED")
+          return
+        }
+      }
+
+      guard let reader = activeReaderOpt, let videoReaderOutput = activeVideoOutOpt else {
         call.reject("READER_VIDEO_UNSUPPORTED")
         return
-      }
-      reader.add(videoReaderOutput)
-
-      var audioReaderOutput: AVAssetReaderTrackOutput?
-      if useDirectSinglePassAudio, let srcAudioTrack = srcAsset.tracks(withMediaType: .audio).first {
-        let pcmSettings: [String: Any] = [
-          AVFormatIDKey: kAudioFormatLinearPCM,
-          AVSampleRateKey: 48_000,
-          AVNumberOfChannelsKey: 2,
-          AVLinearPCMBitDepthKey: 16,
-          AVLinearPCMIsFloatKey: false,
-          AVLinearPCMIsBigEndianKey: false,
-          AVLinearPCMIsNonInterleaved: false,
-        ]
-        let aOut = AVAssetReaderTrackOutput(track: srcAudioTrack, outputSettings: pcmSettings)
-        aOut.alwaysCopiesSampleData = false
-        if reader.canAdd(aOut) {
-          reader.add(aOut)
-          audioReaderOutput = aOut
-        }
       }
 
       // Configure AVAssetWriter (10-bit HEVC Display P3 primary, H.264 automatic fallback)
@@ -8007,11 +8038,11 @@ class TrouvailleVideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
         }
       }
 
-      guard reader.startReading(), writer.startWriting() else {
+      guard writer.startWriting() else {
         reader.cancelReading()
         writer.cancelWriting()
         try? FileManager.default.removeItem(at: tempVideoURL)
-        call.reject(reader.error?.localizedDescription ?? writer.error?.localizedDescription ?? "EXPORT_START_FAILED")
+        call.reject(writer.error?.localizedDescription ?? "EXPORT_START_FAILED")
         return
       }
       writer.startSession(atSourceTime: .zero)
@@ -8020,7 +8051,7 @@ class TrouvailleVideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
       var uprightPool: CVPixelBufferPool?
       if needsOrientationNormalize {
         let pAttrs: [String: Any] = [
-          kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+          kCVPixelBufferPixelFormatTypeKey as String: usesHalfFloat ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA,
           kCVPixelBufferWidthKey as String: displayW,
           kCVPixelBufferHeightKey as String: displayH,
           kCVPixelBufferMetalCompatibilityKey as String: true,
@@ -8109,7 +8140,14 @@ class TrouvailleVideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
             abortPump(writer.error?.localizedDescription ?? "WRITER_FAILED")
             return
           }
-          guard let sample = videoReaderOutput.copyNextSampleBuffer() else {
+          let sampleOpt: CMSampleBuffer?
+          if let prefetched = firstVideoSample {
+            sampleOpt = prefetched
+            firstVideoSample = nil
+          } else {
+            sampleOpt = videoReaderOutput.copyNextSampleBuffer()
+          }
+          guard let sample = sampleOpt else {
             finishVideo()
             return
           }
@@ -8165,13 +8203,15 @@ class TrouvailleVideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
               finishB: SIMD4<Float>(0.0, 1.0, 0.0, 0.0)
             )
 
+            let exportSrcMTLFormat: MTLPixelFormat =
+              CVPixelBufferGetPixelFormatType(inputPB) == kCVPixelFormatType_64RGBAHalf ? .rgba16Float : .bgra8Unorm
             if pipeline.encode(
               sourcePixelBuffer: inputPB,
               destinationTexture: dstWrap.texture,
               lutTexture: lutPair?.texture,
               uniforms: uniforms,
               commandBuffer: cb,
-              sourcePixelFormat: .bgra8Unorm
+              sourcePixelFormat: exportSrcMTLFormat
             ) {
               let keepDst = dstWrap.cvTexture
               cb.addCompletedHandler { _ in _ = keepDst }

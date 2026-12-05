@@ -20,3 +20,11 @@ describe("Phase 3-C: 10-bit camera source in Video Mode", () => {
     expect(swiftPluginSrc).toContain("let isHalf = (pixelFmt == kCVPixelFormatType_64RGBAHalf)");
   });
 });
+
+describe("Phase 3-D: Develop native graded video export 10-bit reader", () => {
+  it("tries 64RGBAHalf reader with BGRA fallback and dynamic sourcePixelFormat", () => {
+    expect(swiftPluginSrc).toContain("// 10-bit reader with BGRA fallback");
+    expect(swiftPluginSrc).toContain("buildReader(kCVPixelFormatType_64RGBAHalf)");
+    expect(swiftPluginSrc).toContain("sourcePixelFormat: exportSrcMTLFormat");
+  });
+});
