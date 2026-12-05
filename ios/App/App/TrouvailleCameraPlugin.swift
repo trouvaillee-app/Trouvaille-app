@@ -21,6 +21,21 @@ import VideoToolbox
 import Vision
 import WebKit
 
+@inline(__always)
+private func trouvailleHalfToFloat(_ h: UInt16) -> Float {
+  let sign = UInt32(h & 0x8000) << 16
+  let exp = UInt32(h >> 10) & 0x1F
+  let mant = UInt32(h & 0x03FF)
+  if exp == 0 {
+    if mant == 0 { return Float(bitPattern: sign) }
+    return (sign != 0 ? -1.0 : 1.0) * Float(mant) * (1.0 / 16777216.0)
+  }
+  if exp == 31 {
+    return Float(bitPattern: sign | 0x7F800000 | (mant << 13))
+  }
+  return Float(bitPattern: sign | ((exp + 112) << 23) | (mant << 13))
+}
+
 // MARK: - Metal Preview Layer View
 
 final class MetalPreviewView: UIView {
@@ -197,8 +212,10 @@ private final class TrouvailleSmartLightAnalyzer {
 
     let pixelFmt = CVPixelBufferGetPixelFormatType(pixelBuffer)
     let isBGRA = (!isPlanar && pixelFmt == kCVPixelFormatType_32BGRA)
+    let isRGBAHalf = (!isPlanar && pixelFmt == kCVPixelFormatType_64RGBAHalf)
     if isBGRA && bytesPerRow < width * 4 { return }
-    if !isBGRA && bytesPerRow < width { return }
+    if isRGBAHalf && bytesPerRow < width * 8 { return }
+    if !isBGRA && !isRGBAHalf && bytesPerRow < width { return }
 
     for i in 0..<Self.histBins {
       globalHist[i] = 0
@@ -226,6 +243,19 @@ private final class TrouvailleSmartLightAnalyzer {
           let linR = srgbToLinLUT[r]
           let linG = srgbToLinLUT[g]
           let linB = srgbToLinLUT[b]
+          linL = 0.2126 * linR + 0.7152 * linG + 0.0722 * linB
+          maxLin = max(linR, max(linG, linB))
+        } else if isRGBAHalf {
+          let o = rowOffset + px * 8
+          let rH = UInt16(bytes[o]) | (UInt16(bytes[o + 1]) << 8)
+          let gH = UInt16(bytes[o + 2]) | (UInt16(bytes[o + 3]) << 8)
+          let bH = UInt16(bytes[o + 4]) | (UInt16(bytes[o + 5]) << 8)
+          let rIdx = min(255, max(0, Int((trouvailleHalfToFloat(rH) * 255.0) + 0.5)))
+          let gIdx = min(255, max(0, Int((trouvailleHalfToFloat(gH) * 255.0) + 0.5)))
+          let bIdx = min(255, max(0, Int((trouvailleHalfToFloat(bH) * 255.0) + 0.5)))
+          let linR = srgbToLinLUT[rIdx]
+          let linG = srgbToLinLUT[gIdx]
+          let linB = srgbToLinLUT[bIdx]
           linL = 0.2126 * linR + 0.7152 * linG + 0.0722 * linB
           maxLin = max(linR, max(linG, linB))
         } else {
@@ -1717,6 +1747,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var videoModeRequestedFps: Int = 24
   private var videoModeAutoMotion180 = false
   private var recordingLockedWhiteBalance = false
+  // 10-bit Video Mode YCbCr -> 64RGBAHalf transfer resources (owned on videoDataQueue)
+  private var vtTransferSession: VTPixelTransferSession?
+  private var videoHalfPool: CVPixelBufferPool?
+  private var videoHalfPoolWidth = 0
+  private var videoHalfPoolHeight = 0
 
   // Native video recording state (writer properties owned exclusively on writerQueue)
   private let recordingStateLock = NSLock()
@@ -2240,7 +2275,15 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.sharedExposureBias = 0.0
       self.cameraStateLock.unlock()
       self.videoDataQueue.async { [weak self] in
-        self?.smartLightAnalyzer.reset()
+        guard let self else { return }
+        self.smartLightAnalyzer.reset()
+        if let s = self.vtTransferSession {
+          VTPixelTransferSessionInvalidate(s)
+          self.vtTransferSession = nil
+        }
+        self.videoHalfPool = nil
+        self.videoHalfPoolWidth = 0
+        self.videoHalfPoolHeight = 0
       }
       CameraFrameBufferStore.shared.resetFrames()
       DispatchQueue.main.async {
@@ -2982,14 +3025,17 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   }
 
   private func emitHistogramSample(from pixelBuffer: CVPixelBuffer) {
-    guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA else { return }
+    let pixelFmt = CVPixelBufferGetPixelFormatType(pixelBuffer)
+    let isHalf = (pixelFmt == kCVPixelFormatType_64RGBAHalf)
+    guard pixelFmt == kCVPixelFormatType_32BGRA || isHalf else { return }
     CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
     guard let baseAddr = CVPixelBufferGetBaseAddress(pixelBuffer) else { return }
     let width = CVPixelBufferGetWidth(pixelBuffer)
     let height = CVPixelBufferGetHeight(pixelBuffer)
     let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
-    guard width >= 8, height >= 8, bytesPerRow >= width * 4 else { return }
+    let minStride = width * (isHalf ? 8 : 4)
+    guard width >= 8, height >= 8, bytesPerRow >= minStride else { return }
 
     let ptr = baseAddr.assumingMemoryBound(to: UInt8.self)
     var bins = [Int](repeating: 0, count: 64)
@@ -3002,10 +3048,23 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       let rowOffset = y * bytesPerRow
       var x = 0
       while x < width {
-        let off = rowOffset + x * 4
-        let b = Double(ptr[off])
-        let g = Double(ptr[off + 1])
-        let r = Double(ptr[off + 2])
+        let r: Double
+        let g: Double
+        let b: Double
+        if isHalf {
+          let off = rowOffset + x * 8
+          let rH = UInt16(ptr[off]) | (UInt16(ptr[off + 1]) << 8)
+          let gH = UInt16(ptr[off + 2]) | (UInt16(ptr[off + 3]) << 8)
+          let bH = UInt16(ptr[off + 4]) | (UInt16(ptr[off + 5]) << 8)
+          r = Double(max(0.0, min(1.0, trouvailleHalfToFloat(rH)))) * 255.0
+          g = Double(max(0.0, min(1.0, trouvailleHalfToFloat(gH)))) * 255.0
+          b = Double(max(0.0, min(1.0, trouvailleHalfToFloat(bH)))) * 255.0
+        } else {
+          let off = rowOffset + x * 4
+          b = Double(ptr[off])
+          g = Double(ptr[off + 1])
+          r = Double(ptr[off + 2])
+        }
         let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
         let binIdx = max(0, min(63, Int(luma * (64.0 / 256.0))))
         bins[binIdx] += 1
@@ -3826,6 +3885,51 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
   // MARK: - Live Video / Audio Sample Buffer Delegate (Dedicated videoDataQueue & audioQueue)
 
+  private func convertVideoPixelBufferToHalfIfNeeded(_ pb: CVPixelBuffer) -> CVPixelBuffer {
+    let fmt = CVPixelBufferGetPixelFormatType(pb)
+    guard fmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+      || fmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange else {
+      return pb
+    }
+    let w = CVPixelBufferGetWidth(pb)
+    let h = CVPixelBufferGetHeight(pb)
+    guard w > 1, h > 1 else { return pb }
+    if videoHalfPool == nil || videoHalfPoolWidth != w || videoHalfPoolHeight != h {
+      videoHalfPool = nil
+      let attrs: [String: Any] = [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_64RGBAHalf,
+        kCVPixelBufferWidthKey as String: w,
+        kCVPixelBufferHeightKey as String: h,
+        kCVPixelBufferMetalCompatibilityKey as String: true,
+        kCVPixelBufferIOSurfacePropertiesKey as String: [:],
+      ]
+      CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attrs as CFDictionary, &videoHalfPool)
+      videoHalfPoolWidth = w
+      videoHalfPoolHeight = h
+    }
+    guard let pool = videoHalfPool else { return pb }
+    var dstOpt: CVPixelBuffer?
+    guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &dstOpt) == kCVReturnSuccess,
+          let dstPB = dstOpt else {
+      return pb
+    }
+    if vtTransferSession == nil {
+      VTPixelTransferSessionCreate(allocator: kCFAllocatorDefault, pixelTransferSessionOut: &vtTransferSession)
+    }
+    var transferred = false
+    if let vt = vtTransferSession, VTPixelTransferSessionTransferImage(vt, from: pb, to: dstPB) == noErr {
+      transferred = true
+    }
+    if !transferred {
+      let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
+        ?? CGColorSpace(name: CGColorSpace.sRGB)
+        ?? CGColorSpaceCreateDeviceRGB()
+      ciContext.render(CIImage(cvPixelBuffer: pb), to: dstPB, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: p3Space)
+    }
+    CVBufferPropagateAttachments(pb, dstPB)
+    return dstPB
+  }
+
   func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
     if output is AVCaptureAudioDataOutput {
       recordingStateLock.lock()
@@ -3842,6 +3946,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       emitTelemetryIfDue(device: dev)
     }
 
+    let convertedPB = CMSampleBufferGetImageBuffer(sampleBuffer).map { convertVideoPixelBufferToHalfIfNeeded($0) }
+
     recordingStateLock.lock()
     let shouldWriteVideo = isRecordingActive && !videoFrameWriteInFlight
     if shouldWriteVideo {
@@ -3850,7 +3956,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     recordingStateLock.unlock()
 
     if shouldWriteVideo {
-      if let pb = CMSampleBufferGetImageBuffer(sampleBuffer) {
+      if let pb = convertedPB {
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         writerQueue.async { [weak self] in
           guard let self else { return }
@@ -3897,7 +4003,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     previewLock.unlock()
 
     if let layer, pixelSize.width > 1, pixelSize.height > 1 {
-      guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+      guard let pixelBuffer = convertedPB else { return }
       CameraFrameBufferStore.shared.updateLivePixelBuffer(pixelBuffer, mirror: mirror, zoom: zoom)
       if histogramEnabled {
         let nowHist = CACurrentMediaTime()
@@ -3953,13 +4059,15 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           finishB: SIMD4<Float>(0.0, 1.0, zebraEnabled ? Float(zebraThreshold) : 0.0, 0.0)
         )
 
+        let srcPreviewPixelFormat: MTLPixelFormat =
+          CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_64RGBAHalf ? .rgba16Float : .bgra8Unorm
         if pipeline.encode(
           sourcePixelBuffer: pixelBuffer,
           destinationTexture: drawable.texture,
           lutTexture: lutTex,
           uniforms: uniforms,
           commandBuffer: cb,
-          sourcePixelFormat: .bgra8Unorm
+          sourcePixelFormat: srcPreviewPixelFormat
         ) {
           cb.present(drawable)
           cb.commit()
@@ -3998,7 +4106,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     cameraStateLock.unlock()
     if elapsed < (1.0 / 30.0) { return }
 
-    guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+    guard let pixelBuffer = convertedPB else { return }
 
     var ciImage = CIImage(cvPixelBuffer: pixelBuffer)
     let w = ciImage.extent.width
@@ -6240,6 +6348,17 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     videoModeRequestedFps = fps
     videoModeAutoMotion180 = autoMotion180
 
+    // Request 10-bit 4:2:0 video output in Video Mode on iOS 16+ so HEVC Main10 gets true >8-bit source gradation.
+    if #available(iOS 16.0, *), let vOut = videoOutput {
+      let tenBitFmt = kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
+      if vOut.availableVideoPixelFormatTypes.contains(tenBitFmt) {
+        let curFmt = (vOut.videoSettings?[kCVPixelBufferPixelFormatTypeKey as String] as? NSNumber)?.uint32Value
+        if curFmt != tenBitFmt {
+          vOut.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: tenBitFmt]
+        }
+      }
+    }
+
     // Pre-configure stabilization BEFORE tapping Record so framing never jumps mid-take.
     if let conn = videoOutput?.connection(with: .video), conn.isVideoStabilizationSupported {
       conn.preferredVideoStabilizationMode = .cinematic
@@ -6310,6 +6429,18 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     videoModePrepared = false
     videoModeAutoMotion180 = false
     detachAudioOnSessionQueue()
+
+    if let vOut = videoOutput {
+      let curFmt = (vOut.videoSettings?[kCVPixelBufferPixelFormatTypeKey as String] as? NSNumber)?.uint32Value
+      if curFmt != kCVPixelFormatType_32BGRA {
+        vOut.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+      }
+    }
+    videoDataQueue.async { [weak self] in
+      self?.videoHalfPool = nil
+      self?.videoHalfPoolWidth = 0
+      self?.videoHalfPoolHeight = 0
+    }
 
     if let conn = videoOutput?.connection(with: .video), conn.isVideoStabilizationSupported {
       conn.preferredVideoStabilizationMode = .off
@@ -6886,13 +7017,15 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           smartLight: smartLightAnalyzer.currentUniform(),
           finishB: SIMD4<Float>(0.0, 1.0, 0.0, 0.0)
         )
+        let recSrcPixelFormat: MTLPixelFormat =
+          CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_64RGBAHalf ? .rgba16Float : .bgra8Unorm
         if pipeline.encode(
           sourcePixelBuffer: pixelBuffer,
           destinationTexture: dstWrap.texture,
           lutTexture: lutTex,
           uniforms: uniforms,
           commandBuffer: cb,
-          sourcePixelFormat: .bgra8Unorm
+          sourcePixelFormat: recSrcPixelFormat
         ) {
           let keepDst = dstWrap.cvTexture
           cb.addCompletedHandler { _ in _ = keepDst }
