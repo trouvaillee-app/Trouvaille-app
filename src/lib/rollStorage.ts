@@ -1116,6 +1116,7 @@ function extractNativePhotoRefs(photo: RollPhotoItem): string[] {
   const safePhotoId = sanitizeNativePhotoId(photo.id);
   if (safePhotoId) {
     refs.push(`trouvaille-cam://media/photos/${safePhotoId}-rawdev.jpg`);
+    refs.push(`trouvaille-cam://media/photos/${safePhotoId}-export-rawdev.jpg`);
   }
   for (const uri of [photo.masterFileUri, photo.photoFileUri, photo.rawFileUri]) {
     if (!uri) continue;
@@ -1124,6 +1125,7 @@ function extractNativePhotoRefs(photo: RollPhotoItem): string[] {
     if (m?.[1]) {
       refs.push(`trouvaille-cam://media/photos/${m[1]}-preview.jpg`);
       refs.push(`trouvaille-cam://media/photos/${m[1]}-rawdev.jpg`);
+      refs.push(`trouvaille-cam://media/photos/${m[1]}-export-rawdev.jpg`);
     }
   }
   return refs;

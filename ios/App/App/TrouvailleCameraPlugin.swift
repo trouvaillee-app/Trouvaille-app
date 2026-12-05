@@ -5189,7 +5189,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let noise = call.getDouble("noise") ?? 0.0
     let captureRotation = call.getDouble("captureRotation") ?? 0.0
     let captureMirror = call.getBool("captureMirror") ?? false
-    let maxEdge = max(256, min(4096, call.getInt("maxEdge") ?? 1440))
+    let maxEdge = max(256, min(8192, call.getInt("maxEdge") ?? 1440))
     let rawOutputName = call.getString("outputName") ?? UUID().uuidString.lowercased()
     var captureCrop: CGRect?
     if let cropObj = call.getObject("captureCrop") {

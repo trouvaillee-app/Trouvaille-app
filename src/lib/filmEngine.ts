@@ -14,7 +14,7 @@ import { agxToneMapRGB, linearToSrgbChannel, srgbToLinearChannel } from "./shade
 import { applyOrganicFilmGrainCPU } from "./shaders/filmGrain";
 import { getCanvas2DContext, getFilmGL, type FilmGLContext } from "./shaders/glContext";
 import { encodeQuartzDateStamp, mapFlareIdToGpuMode, mapLeakIdToGpuMode, mapLensIdToGpuMode, renderV3WebGL, resolveV3EffectiveHalation, skinHueWeightCPU } from "./shaders/v3Pipeline";
-import { isNativeIosCameraSupported, resolveNativeFileSrc } from "./nativeCamera";
+import { isNativeIosCameraSupported, renderRawDevelop, resolveNativeFileSrc } from "./nativeCamera";
 
 const neutralStock: FilmStockSpec = {
   ...getFilmStock("aster-400"),
@@ -1270,11 +1270,60 @@ export function computeFallbackExportMaxEdge(
   return Math.floor(Math.max(w, h) * Math.sqrt(FALLBACK_EXPORT_MAX_PIXELS / pixels));
 }
 
-export async function loadExportSourceImage(photo: {
-  originalDataUrl: string;
-  masterFileUri?: string;
-  photoFileUri?: string;
-}): Promise<HTMLImageElement> {
+export async function resolveRawFallbackExportUrl(
+  photo: {
+    id?: string;
+    rawFileUri?: string;
+    rawCaptureGeometry?: {
+      crop?: { x: number; y: number; width: number; height: number };
+      rotation: number;
+      mirror: boolean;
+    };
+    recipe: RecipeValues;
+  },
+  maxEdge: number,
+): Promise<string | undefined> {
+  if (!photo.rawFileUri || !hasNonNeutralRawDevelop(photo.recipe.raw) || !isNativeIosCameraSupported()) {
+    return undefined;
+  }
+  try {
+    const res = await renderRawDevelop({
+      rawFileUri: photo.rawFileUri,
+      exposure: photo.recipe.raw?.exposure ?? 0,
+      highlights: photo.recipe.raw?.highlights ?? 0,
+      shadows: photo.recipe.raw?.shadows ?? 0,
+      noise: photo.recipe.raw?.noise ?? 0,
+      captureCrop: photo.rawCaptureGeometry?.crop,
+      captureRotation: photo.rawCaptureGeometry?.rotation ?? 0,
+      captureMirror: photo.rawCaptureGeometry?.mirror ?? false,
+      maxEdge,
+      outputName: `${photo.id || "fallback"}-export`,
+    });
+    return res.webPath || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function loadExportSourceImage(
+  photo: {
+    originalDataUrl: string;
+    masterFileUri?: string;
+    photoFileUri?: string;
+  },
+  sourceOverrideUrl?: string,
+): Promise<HTMLImageElement> {
+  if (sourceOverrideUrl) {
+    try {
+      const overrideImg = new Image();
+      overrideImg.crossOrigin = "anonymous";
+      overrideImg.src = sourceOverrideUrl;
+      await overrideImg.decode();
+      return overrideImg;
+    } catch {
+      // Fall through to master/preview source if the RAW developed sidecar fails to decode.
+    }
+  }
   if (isNativeIosCameraSupported()) {
     const masterUri = photo.masterFileUri || photo.photoFileUri;
     if (masterUri) {
@@ -1300,9 +1349,16 @@ export async function loadExportSourceImage(photo: {
 
 export async function renderPhotoForExport(
   photo: {
+    id?: string;
     originalDataUrl: string;
     masterFileUri?: string;
     photoFileUri?: string;
+    rawFileUri?: string;
+    rawCaptureGeometry?: {
+      crop?: { x: number; y: number; width: number; height: number };
+      rotation: number;
+      mirror: boolean;
+    };
     subjectMaskDataUrl?: string;
     recipe: RecipeValues;
     createdAt: string;
@@ -1310,8 +1366,12 @@ export async function renderPhotoForExport(
   quality: "standard" | "high",
   format: "heic" | "jpeg" | "png" = "jpeg",
 ) {
+  const rawOverrideUrl = await resolveRawFallbackExportUrl(
+    photo,
+    quality === "standard" ? STANDARD_PHOTO_EXPORT_EDGE : 8192,
+  );
   const [image, subjectMask] = await Promise.all([
-    loadExportSourceImage(photo),
+    loadExportSourceImage(photo, rawOverrideUrl),
     loadSubjectMaskImage(photo.subjectMaskDataUrl),
   ]);
   const maxEdge = isNativeIosCameraSupported()

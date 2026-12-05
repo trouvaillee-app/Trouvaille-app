@@ -30,6 +30,7 @@ import {
   loadSubjectMaskImage,
   renderFilmFrameToCanvas,
   renderPhotoForExport,
+  resolveRawFallbackExportUrl,
 } from "@/lib/filmEngine";
 import { isNativeIosCameraSupported, renderRawDevelop, saveRawToLibrary, TrouvailleCamera } from "@/lib/nativeCamera";
 import { exportBeforeAfterWipeVideo } from "@/lib/beforeAfterExport";
@@ -307,8 +308,9 @@ export function DevelopScreen({
     if (quality === "high") {
       return renderPhotoForExport({ ...photo, createdAt: effectiveStampDate }, "high", format);
     }
+    const rawOverrideUrl = await resolveRawFallbackExportUrl(photo, FREE_PHOTO_MAX_EDGE);
     const [image, subjectMask] = await Promise.all([
-      loadExportSourceImage(photo),
+      loadExportSourceImage(photo, rawOverrideUrl),
       loadSubjectMaskImage(photo.subjectMaskDataUrl),
     ]);
     const canvas = document.createElement("canvas");
