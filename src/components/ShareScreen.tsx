@@ -240,10 +240,12 @@ export function ShareScreen({
         <div className="editor-stage">
           {isVideo && videoUrl ? (
             <video
+              key={videoUrl}
               ref={videoRef}
               className="editor-art share-paper"
               src={videoUrl}
               poster={piece.renderedDataUrl}
+              preload="auto"
               playsInline
               loop
               controls

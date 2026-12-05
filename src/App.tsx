@@ -25,6 +25,7 @@ import {
   deleteRollPhotos,
   deleteSavedLook,
   purgeOrphanedNativePhotoFiles,
+  applyCameraDeepLinkStock,
   applyRecipeToPhotos,
   captureFrameToActiveRoll,
   clearLocalCreatorSession,
@@ -37,6 +38,7 @@ import {
   getRollFrames,
   importPhotoToRoll,
   loadAppState,
+  parseCameraDeepLinkStock,
   saveAppState,
   setAutoSaveToPhotosPreference,
   setHdrFilmPreference,
@@ -86,7 +88,7 @@ import {
 import { ProSheet } from "./components/ProSheet";
 import { RECIPE_SAMPLE_IMAGE, STUDIO_FRAME_TITLE } from "@/lib/samplePhotos";
 import { createFramePreviewPhotos, getCameraFramePreset, getDefaultTextFields, getPresetPhotoBounds } from "@/lib/framePresets";
-import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
+import { createDefaultRecipe, getFilmStock } from "@/lib/filmStocks";
 import { decodeRecipeCode } from "@/lib/recipeCard";
 import { analyzeAutoTone } from "@/lib/autoTone";
 import { bakeNativeExportPayload, canUseNativePhotoExport, loadSubjectMaskImage, renderPhotoForExport, setWideColorGamutEnabled } from "@/lib/filmEngine";
@@ -215,14 +217,46 @@ export default function App() {
     return window.matchMedia("(prefers-color-scheme: dark)").matches;
   });
 
+  const libraryReadyRef = useRef(false);
+  const pendingDeepLinksRef = useRef<string[]>([]);
+  const coldLaunchUrlRef = useRef<string | undefined>(undefined);
+  const handleIncomingUrlRef = useRef<(rawUrl: string) => void>(() => undefined);
+
   useEffect(() => {
     let cancelled = false;
     void loadAppState().then((loaded) => {
       if (cancelled) return;
-      latestState.current = loaded;
-      setState(loaded);
-      setActivePhotoId((prev) => prev || loaded.photos[0]?.id || "");
+      let hydrated = loaded;
+      let needsFlush = false;
+      const queued = pendingDeepLinksRef.current.splice(0, pendingDeepLinksRef.current.length);
+      const deferredNonCamera: string[] = [];
+
+      for (const rawUrl of queued) {
+        const applied = applyCameraDeepLinkStock(hydrated, rawUrl);
+        if (applied) {
+          hydrated = applied.nextState;
+          needsFlush = true;
+          handleChangeFinishingWash(null);
+          setCaptureLooks([{ kind: "stock" }]);
+          setPreviousTab("capture");
+          setScreen("capture");
+          setResumeCamera(true);
+        } else {
+          deferredNonCamera.push(rawUrl);
+        }
+      }
+
+      latestState.current = hydrated;
+      libraryReadyRef.current = true;
+      setState(hydrated);
+      setActivePhotoId((prev) => prev || hydrated.photos[0]?.id || "");
       setLibraryReady(true);
+      if (needsFlush) {
+        void enqueueSave(hydrated, true);
+      }
+      for (const rawUrl of deferredNonCamera) {
+        handleIncomingUrlRef.current(rawUrl);
+      }
     });
     return () => { cancelled = true; };
   }, []);
@@ -361,9 +395,10 @@ export default function App() {
           return;
         }
         if (host === "camera") {
-          const requestedStock = parsed.searchParams.get("stock")?.trim();
-          if (requestedStock && FILM_STOCKS.some((s) => s.id === requestedStock)) {
-            void updateState((prev) => confirmSwitchRollStock(prev, requestedStock as FilmStockId), true);
+          const requestedStock = parseCameraDeepLinkStock(rawUrl);
+          if (requestedStock) {
+            void updateState((prev) => confirmSwitchRollStock(prev, requestedStock), true);
+            handleChangeFinishingWash(null);
             setCaptureLooks([{ kind: "stock" }]);
           }
           setPreviousTab("capture");
@@ -375,12 +410,34 @@ export default function App() {
       }
     };
 
+    handleIncomingUrlRef.current = handleIncomingUrl;
+
+    const dispatchIncomingUrl = (rawUrl: string, source: "launch" | "event") => {
+      if (!rawUrl || !rawUrl.startsWith("trouvaille://")) return;
+      if (source === "launch") {
+        if (coldLaunchUrlRef.current === rawUrl) return;
+        coldLaunchUrlRef.current = rawUrl;
+      } else if (coldLaunchUrlRef.current === rawUrl && !libraryReadyRef.current) {
+        return;
+      } else if (source === "event") {
+        // Warm-launch event clears the cold-launch dedup marker so repeated taps on the same widget always apply.
+        coldLaunchUrlRef.current = undefined;
+      }
+      if (!libraryReadyRef.current) {
+        if (!pendingDeepLinksRef.current.includes(rawUrl)) {
+          pendingDeepLinksRef.current.push(rawUrl);
+        }
+        return;
+      }
+      handleIncomingUrl(rawUrl);
+    };
+
     const urlSub = CapacitorApp.addListener("appUrlOpen", ({ url }) => {
-      handleIncomingUrl(url);
+      dispatchIncomingUrl(url, "event");
     });
     void CapacitorApp.getLaunchUrl()
       .then((res) => {
-        if (res?.url) handleIncomingUrl(res.url);
+        if (res?.url) dispatchIncomingUrl(res.url, "launch");
       })
       .catch(() => undefined);
 
@@ -1001,9 +1058,7 @@ export default function App() {
       aspect: preset?.aspect ?? "4:5",
       titleFont: layout === "polaroid-script"
         ? "handwritten"
-        : layout === "cinephile"
-          ? "condensed"
-          : "instrument-italic",
+        : "instrument-italic",
       paperTone: overrides?.paperTone ?? preset?.defaultTone,
       stockOverride: overrides?.stockOverride,
       photoIds: photos.map((photo) => photo.id),
@@ -1066,6 +1121,17 @@ export default function App() {
       const temp = next[fromIndex];
       next[fromIndex] = next[toIndex];
       next[toIndex] = temp;
+      return { ...current, photoIds: next };
+    });
+  };
+
+  const reorderDraftPhotos = (fromIndex: number, toIndex: number) => {
+    setDraft((current) => {
+      if (!current || fromIndex === toIndex) return current;
+      if (fromIndex < 0 || toIndex < 0 || fromIndex >= current.photoIds.length || toIndex >= current.photoIds.length) return current;
+      const next = [...current.photoIds];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
       return { ...current, photoIds: next };
     });
   };
@@ -1388,6 +1454,7 @@ export default function App() {
           onReplacePhoto={replaceDraftPhoto}
           onRemovePhoto={(photoId) => setDraft((current) => current && { ...current, photoIds: current.photoIds.filter((id) => id !== photoId) })}
           onSwapPhotos={swapDraftPhotos}
+          onReorderPhotos={reorderDraftPhotos}
           onImportPhoto={(url) => importDraftPhoto(draft.id, url)}
           onImportVideo={(payload) => importDraftVideo(draft.id, payload)}
           onEditPhoto={(photoId) => {

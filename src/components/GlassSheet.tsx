@@ -25,12 +25,16 @@ export function GlassSheet({
   const isLight = appearance === "light";
 
   useEffect(() => {
-    ref.current?.showModal();
+    const dialog = ref.current;
+    if (!dialog) return;
+    dialog.showModal();
+    dialog.focus({ preventScroll: true });
   }, []);
 
   return (
     <dialog
       ref={ref}
+      tabIndex={-1}
       className={`glass-sheet ${isLight ? "glass-sheet-light liquid-glass-light" : "screen-dark-locked liquid-glass"} ${placement === "top" ? "glass-sheet-top" : ""} ${footer ? "glass-sheet-docked" : ""} ${className}`}
       aria-labelledby={titleId}
       onCancel={(event) => {

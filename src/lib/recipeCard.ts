@@ -272,24 +272,28 @@ export async function renderRecipeCardToDataUrl({
   ctx.fillRect(0, 0, W, H);
 
   // Top centered Trouvaille mark + italic serif brand
-  const logoImg = await loadImageSafe("/logo-mark-dark.png");
+  const logoImg = await loadImageSafe(dark ? "/logo-mark-light.webp" : "/logo-mark-dark.png");
   ctx.save();
   ctx.font = 'italic 400 26px "Instrument Serif", Georgia, serif';
   const brandW = ctx.measureText("Trouvaille").width;
-  const markSize = 23;
-  const gap = 9;
-  const startX = (W - (logoImg ? markSize + gap + brandW : brandW)) * 0.5;
+  const markH = 24;
+  const markRatio =
+    logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0
+      ? logoImg.naturalWidth / logoImg.naturalHeight
+      : 215 / 320;
+  const markW = Math.max(12, Math.round(markH * markRatio));
+  const gap = 8;
+  const startX = (W - (logoImg ? markW + gap + brandW : brandW)) * 0.5;
   if (logoImg) {
     ctx.save();
-    if (dark) ctx.filter = "invert(1) brightness(1.05)";
-    else ctx.globalAlpha = 0.92;
-    ctx.drawImage(logoImg, startX, 34, markSize, markSize);
+    ctx.globalAlpha = dark ? 0.96 : 0.92;
+    ctx.drawImage(logoImg, startX, Math.round(46 - markH / 2), markW, markH);
     ctx.restore();
   }
   ctx.fillStyle = ink;
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
-  ctx.fillText("Trouvaille", logoImg ? startX + markSize + gap : startX, 46);
+  ctx.fillText("Trouvaille", logoImg ? startX + markW + gap : startX, 46);
   ctx.restore();
 
   // Build sharp 0px double-notched ticket on offscreen canvas for clean drop-shadow + true cutout notches

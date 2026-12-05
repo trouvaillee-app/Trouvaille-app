@@ -16,6 +16,25 @@ const renderCanvasMock = vi.fn<
 >();
 const renderDataUrlMock = vi.fn<(options: ComposeRenderOptions) => Promise<string>>();
 
+const shareMock = vi.fn().mockResolvedValue({});
+const saveImageMock = vi.fn().mockResolvedValue({ saved: true, target: "photos" });
+const saveVideoMock = vi.fn().mockResolvedValue({ saved: true, destination: "photos" });
+
+vi.mock("@capacitor/share", () => ({
+  Share: {
+    share: (...args: unknown[]) => shareMock(...args),
+  },
+}));
+
+vi.mock("@/lib/saveToGallery", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/saveToGallery")>();
+  return {
+    ...actual,
+    saveImageToGallery: (...args: unknown[]) => saveImageMock(...args),
+    saveVideoToLibrary: (...args: unknown[]) => saveVideoMock(...args),
+  };
+});
+
 vi.mock("@/lib/posterComposer", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/posterComposer")>();
   return {
@@ -73,6 +92,9 @@ beforeEach(() => {
   vi.useFakeTimers();
   renderCanvasMock.mockReset();
   renderDataUrlMock.mockReset();
+  shareMock.mockReset().mockResolvedValue({});
+  saveImageMock.mockReset().mockResolvedValue({ saved: true, target: "photos" });
+  saveVideoMock.mockReset().mockResolvedValue({ saved: true, destination: "photos" });
 
   // jsdom doesn't fire Image.onload for /logo-dark.png; resolve logos immediately.
   class MockImage {
@@ -314,7 +336,100 @@ describe("ComposeScreen multi-photo rendering", () => {
     expect(renderDataUrlMock.mock.calls[0][0].highRes).toBe(true);
     expect(onSavePiece).toHaveBeenCalledTimes(1);
     expect(onSavePiece.mock.calls[0][0].renderedDataUrl).toBe("data:image/jpeg;base64,FULL_RES_EXPORT");
-    expect(onContinueToShare).toHaveBeenCalledTimes(1);
+    expect(onContinueToShare).not.toHaveBeenCalled();
+    expect(saveImageMock).toHaveBeenCalledTimes(1);
     expect(renderCanvasMock).toHaveBeenCalledTimes(1);
+
+    // Tapping Save right after Share with unchanged draft reuses cached export (zero re-render).
+    const saveBtn = host.querySelector("button.compose-save-btn") as HTMLButtonElement | null;
+    expect(saveBtn).not.toBeNull();
+    await act(async () => {
+      saveBtn!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(renderDataUrlMock).toHaveBeenCalledTimes(1);
+    expect(saveImageMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("reorders media slots via long-press drag in the Photos sheet", async () => {
+    const photos = [1, 2, 3].map((n) => makePhoto(n));
+    const onReorderPhotos = vi.fn();
+
+    if (typeof HTMLDialogElement !== "undefined") {
+      HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
+        this.setAttribute("open", "");
+      });
+    }
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    roots.push({ root, host });
+
+    act(() => {
+      root.render(
+        <ComposeScreen
+          draft={makeDraft({ layout: "editorial-letter", aspect: "9:16", photoIds: photos.map((p) => p.id) })}
+          photos={photos}
+          rollPhotos={photos}
+          onDraftChange={vi.fn()}
+          onAddPhoto={vi.fn()}
+          onRemovePhoto={vi.fn()}
+          onSwapPhotos={vi.fn()}
+          onReorderPhotos={onReorderPhotos}
+          onImportPhoto={vi.fn()}
+          onBack={vi.fn()}
+          onSavePiece={vi.fn().mockResolvedValue(undefined)}
+          onContinueToShare={vi.fn()}
+        />,
+      );
+    });
+    await flushTimersAndMicrotasks(100);
+
+    const photosTabBtn = Array.from(host.querySelectorAll("button")).find((btn) =>
+      (btn.textContent ?? "").includes("Photos"),
+    );
+    expect(photosTabBtn).toBeDefined();
+    act(() => {
+      photosTabBtn!.click();
+    });
+    await flushTimersAndMicrotasks(40);
+
+    const strip = host.querySelector(".compose-slot-strip") as HTMLDivElement | null;
+    const cards = Array.from(host.querySelectorAll(".compose-slot-card")) as HTMLDivElement[];
+    expect(strip).not.toBeNull();
+    expect(cards).toHaveLength(3);
+
+    cards.forEach((card, idx) => {
+      card.getBoundingClientRect = () => ({
+        left: idx * 80,
+        right: idx * 80 + 68,
+        top: 0,
+        bottom: 90,
+        width: 68,
+        height: 90,
+        x: idx * 80,
+        y: 0,
+        toJSON: () => ({}),
+      });
+    });
+
+    // Long-press slot 0 for 220ms then drag past slot 1 midpoint (114px).
+    act(() => {
+      cards[0].dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 34, clientY: 45 }));
+    });
+    await flushTimersAndMicrotasks(220);
+    expect(strip!.hasAttribute("data-dragging")).toBe(true);
+
+    act(() => {
+      strip!.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 130, clientY: 45 }));
+    });
+    expect(onReorderPhotos).toHaveBeenCalledWith(0, 1);
+
+    act(() => {
+      strip!.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 130, clientY: 45 }));
+    });
+    expect(strip!.hasAttribute("data-dragging")).toBe(false);
   });
 });

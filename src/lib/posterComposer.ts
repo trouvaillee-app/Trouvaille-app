@@ -4407,41 +4407,30 @@ async function drawFramePreset(
     ctx.save();
     if (headline) {
       const upperHeadline = headline.toUpperCase();
-      const useCondensedCinema = options.titleFont === "instrument-italic" || options.titleFont === "condensed";
-      const maxTitleSize = Math.min(188, Math.round(H * 0.148));
+      const useCleanBold = options.titleFont === "instrument-italic" || options.titleFont === "condensed";
+      const maxTitleSize = useCleanBold ? Math.min(116, Math.round(H * 0.092)) : Math.min(136, Math.round(H * 0.108));
       const refSize = 100;
-      ctx.font = useCondensedCinema
-        ? `400 ${refSize}px "Bebas Neue", "Avenir Next Condensed", "Arial Narrow", sans-serif`
-        : getTitleFontCss(options.titleFont, refSize);
+      const boldFontFor = (size: number) =>
+        `700 ${size}px -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", "Inter", sans-serif`;
+      ctx.font = useCleanBold ? boldFontFor(refSize) : getTitleFontCss(options.titleFont, refSize);
       const refW = Math.max(1, ctx.measureText(upperHeadline).width);
-      const targetW = blockW * 0.992;
-      const titleSize = Math.max(62, Math.min(maxTitleSize, Math.round((targetW / refW) * refSize)));
+      const targetW = blockW * 0.96;
+      const titleSize = Math.max(48, Math.min(maxTitleSize, Math.round((targetW / refW) * refSize)));
 
-      ctx.font = useCondensedCinema
-        ? `400 ${titleSize}px "Bebas Neue", "Avenir Next Condensed", "Arial Narrow", sans-serif`
-        : getTitleFontCss(options.titleFont, titleSize);
+      ctx.font = useCleanBold ? boldFontFor(titleSize) : getTitleFontCss(options.titleFont, titleSize);
       ctx.textAlign = "center";
       ctx.textBaseline = "alphabetic";
       ctx.fillStyle = "#ffffff";
-      ctx.shadowColor = "rgba(0, 0, 0, 0.45)";
-      ctx.shadowBlur = 14;
-      ctx.shadowOffsetY = 4;
-
-      if (useCondensedCinema) {
-        // Subtle stroke weight boost lifts Bebas Neue to dramatic theatrical condensed weight
-        ctx.lineJoin = "round";
-        ctx.miterLimit = 2;
-        ctx.strokeStyle = "#ffffff";
-        ctx.lineWidth = Math.max(2, titleSize * 0.028);
-        ctx.strokeText(upperHeadline, W / 2, titleBaselineY, blockW);
-      }
+      ctx.shadowColor = "rgba(0, 0, 0, 0.38)";
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetY = 3;
       ctx.fillText(upperHeadline, W / 2, titleBaselineY, blockW);
     }
 
     if (body) {
       const bodySize = Math.max(22, Math.round(W * 0.0252));
       const lineHeight = Math.round(bodySize * 1.4);
-      const bodyStartY = titleBaselineY + Math.round(bodySize * 1.72);
+      const bodyStartY = titleBaselineY + Math.round(bodySize * 1.62);
       ctx.shadowColor = "rgba(0, 0, 0, 0.42)";
       ctx.shadowBlur = 6;
       ctx.shadowOffsetY = 2;

@@ -19,7 +19,7 @@ import type {
   ThemePreference,
   VideoMediaMeta,
 } from "@/types";
-import { createDefaultRecipe } from "./filmStocks";
+import { createDefaultRecipe, FILM_STOCKS } from "./filmStocks";
 import { cloneColorGrade } from "./colorGrade";
 import { STUDIO_ROLL_PHOTOS } from "./samplePhotos";
 import { deleteStoredVideo } from "./videoStorage";
@@ -742,6 +742,33 @@ export function confirmSwitchRollStock(
     ...state,
     rolls: [...rolls, freshRoll],
     activeRollId: freshRoll.id,
+  };
+}
+
+export function parseCameraDeepLinkStock(rawUrl: string): FilmStockId | null {
+  if (!rawUrl || !rawUrl.startsWith("trouvaille://")) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname.toLowerCase() !== "camera") return null;
+    const requestedStock = parsed.searchParams.get("stock")?.trim();
+    if (!requestedStock) return null;
+    return FILM_STOCKS.some((s) => s.id === requestedStock)
+      ? (requestedStock as FilmStockId)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function applyCameraDeepLinkStock(
+  state: AppStorageState,
+  rawUrl: string,
+): { nextState: AppStorageState; stock: FilmStockId } | null {
+  const stock = parseCameraDeepLinkStock(rawUrl);
+  if (!stock) return null;
+  return {
+    nextState: confirmSwitchRollStock(state, stock),
+    stock,
   };
 }
 

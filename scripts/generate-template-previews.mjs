@@ -109,9 +109,7 @@ async function main() {
         const titleFont =
           preset.id === "polaroid-script"
             ? "handwritten"
-            : preset.id === "cinephile"
-              ? "condensed"
-              : "instrument-italic";
+            : "instrument-italic";
 
         const { width, height } = await posterComposerMod.renderComposedPieceToCanvas(
           sharedCanvas,

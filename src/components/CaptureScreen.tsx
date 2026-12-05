@@ -363,6 +363,13 @@ export function CaptureScreen({
   const [presetCategory, setPresetCategory] = useState<(typeof presetCategories)[number]["id"]>(
     () => getFilmStock(activeRoll.stock).drawerTab ?? "film",
   );
+  const prevActiveStockRef = useRef(activeRoll.stock);
+  useEffect(() => {
+    if (prevActiveStockRef.current === activeRoll.stock) return;
+    prevActiveStockRef.current = activeRoll.stock;
+    setStudioStock(activeRoll.stock);
+    setPresetCategory(getFilmStock(activeRoll.stock).drawerTab ?? "film");
+  }, [activeRoll.stock]);
   const dockOpen = panel === "film" || panel === "frame" || panel === "settings";
   const [frameTools, setFrameTools] = useState(false);
   const [frameCategory, setFrameCategory] = useState<TemplateCategory>("all");

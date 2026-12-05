@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
+import { Capacitor } from "@capacitor/core";
+import { Directory, Filesystem } from "@capacitor/filesystem";
+import { Share as NativeShare } from "@capacitor/share";
 import {
   Aperture,
   Check,
@@ -75,8 +78,8 @@ import {
   MAX_UNIQUE_VIDEOS_PER_PIECE,
 } from "@/lib/composeVideoEngine";
 import { isNativeIosCameraSupported, pickNativeVideo } from "@/lib/nativeCamera";
-import { extractVideoPosterAndMeta, saveWebVideoBlob } from "@/lib/videoStorage";
-import { saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
+import { extractVideoPosterAndMeta, getWebVideoBlob, saveWebVideoBlob } from "@/lib/videoStorage";
+import { extensionForImageDataUrl, saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
 import { triggerSelectionHaptic, triggerSuccessHaptic } from "@/lib/haptics";
 import { FilmCanvas } from "./FilmCanvas";
 import { GlassSheet } from "./GlassSheet";
@@ -139,7 +142,6 @@ async function ensureComposeFontsLoaded(
   }
   if (
     titleFont === "condensed"
-    || layout === "cinephile"
     || layout === "magazine-cover"
     || layout === "cinema-poster"
     || layout === "editorial-poster"
@@ -231,12 +233,12 @@ export function ComposeScreen({
   onReplacePhoto,
   onRemovePhoto,
   onSwapPhotos,
+  onReorderPhotos,
   onImportPhoto,
   onImportVideo,
   onEditPhoto,
   onBack,
   onSavePiece,
-  onContinueToShare,
 }: {
   draft: ComposeDraft;
   highResExport?: boolean;
@@ -253,12 +255,13 @@ export function ComposeScreen({
   onReplacePhoto?: (slotIndex: number, photoId: string) => void;
   onRemovePhoto: (photoId: string) => void;
   onSwapPhotos: (fromIndex: number, toIndex: number) => void;
+  onReorderPhotos?: (fromIndex: number, toIndex: number) => void;
   onImportPhoto: (url: string) => void;
   onImportVideo?: (payload: ComposeImportedVideoPayload) => void;
   onEditPhoto?: (photoId: string) => void;
   onBack: () => void;
   onSavePiece: (piece: ComposedPosterItem) => Promise<void>;
-  onContinueToShare: (piece: ComposedPosterItem) => void;
+  onContinueToShare?: (piece: ComposedPosterItem) => void;
 }) {
   const exportAccess = getExportAccess?.(draft.id);
   const missingCount = draft.photoIds.length - photos.length;
@@ -273,6 +276,7 @@ export function ComposeScreen({
   const [textHintVisible, setTextHintVisible] = useState(false);
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const [swapSourceIndex, setSwapSourceIndex] = useState<number | null>(null);
+  const [draggingSlot, setDraggingSlot] = useState<{ index: number; offsetX: number } | null>(null);
   const [dragVisual, setDragVisual] = useState<{
     slotIndex: number;
     snapX: boolean;
@@ -303,6 +307,7 @@ export function ComposeScreen({
   const sessionRef = useRef<ComposeVideoSession | null>(null);
   const offsetsRef = useRef<Record<string, PhotoCropOffset> | undefined>(draft.photoOffsets);
   const exportAbortRef = useRef<AbortController | null>(null);
+  const lastExportCacheRef = useRef<{ signature: string; piece: ComposedPosterItem; blob?: Blob } | null>(null);
   const quickTextInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const textSnapshotRef = useRef<Pick<ComposeDraft, "title" | "subtitle" | "textFields" | "titleFont" | "showTitle"> | null>(null);
   const zoneSwipeStartXRef = useRef<number | null>(null);
@@ -315,6 +320,19 @@ export function ComposeScreen({
   const lastCommitRef = useRef(0);
   const savedNoticeTimer = useRef<number>(undefined);
   const textHintTimer = useRef<number>(undefined);
+  const slotStripRef = useRef<HTMLDivElement | null>(null);
+  const slotCardRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const slotDragRef = useRef<{
+    pointerId: number;
+    active: boolean;
+    index: number;
+    startX: number;
+    startY: number;
+    timerId?: number;
+    moved: boolean;
+    suppressClick: boolean;
+    el: HTMLDivElement | null;
+  } | null>(null);
 
   useEffect(() => {
     offsetsRef.current = draft.photoOffsets;
@@ -323,6 +341,9 @@ export function ComposeScreen({
   useEffect(() => () => {
     window.clearTimeout(savedNoticeTimer.current);
     window.clearTimeout(textHintTimer.current);
+    if (slotDragRef.current?.timerId !== undefined) {
+      window.clearTimeout(slotDragRef.current.timerId);
+    }
     for (const id of scrollResetTimersRef.current) window.clearTimeout(id);
     exportAbortRef.current?.abort();
     staticRenderGenRef.current += 1;
@@ -333,6 +354,130 @@ export function ComposeScreen({
     }
     previewImageCacheRef.current.clear();
   }, []);
+
+  useEffect(() => {
+    if (sheet !== "photos") {
+      if (slotDragRef.current?.timerId !== undefined) {
+        window.clearTimeout(slotDragRef.current.timerId);
+      }
+      slotDragRef.current = null;
+      setDraggingSlot(null);
+    }
+  }, [sheet]);
+
+  const reorderSlot = (fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex) return;
+    if (onReorderPhotos) onReorderPhotos(fromIndex, toIndex);
+    else onSwapPhotos(fromIndex, toIndex);
+  };
+
+  const clearSlotDrag = (commitHaptic = false) => {
+    const drag = slotDragRef.current;
+    if (!drag) return;
+    if (drag.timerId !== undefined) {
+      window.clearTimeout(drag.timerId);
+      drag.timerId = undefined;
+    }
+    if (drag.active) {
+      try {
+        drag.el?.releasePointerCapture?.(drag.pointerId);
+      } catch {
+        // Ignore if capture was already released.
+      }
+      if (commitHaptic && drag.moved) {
+        void triggerSuccessHaptic();
+      }
+      // Keep suppressClick briefly so the pointerup's synthetic click doesn't toggle selection.
+      slotDragRef.current = { ...drag, active: false, suppressClick: true };
+      setDraggingSlot(null);
+      window.setTimeout(() => {
+        if (slotDragRef.current?.suppressClick) slotDragRef.current = null;
+      }, 80);
+      return;
+    }
+    slotDragRef.current = null;
+  };
+
+  const handleSlotCardPointerDown = (index: number, event: ReactPointerEvent<HTMLDivElement>) => {
+    if (photos.length < 2) return;
+    if ((event.target as HTMLElement | null)?.closest(".compose-slot-remove, .compose-slot-audio-btn")) {
+      return;
+    }
+    if (slotDragRef.current?.timerId !== undefined) {
+      window.clearTimeout(slotDragRef.current.timerId);
+    }
+    const captureTarget = slotStripRef.current ?? event.currentTarget;
+    const pointerId = event.pointerId;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const state = {
+      pointerId,
+      active: false,
+      index,
+      startX,
+      startY,
+      moved: false,
+      suppressClick: false,
+      el: captureTarget,
+      timerId: undefined as number | undefined,
+    };
+    state.timerId = window.setTimeout(() => {
+      if (slotDragRef.current !== state) return;
+      state.timerId = undefined;
+      state.active = true;
+      setSwapSourceIndex(null);
+      try {
+        captureTarget.setPointerCapture?.(pointerId);
+      } catch {
+        // Ignore in jsdom or synthetic pointer environments.
+      }
+      setDraggingSlot({ index: state.index, offsetX: 0 });
+      void triggerSelectionHaptic();
+    }, 200);
+    slotDragRef.current = state;
+  };
+
+  const handleSlotCardPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = slotDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!drag.active) {
+      if (Math.hypot(dx, dy) > 8) {
+        clearSlotDrag(false);
+      }
+      return;
+    }
+    event.preventDefault();
+    const curIdx = drag.index;
+    let targetIdx = curIdx;
+    for (let j = 0; j < photos.length; j += 1) {
+      const node = slotCardRefs.current[j];
+      if (!node) continue;
+      const rect = node.getBoundingClientRect();
+      const midX = rect.left + rect.width * 0.5;
+      if (j < curIdx && event.clientX < midX) {
+        targetIdx = j;
+        break;
+      }
+      if (j > curIdx && event.clientX > midX) {
+        targetIdx = j;
+      }
+    }
+    if (targetIdx !== curIdx) {
+      const curRect = slotCardRefs.current[curIdx]?.getBoundingClientRect();
+      const targetRect = slotCardRefs.current[targetIdx]?.getBoundingClientRect();
+      if (curRect && targetRect) {
+        drag.startX += targetRect.left - curRect.left;
+      }
+      drag.index = targetIdx;
+      drag.moved = true;
+      setSavedNotice("");
+      reorderSlot(curIdx, targetIdx);
+      void triggerSelectionHaptic();
+    }
+    setDraggingSlot({ index: drag.index, offsetX: event.clientX - drag.startX });
+  };
 
   useEffect(() => {
     if (!categoryMenuOpen) return;
@@ -899,6 +1044,64 @@ export function ComposeScreen({
     }
   };
 
+  const sharePieceDirectly = async (
+    piece: ComposedPosterItem,
+    slug: string,
+    blob?: Blob,
+  ): Promise<void> => {
+    const stamp = Date.now().toString(36);
+    const native = Capacitor.isNativePlatform();
+    const isVideoPiece = piece.mediaType === "video" && Boolean(piece.videoFilePath || piece.videoUri);
+
+    if (isVideoPiece) {
+      if (native) {
+        const rawPath = piece.videoFilePath || piece.videoUri;
+        if (!rawPath) throw new Error("Video could not be opened");
+        const shareUri = rawPath.startsWith("file://")
+          ? rawPath
+          : rawPath.startsWith("/")
+            ? `file://${rawPath}`
+            : rawPath;
+        await NativeShare.share({ title: piece.title || "Trouvaille", files: [shareUri] });
+        return;
+      }
+      if (typeof navigator !== "undefined" && typeof navigator.share === "function" && typeof navigator.canShare === "function") {
+        const webBlob = blob ?? (piece.videoUri ? await getWebVideoBlob(piece.videoUri) : null);
+        if (webBlob) {
+          const ext = webBlob.type.includes("webm") ? "webm" : "mp4";
+          const file = new File([webBlob], `${slug}-${stamp}.${ext}`, { type: webBlob.type || "video/mp4" });
+          if (navigator.canShare({ files: [file] })) {
+            await navigator.share({ title: piece.title || "Trouvaille", files: [file] });
+            return;
+          }
+        }
+      }
+      await saveVideoToLibrary({
+        filePath: piece.videoFilePath,
+        blob,
+        videoUri: piece.videoUri,
+        filename: `${slug}-${piece.layout}.mp4`,
+      });
+      return;
+    }
+
+    const actualExt = extensionForImageDataUrl(piece.renderedDataUrl, exportFormat);
+    const shareImageFileName = `${slug}-${stamp}${actualExt}`;
+    if (native) {
+      const encoded = piece.renderedDataUrl.split(",")[1];
+      if (!encoded) throw new Error("Image could not be opened");
+      const path = `trouvaille-share/${shareImageFileName}`;
+      const { uri } = await Filesystem.writeFile({ path, data: encoded, directory: Directory.Cache, recursive: true });
+      try {
+        await NativeShare.share({ title: piece.title || "Trouvaille", files: [uri] });
+      } finally {
+        await Filesystem.deleteFile({ path, directory: Directory.Cache }).catch(() => undefined);
+      }
+      return;
+    }
+    await saveImageToGallery(piece.renderedDataUrl, shareImageFileName);
+  };
+
   const save = async (share: boolean) => {
     const first = usedPhotos[0];
     if (!ready || !first || saving) return;
@@ -917,6 +1120,57 @@ export function ComposeScreen({
       Object.entries(draft.photoOffsets).filter(([id]) => usedPhotos.some((photo) => photo.id === id)),
     );
     const slug = effectiveTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "trouvaille";
+    const exportSignature = [
+      renderKey,
+      highResExport ? 1 : 0,
+      hasVideo ? `${videoFps}|${durationMode}|${audioMode}|${draft.videoAudioSlot ?? ""}` : exportFormat,
+    ].join("::");
+    const cached = lastExportCacheRef.current?.signature === exportSignature ? lastExportCacheRef.current : null;
+
+    if (cached) {
+      setSaving(true);
+      setSaveError("");
+      try {
+        if (share) {
+          onCommitExport?.(draft.id);
+          await sharePieceDirectly(cached.piece, slug, cached.blob);
+          return;
+        }
+        if (cached.piece.mediaType === "video") {
+          const res = await saveVideoToLibrary({
+            filePath: cached.piece.videoFilePath,
+            blob: cached.blob,
+            videoUri: cached.piece.videoUri,
+            filename: `${slug}-${draft.layout}.mp4`,
+          });
+          onCommitExport?.(draft.id);
+          void triggerSuccessHaptic();
+          setSavedNotice(res.destination === "photos" ? "Saved to Photos" : "Saved");
+        } else {
+          const ext = exportFormat === "png" ? "png" : exportFormat === "heic" ? "heic" : "jpg";
+          const result = await saveImageToGallery(cached.piece.renderedDataUrl, `${slug}-${draft.layout}.${ext}`, {
+            format: exportFormat,
+            stockName: getFilmStock(first.recipe.stock).name,
+          });
+          onCommitExport?.(draft.id);
+          setSavedNotice(result.target === "photos" ? "Saved to Photos" : "Saved");
+        }
+        window.clearTimeout(savedNoticeTimer.current);
+        savedNoticeTimer.current = window.setTimeout(() => setSavedNotice(""), 2400);
+        return;
+      } catch (err) {
+        if (err instanceof Error && /abort|cancel/i.test(`${err.name} ${err.message}`)) return;
+        const msg = String(err);
+        if (/PERMISSION_DENIED/i.test(msg)) {
+          setSaveError("Saved to Roll. Allow Photos access in Settings to save directly.");
+        } else {
+          setSaveError(share ? "Couldn’t share this composition. Try again." : "Couldn’t save. Try again.");
+        }
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
 
     if (hasVideo) {
       const controller = new AbortController();
@@ -974,9 +1228,10 @@ export function ComposeScreen({
         };
 
         await onSavePiece(piece);
+        lastExportCacheRef.current = { signature: exportSignature, piece, blob: exported.blob };
         if (share) {
           onCommitExport?.(draft.id);
-          onContinueToShare(piece);
+          await sharePieceDirectly(piece, slug, exported.blob);
           return;
         }
         if (exported.savedToPhotos) {
@@ -996,14 +1251,15 @@ export function ComposeScreen({
         window.clearTimeout(savedNoticeTimer.current);
         savedNoticeTimer.current = window.setTimeout(() => setSavedNotice(""), 2400);
       } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") {
+        if ((err instanceof DOMException && err.name === "AbortError")
+          || (err instanceof Error && /abort|cancel/i.test(`${err.name} ${err.message}`))) {
           return;
         }
         const msg = String(err);
         if (/PERMISSION_DENIED/i.test(msg)) {
           setSaveError("Saved to Roll. Allow Photos access in Settings to save directly.");
         } else {
-          setSaveError("Couldn’t export video. Try again.");
+          setSaveError(share ? "Couldn’t share video. Try again." : "Couldn’t export video. Try again.");
         }
       } finally {
         exportAbortRef.current = null;
@@ -1048,9 +1304,10 @@ export function ComposeScreen({
         createdAt: new Date().toISOString(),
       };
       await onSavePiece(piece);
+      lastExportCacheRef.current = { signature: exportSignature, piece };
       if (share) {
         onCommitExport?.(draft.id);
-        onContinueToShare(piece);
+        await sharePieceDirectly(piece, slug);
         return;
       }
       const ext = exportFormat === "png" ? "png" : exportFormat === "heic" ? "heic" : "jpg";
@@ -1064,11 +1321,12 @@ export function ComposeScreen({
       window.clearTimeout(savedNoticeTimer.current);
       savedNoticeTimer.current = window.setTimeout(() => setSavedNotice(""), 2400);
     } catch (err) {
+      if (err instanceof Error && /abort|cancel/i.test(`${err.name} ${err.message}`)) return;
       const msg = String(err);
       if (/PERMISSION_DENIED/i.test(msg)) {
         setSaveError("Saved to Roll. Allow Photos access in Settings to save directly.");
       } else {
-        setSaveError("Couldn’t save image. You can still share it.");
+        setSaveError(share ? "Couldn’t share image. Try again." : "Couldn’t save image. You can still share it.");
       }
     } finally {
       setSaving(false);
@@ -1893,11 +2151,9 @@ export function ComposeScreen({
                         const nextFont: ComposeDraft["titleFont"] =
                           preset.id === "polaroid-script"
                             ? "handwritten"
-                            : preset.id === "cinephile"
-                              ? "condensed"
-                              : (draft.titleFont === "handwritten" || draft.titleFont === "condensed")
-                                ? "instrument-italic"
-                                : draft.titleFont;
+                            : (draft.titleFont === "handwritten" || draft.titleFont === "condensed")
+                              ? "instrument-italic"
+                              : draft.titleFont;
                         update({
                           layout: preset.id,
                           aspect: preset.aspect,
@@ -2422,10 +2678,10 @@ export function ComposeScreen({
                     <span>
                       {swapSourceIndex !== null
                         ? photos.length > 1
-                          ? `Slot ${swapSourceIndex + 1} · tap another or pick below`
+                          ? `Slot ${swapSourceIndex + 1} · pick media below to replace`
                           : "Pick media below to replace"
                         : photos.length > 1
-                          ? "Tap two slots to swap"
+                          ? "Hold & drag to reorder"
                           : ""}
                     </span>
                     {rollHasAnyVideos && (
@@ -2469,9 +2725,22 @@ export function ComposeScreen({
                 </div>
 
                 {(photos.length > 0 || canAddPhoto) && (
-                  <div className="compose-slot-strip" aria-label="Selected media">
+                  <div
+                    ref={slotStripRef}
+                    className="compose-slot-strip"
+                    data-dragging={draggingSlot ? "" : undefined}
+                    aria-label="Selected media"
+                    onPointerMove={handleSlotCardPointerMove}
+                    onPointerUp={(e) => {
+                      if (slotDragRef.current?.pointerId === e.pointerId) clearSlotDrag(true);
+                    }}
+                    onPointerCancel={(e) => {
+                      if (slotDragRef.current?.pointerId === e.pointerId) clearSlotDrag(false);
+                    }}
+                  >
                     {photos.map((photo, i) => {
                       const isSwapSource = swapSourceIndex === i;
+                      const isDragging = draggingSlot?.index === i;
                       const isVideo = photo.mediaType === "video";
                       const isSlotAudioActive =
                         isVideo
@@ -2481,8 +2750,13 @@ export function ComposeScreen({
                       return (
                         <div
                           key={`${photo.id}-${i}`}
+                          ref={(node) => { slotCardRefs.current[i] = node; }}
                           className="compose-slot-card"
                           data-selected={isSwapSource ? "" : undefined}
+                          data-dragging={isDragging ? "" : undefined}
+                          style={isDragging ? { transform: `translate3d(${draggingSlot.offsetX}px, -4px, 0) scale(1.07)` } : undefined}
+                          onPointerDown={(e) => handleSlotCardPointerDown(i, e)}
+                          onContextMenu={(e) => e.preventDefault()}
                         >
                           <button
                             type="button"
@@ -2490,20 +2764,18 @@ export function ComposeScreen({
                             aria-label={`Slot ${i + 1}${isVideo ? " video" : ""}`}
                             aria-pressed={isSwapSource}
                             onClick={() => {
-                              if (swapSourceIndex === null) {
-                                setSwapSourceIndex(i);
-                                void triggerSelectionHaptic();
-                              } else if (swapSourceIndex === i) {
-                                setSwapSourceIndex(null);
-                              } else {
-                                setSavedNotice("");
-                                onSwapPhotos(swapSourceIndex, i);
-                                setSwapSourceIndex(null);
-                                void triggerSuccessHaptic();
+                              if (slotDragRef.current?.suppressClick) {
+                                slotDragRef.current = null;
+                                return;
                               }
+                              setSwapSourceIndex((cur) => {
+                                const next = cur === i ? null : i;
+                                if (next !== null) void triggerSelectionHaptic();
+                                return next;
+                              });
                             }}
                           >
-                            <img src={photo.previewDataUrl ?? photo.originalDataUrl} alt="" loading="lazy" />
+                            <img src={photo.previewDataUrl ?? photo.originalDataUrl} alt="" loading="lazy" draggable={false} />
                             <span className="compose-slot-badge">{i + 1}</span>
                             {isVideo && (
                               <span className="compose-media-duration-pill">

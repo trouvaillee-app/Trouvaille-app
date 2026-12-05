@@ -11,23 +11,27 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
 
+        let fileContexts = connectionOptions.urlContexts.filter { $0.url.isFileURL }
+        let nonFileContexts = connectionOptions.urlContexts.subtracting(fileContexts)
+        if let firstNonFile = nonFileContexts.first {
+            ApplicationDelegateProxy.shared.lastURL = firstNonFile.url
+        }
+
+        // Register SceneDelegateProxy before makeKeyAndVisible() so cold-launch widget URLs
+        // cannot miss the initial .capacitorViewDidAppear delivery.
+        if fileContexts.isEmpty {
+            SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
+        } else if !nonFileContexts.isEmpty {
+            SceneDelegateProxy.shared.scene(scene, openURLContexts: nonFileContexts)
+        }
+
         window = UIWindow(windowScene: windowScene)
         window?.rootViewController = TrouvailleBridgeViewController()
         window?.makeKeyAndVisible()
 
-        let fileContexts = connectionOptions.urlContexts.filter { $0.url.isFileURL }
-        if !fileContexts.isEmpty {
-            let nonFileContexts = connectionOptions.urlContexts.subtracting(fileContexts)
-            if !nonFileContexts.isEmpty {
-                SceneDelegateProxy.shared.scene(scene, openURLContexts: nonFileContexts)
-            }
-            for ctx in fileContexts {
-                Self.handleSharedImageFileURL(ctx.url)
-            }
-            return
+        for ctx in fileContexts {
+            Self.handleSharedImageFileURL(ctx.url)
         }
-
-        SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {

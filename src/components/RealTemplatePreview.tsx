@@ -140,7 +140,6 @@ function enqueuePreviewRender(
 
 function defaultTitleFontForPreset(id: CameraFrameSpec["id"]): ComposeDraft["titleFont"] {
   if (id === "polaroid-script") return "handwritten";
-  if (id === "cinephile") return "condensed";
   return "instrument-italic";
 }
 

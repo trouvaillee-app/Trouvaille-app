@@ -117,6 +117,8 @@
   height: 38px;
   min-width: 64px;
   padding: 0 15px;
+  border: none;
+  outline: none;
   border-radius: 999px;
   background: linear-gradient(180deg, #ffffff 0%, #f1efe9 100%);
   color: #0b0c0f;

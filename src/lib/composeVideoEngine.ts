@@ -979,14 +979,20 @@ export async function exportComposedVideo(
   const audioMode = options.audioMode ?? "primary";
   const fps: VideoFps = options.fps ?? 24;
   const isHighRes = Boolean(options.highResExport ?? renderOptions.highRes);
-  const targetWidth = isHighRes ? 2160 : 1440;
-  const tileMaxEdge = isHighRes ? 2160 : 1440;
+  let targetWidth = isHighRes ? 1440 : 1080;
+  let { width, height } = computeComposedDimensions(renderOptions.layout, renderOptions.aspect, targetWidth);
+  const maxPixels = isHighRes ? 1440 * 1920 : 1080 * 1920;
+  if (width * height > maxPixels) {
+    targetWidth = Math.max(720, Math.floor((targetWidth * Math.sqrt(maxPixels / (width * height))) / 2) * 2);
+    ({ width, height } = computeComposedDimensions(renderOptions.layout, renderOptions.aspect, targetWidth));
+  }
+  const tileMaxEdge = Math.min(1920, Math.max(width, height));
   const durationSec = computeComposedDuration(uniqueVideos, durationMode, MAX_COMPOSED_VIDEO_DURATION_SEC);
   const totalFrames = Math.max(1, Math.round(durationSec * fps));
-  const { width, height } = computeComposedDimensions(renderOptions.layout, renderOptions.aspect, targetWidth);
   const audioPlan = buildAudioPlan(renderOptions.photos, audioMode, options.audioSlotIndex);
 
-  // Load dedicated offscreen decoders for export (max 4 unique videos)
+  // Load dedicated DOM-mounted decoders for export (max 4 unique videos).
+  // Mounting into the hidden decoder host is required on iOS WKWebView so seeks decode real frames instead of timing out.
   const decoders = new Map<string, { photo: RollPhotoItem; video: HTMLVideoElement; gradedCanvas: HTMLCanvasElement; revoke?: () => void }>();
 
   try {
@@ -998,6 +1004,8 @@ export async function exportComposedVideo(
         const video = document.createElement("video");
         video.muted = true;
         video.playsInline = true;
+        video.setAttribute("playsinline", "");
+        video.setAttribute("webkit-playsinline", "");
         video.preload = "auto";
         if (
           resolved.url.startsWith("http://") ||
@@ -1006,15 +1014,48 @@ export async function exportComposedVideo(
         ) {
           video.crossOrigin = "anonymous";
         }
+        mountDecoderVideo(video);
         decoders.set(photo.id, {
           photo,
           video,
           gradedCanvas: document.createElement("canvas"),
           revoke: resolved.revoke,
         });
-        video.src = resolved.url;
-        video.load();
-        await waitForVideoEvent(video, "loadeddata", 4000);
+
+        let triedFallback = false;
+        const onLoadError = () => {
+          if (!triedFallback && video.src.startsWith("trouvaille-cam://media/") && photo.videoFilePath) {
+            triedFallback = true;
+            const fallbackUrl = Capacitor.convertFileSrc(photo.videoFilePath);
+            if (fallbackUrl && fallbackUrl !== video.src) {
+              video.removeAttribute("crossorigin");
+              video.src = fallbackUrl;
+              video.load();
+            }
+          }
+        };
+        video.addEventListener("error", onLoadError);
+        try {
+          video.src = resolved.url;
+          video.load();
+          await waitForVideoEvent(video, "loadeddata", 4000);
+          if (video.readyState < 2 && triedFallback) {
+            await waitForVideoEvent(video, "loadeddata", 3000);
+          }
+        } finally {
+          video.removeEventListener("error", onLoadError);
+        }
+
+        // Prime hardware video decoding on iOS WKWebView before deterministic frame seeks.
+        try {
+          const playPromise = video.play();
+          if (playPromise && typeof playPromise.then === "function") {
+            await playPromise.catch(() => undefined);
+          }
+          video.pause();
+        } catch {
+          // Continue with mounted seek decoder even if autoplay is blocked.
+        }
       }),
     );
 
@@ -1060,18 +1101,22 @@ export async function exportComposedVideo(
 
     // --- Native iOS deterministic AVAssetWriter bridge ---
     if (isNativeVideoExportAvailable()) {
+      const rawBase = (options.outputName || "trouvaille-piece").replace(/\.mp4$/i, "");
+      const uniqueOutputName = `${rawBase}-${Date.now().toString(36)}`;
       const { jobId } = await beginExport({
         width,
         height,
         fps,
-        bitrate: isHighRes ? 24_000_000 : 16_000_000,
-        outputName: options.outputName,
+        bitrate: isHighRes ? 20_000_000 : 14_000_000,
+        outputName: uniqueOutputName,
       });
 
       let posterDataUrl = "";
+      let pendingAppend: Promise<void> | null = null;
       try {
         for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
           if (signal?.aborted) {
+            await pendingAppend?.catch(() => undefined);
             await cancelExport({ jobId }).catch(() => undefined);
             throw new DOMException("Video export cancelled.", "AbortError");
           }
@@ -1079,11 +1124,19 @@ export async function exportComposedVideo(
           if (frameIdx === 0) {
             posterDataUrl = exportCanvas.toDataURL("image/jpeg", 0.90);
           }
-          const frameDataUrl = exportCanvas.toDataURL("image/jpeg", 0.94);
+          const frameDataUrl = exportCanvas.toDataURL("image/jpeg", 0.88);
           const comma = frameDataUrl.indexOf(",");
           const jpegBase64 = comma >= 0 ? frameDataUrl.slice(comma + 1) : frameDataUrl;
-          await appendFrame({ jobId, frameIndex: frameIdx, jpegBase64 });
+          // Overlap 1 in-flight native JPEG decode/encode with JS render of the next frame while keeping strict order.
+          if (pendingAppend) {
+            await pendingAppend;
+          }
+          pendingAppend = appendFrame({ jobId, frameIndex: frameIdx, jpegBase64 });
           onProgress?.(Math.min(0.95, (frameIdx + 1) / totalFrames));
+        }
+        if (pendingAppend) {
+          await pendingAppend;
+          pendingAppend = null;
         }
 
         const audioSources: NativeVideoAudioSource[] = audioPlan
@@ -1115,6 +1168,7 @@ export async function exportComposedVideo(
           savedToPhotos: finished.savedToPhotos,
         };
       } catch (err) {
+        await pendingAppend?.catch(() => undefined);
         await cancelExport({ jobId }).catch(() => undefined);
         throw err;
       }
