@@ -638,6 +638,7 @@ export default function App() {
           });
           void TrouvailleCamera.exportPhotoNative({
             sourceFileUri: masterUri,
+            maskFileUri: capturedPhoto.maskFileUri,
             saveToLibrary: true,
             format: fmt,
             maxEdge: quality === "high" ? 0 : FREE_PHOTO_MAX_EDGE,

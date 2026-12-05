@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+import type { V3FinishParams } from "./filmEngine";
 
 export type NativeCaptureProfile = "natural" | "raw" | "superraw" | "proraw";
 export type NativePhotoFormat = "heic" | "jpeg" | "png";
@@ -130,6 +131,8 @@ export interface NativePhotoExportOptions {
   dateStampColor?: string;
   dateStampPosition?: string;
   dateStampStyle?: string;
+  finish?: V3FinishParams;
+  maskFileUri?: string;
 }
 
 export interface NativePhotoExportResult {

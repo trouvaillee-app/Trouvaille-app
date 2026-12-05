@@ -13,7 +13,7 @@ import { makePrintLightField, finishPrintPixel, PRINT_SHADER } from "./printFini
 import { agxToneMapRGB, linearToSrgbChannel, srgbToLinearChannel } from "./shaders/agxToneMap";
 import { applyOrganicFilmGrainCPU } from "./shaders/filmGrain";
 import { getCanvas2DContext, getFilmGL, type FilmGLContext } from "./shaders/glContext";
-import { encodeQuartzDateStamp, mapFlareIdToGpuMode, mapLeakIdToGpuMode, mapLensIdToGpuMode, renderV3WebGL, skinHueWeightCPU } from "./shaders/v3Pipeline";
+import { encodeQuartzDateStamp, mapFlareIdToGpuMode, mapLeakIdToGpuMode, mapLensIdToGpuMode, renderV3WebGL, resolveV3EffectiveHalation, skinHueWeightCPU } from "./shaders/v3Pipeline";
 import { isNativeIosCameraSupported, resolveNativeFileSrc } from "./nativeCamera";
 
 const neutralStock: FilmStockSpec = {
@@ -1009,45 +1009,21 @@ export function renderFilmFrameToCanvas(
     const lutFloat = gradedLut ?? custom?.floatLut;
     const lutHalf = !gradedLut && !custom && !linear ? getV3PrintLutHalfFloat(recipe, stockSpec, desiredLutSize) : undefined;
     const lutSize = gradedLut ? V3_LUT_SIZE : (custom ? custom.size : desiredLutSize);
-    const opticsAlpha = clamp01((recipe.opticsIntensity ?? DEFAULT_OPTICS_INTENSITY) / 100);
-    const leakMode = mapLeakIdToGpuMode(recipe.optics?.leak);
-    const flareMode = mapFlareIdToGpuMode(recipe.optics?.flare);
-    const lensMode = mapLensIdToGpuMode(recipe.optics?.lens);
-    const frameRect: [number, number, number, number] | undefined = options.opticsFrame
-      ? [
-          options.opticsFrame.x / w,
-          options.opticsFrame.y / h,
-          options.opticsFrame.width / w,
-          options.opticsFrame.height / h,
-        ]
-      : undefined;
-    const halationVal = (typeof recipe.halation === "number" ? clamp01(recipe.halation / 100) : linear ? 0 : stockSpec.halation) * lookIntensity;
-    const bloomVal = (typeof recipe.bloom === "number" ? clamp01(recipe.bloom / 100) : linear ? 0 : (stockSpec.bloom ?? 0.14)) * lookIntensity;
-    const caVal = (typeof recipe.chromaticAberration === "number" ? clamp01(recipe.chromaticAberration / 100) : linear ? 0 : (stockSpec.chromaticAberration ?? 0.10)) * lookIntensity;
-    const vigVal = (typeof recipe.vignette === "number" ? clamp01(recipe.vignette / 100) : linear ? 0 : (stockSpec.vignette ?? 0.22)) * lookIntensity;
-    const grainVal = clamp01(recipe.grain / 100) * lookIntensity;
-    const grainSizeVal = recipe.grainSize !== undefined ? 0.50 + (recipe.grainSize / 100) * 1.35 : stockSpec.grainSize;
-
-    const isCcdStock = !linear && stockSpec.id === "ccd-200";
-    const cornerSoftness =
-      linear
-        ? 0
-        : stockSpec.id === "inst-c"
-          ? 0.36 * lookIntensity
-          : stockSpec.id === "flash-35"
-            ? 0.32 * lookIntensity
-            : stockSpec.id === "tokyo-neg"
-              ? 0.22 * lookIntensity
-              : 0;
-    const userSharpen = clamp01((recipe.sharpen ?? 0) / 100);
-    // Subtle ~0.45px pre-grain ISP edge softening on analog film stocks (skipped on CCD/Original)
-    const preGrainSoften =
-      !linear && !isCcdStock && grainVal > 0.04
-        ? clamp01((0.78 - userSharpen * 0.7) * lookIntensity)
-        : 0;
+    const at = autoToneActive ? recipe.autoTone : undefined;
+    const finish = computeV3FinishParams(recipe, {
+      width: w,
+      height: h,
+      seed: options.seed,
+      opticsFrame: options.opticsFrame,
+      stockSpec,
+      linear,
+      lookIntensity,
+      autoToneDetail: at?.detail ?? 0,
+    });
+    const flareMode = finish.flareMode;
+    const frameRect: [number, number, number, number] | undefined = options.opticsFrame ? finish.frameRect : undefined;
 
     const canBurnQuartzStamp = Boolean(dateText && encodeQuartzDateStamp(dateText));
-    const at = autoToneActive ? recipe.autoTone : undefined;
     const useSmartAuto = Boolean(at && at.version === 2 && !recipe.flashFired);
     const smartScale = getSmartLightScale(stockSpec);
     const rawSmartEv = useSmartAuto ? (at?.smartEv ?? 0) : 0;
@@ -1088,32 +1064,32 @@ export function renderFilmFrameToCanvas(
       highlights: ((recipe.highlights ?? 50) - 50) / 50 + legacyAtHighlights,
       shadows: ((recipe.shadows ?? 50) - 50) / 50 + legacyAtShadows,
       fade: clamp01(recipe.fade / 100),
-      halation: halationVal,
-      bloom: bloomVal,
-      ca: caVal,
-      grain: grainVal,
-      grainSize: grainSizeVal,
-      colorGrain: stockSpec.monochrome ? 0 : (stockSpec.colorGrain ?? 0.14),
-      vignette: vigVal,
-      mono: stockSpec.monochrome,
-      seed: options.seed ?? recipe.opticsSeed ?? 73,
-      leakMode,
-      leakStrength: leakMode > 0 ? opticsAlpha : 0,
-      flareMode,
-      flareStrength: flareMode > 0 ? opticsAlpha : 0,
-      lensMode,
-      lensStrength: lensMode > 0 ? opticsAlpha : 0,
-      flashFired: Boolean(recipe.flashFired),
+      halation: finish.halation,
+      bloom: finish.bloom,
+      ca: finish.ca,
+      grain: finish.grain,
+      grainSize: finish.grainSize,
+      colorGrain: finish.colorGrain,
+      vignette: finish.vignette,
+      mono: finish.mono,
+      seed: finish.seed,
+      leakMode: finish.leakMode,
+      leakStrength: finish.leakStrength,
+      flareMode: finish.flareMode,
+      flareStrength: finish.flareStrength,
+      lensMode: finish.lensMode,
+      lensStrength: finish.lensStrength,
+      flashFired: finish.flashFired,
       subjectMask: maskSource,
-      flashFalloffEV: stockSpec.id === "flash-35" ? XENON_COMPACT_FALLOFF_EV : XENON_DEFAULT_FALLOFF_EV,
-      skinFinish: clamp01((recipe.skinFinish ?? 0) / 100),
+      flashFalloffEV: finish.flashFalloffEV,
+      skinFinish: finish.skinFinish,
       saturation: ((recipe.color - 50) / 50) * 0.48,
       vibrance: (at?.vibrance ?? 0) + clamp01((recipe.vibrance ?? 0) / 100) * 0.6,
-      detail: (at?.detail ?? 0) + (linear ? 0 : (stockSpec.detail ?? 0)) + userSharpen * 0.5,
+      detail: finish.detail,
       lookIntensity,
-      preGrainSoften,
-      cornerSoftness,
-      ccdMode: isCcdStock,
+      preGrainSoften: finish.preGrainSoften,
+      cornerSoftness: finish.cornerSoftness,
+      ccdMode: finish.ccdMode,
       dateStampText: canBurnQuartzStamp ? dateText : undefined,
       dateStampColor: recipe.dateColor,
       dateStampPosition: recipe.datePosition,
@@ -1535,11 +1511,157 @@ export interface PureOriginalCheckOptions {
   mirror?: boolean;
 }
 
+export interface V3FinishParams {
+  frameRect: [number, number, number, number];
+  vignette: number;
+  ca: number;
+  cornerSoftness: number;
+  preGrainSoften: number;
+  detail: number;
+  skinFinish: number;
+  halation: number;
+  bloom: number;
+  grain: number;
+  grainSize: number;
+  colorGrain: number;
+  mono: boolean;
+  ccdMode: boolean;
+  flashFired: boolean;
+  flashFalloffEV: number;
+  leakMode: number;
+  leakStrength: number;
+  flareMode: number;
+  flareStrength: number;
+  lensMode: number;
+  lensStrength: number;
+  seed: number;
+}
+
+export interface ComputeV3FinishOptions {
+  width: number;
+  height: number;
+  seed?: number;
+  opticsFrame?: OpticsFrame;
+  stockSpec?: FilmStockSpec;
+  linear?: boolean;
+  lookIntensity?: number;
+  autoToneDetail?: number;
+}
+
+/**
+ * Single source of truth for Engine v3/v4/v5 composite finish parameters shared between
+ * WebGL2 `renderFilmFrameToCanvas` and native iOS Still V3 Metal export (`bakeNativeExportPayload`).
+ */
+export function computeV3FinishParams(
+  recipe: RecipeValues,
+  opts: ComputeV3FinishOptions,
+): V3FinishParams {
+  const hasCustomLut = Boolean(recipe.customLutData);
+  const linear =
+    opts.linear ?? (recipe.base === "original" && !recipe.tone && !recipe.mood && !hasCustomLut);
+  const toneMix = recipe.dualMix !== undefined ? clamp01(recipe.dualMix / 100) : 1;
+  const stockSpec =
+    opts.stockSpec ??
+    applyFilmTone(
+      applyFilmMood(recipe.base === "original" ? neutralStock : getFilmStock(recipe.stock), recipe.mood, toneMix),
+      recipe.tone,
+      toneMix,
+    );
+  const rawLookStrength =
+    typeof recipe.lookIntensity === "number"
+      ? recipe.lookIntensity
+      : typeof (recipe as { lookStrength?: number }).lookStrength === "number"
+        ? (recipe as { lookStrength?: number }).lookStrength!
+        : 100;
+  const lookIntensity = opts.lookIntensity ?? clamp01(rawLookStrength / 100);
+  const autoToneActive = Boolean(recipe.autoTone) && recipe.autoToneEnabled !== false;
+  const autoToneDetail = opts.autoToneDetail ?? (autoToneActive ? (recipe.autoTone?.detail ?? 0) : 0);
+
+  const w = Math.max(1, opts.width);
+  const h = Math.max(1, opts.height);
+  const frameRect: [number, number, number, number] = opts.opticsFrame
+    ? [
+        opts.opticsFrame.x / w,
+        opts.opticsFrame.y / h,
+        opts.opticsFrame.width / w,
+        opts.opticsFrame.height / h,
+      ]
+    : [0, 0, 1, 1];
+
+  const opticsAlpha = clamp01((recipe.opticsIntensity ?? DEFAULT_OPTICS_INTENSITY) / 100);
+  const leakMode = mapLeakIdToGpuMode(recipe.optics?.leak);
+  const flareMode = mapFlareIdToGpuMode(recipe.optics?.flare);
+  const lensMode = mapLensIdToGpuMode(recipe.optics?.lens);
+
+  const halation = resolveV3EffectiveHalation(
+    (typeof recipe.halation === "number" ? clamp01(recipe.halation / 100) : linear ? 0 : stockSpec.halation) *
+      lookIntensity,
+  );
+  const bloom =
+    (typeof recipe.bloom === "number" ? clamp01(recipe.bloom / 100) : linear ? 0 : (stockSpec.bloom ?? 0.14)) *
+    lookIntensity;
+  const ca =
+    (typeof recipe.chromaticAberration === "number"
+      ? clamp01(recipe.chromaticAberration / 100)
+      : linear
+        ? 0
+        : (stockSpec.chromaticAberration ?? 0.10)) * lookIntensity;
+  const vignette =
+    (typeof recipe.vignette === "number" ? clamp01(recipe.vignette / 100) : linear ? 0 : (stockSpec.vignette ?? 0.22)) *
+    lookIntensity;
+  const grain = clamp01((recipe.grain ?? 0) / 100) * lookIntensity;
+  const grainSize =
+    recipe.grainSize !== undefined ? 0.50 + (recipe.grainSize / 100) * 1.35 : stockSpec.grainSize;
+
+  const isCcdStock = !linear && stockSpec.id === "ccd-200";
+  const cornerSoftness = linear
+    ? 0
+    : stockSpec.id === "inst-c"
+      ? 0.36 * lookIntensity
+      : stockSpec.id === "flash-35"
+        ? 0.32 * lookIntensity
+        : stockSpec.id === "tokyo-neg"
+          ? 0.22 * lookIntensity
+          : 0;
+  const userSharpen = clamp01((recipe.sharpen ?? 0) / 100);
+  const preGrainSoften =
+    !linear && !isCcdStock && grain > 0.04
+      ? clamp01((0.78 - userSharpen * 0.7) * lookIntensity)
+      : 0;
+
+  return {
+    frameRect,
+    vignette,
+    ca,
+    cornerSoftness,
+    preGrainSoften,
+    detail: autoToneDetail + (linear ? 0 : (stockSpec.detail ?? 0)) + userSharpen * 0.5,
+    skinFinish: clamp01((recipe.skinFinish ?? 0) / 100),
+    halation,
+    bloom,
+    grain,
+    grainSize,
+    colorGrain: stockSpec.monochrome ? 0 : (stockSpec.colorGrain ?? 0.14),
+    mono: Boolean(stockSpec.monochrome),
+    ccdMode: isCcdStock,
+    flashFired: Boolean(recipe.flashFired),
+    flashFalloffEV: stockSpec.id === "flash-35" ? XENON_COMPACT_FALLOFF_EV : XENON_DEFAULT_FALLOFF_EV,
+    leakMode,
+    leakStrength: leakMode > 0 ? opticsAlpha : 0,
+    flareMode,
+    flareStrength: flareMode > 0 ? opticsAlpha : 0,
+    lensMode,
+    lensStrength: lensMode > 0 ? opticsAlpha : 0,
+    seed: opts.seed ?? recipe.opticsSeed ?? 73,
+  };
+}
+
 export interface NativeExportPayloadOptions {
   stampDate?: Date | string;
   crop?: { x: number; y: number; width: number; height: number } | null;
   rotation?: number;
   mirror?: boolean;
+  seed?: number;
 }
 
 export interface NativeExportPayload {
@@ -1566,6 +1688,7 @@ export interface NativeExportPayload {
   dateStampColor?: string;
   dateStampPosition?: string;
   dateStampStyle?: string;
+  finish?: V3FinishParams;
 }
 
 function encodeBytesToBase64(bytes: Uint8Array): string {
@@ -2041,6 +2164,15 @@ export function bakeNativeExportPayload(
       ? (0.50 + (recipe.grainSize / 100) * 1.35) / Math.max(0.4, stockSpec.grainSize)
       : 1,
   );
+  const finish = computeV3FinishParams(recipe, {
+    width: 1,
+    height: 1,
+    seed: options?.seed ?? recipe.opticsSeed ?? 73,
+    stockSpec,
+    linear,
+    lookIntensity: lookMix,
+    autoToneDetail: at?.detail ?? 0,
+  });
 
   return {
     isOriginalPassThrough: false,
@@ -2065,5 +2197,6 @@ export function bakeNativeExportPayload(
     ...(dateStampText
       ? { dateStampText, dateStampColor, dateStampPosition, dateStampStyle }
       : {}),
+    finish,
   };
 }

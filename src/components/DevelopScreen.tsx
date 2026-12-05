@@ -679,6 +679,7 @@ export function DevelopScreen({
         });
         const res = await TrouvailleCamera.exportPhotoNative({
           sourceFileUri: masterUri,
+          maskFileUri: photo.maskFileUri,
           saveToLibrary: true,
           format: exportFormat,
           maxEdge: quality === "high" ? 0 : FREE_PHOTO_MAX_EDGE,
@@ -789,6 +790,7 @@ export function DevelopScreen({
         });
         const res = await TrouvailleCamera.exportPhotoNative({
           sourceFileUri: masterUri,
+          maskFileUri: photo.maskFileUri,
           saveToLibrary: false,
           format: exportFormat,
           maxEdge: quality === "high" ? 0 : FREE_PHOTO_MAX_EDGE,
