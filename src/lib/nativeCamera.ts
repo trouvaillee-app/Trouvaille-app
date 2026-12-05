@@ -101,6 +101,10 @@ export interface NativeCameraCaptureResult {
   faceCount?: number;
   format?: "heic" | "jpeg";
   isRaw?: boolean;
+  rawFileUri?: string;
+  captureCrop?: NativeNormalizedCrop;
+  captureRotation?: number;
+  captureMirror?: boolean;
   exif?: NativePhotoExifSummary;
 }
 
@@ -344,6 +348,7 @@ export interface TrouvailleCameraPluginInterface {
   }): Promise<{ active: boolean; metalPipeline?: boolean }>;
   setNativePreviewLook(options: NativePreviewLookPayload): Promise<void>;
   saveImageToLibrary(options: NativeSaveImageOptions): Promise<{ saved: boolean; format?: NativePhotoFormat }>;
+  saveRawToLibrary(options: { rawFileUri: string }): Promise<{ saved: boolean }>;
   startVideoRecording(options: NativeVideoRecordingOptions): Promise<{ started: boolean }>;
   stopVideoRecording(): Promise<NativeVideoCaptureResult>;
   setTorch(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
@@ -591,6 +596,10 @@ function safeWriteLocalStorage(key: string, value: string): void {
   } catch {
     // Ignore storage quota or private-mode failures.
   }
+}
+
+export function saveRawToLibrary(options: { rawFileUri: string }): Promise<{ saved: boolean }> {
+  return TrouvailleCamera.saveRawToLibrary(options);
 }
 
 export async function readQuotaKeychain(key: string): Promise<string | null> {

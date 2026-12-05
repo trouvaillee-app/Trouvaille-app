@@ -1565,6 +1565,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "setNativePreview", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setNativePreviewLook", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "saveImageToLibrary", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "saveRawToLibrary", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "exportPhotoNative", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "storeImportedPhotoNative", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setVideoEffects", returnType: CAPPluginReturnPromise),
@@ -4264,6 +4265,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         // Write non-destructive dual files: full-res master + lightweight 1440px Display P3 preview sidecar.
         var masterFileUri: String?
         var previewWebPath: String?
+        var rawFileUri: String?
         if let dir = try? trouvailleDocumentsSubdir("photos") {
           let masterURL = dir.appendingPathComponent("\(safeCaptureId)-master.\(fileExt)")
           do {
@@ -4272,6 +4274,13 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           } catch {
             self.sessionQueue.async { self.failCapture(capture, reason: "Couldn’t write master photo to disk.") }
             return
+          }
+
+          if wasRaw {
+            let rawURL = dir.appendingPathComponent("\(safeCaptureId)-raw.dng")
+            if (try? rawData.write(to: rawURL, options: .atomic)) != nil {
+              rawFileUri = rawURL.absoluteString
+            }
           }
 
           if let previewBytes = previewJpeg {
@@ -4311,6 +4320,19 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           payload["photoFileUri"] = masterFileUri
           payload["masterFileUri"] = masterFileUri
         }
+        if let rawFileUri {
+          payload["rawFileUri"] = rawFileUri
+        }
+        if let c = capture.cropRect, c.width > 0.001, c.height > 0.001 {
+          payload["captureCrop"] = [
+            "x": Double(c.origin.x),
+            "y": Double(c.origin.y),
+            "width": Double(c.size.width),
+            "height": Double(c.size.height),
+          ]
+        }
+        payload["captureRotation"] = capture.rotation
+        payload["captureMirror"] = capture.mirror
         if let previewWebPath {
           payload["photoWebPath"] = previewWebPath
           payload["previewWebPath"] = previewWebPath
@@ -4909,6 +4931,36 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           PHPhotoLibrary.requestAuthorization(handleStatus)
         } else {
           handleStatus(current)
+        }
+      }
+    }
+  }
+
+  @objc func saveRawToLibrary(_ call: CAPPluginCall) {
+    guard let rawUri = call.getString("rawFileUri"), !rawUri.isEmpty else {
+      call.reject("Missing rawFileUri", "RAW_NOT_FOUND")
+      return
+    }
+    processingQueue.async {
+      guard let rawURL = trouvailleResolveLocalFileURL(rawUri),
+            FileManager.default.fileExists(atPath: rawURL.path) else {
+        call.reject("RAW DNG file not found", "RAW_NOT_FOUND")
+        return
+      }
+      Self.requestPhotosAddAuthorization { granted in
+        guard granted else {
+          call.reject("Photos library add permission was denied", "PERMISSION_DENIED")
+          return
+        }
+        PHPhotoLibrary.shared().performChanges({
+          let req = PHAssetCreationRequest.forAsset()
+          req.addResource(with: .photo, fileURL: rawURL, options: nil)
+        }) { success, error in
+          if success {
+            call.resolve(["saved": true])
+          } else {
+            call.reject(error?.localizedDescription ?? "Failed to save RAW DNG to Photos", "SAVE_FAILED")
+          }
         }
       }
     }

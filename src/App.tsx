@@ -24,6 +24,7 @@ import {
   deleteComposedPosters,
   deleteRollPhotos,
   deleteSavedLook,
+  purgeOrphanedNativePhotoFiles,
   applyRecipeToPhotos,
   captureFrameToActiveRoll,
   clearLocalCreatorSession,
@@ -153,6 +154,8 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [copiedRecipe, setCopiedRecipe] = useState<RecipeValues>();
   const [undoToast, setUndoToast] = useState<{ message: string; snapshot: AppStorageState }>();
+  const undoToastRef = useRef<{ message: string; snapshot: AppStorageState }>(undefined);
+  undoToastRef.current = undoToast;
   const undoTimer = useRef<number>(undefined);
   const [sharePiece, setSharePiece] = useState<ComposedPosterItem | null>(null);
   const [contactSheetRollId, setContactSheetRollId] = useState<string | null>(
@@ -266,6 +269,7 @@ export default function App() {
         if (!current || !revoked || profile?.id !== appleProfileId || profile.authProvider !== "apple") return;
         await signOutCreator(profile, true).catch(() => undefined);
         if (latestState.current.profile === profile) {
+          undoToastRef.current = undefined;
           setUndoToast(undefined);
           await updateState(clearLocalCreatorSession, true);
         }
@@ -520,10 +524,32 @@ export default function App() {
     void updateState((prev) => addSavedLook(prev, name, recipe, customLut), true);
   };
 
+  const flushUndoPurge = (toast: { message: string; snapshot: AppStorageState }) => {
+    const latest = latestState.current;
+    const ids = new Set(latest.photos.map((p) => p.id));
+    const removed = toast.snapshot.photos.filter((p) => !ids.has(p.id));
+    if (removed.length > 0) {
+      void purgeOrphanedNativePhotoFiles(removed, latest);
+    }
+  };
+
   const showUndoToast = (message: string, snapshot: AppStorageState) => {
     window.clearTimeout(undoTimer.current);
-    setUndoToast({ message, snapshot });
-    undoTimer.current = window.setTimeout(() => setUndoToast(undefined), 5200);
+    const previous = undoToastRef.current;
+    if (previous) {
+      flushUndoPurge(previous);
+    }
+    const nextToast = { message, snapshot };
+    undoToastRef.current = nextToast;
+    setUndoToast(nextToast);
+    undoTimer.current = window.setTimeout(() => {
+      const expired = undoToastRef.current;
+      undoToastRef.current = undefined;
+      setUndoToast(undefined);
+      if (expired) {
+        flushUndoPurge(expired);
+      }
+    }, 5200);
   };
 
   const frameSessionPhotos = useMemo(() => {
@@ -585,6 +611,8 @@ export default function App() {
       photoFileUri?: string;
       masterFileUri?: string;
       maskFileUri?: string;
+      rawFileUri?: string;
+      rawCaptureGeometry?: RollPhotoItem["rawCaptureGeometry"];
       onPhotoCreated?: (photoId: string) => void;
     },
   ) => {
@@ -600,6 +628,8 @@ export default function App() {
       photoFileUri: meta?.photoFileUri,
       masterFileUri: meta?.masterFileUri,
       maskFileUri: meta?.maskFileUri,
+      rawFileUri: meta?.rawFileUri,
+      rawCaptureGeometry: meta?.rawCaptureGeometry,
     });
     void updateState(() => res.nextState);
     setActivePhotoId(res.photo.id);
@@ -1458,6 +1488,7 @@ export default function App() {
           onDeleteSavedLook={(id) => void updateState((prev) => deleteSavedLook(prev, id), true)}
           onAccountDeleted={() => {
             setProStatus(undefined);
+            undoToastRef.current = undefined;
             setUndoToast(undefined);
             void updateState(clearLocalCreatorSession, true);
           }}
@@ -1535,6 +1566,7 @@ export default function App() {
             onClick={() => {
               window.clearTimeout(undoTimer.current);
               const snap = undoToast.snapshot;
+              undoToastRef.current = undefined;
               setUndoToast(undefined);
               void updateState(() => snap, true);
             }}

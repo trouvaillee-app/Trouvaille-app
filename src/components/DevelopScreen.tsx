@@ -30,7 +30,7 @@ import {
   renderFilmFrameToCanvas,
   renderPhotoForExport,
 } from "@/lib/filmEngine";
-import { isNativeIosCameraSupported, TrouvailleCamera } from "@/lib/nativeCamera";
+import { isNativeIosCameraSupported, saveRawToLibrary, TrouvailleCamera } from "@/lib/nativeCamera";
 import { exportBeforeAfterWipeVideo } from "@/lib/beforeAfterExport";
 import { getPhotoMasterFileUri } from "@/lib/rollStorage";
 import { FREE_PHOTO_MAX_EDGE, type ProPaywallContext } from "@/lib/proCatalog";
@@ -712,6 +712,32 @@ export function DevelopScreen({
         setExportError("Allow Photos access in Settings to save directly.");
       } else {
         setExportError("Couldn’t save the photo. Try again.");
+      }
+    } finally {
+      setSavingDirect(false);
+    }
+  };
+
+  const saveRawDngToPhotos = async () => {
+    if (isVideo || !photo.rawFileUri || savingDirect || exporting) return;
+    if (checkExportQuotaGate()) return;
+    setExportOpen(false);
+    setSavingDirect(true);
+    setExportError("");
+    try {
+      const res = await saveRawToLibrary({ rawFileUri: photo.rawFileUri });
+      if (!res.saved) throw new Error("Save RAW failed");
+      void triggerSuccessHaptic();
+      onCommitExport?.(photo.id);
+      void recordDeliberateSaveAndMaybePromptReview();
+      setSavedDirectNotice("Saved RAW (DNG) to Photos");
+      window.clearTimeout(directSaveTimer.current);
+      directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2400);
+    } catch (error) {
+      if (/PERMISSION_DENIED/i.test(String(error))) {
+        setExportError("Allow Photos access in Settings to save directly.");
+      } else {
+        setExportError("Couldn’t save the RAW file. Try again.");
       }
     } finally {
       setSavingDirect(false);
@@ -2492,6 +2518,19 @@ export function DevelopScreen({
                 <Download size={16} aria-hidden="true" /> Save to Photos
               </button>
               <div className="sheet-hairline-list">
+                {photo.rawFileUri && (
+                  <button
+                    type="button"
+                    className="sheet-hairline-row"
+                    onClick={() => void saveRawDngToPhotos()}
+                  >
+                    <span>Save RAW (DNG)</span>
+                    <span className="sheet-hairline-meta">
+                      DNG
+                      <ChevronRight size={14} aria-hidden="true" />
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="sheet-hairline-row"

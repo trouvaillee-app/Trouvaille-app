@@ -1,4 +1,5 @@
 import { Capacitor } from "@capacitor/core";
+import { Directory, Filesystem } from "@capacitor/filesystem";
 import type {
   AppStorageState,
   CameraPreservedSettings,
@@ -26,6 +27,12 @@ import { deleteStoredVideo } from "./videoStorage";
 declare module "@/types" {
   interface RollPhotoItem {
     masterFileUri?: string;
+    rawFileUri?: string;
+    rawCaptureGeometry?: {
+      crop?: { x: number; y: number; width: number; height: number };
+      rotation: number;
+      mirror: boolean;
+    };
   }
 }
 
@@ -781,6 +788,8 @@ export function captureFrameToActiveRoll(
         caption?: string;
         photoFileUri?: string;
         masterFileUri?: string;
+        rawFileUri?: string;
+        rawCaptureGeometry?: RollPhotoItem["rawCaptureGeometry"];
         previewDataUrl?: string;
         flashFired?: boolean;
         captureRotation?: 0 | 90 | 180 | 270;
@@ -820,6 +829,8 @@ export function captureFrameToActiveRoll(
     originalDataUrl: resolvedOriginal,
     ...(resolvedFileUri ? { photoFileUri: resolvedFileUri } : {}),
     ...(resolvedMasterUri ? { masterFileUri: resolvedMasterUri } : {}),
+    ...(meta.rawFileUri ? { rawFileUri: meta.rawFileUri } : {}),
+    ...(meta.rawCaptureGeometry ? { rawCaptureGeometry: meta.rawCaptureGeometry } : {}),
     ...(meta.previewDataUrl ? { previewDataUrl: meta.previewDataUrl } : {}),
     ...(meta.mediaType ? { mediaType: meta.mediaType } : {}),
     ...(meta.videoUri ? { videoUri: meta.videoUri } : {}),
@@ -1074,6 +1085,98 @@ export function deleteRollPhotos(
       return { ...roll, frameIds: nextFrameIds };
     }),
   };
+}
+
+function stripUriQuery(uri: string): string {
+  const q = uri.indexOf("?");
+  return q >= 0 ? uri.slice(0, q) : uri;
+}
+
+function sanitizeNativePhotoId(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 96);
+}
+
+function extractNativePhotoRefs(photo: RollPhotoItem): string[] {
+  const refs: string[] = [];
+  const push = (val?: string) => {
+    if (!val) return;
+    const clean = stripUriQuery(val.trim());
+    if (clean) refs.push(clean);
+  };
+  push(photo.masterFileUri);
+  push(photo.photoFileUri);
+  push(photo.maskFileUri);
+  push(photo.rawFileUri);
+  if (photo.originalDataUrl?.startsWith("trouvaille-cam://media/photos/")) {
+    push(photo.originalDataUrl);
+  }
+  if (photo.subjectMaskDataUrl?.startsWith("trouvaille-cam://media/photos/")) {
+    push(photo.subjectMaskDataUrl);
+  }
+  const safePhotoId = sanitizeNativePhotoId(photo.id);
+  if (safePhotoId) {
+    refs.push(`trouvaille-cam://media/photos/${safePhotoId}-rawdev.jpg`);
+  }
+  for (const uri of [photo.masterFileUri, photo.photoFileUri, photo.rawFileUri]) {
+    if (!uri) continue;
+    const clean = stripUriQuery(uri);
+    const m = clean.match(/\/photos\/([A-Za-z0-9_-]+)-(?:master\.[^/]+|raw\.dng)$/);
+    if (m?.[1]) {
+      refs.push(`trouvaille-cam://media/photos/${m[1]}-preview.jpg`);
+      refs.push(`trouvaille-cam://media/photos/${m[1]}-rawdev.jpg`);
+    }
+  }
+  return refs;
+}
+
+export async function purgeOrphanedNativePhotoFiles(
+  removed: readonly RollPhotoItem[],
+  remainingState: AppStorageState,
+): Promise<void> {
+  const nonVideoRemoved = removed.filter((photo) => photo.mediaType !== "video");
+  if (nonVideoRemoved.length === 0) return;
+
+  const retained = new Set<string>();
+  for (const photo of remainingState.photos) {
+    if (photo.mediaType === "video") continue;
+    for (const ref of extractNativePhotoRefs(photo)) {
+      retained.add(ref);
+    }
+  }
+
+  const candidates = new Set<string>();
+  for (const photo of nonVideoRemoved) {
+    for (const ref of extractNativePhotoRefs(photo)) {
+      if (!retained.has(ref)) {
+        candidates.add(ref);
+      }
+    }
+  }
+
+  for (const uri of candidates) {
+    try {
+      if (uri.startsWith("trouvaille-cam://media/photos/")) {
+        const name = uri.slice("trouvaille-cam://media/photos/".length);
+        if (name && !name.includes("/") && !name.includes("..")) {
+          await Filesystem.deleteFile({ path: `photos/${name}`, directory: Directory.Documents });
+        }
+        continue;
+      }
+      if (uri.startsWith("file://")) {
+        let absPath = uri.slice("file://".length);
+        try {
+          absPath = decodeURIComponent(absPath);
+        } catch {
+          // keep raw path if malformed escape
+        }
+        if (absPath.includes("/photos/") && !absPath.includes("..")) {
+          await Filesystem.deleteFile({ path: absPath });
+        }
+      }
+    } catch {
+      // Best-effort cleanup; ignore missing files or non-native platforms.
+    }
+  }
 }
 
 export function deleteComposedPosters(

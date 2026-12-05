@@ -50,6 +50,8 @@ interface CaptureScreenProps {
       maskDataUrl?: string;
       photoFileUri?: string;
       maskFileUri?: string;
+      rawFileUri?: string;
+      rawCaptureGeometry?: RollPhotoItem["rawCaptureGeometry"];
       onPhotoCreated?: (photoId: string) => void;
     },
   ) => (() => void) | void;
@@ -1743,6 +1745,8 @@ export function CaptureScreen({
     maskDataUrl,
     photoFileUri,
     maskFileUri,
+    rawFileUri,
+    rawCaptureGeometry,
     autoTone,
     onPhotoCreated,
   }: {
@@ -1754,6 +1758,8 @@ export function CaptureScreen({
     maskDataUrl?: string;
     photoFileUri?: string;
     maskFileUri?: string;
+    rawFileUri?: string;
+    rawCaptureGeometry?: RollPhotoItem["rawCaptureGeometry"];
     autoTone?: AutoTone;
     onPhotoCreated?: (photoId: string) => void;
   }) => {
@@ -1811,6 +1817,8 @@ export function CaptureScreen({
       maskDataUrl,
       photoFileUri,
       maskFileUri,
+      rawFileUri,
+      rawCaptureGeometry,
       onPhotoCreated,
     });
     setOpticsSeed((seed) => (seed + 1) >>> 0);
@@ -1935,6 +1943,13 @@ export function CaptureScreen({
           const resolvedMasterFileUri = res.masterFileUri || res.photoFileUri;
           const resolvedPhotoSrc = res.previewWebPath || res.photoWebPath || (resolvedMasterFileUri ? resolveNativeFileSrc(resolvedMasterFileUri) : undefined);
           const resolvedMaskSrc = res.maskFileUri ? resolveNativeFileSrc(res.maskFileUri) : undefined;
+          const rawCaptureGeometry: RollPhotoItem["rawCaptureGeometry"] = res.rawFileUri
+            ? {
+                ...(res.captureCrop ? { crop: res.captureCrop } : {}),
+                rotation: typeof res.captureRotation === "number" ? res.captureRotation : (res.rotation ?? 0),
+                mirror: Boolean(res.captureMirror),
+              }
+            : undefined;
 
           // Disk-backed fast path: commit immediately without Base64 RAM hydration, then run
           // AutoTone + thumbnail preview generation off the shutter critical path.
@@ -1947,6 +1962,8 @@ export function CaptureScreen({
               rotation: res.rotation,
               photoFileUri: resolvedMasterFileUri,
               maskFileUri: res.maskFileUri,
+              rawFileUri: res.rawFileUri,
+              rawCaptureGeometry,
               maskDataUrl: resolvedMaskSrc,
               onPhotoCreated: (photoId) => {
                 if (!res.maskFileUri && !res.maskUrl) {
@@ -2016,6 +2033,8 @@ export function CaptureScreen({
             rotation: res.rotation,
             photoFileUri: resolvedMasterFileUri,
             maskFileUri: res.maskFileUri,
+            rawFileUri: res.rawFileUri,
+            rawCaptureGeometry,
             maskDataUrl,
             autoTone,
           });
