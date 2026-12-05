@@ -40,6 +40,7 @@ import {
   saveAppState,
   setAutoSaveToPhotosPreference,
   setHdrFilmPreference,
+  setWideColorPreference,
   setCreatorProfile,
   setColophonPreference,
   setDualPresetPreference,
@@ -88,7 +89,7 @@ import { createFramePreviewPhotos, getCameraFramePreset, getDefaultTextFields, g
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock } from "@/lib/filmStocks";
 import { decodeRecipeCode } from "@/lib/recipeCard";
 import { analyzeAutoTone } from "@/lib/autoTone";
-import { bakeNativeExportPayload, canUseNativePhotoExport, loadSubjectMaskImage, renderPhotoForExport } from "@/lib/filmEngine";
+import { bakeNativeExportPayload, canUseNativePhotoExport, loadSubjectMaskImage, renderPhotoForExport, setWideColorGamutEnabled } from "@/lib/filmEngine";
 import { extensionForImageDataUrl, saveImageToGallery } from "@/lib/saveToGallery";
 import { trimLookLayersToSingle, type CameraLookLayer } from "@/lib/cameraLooks";
 import { playFilmAdvance, setCameraSoundEnabled } from "@/lib/soundEffects";
@@ -419,6 +420,8 @@ export default function App() {
   const puristRollMode = Boolean(state.puristRollMode);
   const autoSaveToPhotos = Boolean(state.autoSaveToPhotos);
   const hdrFilm = Boolean(state.hdrFilm);
+  const wideColor = Boolean(state.wideColor);
+  setWideColorGamutEnabled(wideColor);
   const website = "https://trouvaille-web.trouvaillee-app.workers.dev";
   const privacyUrl = import.meta.env.VITE_PRIVACY_POLICY_URL?.startsWith("https://")
     ? import.meta.env.VITE_PRIVACY_POLICY_URL : `${website}/privacy`;
@@ -668,6 +671,7 @@ export default function App() {
           const payload = bakeNativeExportPayload(capturedPhoto.recipe, {
             stampDate: new Date(capturedPhoto.createdAt),
             hdrFilm: Boolean(snapshot.hdrFilm),
+            wideColor: Boolean(snapshot.wideColor),
           });
           void TrouvailleCamera.exportPhotoNative({
             sourceFileUri: masterUri,
@@ -1203,6 +1207,8 @@ export default function App() {
           onToggleAutoSaveToPhotos={(val) => void updateState((prev) => setAutoSaveToPhotosPreference(prev, val))}
           hdrFilm={hdrFilm}
           onToggleHdrFilm={(val) => void updateState((prev) => setHdrFilmPreference(prev, val))}
+          wideColor={wideColor}
+          onToggleWideColor={(val) => void updateState((prev) => setWideColorPreference(prev, val))}
           mirrorCamera={state.mirrorCamera !== false}
           preserveCameraSettings={preserveCameraSettings}
           onTogglePreserveCameraSettings={(val) => void updateState((prev) => setPreserveCameraSettingsPreference(prev, val))}
@@ -1328,6 +1334,7 @@ export default function App() {
             canExportFullResolution={hasPro}
             exportFormat={exportFormat}
             hdrFilm={hdrFilm}
+            wideColor={wideColor}
             savedLooks={state.savedLooks ?? []}
             onSaveLook={(name, recipe) => handleSaveLook(name, recipe)}
             onOpenPro={openPro}

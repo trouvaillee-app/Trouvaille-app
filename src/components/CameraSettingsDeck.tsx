@@ -8,6 +8,7 @@ import {
   Contrast,
   Crosshair,
   Download,
+  Droplet,
   Eclipse,
   Film,
   Flame,
@@ -139,6 +140,8 @@ interface CameraSettingsDeckProps {
   onToggleAutoSaveToPhotos?: (enabled: boolean) => void;
   hdrFilm?: boolean;
   onToggleHdrFilm?: (enabled: boolean) => void;
+  wideColor?: boolean;
+  onToggleWideColor?: (enabled: boolean) => void;
   preserveCameraSettings: boolean;
   onTogglePreserveCameraSettings: (enabled: boolean) => void;
   usingNativeIos?: boolean;
@@ -284,6 +287,8 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     onToggleAutoSaveToPhotos,
     hdrFilm = false,
     onToggleHdrFilm,
+    wideColor = false,
+    onToggleWideColor,
     preserveCameraSettings,
     onTogglePreserveCameraSettings,
     usingNativeIos = false,
@@ -484,7 +489,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     ...(usingNativeIos && !videoMode
       ? [{ id: "pro" as const, label: "Pro", Icon: Gauge, dot: proIsCustom }]
       : []),
-    { id: "prefs", label: "Prefs", Icon: Settings2, dot: mirrorCamera || doubleExposure || preserveCameraSettings || puristRollMode || autoSaveToPhotos || hdrFilm },
+    { id: "prefs", label: "Prefs", Icon: Settings2, dot: mirrorCamera || doubleExposure || preserveCameraSettings || puristRollMode || autoSaveToPhotos || hdrFilm || wideColor },
   ];
 
   const exportFormatHint =
@@ -1425,6 +1430,28 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                       <span className="settings-pref-copy">
                         <span className="settings-pref-title">HDR Film</span>
                         <span className="settings-pref-sub">Keep Apple HDR highlights on graded photos</span>
+                      </span>
+                    </span>
+                    <span className="settings-pref-switch" aria-hidden="true" />
+                  </button>
+                )}
+
+                {onToggleWideColor && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={wideColor}
+                    className="settings-pref-row"
+                    onClick={() => {
+                      onToggleWideColor(!wideColor);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <span className="settings-pref-left">
+                      <span className="settings-pref-icon"><Droplet size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                      <span className="settings-pref-copy">
+                        <span className="settings-pref-title">Wide Color (P3)</span>
+                        <span className="settings-pref-sub">Accurate Display P3 film LUT gamut</span>
                       </span>
                     </span>
                     <span className="settings-pref-switch" aria-hidden="true" />

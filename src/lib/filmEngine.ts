@@ -31,6 +31,55 @@ function clamp255(v: number): number {
   return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
 }
 
+let wideColorGamutEnabled = false;
+
+export function setWideColorGamutEnabled(enabled: boolean): void {
+  wideColorGamutEnabled = Boolean(enabled);
+}
+
+export function isWideColorGamutEnabled(): boolean {
+  return wideColorGamutEnabled;
+}
+
+/**
+ * Bradford D65 Display P3 linear -> sRGB linear with luma-preserving gamut compression.
+ * Leaves in-gamut sRGB colors untouched (deltaE ~= 0) while bringing out-of-gamut P3 primaries
+ * smoothly onto the [0, 1] sRGB gamut boundary at constant luminance Y.
+ */
+export function p3LinearToSrgbGamutMapped(
+  r: number,
+  g: number,
+  b: number,
+): [number, number, number] {
+  const sr = 1.2249401 * r - 0.2249401 * g;
+  const sg = -0.0420569 * r + 1.0420569 * g;
+  const sb = -0.0196376 * r - 0.0786361 * g + 1.0982737 * b;
+  const y = clamp01(0.2126 * sr + 0.7152 * sg + 0.0722 * sb);
+  const minC = Math.min(sr, sg, sb);
+  const maxC = Math.max(sr, sg, sb);
+  const sNeg = minC < 0 ? y / Math.max(y - minC, 1e-5) : 1;
+  const sPos = maxC > 1 ? (1 - y) / Math.max(maxC - y, 1e-5) : 1;
+  const s = clamp01(Math.min(sNeg, sPos));
+  return [
+    clamp01(y + (sr - y) * s),
+    clamp01(y + (sg - y) * s),
+    clamp01(y + (sb - y) * s),
+  ];
+}
+
+/** Exact inverse Bradford D65 sRGB linear -> Display P3 linear (row-sum-1). */
+export function srgbLinearToP3(
+  r: number,
+  g: number,
+  b: number,
+): [number, number, number] {
+  return [
+    0.8224621 * r + 0.1775379 * g,
+    0.0331941 * r + 0.9668059 * g,
+    0.0170827 * r + 0.0723974 * g + 0.9105199 * b,
+  ];
+}
+
 /**
  * Deterministic spatial hash in [-1, 1] for reproducible v1 film grain.
  */
@@ -1060,6 +1109,7 @@ export function renderFilmFrameToCanvas(
       smartHighlight,
       smartLocalContrast,
       clarity: finish.clarity,
+      wideColor: finish.wideColor,
       temp: ((recipe.temp ?? 50) - 50) / 50 + autoWbTemp,
       tint: ((recipe.tint ?? 50) - 50) / 50 + autoWbTint,
       contrast: ((recipe.contrast ?? 50) - 50) / 50 + autoCon,
@@ -1598,6 +1648,7 @@ export interface V3FinishParams {
   lensStrength: number;
   smartLocalContrast: number;
   clarity: number;
+  wideColor: boolean;
   seed: number;
 }
 
@@ -1610,6 +1661,7 @@ export interface ComputeV3FinishOptions {
   linear?: boolean;
   lookIntensity?: number;
   autoToneDetail?: number;
+  wideColor?: boolean;
 }
 
 /**
@@ -1730,6 +1782,7 @@ export function computeV3FinishParams(
     lensStrength: lensMode > 0 ? opticsAlpha : 0,
     smartLocalContrast,
     clarity,
+    wideColor: opts.wideColor ?? wideColorGamutEnabled,
     seed: opts.seed ?? recipe.opticsSeed ?? 73,
   };
 }
@@ -1741,6 +1794,7 @@ export interface NativeExportPayloadOptions {
   mirror?: boolean;
   seed?: number;
   hdrFilm?: boolean;
+  wideColor?: boolean;
 }
 
 export interface NativeExportPayload {
@@ -2268,6 +2322,7 @@ export function bakeNativeExportPayload(
     linear,
     lookIntensity: lookMix,
     autoToneDetail: at?.detail ?? 0,
+    wideColor: options?.wideColor,
   });
 
   return {

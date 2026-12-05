@@ -1690,6 +1690,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var previewZebraThreshold: Double = 0.95
   private var lastHistogramEmitTime: CFTimeInterval = 0
   private var previewCcdMode = false
+  private var previewWideColor = false
   private var previewSmartLightEnabled: Bool = true
   private var previewSmartLightScale: Float = 1.0
   private var previewFrameCounter: UInt64 = 0
@@ -2278,6 +2279,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.previewShutterFlicker = false
       self.previewFocusPeaking = false
       self.previewCcdMode = false
+      self.previewWideColor = false
       self.previewLock.unlock()
       self.cameraStateLock.lock()
       self.sharedCurrentDevice = nil
@@ -2419,6 +2421,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let optOrganicClarity = call.getDouble("organicClarity")
     let optSmartLightEnabled = call.getBool("smartLightEnabled")
     let optSmartLightScale = call.getDouble("smartLightScale")
+    let optWideColor = call.getBool("wideColor")
 
     processingQueue.async { [weak self] in
       guard let self else {
@@ -2474,6 +2477,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       if let optOrganicClarity { self.previewOrganicClarity = max(0.0, min(0.45, optOrganicClarity)) }
       if let optSmartLightEnabled { self.previewSmartLightEnabled = optSmartLightEnabled }
       if let optSmartLightScale { self.previewSmartLightScale = Float(max(0.0, min(1.0, optSmartLightScale))) }
+      if let optWideColor { self.previewWideColor = optWideColor }
       self.previewLock.unlock()
       call.resolve()
     }
@@ -4021,6 +4025,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let zebraEnabled = previewZebraEnabled
     let zebraThreshold = previewZebraThreshold
     let ccdMode = previewCcdMode
+    let wideColor = previewWideColor
     let smartLightEnabled = previewSmartLightEnabled
     let smartLightScale = previewSmartLightScale
     previewFrameCounter &+= 1
@@ -4081,7 +4086,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           motionAndFlags: SIMD4<Float>(weaveX, weaveY, mirror ? 1.0 : 0.0, lutTex != nil ? 1.0 : 0.0),
           extra: SIMD4<Float>(Float(frameIdx % 4096), Float(lutSize), blurRadiusPx, ccdMode ? 1.0 : 0.0),
           smartLight: smartLightUniform,
-          finishB: SIMD4<Float>(0.0, 1.0, zebraEnabled ? Float(zebraThreshold) : 0.0, 0.0)
+          finishB: SIMD4<Float>(0.0, 1.0, zebraEnabled ? Float(zebraThreshold) : 0.0, wideColor ? 1.0 : 0.0)
         )
 
         let srcPreviewPixelFormat: MTLPixelFormat =
@@ -6015,7 +6020,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
                   Float(trouvailleJsDouble(finish, "lensMode", default: 0.0)),
                   Float(trouvailleJsDouble(finish, "lensStrength", default: 0.0)),
                   Float(lutPair?.size ?? lutDimension),
-                  0.0
+                  trouvailleJsBool(finish, "wideColor", default: false) ? 1.0 : 0.0
                 ),
                 u8: SIMD4<Float>(
                   Float(trouvailleJsDouble(finish, "smartLocalContrast", default: 0.0)),
@@ -6066,7 +6071,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
                 motionAndFlags: SIMD4<Float>(0.0, 0.0, 0.0, lutPair != nil ? 1.0 : 0.0),
                 extra: SIMD4<Float>(seedVal, Float(lutPair?.size ?? lutDimension), blurRadiusPx, 0.0),
                 smartLight: smartLightUniform,
-                finishB: SIMD4<Float>(Float(sharpenDetail), Float(grainSizeRatio), 0.0, 0.0)
+                finishB: SIMD4<Float>(Float(sharpenDetail), Float(grainSizeRatio), 0.0, (finishObj.map { trouvailleJsBool($0, "wideColor", default: false) } ?? false) ? 1.0 : 0.0)
               )
 
               if pipeline.encodeStillTexture(
@@ -7027,6 +7032,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         let weave = previewGateWeave
         let flicker = previewShutterFlicker
         let ccd = previewCcdMode
+        let wideCol = previewWideColor
         previewLock.unlock()
 
         let frameNum = Float(recordingWrittenFrames % 4096)
@@ -7047,7 +7053,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           motionAndFlags: SIMD4<Float>(weaveX, weaveY, recordingMirrored ? 1.0 : 0.0, lutTex != nil ? 1.0 : 0.0),
           extra: SIMD4<Float>(frameNum, Float(lutSize), max(1.2, (shortEdge / 1080.0) * 3.2), ccd ? 1.0 : 0.0),
           smartLight: smartLightAnalyzer.currentUniform(),
-          finishB: SIMD4<Float>(0.0, 1.0, 0.0, 0.0)
+          finishB: SIMD4<Float>(0.0, 1.0, 0.0, wideCol ? 1.0 : 0.0)
         )
         let recSrcPixelFormat: MTLPixelFormat =
           CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_64RGBAHalf ? .rgba16Float : .bgra8Unorm

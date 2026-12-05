@@ -226,6 +226,7 @@ function loadLegacyAppState(): AppStorageState {
       puristRollMode: Boolean(parsed.puristRollMode),
       autoSaveToPhotos: Boolean(parsed.autoSaveToPhotos),
       ...(typeof parsed.hdrFilm === "boolean" ? { hdrFilm: parsed.hdrFilm } : {}),
+      ...(typeof parsed.wideColor === "boolean" ? { wideColor: parsed.wideColor } : {}),
       soundEnabled: parsed.soundEnabled !== false,
       hapticsEnabled: parsed.hapticsEnabled !== false,
       showFocalTag: parsed.showFocalTag !== false,
@@ -1343,6 +1344,13 @@ export function setHdrFilmPreference(
   hdrFilm: boolean,
 ): AppStorageState {
   return { ...state, hdrFilm };
+}
+
+export function setWideColorPreference(
+  state: AppStorageState,
+  wideColor: boolean,
+): AppStorageState {
+  return { ...state, wideColor };
 }
 
 export function setExportFormatPreference(

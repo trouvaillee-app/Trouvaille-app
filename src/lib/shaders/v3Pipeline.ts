@@ -267,6 +267,7 @@ uniform float u_smartShadow;
 uniform float u_smartHighlight;
 uniform float u_smartLocalContrast;
 uniform float u_clarity;
+uniform float u_wideColor;
 uniform float u_temp;
 uniform float u_tint;
 uniform float u_contrast;
@@ -294,6 +295,31 @@ ${FLASH_GRADE_GLSL}
 ${SKIN_HUE_GLSL}
 ${QUARTZ_LED_GLSL}
 ${lutLookup}
+
+vec3 p3LinearToSrgbGamutMapped(vec3 p3) {
+  vec3 srgb = vec3(
+    1.2249401 * p3.r - 0.2249401 * p3.g,
+    -0.0420569 * p3.r + 1.0420569 * p3.g,
+    -0.0196376 * p3.r - 0.0786361 * p3.g + 1.0982737 * p3.b
+  );
+  float peak = max(1.0, max(srgb.r, max(srgb.g, srgb.b)));
+  vec3 scaled = srgb / peak;
+  float y = clamp(dot(scaled, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+  float minC = min(scaled.r, min(scaled.g, scaled.b));
+  float maxC = max(scaled.r, max(scaled.g, scaled.b));
+  float sNeg = minC < 0.0 ? y / max(y - minC, 1e-5) : 1.0;
+  float sPos = maxC > 1.0 ? (1.0 - y) / max(maxC - y, 1e-5) : 1.0;
+  float s = clamp(min(sNeg, sPos), 0.0, 1.0);
+  return max(vec3(y) + (scaled - vec3(y)) * s, vec3(0.0)) * peak;
+}
+
+vec3 srgbLinearToP3(vec3 srgb) {
+  return vec3(
+    0.8224621 * srgb.r + 0.1775379 * srgb.g,
+    0.0331941 * srgb.r + 0.9668059 * srgb.g,
+    0.0170827 * srgb.r + 0.0723974 * srgb.g + 0.9105199 * srgb.b
+  );
+}
 
 void main() {
   vec2 uv = (v_uv - 0.5) * u_crop + 0.5;
@@ -373,11 +399,15 @@ void main() {
   // Capture linear HDR specular headroom (>1.0) so RGBA16F baseFbo feeds physical halation/bloom
   vec3 hdrExcess = max(lin - vec3(1.0), vec3(0.0));
 
-  // 4. Mid-Gray-Pinned AgX Filmic Tone Mapping
-  vec3 mapped = u_useLut > 0.5 ? agxToneMap(lin, u_agxPunch, u_whitePoint) : linearToSrgb(lin);
+  // 4. Mid-Gray-Pinned AgX Filmic Tone Mapping (with optional Display P3 -> sRGB LUT gamut map)
+  vec3 lutLin = (u_useLut > 0.5 && u_wideColor > 0.5) ? p3LinearToSrgbGamutMapped(lin) : lin;
+  vec3 mapped = u_useLut > 0.5 ? agxToneMap(lutLin, u_agxPunch, u_whitePoint) : linearToSrgb(lin);
 
   // 5. Hardware 3D Half-Float LUT (WebGL2) / 33³ Tetrahedral Atlas (WebGL1)
   vec3 graded = u_useLut > 0.5 ? sampleFilmLut(mapped) : mapped;
+  if (u_useLut > 0.5 && u_wideColor > 0.5) {
+    graded = clamp(linearToSrgb(max(srgbLinearToP3(srgbToLinear(graded)), vec3(0.0))), vec3(0.0), vec3(1.0));
+  }
 
   // 5b. Subject-aware skin protection (mask x skin hue)
   float skinW = 0.0;
@@ -1170,6 +1200,7 @@ export interface V3RenderParams {
   smartHighlight?: number;
   smartLocalContrast?: number;
   clarity?: number;
+  wideColor?: boolean;
   temp: number; // -1..1
   tint: number; // -1..1
   contrast: number; // -1..1
@@ -1393,6 +1424,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_smartHighlight"), smartHighlight);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_smartLocalContrast"), smartLocalContrast);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_clarity"), clarity);
+  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_wideColor"), params.wideColor ? 1 : 0);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_temp"), params.temp);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_tint"), params.tint);
   gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_contrast"), params.contrast);

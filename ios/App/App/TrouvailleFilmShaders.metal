@@ -10,7 +10,7 @@ struct TrouvailleFilmUniforms {
     float4 motionAndFlags;  // x = weaveX, y = weaveY, z = mirror (0/1), w = hasLut (0/1)
     float4 extra;           // x = frameSeed, y = lutSize (33), z = blurRadiusPx, w = ccdMode (0/1)
     float4 smartLight;      // x = smartEv, y = smartShadow, z = smartHighlight, w = organicClarity (0..0.45, still export)
-    float4 finishB;         // x = userSharpenDetail (0..0.5), y = grainSizeRatio (1 = stock default), zw = reserved
+    float4 finishB;         // x = userSharpenDetail (0..0.5), y = grainSizeRatio (1 = stock default), z = zebraThreshold, w = wideColor (0/1)
 };
 
 // Display P3 / sRGB piecewise transfer functions preserving unclamped HDR headroom (> 1.0).
@@ -31,6 +31,29 @@ static inline float linearToSrgbChan(float c) {
 
 static inline float3 linearToSrgb(float3 rgb) {
     return float3(linearToSrgbChan(rgb.r), linearToSrgbChan(rgb.g), linearToSrgbChan(rgb.b));
+}
+
+static inline float3 p3LinearToSrgbGamutMapped(float3 p3) {
+    float3 srgb = float3(
+        1.2249401f * p3.r - 0.2249401f * p3.g,
+        -0.0420569f * p3.r + 1.0420569f * p3.g,
+        -0.0196376f * p3.r - 0.0786361f * p3.g + 1.0982737f * p3.b
+    );
+    float y = clamp(dot(srgb, float3(0.2126f, 0.7152f, 0.0722f)), 0.0f, 1.0f);
+    float minC = min(srgb.r, min(srgb.g, srgb.b));
+    float maxC = max(srgb.r, max(srgb.g, srgb.b));
+    float sNeg = (minC < 0.0f) ? (y / max(y - minC, 1e-5f)) : 1.0f;
+    float sPos = (maxC > 1.0f) ? ((1.0f - y) / max(maxC - y, 1e-5f)) : 1.0f;
+    float s = clamp(min(sNeg, sPos), 0.0f, 1.0f);
+    return clamp(float3(y) + (srgb - float3(y)) * s, float3(0.0f), float3(1.0f));
+}
+
+static inline float3 srgbLinearToP3(float3 srgb) {
+    return float3(
+        0.8224621f * srgb.r + 0.1775379f * srgb.g,
+        0.0331941f * srgb.r + 0.9668059f * srgb.g,
+        0.0170827f * srgb.r + 0.0723974f * srgb.g + 0.9105199f * srgb.b
+    );
 }
 
 // Fast, artifact-free spatial hash for organic silver-halide film grain.
@@ -152,8 +175,14 @@ kernel void trouvaille_base_grade(
     if (u.motionAndFlags.w > 0.5f) {
         float lutSize = max(2.0f, u.extra.y);
         float3 baseClamped = clamp(rgb, float3(0.0f), float3(1.0f));
+        if (u.finishB.w > 0.5f) {
+            baseClamped = clamp(linearToSrgb(p3LinearToSrgbGamutMapped(srgbToLinear(baseClamped))), float3(0.0f), float3(1.0f));
+        }
         float3 lutCoord = (baseClamped * (lutSize - 1.0f) + 0.5f) / lutSize;
         rgb = float3(lutTex.sample(linearClamp, lutCoord).rgb);
+        if (u.finishB.w > 0.5f) {
+            rgb = clamp(linearToSrgb(max(srgbLinearToP3(srgbToLinear(rgb)), float3(0.0f))), float3(0.0f), float3(1.0f));
+        }
     }
 
     dstTex.write(half4(half3(rgb), half(1.0h)), gid);

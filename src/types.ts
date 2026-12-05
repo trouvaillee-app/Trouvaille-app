@@ -580,6 +580,7 @@ export interface AppStorageState {
   puristRollMode?: boolean;
   autoSaveToPhotos?: boolean;
   hdrFilm?: boolean;
+  wideColor?: boolean;
   soundEnabled?: boolean;
   hapticsEnabled?: boolean;
   showFocalTag?: boolean;

@@ -111,6 +111,8 @@ interface CaptureScreenProps {
   onToggleAutoSaveToPhotos?: (enabled: boolean) => void;
   hdrFilm?: boolean;
   onToggleHdrFilm?: (enabled: boolean) => void;
+  wideColor?: boolean;
+  onToggleWideColor?: (enabled: boolean) => void;
   preserveCameraSettings: boolean;
   onTogglePreserveCameraSettings: (enabled: boolean) => void;
   savedCameraPrefs?: CameraPreservedSettings;
@@ -184,7 +186,7 @@ function getViewfinderFrame(
 export function CaptureScreen({
   activeRoll, lastPhoto, resumeCamera, onCameraConnected, onCaptureFrame, onAttachCaptureMetadata, onCaptureVideo, onDevelopPhoto, onOpenVideoInCompose: _onOpenVideoInCompose, onTryStudio, onImportPhoto, onRequestSwitchStock,
   onConfirmSwitchStock, onOpenContactSheet, onOpenRoll, onOpenTemplates,
-  framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, finishingWash: controlledFinishingWash, onChangeFinishingWash, dualPreset, hasPro = false, onToggleDualPreset, smartLightEnabled = true, soundEnabled, onToggleSound, hapticsEnabled, onToggleHaptics, showFocalTag, onToggleShowFocalTag, histogramEnabled = false, onToggleHistogram, zebraEnabled = false, onToggleZebra, finderStyle = "glass", onChangeFinderStyle, mirrorCamera = true, cameraDateStamp = defaultDateStamp, onChangeDateStamp, onToggleMirror, highResExport, exportFormat = "heic", onChangeExportFormat, puristRollMode = false, onTogglePuristRollMode, autoSaveToPhotos = false, onToggleAutoSaveToPhotos, hdrFilm = false, onToggleHdrFilm, preserveCameraSettings, onTogglePreserveCameraSettings, savedCameraPrefs, onChangeSavedCameraPrefs, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
+  framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, finishingWash: controlledFinishingWash, onChangeFinishingWash, dualPreset, hasPro = false, onToggleDualPreset, smartLightEnabled = true, soundEnabled, onToggleSound, hapticsEnabled, onToggleHaptics, showFocalTag, onToggleShowFocalTag, histogramEnabled = false, onToggleHistogram, zebraEnabled = false, onToggleZebra, finderStyle = "glass", onChangeFinderStyle, mirrorCamera = true, cameraDateStamp = defaultDateStamp, onChangeDateStamp, onToggleMirror, highResExport, exportFormat = "heic", onChangeExportFormat, puristRollMode = false, onTogglePuristRollMode, autoSaveToPhotos = false, onToggleAutoSaveToPhotos, hdrFilm = false, onToggleHdrFilm, wideColor = false, onToggleWideColor, preserveCameraSettings, onTogglePreserveCameraSettings, savedCameraPrefs, onChangeSavedCameraPrefs, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
 }: CaptureScreenProps) {
   const { t } = useTranslation();
   const usingNative = isNativeIosCameraSupported();
@@ -1269,7 +1271,7 @@ export function CaptureScreen({
       const organicClarity = linear ? 0 : Math.round((activeStock.detail ?? 0) * lookMix * 1000) / 1000;
       const effectiveSmartLight = recipe.base !== "original" && smartLightEnabled && Math.abs(lightOffset) < 0.05;
       const smartLightScale = getSmartLightScale(activeStock);
-      const lookKey = `${baked.key}|h${halation.toFixed(2)}|b${bloom.toFixed(2)}|g${grain.toFixed(2)}|v${vignette.toFixed(2)}|s${preGrainSoften.toFixed(2)}|oc${organicClarity.toFixed(2)}|sl${effectiveSmartLight ? 1 : 0}|ss${smartLightScale.toFixed(2)}`;
+      const lookKey = `${baked.key}|h${halation.toFixed(2)}|b${bloom.toFixed(2)}|g${grain.toFixed(2)}|v${vignette.toFixed(2)}|s${preGrainSoften.toFixed(2)}|oc${organicClarity.toFixed(2)}|sl${effectiveSmartLight ? 1 : 0}|ss${smartLightScale.toFixed(2)}|wc${wideColor ? 1 : 0}`;
       if (lookKey === lastNativeLookKeyRef.current) return;
       lastNativeLookKeyRef.current = lookKey;
       void TrouvailleCamera.setNativePreviewLook({
@@ -1282,13 +1284,14 @@ export function CaptureScreen({
         organicClarity,
         smartLightEnabled: effectiveSmartLight,
         smartLightScale,
+        wideColor,
       }).catch(() => undefined);
     }, 80);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [usingNative, live, nativePreviewActive, videoMode, recipe, smartLightEnabled, lightOffset]);
+  }, [usingNative, live, nativePreviewActive, videoMode, recipe, smartLightEnabled, lightOffset, wideColor]);
 
   useEffect(() => {
     if (!usingNative || !live) return;
@@ -2978,6 +2981,8 @@ export function CaptureScreen({
               onToggleAutoSaveToPhotos={onToggleAutoSaveToPhotos}
               hdrFilm={hdrFilm}
               onToggleHdrFilm={onToggleHdrFilm}
+              wideColor={wideColor}
+              onToggleWideColor={onToggleWideColor}
               preserveCameraSettings={preserveCameraSettings}
               onTogglePreserveCameraSettings={onTogglePreserveCameraSettings}
               usingNativeIos={usingNative}

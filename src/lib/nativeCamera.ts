@@ -255,6 +255,7 @@ export interface NativePreviewLookPayload {
   organicClarity?: number;
   smartLightEnabled?: boolean;
   smartLightScale?: number;
+  wideColor?: boolean;
 }
 
 export interface NativeSaveImageOptions {

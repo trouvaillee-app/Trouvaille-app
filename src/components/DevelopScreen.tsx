@@ -102,6 +102,7 @@ export function DevelopScreen({
   canExportFullResolution,
   exportFormat = "heic",
   hdrFilm = false,
+  wideColor = false,
   savedLooks = [],
   onSaveLook,
   onOpenPro,
@@ -122,6 +123,7 @@ export function DevelopScreen({
   canExportFullResolution: boolean;
   exportFormat?: ExportFormat;
   hdrFilm?: boolean;
+  wideColor?: boolean;
   savedLooks?: SavedLookPreset[];
   onSaveLook?: (name: string, recipe: RecipeValues) => void;
   onOpenPro: (context?: ProPaywallContext) => void;
@@ -703,6 +705,7 @@ export function DevelopScreen({
         const payload = bakeNativeExportPayload(photo.recipe, {
           stampDate: new Date(effectiveStampDate),
           hdrFilm,
+          wideColor,
         });
         const res = await TrouvailleCamera.exportPhotoNative({
           sourceFileUri: masterUri,
@@ -849,6 +852,7 @@ export function DevelopScreen({
         const payload = bakeNativeExportPayload(photo.recipe, {
           stampDate: new Date(effectiveStampDate),
           hdrFilm,
+          wideColor,
         });
         const res = await TrouvailleCamera.exportPhotoNative({
           sourceFileUri: masterUri,

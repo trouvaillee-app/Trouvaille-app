@@ -78,6 +78,29 @@ static inline float3 stillv3_linearToSrgb(float3 rgb) {
     );
 }
 
+static inline float3 stillv3_p3LinearToSrgbGamutMapped(float3 p3) {
+    float3 srgb = float3(
+        1.2249401f * p3.x - 0.2249401f * p3.y,
+        -0.0420569f * p3.x + 1.0420569f * p3.y,
+        -0.0196376f * p3.x - 0.0786361f * p3.y + 1.0982737f * p3.z
+    );
+    float y = clamp(dot(srgb, float3(0.2126f, 0.7152f, 0.0722f)), 0.0f, 1.0f);
+    float minC = min(srgb.x, min(srgb.y, srgb.z));
+    float maxC = max(srgb.x, max(srgb.y, srgb.z));
+    float sNeg = (minC < 0.0f) ? (y / max(y - minC, 1e-5f)) : 1.0f;
+    float sPos = (maxC > 1.0f) ? ((1.0f - y) / max(maxC - y, 1e-5f)) : 1.0f;
+    float s = clamp(min(sNeg, sPos), 0.0f, 1.0f);
+    return clamp(float3(y) + (srgb - float3(y)) * s, float3(0.0f), float3(1.0f));
+}
+
+static inline float3 stillv3_srgbLinearToP3(float3 srgb) {
+    return float3(
+        0.8224621f * srgb.x + 0.1775379f * srgb.y,
+        0.0331941f * srgb.x + 0.9668059f * srgb.y,
+        0.0170827f * srgb.x + 0.0723974f * srgb.y + 0.9105199f * srgb.z
+    );
+}
+
 static inline float3 stillv3_decodeLinearUnclamped(float3 c) {
     float3 v = max(c, float3(0.0f));
     float3 base = min(v, float3(1.0f));
@@ -250,7 +273,13 @@ kernel void stillv3_base(
 
     float3 graded = workRgb;
     if (hasLut > 0.5f) {
-        graded = stillv3_sampleLutTetrahedral(lutTex, workRgb, lutSize);
+        if (U.u7.w > 0.5f) {
+            float3 srgbIn = stillv3_linearToSrgb(stillv3_p3LinearToSrgbGamutMapped(stillv3_srgbToLinear(workRgb)));
+            float3 srgbOut = stillv3_sampleLutTetrahedral(lutTex, srgbIn, lutSize);
+            graded = clamp(stillv3_linearToSrgb(max(stillv3_srgbLinearToP3(stillv3_srgbToLinear(srgbOut)), float3(0.0f))), float3(0.0f), float3(1.0f));
+        } else {
+            graded = stillv3_sampleLutTetrahedral(lutTex, workRgb, lutSize);
+        }
     }
 
     float skinW = 0.0f;
