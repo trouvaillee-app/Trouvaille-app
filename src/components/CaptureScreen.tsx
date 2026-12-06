@@ -1484,7 +1484,7 @@ export function CaptureScreen({
       ro.disconnect();
       window.removeEventListener("resize", syncRect);
     };
-  }, [nativePreviewActive, nativeSessionGen, mirrorPreview, residualZoom, camera, facing, ratio, preset?.id, activeSlotIndex, fullFrame, stampSheetOpen]);
+  }, [nativePreviewActive, nativeSessionGen, mirrorPreview, residualZoom, camera, facing, ratio, preset?.id, activeSlotIndex, fullFrame, stampSheetOpen, recording, videoPhase, dualMode]);
 
   useEffect(() => {
     if (!usingNative || !live || (!nativePreviewActive && !videoMode)) return;

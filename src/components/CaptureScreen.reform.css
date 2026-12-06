@@ -443,10 +443,14 @@ html.native-preview-active .capture-screen .capture-frame-space {
 }
 
 .capture-screen .capture-frame-space[data-tall-video] {
-  inset: var(--top-inset) 0 calc(var(--bottom-inset) + 82px);
+  inset: calc(var(--top-inset) + 50px) 12px calc(var(--bottom-inset) + 178px);
 }
 
-.capture-screen .capture-frame-space[data-tall-video] .capture-frame {
+.capture-screen[data-recording] .capture-frame-space[data-tall-video] {
+  inset: calc(var(--top-inset) + 38px) 12px calc(var(--bottom-inset) + 84px);
+}
+
+.capture-screen[data-recording] .capture-frame-space[data-tall-video] .capture-frame {
   border-radius: 18px;
 }
 
@@ -504,7 +508,7 @@ html.native-preview-active .capture-screen .capture-frame-space {
 /* --- Active Recording Timer Pill Only (Zero Clutter When Idle!) --- */
 .capture-screen .video-hud-stack {
   position: absolute;
-  top: calc(var(--top-inset) + 14px);
+  top: calc(var(--top-inset) + 6px);
   left: 50%;
   transform: translateX(-50%);
   z-index: 8;

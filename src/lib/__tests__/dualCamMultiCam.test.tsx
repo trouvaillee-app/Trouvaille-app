@@ -224,6 +224,7 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
     expect(swift).toContain("alwaysDiscardsLateVideoFrames = true");
     expect(swift).toContain("kCVPixelFormatType_32BGRA");
     expect(swift).toContain("struct TrouvailleMultiCamUniforms");
+    expect(swift).toContain("let defaultMarginY: Float = marginY");
     expect(swift).toContain("static func clampedPipRect");
     expect(swift).toContain('case "pip": return 0.0');
     expect(swift).toContain("func setRecordingPaused(");
@@ -251,6 +252,10 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
     const pipRuleMatch = css.match(/\.capture-screen\s+\.capture-dual-pip-handle\s*\{[^}]+\}/);
     expect(pipRuleMatch?.[0]).toContain("pointer-events: auto;");
     expect(pipRuleMatch?.[0]).toContain("touch-action: none;");
+    const tallIdleMatch = css.match(/\.capture-screen\s+\.capture-frame-space\[data-tall-video\]\s*\{[^}]+\}/);
+    expect(tallIdleMatch?.[0]).toContain("calc(var(--top-inset) + 50px) 12px calc(var(--bottom-inset) + 178px)");
+    const tallRecMatch = css.match(/\.capture-screen\[data-recording\]\s+\.capture-frame-space\[data-tall-video\]\s*\{[^}]+\}/);
+    expect(tallRecMatch?.[0]).toContain("calc(var(--top-inset) + 38px) 12px calc(var(--bottom-inset) + 84px)");
   });
 
   it("computes 1:1 Square default top-right geometry and clamps free drag within safe viewfinder bounds", () => {
@@ -260,6 +265,7 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
     expect(sqBox.cornerRadiusRatio).toBeCloseTo(0.21, 4);
 
     const def = getDefaultDualPipPosition("square");
+    expect(DUAL_PIP_DEFAULT_MARGIN_Y).toBe(DUAL_PIP_MARGIN_Y);
     expect(def.x).toBeCloseTo(1 - DUAL_PIP_MARGIN_X - sqBox.w / 2, 4);
     expect(def.y).toBeCloseTo(DUAL_PIP_DEFAULT_MARGIN_Y + sqBox.h / 2, 4);
 

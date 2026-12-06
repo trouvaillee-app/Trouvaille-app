@@ -3,7 +3,7 @@ import type { DualCameraLayout, DualPipPosition } from "@/types";
 export const DUAL_VIEWFINDER_ASPECT = 9 / 16;
 export const DUAL_PIP_MARGIN_X = 0.04;
 export const DUAL_PIP_MARGIN_Y = 0.028;
-export const DUAL_PIP_DEFAULT_MARGIN_Y = 0.088;
+export const DUAL_PIP_DEFAULT_MARGIN_Y = DUAL_PIP_MARGIN_Y;
 
 export function getDualPipNormalizedBox(layout: DualCameraLayout): {
   w: number;

@@ -166,7 +166,7 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
 
     let marginX: Float = 0.04
     let marginY: Float = 0.028
-    let defaultMarginY: Float = 0.088
+    let defaultMarginY: Float = marginY
     let minX = marginX + bw * 0.5
     let maxX = max(minX, 1.0 - marginX - bw * 0.5)
     let minY = marginY + bh * 0.5
