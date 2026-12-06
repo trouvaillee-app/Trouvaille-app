@@ -3797,8 +3797,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       let ranges = device.activeFormat.supportedVideoZoomRangesForDepthDataDelivery
       if !ranges.isEmpty {
         for range in ranges {
-          let minZ: CGFloat = range.minZoomFactor
-          let maxZ: CGFloat = range.maxZoomFactor
+          let minZ: CGFloat = range.lowerBound
+          let maxZ: CGFloat = range.upperBound
           if z >= (minZ - tol) && z <= (maxZ + tol) {
             return true
           }
