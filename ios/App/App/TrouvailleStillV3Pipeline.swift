@@ -20,6 +20,11 @@ struct StillBlurParams {
   var p: SIMD4<Float> // (dirX, dirY, step, 0)
 }
 
+struct OpticalBokehUniforms {
+  var p0: SIMD4<Float> // (imgW, imgH, focusX, focusY)
+  var p1: SIMD4<Float> // (apertureStrength, maxRadiusPx, 0, 0)
+}
+
 /// Full-resolution 16-bit half-float Metal port of WebGL2 `v3Pipeline.ts` still export.
 /// Runs tetrahedral 3D LUT sampling, subject-aware Xenon flash & skin protection, dual-scale
 /// 1/4 + 1/8 halation & Pro-Mist bloom, half-res skin finish blur, organic 3D film grain / CCD,
@@ -33,6 +38,7 @@ final class TrouvailleStillV3Pipeline {
   private let extractPSO: MTLComputePipelineState
   private let blurPSO: MTLComputePipelineState
   private let compositePSO: MTLComputePipelineState
+  private let bokehPSO: MTLComputePipelineState
   private let dummyLutTexture: MTLTexture
   private let dummyMaskTexture: MTLTexture
 
@@ -45,11 +51,13 @@ final class TrouvailleStillV3Pipeline {
           let fExtract = library.makeFunction(name: "stillv3_extract"),
           let fBlur = library.makeFunction(name: "stillv3_blur"),
           let fComp = library.makeFunction(name: "stillv3_composite"),
+          let fBokeh = library.makeFunction(name: "stillv3_optical_bokeh"),
           let psoLuma = try? device.makeComputePipelineState(function: fLuma),
           let psoBase = try? device.makeComputePipelineState(function: fBase),
           let psoExtract = try? device.makeComputePipelineState(function: fExtract),
           let psoBlur = try? device.makeComputePipelineState(function: fBlur),
-          let psoComp = try? device.makeComputePipelineState(function: fComp) else {
+          let psoComp = try? device.makeComputePipelineState(function: fComp),
+          let psoBokeh = try? device.makeComputePipelineState(function: fBokeh) else {
       return nil
     }
     self.lumaExtractPSO = psoLuma
@@ -57,6 +65,7 @@ final class TrouvailleStillV3Pipeline {
     self.extractPSO = psoExtract
     self.blurPSO = psoBlur
     self.compositePSO = psoComp
+    self.bokehPSO = psoBokeh
 
     // 2x2x2 identity .rgba16Float 3D LUT (0.0h = 0x0000, 1.0h = 0x3C00)
     let lutDesc = MTLTextureDescriptor()
@@ -147,6 +156,44 @@ final class TrouvailleStillV3Pipeline {
     encoder.setTexture(destination, index: 1)
     encoder.setBytes(&bp, length: MemoryLayout<StillBlurParams>.stride, index: 1)
     dispatch(encoder: encoder, pso: blurPSO, width: destination.width, height: destination.height)
+  }
+
+  /// Applies true optical disc-of-confusion bokeh using a normalized disparity texture before film grading.
+  @discardableResult
+  func encodeOpticalBokeh(
+    source: MTLTexture,
+    destination: MTLTexture,
+    depth: MTLTexture,
+    focusX: Float,
+    focusY: Float,
+    aperture: Float,
+    commandBuffer: MTLCommandBuffer
+  ) -> Bool {
+    let dstW = destination.width
+    let dstH = destination.height
+    guard dstW > 1, dstH > 1, let enc = commandBuffer.makeComputeCommandEncoder() else {
+      return false
+    }
+    let clampedF = max(1.4, min(16.0, aperture))
+    let strength: Float
+    if clampedF >= 15.8 {
+      strength = 0.0
+    } else {
+      let norm = max(0.0, min(1.0, (log2(16.0) - log2(clampedF)) / (log2(16.0) - log2(1.4))))
+      strength = powf(norm, 1.15)
+    }
+    let maxRadiusPx = max(0.0, min(56.0, Float(min(dstW, dstH)) * 0.022 * strength))
+    var params = OpticalBokehUniforms(
+      p0: SIMD4<Float>(Float(dstW), Float(dstH), max(0.0, min(1.0, focusX)), max(0.0, min(1.0, focusY))),
+      p1: SIMD4<Float>(strength, maxRadiusPx, 0.0, 0.0)
+    )
+    enc.setTexture(source, index: 0)
+    enc.setTexture(depth, index: 1)
+    enc.setTexture(destination, index: 2)
+    enc.setBytes(&params, length: MemoryLayout<OpticalBokehUniforms>.stride, index: 0)
+    dispatch(encoder: enc, pso: bokehPSO, width: dstW, height: dstH)
+    enc.endEncoding()
+    return true
   }
 
   /// Encodes the full 5-pass Still V3 pipeline into `commandBuffer`.

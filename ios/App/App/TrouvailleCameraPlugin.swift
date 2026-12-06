@@ -85,6 +85,9 @@ private final class TrouvailleSmartLightAnalyzer {
 
   private let outputLock = NSLock()
   private var latestUniform = SIMD4<Float>.zero
+  private var lastP50: Float = 0.18
+  private var lastP99: Float = 0.85
+  private var lastClipRatio: Float = 0.0
 
   init() {
     var sLut = [Float](repeating: 0, count: 256)
@@ -141,7 +144,17 @@ private final class TrouvailleSmartLightAnalyzer {
     lastStepTime = 0
     outputLock.lock()
     latestUniform = .zero
+    lastP50 = 0.18
+    lastP99 = 0.85
+    lastClipRatio = 0.0
     outputLock.unlock()
+  }
+
+  func latestHighlightMetrics() -> (p50: Float, p99: Float, clipRatio: Float) {
+    outputLock.lock()
+    let m = (lastP50, lastP99, lastClipRatio)
+    outputLock.unlock()
+    return m
   }
 
   func currentUniform() -> SIMD4<Float> {
@@ -162,9 +175,27 @@ private final class TrouvailleSmartLightAnalyzer {
     pixelBuffer: CVPixelBuffer,
     enabled: Bool,
     scale: Float,
-    manualExposureBias: Float
+    manualExposureBias: Float,
+    forceAnalyzeForMetering: Bool = false
   ) -> SIMD4<Float> {
     if !enabled || abs(manualExposureBias) > 0.05 {
+      if forceAnalyzeForMetering {
+        let shouldAnalyze = (frameCounter % Self.analyzeEveryFrames == 0)
+        frameCounter &+= 1
+        if shouldAnalyze {
+          analyzeScene(pixelBuffer: pixelBuffer, shadowScale: max(0.0, min(1.0, scale)))
+        }
+        emaEv = 0
+        emaShadow = 0
+        emaHighlight = 0
+        targetEv = 0
+        targetShadow = 0
+        targetHighlight = 0
+        outputLock.lock()
+        latestUniform = .zero
+        outputLock.unlock()
+        return .zero
+      }
       if emaEv != 0 || emaShadow != 0 || emaHighlight != 0 || targetEv != 0 || targetShadow != 0 || targetHighlight != 0 {
         reset()
       }
@@ -329,6 +360,11 @@ private final class TrouvailleSmartLightAnalyzer {
     let nightDark = lowLight * (1.0 - Self.smoothstep(0.28, 0.55, p95))
 
     let clipRatio = Float(hiClipCount) / Float(max(1, totalSamples))
+    outputLock.lock()
+    lastP50 = p50
+    lastP99 = p99
+    lastClipRatio = clipRatio
+    outputLock.unlock()
     let harshSun = Self.smoothstep(0.52, 0.85, p95) * Self.smoothstep(0.015, 0.14, clipRatio)
     let brightSky = Self.smoothstep(0.62, 0.86, p95) * (1.0 - harshSun)
 
@@ -1584,6 +1620,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "setZoom", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setFocusPoint", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setExposureBias", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "setMeteringMode", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setWhiteBalanceKelvin", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setManualFocus", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setExposureManual", returnType: CAPPluginReturnPromise),
@@ -1597,6 +1634,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "saveImageToLibrary", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "saveRawToLibrary", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "renderRawDevelop", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "renderDepthPreview", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "exportPhotoNative", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "storeImportedPhotoNative", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setVideoEffects", returnType: CAPPluginReturnPromise),
@@ -1731,6 +1769,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var sharedZoomFactor: Double = 1.0
   private var sharedFrontCamera = false
   private var sharedExposureBias: Float = 0.0
+  private var sharedMeteringMode: String = "matrix"
+  private var highlightSafeOffset: Float = 0.0
+  private var lastHighlightAppliedBias: Float = 0.0
+  private var lastHighlightBiasAppliedTime: CFTimeInterval = 0
+  private var isManualExposureActive: Bool = false
 
   private func lockedCurrentDevice() -> AVCaptureDevice? {
     cameraStateLock.lock()
@@ -2223,6 +2266,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         self.sharedZoomFactor = 1.0
         self.sharedFrontCamera = isFront
         self.sharedExposureBias = 0.0
+        self.highlightSafeOffset = 0.0
+        self.lastHighlightAppliedBias = 0.0
+        self.isManualExposureActive = false
         self.cameraStateLock.unlock()
 
         self.videoDataQueue.async { [weak self] in
@@ -2305,6 +2351,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.sharedCurrentDevice = nil
       self.sharedAppleLogActive = false
       self.sharedExposureBias = 0.0
+      self.highlightSafeOffset = 0.0
+      self.lastHighlightAppliedBias = 0.0
+      self.isManualExposureActive = false
       self.cameraStateLock.unlock()
       self.videoModeAppleLog = false
       self.savedPhotoFormatBeforeLog = nil
@@ -2872,6 +2921,45 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     }
   }
 
+  private static func computeHighlightSafePull(p50: Float, p99: Float, clipRatio: Float) -> Float {
+    let excessClip = max(0.0, clipRatio - 0.012)
+    let excessP99 = max(0.0, p99 - 0.86)
+    let rawPull = -(excessClip * 6.5 + excessP99 * 3.2)
+    let darkFloor = max(0.45, min(1.0, p50 / 0.05))
+    return max(-1.6, min(0.0, rawPull * darkFloor))
+  }
+
+  @objc func setMeteringMode(_ call: CAPPluginCall) {
+    let raw = (call.getString("mode") ?? "matrix").lowercased()
+    let mode = (raw == "highlight") ? "highlight" : "matrix"
+    cameraStateLock.lock()
+    sharedMeteringMode = mode
+    if mode != "highlight" {
+      highlightSafeOffset = 0.0
+    }
+    let userBias = sharedExposureBias
+    let manualActive = isManualExposureActive
+    cameraStateLock.unlock()
+
+    if mode != "highlight" && !manualActive {
+      sessionQueue.async { [weak self] in
+        guard let self, let device = self.currentDevice else { return }
+        let clamped = min(device.maxExposureTargetBias, max(device.minExposureTargetBias, userBias))
+        do {
+          try device.lockForConfiguration()
+          device.setExposureTargetBias(clamped, completionHandler: nil)
+          device.unlockForConfiguration()
+          self.cameraStateLock.lock()
+          self.lastHighlightAppliedBias = clamped
+          self.cameraStateLock.unlock()
+        } catch {
+          // Ignore lock failure.
+        }
+      }
+    }
+    call.resolve(["mode": mode])
+  }
+
   @objc func setExposureBias(_ call: CAPPluginCall) {
     let ev = Float(call.getDouble("ev") ?? 0.0)
     sessionQueue.async { [weak self] in
@@ -2879,15 +2967,20 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         call.resolve(["ev": 0])
         return
       }
-      let clamped = min(device.maxExposureTargetBias, max(device.minExposureTargetBias, ev))
+      self.cameraStateLock.lock()
+      let hlOffset = (self.sharedMeteringMode == "highlight") ? self.highlightSafeOffset : 0.0
+      self.cameraStateLock.unlock()
+      let clampedUser = min(device.maxExposureTargetBias, max(device.minExposureTargetBias, ev))
+      let clampedTotal = min(device.maxExposureTargetBias, max(device.minExposureTargetBias, clampedUser + hlOffset))
       do {
         try device.lockForConfiguration()
-        device.setExposureTargetBias(clamped, completionHandler: nil)
+        device.setExposureTargetBias(clampedTotal, completionHandler: nil)
         device.unlockForConfiguration()
         self.cameraStateLock.lock()
-        self.sharedExposureBias = clamped
+        self.sharedExposureBias = clampedUser
+        self.lastHighlightAppliedBias = clampedTotal
         self.cameraStateLock.unlock()
-        call.resolve(["ev": Double(clamped)])
+        call.resolve(["ev": Double(clampedUser)])
       } catch {
         call.resolve(["ev": 0])
       }
@@ -2996,6 +3089,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           if device.isExposureModeSupported(.continuousAutoExposure) {
             device.exposureMode = .continuousAutoExposure
           }
+          self.cameraStateLock.lock()
+          self.isManualExposureActive = false
+          self.cameraStateLock.unlock()
           let curIso = Double(device.iso)
           let curDur = CMTimeGetSeconds(device.exposureDuration)
           device.unlockForConfiguration()
@@ -3026,6 +3122,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           targetDur = AVCaptureDevice.currentExposureDuration
         }
         device.setExposureModeCustom(duration: targetDur, iso: targetIso, completionHandler: nil)
+        self.cameraStateLock.lock()
+        self.isManualExposureActive = true
+        self.cameraStateLock.unlock()
         let appliedIso = targetIso == AVCaptureDevice.currentISO ? Double(device.iso) : Double(targetIso)
         let appliedDur = targetDur == AVCaptureDevice.currentExposureDuration
           ? CMTimeGetSeconds(device.exposureDuration)
@@ -3458,6 +3557,19 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         // Disable extra red-eye pre-flash burst (+300-500ms lag & eye-blink reflex), matching modern Camera.app.
         settings.isAutoRedEyeReductionEnabled = false
       }
+      if !isRaw,
+         !willFireFlash,
+         photoOutput.isDepthDataDeliveryEnabled,
+         let dev = currentDevice,
+         self.isZoomSupportedForDepth(device: dev) {
+        if #available(iOS 18.0, *), settings.isConstantColorEnabled {
+          // Constant Color flash disables concurrent depth delivery.
+        } else {
+          settings.isDepthDataDeliveryEnabled = true
+          settings.isDepthDataFiltered = true
+          settings.embedsDepthDataInPhoto = true
+        }
+      }
     }
     if let conn = photoOutput.connection(with: .video) {
       if #available(iOS 17.0, *) {
@@ -3673,6 +3785,21 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     } else {
       self.constantColorSupported = false
     }
+    if pOut.isDepthDataDeliverySupported {
+      pOut.isDepthDataDeliveryEnabled = (profile == "natural")
+    }
+  }
+
+  private func isZoomSupportedForDepth(device: AVCaptureDevice) -> Bool {
+    let z = device.videoZoomFactor
+    if #available(iOS 17.2, *) {
+      let ranges = device.activeFormat.supportedVideoZoomRangesForDepthDataDelivery
+      if !ranges.isEmpty {
+        return ranges.contains { z >= $0.minZoomFactor - 0.02 && z <= $0.maxZoomFactor + 0.02 }
+      }
+    }
+    // iOS 15-17.1 fallback: depth requires >= wide lens zoom (never 0.5x Ultra Wide)
+    return z >= max(1.0, baseWideZoomFactor - 0.02)
   }
 
   private func updateRawFormatSelection(pOut: AVCapturePhotoOutput, profile: String) {
@@ -4129,17 +4256,59 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
          let cb = pipeline.commandQueue.makeCommandBuffer() {
         cameraStateLock.lock()
         let curEvBias = sharedExposureBias
+        let curMetering = sharedMeteringMode
+        let manualExpActive = isManualExposureActive
+        let prevHlOffset = highlightSafeOffset
+        let prevAppliedBias = lastHighlightAppliedBias
+        let prevAppliedTime = lastHighlightBiasAppliedTime
         cameraStateLock.unlock()
         var smartLightUniform = smartLightAnalyzer.sampleAndUpdate(
           pixelBuffer: pixelBuffer,
           enabled: smartLightEnabled,
           scale: smartLightScale,
-          manualExposureBias: curEvBias
+          manualExposureBias: curEvBias,
+          forceAnalyzeForMetering: curMetering == "highlight"
         )
         let isHighDR = (smartLightUniform.z < -0.22) || (smartLightUniform.y > 0.35 && smartLightUniform.z < -0.10)
         cameraStateLock.lock()
         latestIsHighDRScene = isHighDR
         cameraStateLock.unlock()
+
+        if curMetering == "highlight" && !manualExpActive {
+          let m = smartLightAnalyzer.latestHighlightMetrics()
+          let targetPull = Self.computeHighlightSafePull(p50: m.p50, p99: m.p99, clipRatio: m.clipRatio)
+          let alpha: Float = (targetPull < prevHlOffset) ? 0.22 : 0.08
+          let nextOffset = prevHlOffset + (targetPull - prevHlOffset) * alpha
+          let desiredTotal = curEvBias + nextOffset
+          let nowHl = CACurrentMediaTime()
+          cameraStateLock.lock()
+          highlightSafeOffset = nextOffset
+          let shouldApply = (nowHl - prevAppliedTime >= 0.15) && (abs(desiredTotal - prevAppliedBias) >= 0.08)
+          if shouldApply {
+            lastHighlightBiasAppliedTime = nowHl
+            lastHighlightAppliedBias = desiredTotal
+          }
+          cameraStateLock.unlock()
+          if shouldApply {
+            sessionQueue.async { [weak self] in
+              guard let self,
+                    !self.isFocusExposureLocked,
+                    let device = self.currentDevice else { return }
+              self.cameraStateLock.lock()
+              let stillHl = (self.sharedMeteringMode == "highlight") && !self.isManualExposureActive
+              self.cameraStateLock.unlock()
+              guard stillHl else { return }
+              let clamped = min(device.maxExposureTargetBias, max(device.minExposureTargetBias, desiredTotal))
+              do {
+                try device.lockForConfiguration()
+                device.setExposureTargetBias(clamped, completionHandler: nil)
+                device.unlockForConfiguration()
+              } catch {
+                // Ignore transient configuration lock failures.
+              }
+            }
+          }
+        }
         // Live viewfinder clarity parity driven by per-stock organicClarity (stays 0.0 on Original).
         smartLightUniform.w = (lutTex != nil) ? Float(organicClarity) : 0.0
 
@@ -4398,6 +4567,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         return
       }
 
+      let capturedDepthData: AVDepthData? = (!wasRaw && capture.expectedFrameCount == 1) ? photo.depthData : nil
+
       self.processCapturedPhoto(
         capture: capture,
         rawData: rawData,
@@ -4407,7 +4578,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         frontCam: frontCam,
         fallbackFocal35: fallbackFocal35,
         preFusedSdr: nil,
-        preFusedGainMap: nil
+        preFusedGainMap: nil,
+        depthData: capturedDepthData
       )
     }
   }
@@ -4515,7 +4687,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     frontCam: Bool,
     fallbackFocal35: Double?,
     preFusedSdr: CIImage?,
-    preFusedGainMap: CIImage?
+    preFusedGainMap: CIImage?,
+    depthData: AVDepthData? = nil
   ) {
     self.processingQueue.async { [weak self] in
         guard let self else { return }
@@ -4707,10 +4880,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           return
         }
 
-        // Write non-destructive dual files: full-res master + lightweight 1440px Display P3 preview sidecar.
+        // Write non-destructive dual files: full-res master + lightweight 1440px Display P3 preview sidecar + optional depth map.
         var masterFileUri: String?
         var previewWebPath: String?
         var rawFileUri: String?
+        var depthFileUri: String?
         if let dir = try? trouvailleDocumentsSubdir("photos") {
           let masterURL = dir.appendingPathComponent("\(safeCaptureId)-master.\(fileExt)")
           do {
@@ -4725,6 +4899,20 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
             let rawURL = dir.appendingPathComponent("\(safeCaptureId)-raw.dng")
             if (try? rawData.write(to: rawURL, options: .atomic)) != nil {
               rawFileUri = rawURL.absoluteString
+            }
+          }
+
+          if let depthData,
+             let depthPng = self.encodeNormalizedDepthMapPng(
+               from: depthData,
+               metadata: photoMetadata,
+               crop: capture.cropRect,
+               rotationDeg: capture.rotation,
+               mirror: capture.mirror
+             ) {
+            let depthURL = dir.appendingPathComponent("\(safeCaptureId)-depth.png")
+            if (try? depthPng.write(to: depthURL, options: .atomic)) != nil {
+              depthFileUri = depthURL.absoluteString
             }
           }
 
@@ -4767,6 +4955,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         }
         if let rawFileUri {
           payload["rawFileUri"] = rawFileUri
+        }
+        if let depthFileUri {
+          payload["depthFileUri"] = depthFileUri
         }
         if let c = capture.cropRect, c.width > 0.001, c.height > 0.001 {
           payload["captureCrop"] = [
@@ -4829,6 +5020,80 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           self.resolveCapture(capture, payload: payload)
         }
     }
+  }
+
+  private func encodeNormalizedDepthMapPng(
+    from depthData: AVDepthData,
+    metadata: [String: Any],
+    crop: CGRect?,
+    rotationDeg: Int,
+    mirror: Bool
+  ) -> Data? {
+    let oriented: AVDepthData
+    if let orientNum = metadata[kCGImagePropertyOrientation as String] as? NSNumber,
+       let cgOrient = CGImagePropertyOrientation(rawValue: orientNum.uint32Value) {
+      oriented = depthData.applyingExifOrientation(cgOrient)
+    } else {
+      oriented = depthData
+    }
+    let disparity: AVDepthData
+    if oriented.depthDataType == kCVPixelFormatType_DisparityFloat32 {
+      disparity = oriented
+    } else {
+      disparity = oriented.converting(toDepthDataType: kCVPixelFormatType_DisparityFloat32)
+    }
+    let pb = disparity.depthDataMap
+    guard CVPixelBufferLockBaseAddress(pb, .readOnly) == kCVReturnSuccess else { return nil }
+    defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+
+    let w = CVPixelBufferGetWidth(pb)
+    let h = CVPixelBufferGetHeight(pb)
+    let bpr = CVPixelBufferGetBytesPerRow(pb)
+    guard w >= 8, h >= 8, let base = CVPixelBufferGetBaseAddress(pb) else { return nil }
+    let floatsPerRow = bpr / MemoryLayout<Float32>.stride
+    let ptr = base.assumingMemoryBound(to: Float32.self)
+
+    var samples: [Float] = []
+    samples.reserveCapacity((w / 2 + 1) * (h / 2 + 1))
+    for y in stride(from: 0, to: h, by: 2) {
+      let row = y * floatsPerRow
+      for x in stride(from: 0, to: w, by: 2) {
+        let v = ptr[row + x]
+        if v.isFinite && v > 0.0001 {
+          samples.append(v)
+        }
+      }
+    }
+    guard samples.count >= 16 else { return nil }
+    samples.sort()
+    let p02 = samples[Int(Double(samples.count - 1) * 0.02)]
+    let p50 = samples[samples.count / 2]
+    let p98 = samples[Int(Double(samples.count - 1) * 0.98)]
+    let span = max(p98 - p02, 1e-4)
+
+    var bytes = [UInt8](repeating: 0, count: w * h)
+    for y in 0..<h {
+      let row = y * floatsPerRow
+      let dstRow = y * w
+      for x in 0..<w {
+        let rawV = ptr[row + x]
+        let v = (rawV.isFinite && rawV > 0.0001) ? rawV : p50
+        let norm = max(0.0, min(1.0, (v - p02) / span))
+        bytes[dstRow + x] = UInt8((norm * 255.0).rounded())
+      }
+    }
+
+    let bitmap = Data(bytes)
+    let grayCI = CIImage(
+      bitmapData: bitmap,
+      bytesPerRow: w,
+      size: CGSize(width: w, height: h),
+      format: .L8,
+      colorSpace: CGColorSpaceCreateDeviceGray()
+    )
+    let geo = Self.applyCaptureGeometry(to: grayCI, crop: crop, rotationDeg: rotationDeg, mirror: mirror)
+    let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    return ciContext.pngRepresentation(of: geo, format: .RGBA8, colorSpace: srgbSpace, options: [:])
   }
 
   private static func sanitizedFileId(_ raw: String) -> String {
@@ -5616,6 +5881,176 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     }
   }
 
+  @objc func renderDepthPreview(_ call: CAPPluginCall) {
+    guard let sourceUri = call.getString("sourceFileUri"), !sourceUri.isEmpty,
+          let depthUri = call.getString("depthFileUri"), !depthUri.isEmpty else {
+      call.reject("Missing sourceFileUri or depthFileUri", "DEPTH_NOT_FOUND")
+      return
+    }
+    let aperture = Float(max(1.4, min(16.0, call.getDouble("aperture") ?? 2.8)))
+    let focusX = Float(max(0.0, min(1.0, call.getDouble("focusX") ?? 0.5)))
+    let focusY = Float(max(0.0, min(1.0, call.getDouble("focusY") ?? 0.5)))
+    let maxEdge = max(256, min(2048, call.getInt("maxEdge") ?? 1440))
+    let rawOutputName = call.getString("outputName") ?? UUID().uuidString.lowercased()
+    let rawFileUri = call.getString("rawFileUri")
+    let rawObj = call.getObject("raw")
+    var rawCaptureCrop: CGRect?
+    if let rawCropObj = call.getObject("captureCrop") {
+      let cx = trouvailleJsDouble(rawCropObj, "x", default: 0.0)
+      let cy = trouvailleJsDouble(rawCropObj, "y", default: 0.0)
+      let cw = trouvailleJsDouble(rawCropObj, "width", default: 0.0)
+      let ch = trouvailleJsDouble(rawCropObj, "height", default: 0.0)
+      if cw > 0.001, ch > 0.001 {
+        rawCaptureCrop = CGRect(x: cx, y: cy, width: cw, height: ch)
+      }
+    }
+    let rawCaptureRotation = call.getDouble("captureRotation") ?? 0.0
+    let rawCaptureMirror = call.getBool("captureMirror") ?? false
+    let rawExp = rawObj.map { trouvailleJsDouble($0, "exposure", default: 0.0) } ?? 0.0
+    let rawHi = rawObj.map { trouvailleJsDouble($0, "highlights", default: 0.0) } ?? 0.0
+    let rawSh = rawObj.map { trouvailleJsDouble($0, "shadows", default: 0.0) } ?? 0.0
+    let rawNoise = rawObj.map { trouvailleJsDouble($0, "noise", default: 0.0) } ?? 0.0
+    let hasNonNeutralRaw = rawObj != nil && (abs(rawExp) > 0.001 || rawHi > 0.5 || rawSh > 0.5 || rawNoise > 0.5)
+
+    processingQueue.async { [weak self] in
+      guard let self else {
+        call.reject("DEPTH_PREVIEW_FAILED")
+        return
+      }
+      guard let sourceURL = trouvailleResolveLocalFileURL(sourceUri),
+            FileManager.default.fileExists(atPath: sourceURL.path),
+            let depthURL = trouvailleResolveLocalFileURL(depthUri),
+            FileManager.default.fileExists(atPath: depthURL.path),
+            let dev = self.metalDevice,
+            let queue = self.metalQueue,
+            let metalCI = self.metalCIContext,
+            let stillV3 = self.stillV3Pipeline else {
+        call.reject("Optical depth pipeline or source file unavailable", "DEPTH_NOT_FOUND")
+        return
+      }
+
+      var decodeOpts: [CIImageOption: Any] = [.applyOrientationProperty: true]
+      if #available(iOS 17.0, *) {
+        decodeOpts[.expandToHDR] = false
+      }
+      let baseDecoded: CIImage
+      if hasNonNeutralRaw,
+         let rUri = rawFileUri,
+         !rUri.isEmpty,
+         let rURL = trouvailleResolveLocalFileURL(rUri),
+         FileManager.default.fileExists(atPath: rURL.path),
+         let rawImg = Self.decodeRawWithDevelop(
+           rawURL: rURL,
+           exposure: rawExp,
+           highlights: rawHi,
+           shadows: rawSh,
+           noise: rawNoise,
+           captureCrop: rawCaptureCrop,
+           captureRotation: rawCaptureRotation,
+           captureMirror: rawCaptureMirror
+         ) {
+        baseDecoded = rawImg
+      } else if let masterImg = CIImage(contentsOf: sourceURL, options: decodeOpts) {
+        baseDecoded = masterImg
+      } else {
+        call.reject("Could not decode source photo for depth preview", "DEPTH_DECODE_FAILED")
+        return
+      }
+      guard let rawDepth = CIImage(contentsOf: depthURL, options: [.applyOrientationProperty: true]) else {
+        call.reject("Could not decode depth map", "DEPTH_DECODE_FAILED")
+        return
+      }
+
+      var baseImg = baseDecoded.transformed(by: CGAffineTransform(translationX: -baseDecoded.extent.minX, y: -baseDecoded.extent.minY))
+      let longest = max(baseImg.extent.width, baseImg.extent.height)
+      if longest > CGFloat(maxEdge) {
+        baseImg = Self.scaleImageLanczos(baseImg, scale: CGFloat(maxEdge) / longest)
+      }
+      let outW = Int(round(baseImg.extent.width))
+      let outH = Int(round(baseImg.extent.height))
+      guard outW >= 16, outH >= 16 else {
+        call.reject("Invalid preview dimensions", "DEPTH_PREVIEW_FAILED")
+        return
+      }
+
+      let dNorm = rawDepth.transformed(by: CGAffineTransform(translationX: -rawDepth.extent.minX, y: -rawDepth.extent.minY))
+      let dW = max(16, outW / 2)
+      let dH = max(16, outH / 2)
+      let scaledDepth = dNorm.transformed(by: CGAffineTransform(
+        scaleX: CGFloat(dW) / max(1.0, dNorm.extent.width),
+        y: CGFloat(dH) / max(1.0, dNorm.extent.height)
+      ))
+
+      let srcDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: outW, height: outH, mipmapped: false)
+      srcDesc.storageMode = .private
+      srcDesc.usage = [.shaderRead, .shaderWrite, .renderTarget]
+      let dDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: dW, height: dH, mipmapped: false)
+      dDesc.storageMode = .private
+      dDesc.usage = [.shaderRead, .renderTarget]
+
+      guard let srcTex = dev.makeTexture(descriptor: srcDesc),
+            let dstTex = dev.makeTexture(descriptor: srcDesc),
+            let depthTex = dev.makeTexture(descriptor: dDesc),
+            let cb = queue.makeCommandBuffer() else {
+        call.reject("Could not allocate Metal depth preview textures", "DEPTH_PREVIEW_FAILED")
+        return
+      }
+
+      let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
+        ?? CGColorSpace(name: CGColorSpace.sRGB)
+        ?? CGColorSpaceCreateDeviceRGB()
+      let linearSpace = CGColorSpace(name: CGColorSpace.linearSRGB) ?? CGColorSpaceCreateDeviceRGB()
+      let bounds = CGRect(x: 0, y: 0, width: outW, height: outH)
+      let dBounds = CGRect(x: 0, y: 0, width: dW, height: dH)
+
+      metalCI.render(baseImg, to: srcTex, commandBuffer: cb, bounds: bounds, colorSpace: p3Space)
+      metalCI.render(scaledDepth, to: depthTex, commandBuffer: cb, bounds: dBounds, colorSpace: linearSpace)
+      let ok = stillV3.encodeOpticalBokeh(
+        source: srcTex,
+        destination: dstTex,
+        depth: depthTex,
+        focusX: focusX,
+        focusY: focusY,
+        aperture: aperture,
+        commandBuffer: cb
+      )
+      cb.commit()
+      cb.waitUntilCompleted()
+
+      guard ok, cb.error == nil,
+            let outCI = CIImage(mtlTexture: dstTex, options: [.colorSpace: p3Space]) else {
+        call.reject("Optical depth Metal render failed", "DEPTH_PREVIEW_FAILED")
+        return
+      }
+      let jpeg = withExtendedLifetime(dstTex) {
+        self.ciContext.jpegRepresentation(
+          of: outCI.cropped(to: bounds),
+          colorSpace: p3Space,
+          options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.88]
+        )
+      }
+      guard let jpeg else {
+        call.reject("Could not encode optical depth preview", "DEPTH_ENCODE_FAILED")
+        return
+      }
+      do {
+        let dir = try trouvailleDocumentsSubdir("photos")
+        let safeName = Self.sanitizedFileId(rawOutputName)
+        let fileName = "\(safeName)-depthdev.jpg"
+        let outURL = dir.appendingPathComponent(fileName)
+        try jpeg.write(to: outURL, options: .atomic)
+        let ts = Int(Date().timeIntervalSince1970 * 1000)
+        call.resolve([
+          "webPath": "trouvaille-cam://media/photos/\(fileName)?v=\(ts)",
+          "width": outW,
+          "height": outH,
+        ])
+      } catch {
+        call.reject(error.localizedDescription, "DEPTH_WRITE_FAILED")
+      }
+    }
+  }
+
   // MARK: - Native 16-Bit Metal Still Photo Export & Bit-for-Bit Original Pass-Through
 
   private static func requestPhotosAddAuthorization(_ completion: @escaping (Bool) -> Void) {
@@ -6029,6 +6464,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let dateStampStyle = call.getString("dateStampStyle")
     let finishObj = call.getObject("finish")
     let maskFileUri = call.getString("maskFileUri")
+    let depthFileUri = call.getString("depthFileUri")
+    let depthObj = call.getObject("depth")
+    let depthAperture = depthObj.map { trouvailleJsDouble($0, "aperture", default: 16.0) } ?? 16.0
+    let depthFocusX = depthObj.map { trouvailleJsDouble($0, "focusX", default: 0.5) } ?? 0.5
+    let depthFocusY = depthObj.map { trouvailleJsDouble($0, "focusY", default: 0.5) } ?? 0.5
     let rawFileUri = call.getString("rawFileUri")
     let rawObj = call.getObject("raw")
     var rawCaptureCrop: CGRect?
@@ -6068,6 +6508,16 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         return url
       }()
 
+      let resolvedDepthURL: URL? = {
+        guard depthAperture < 15.8,
+              let uri = depthFileUri,
+              !uri.isEmpty,
+              let url = trouvailleResolveLocalFileURL(uri),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+      }()
+      let hasDepthBokeh = (resolvedDepthURL != nil)
+
       let srcInfo: (width: Int, height: Int, format: String, ext: String, properties: [String: Any]?, hasGainMap: Bool)
       if let imgSrc = CGImageSourceCreateWithURL(masterURL as CFURL, nil) {
         srcInfo = Self.inspectImageSource(imgSrc)
@@ -6085,7 +6535,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       let formatMatchesSource = (requestedFormat == srcInfo.format)
 
       // Fast-Path A1: Pure Original bit-for-bit pass-through (ZERO re-encode, 100% native iPhone Camera.app parity!)
-      if isOriginalPassThrough && resolvedRawURL == nil && !hasNonIdentityCrop && !hasRotation && !mirror && !hasDateStamp && formatMatchesSource && withinMaxEdge && gainMapScale >= 0.999 {
+      if isOriginalPassThrough && resolvedRawURL == nil && !hasDepthBokeh && !hasNonIdentityCrop && !hasRotation && !mirror && !hasDateStamp && formatMatchesSource && withinMaxEdge && gainMapScale >= 0.999 {
         let byteSize = (try? FileManager.default.attributesOfItem(atPath: masterURL.path)[.size] as? NSNumber)?.intValue ?? 0
         if saveToLibrary {
           Self.requestPhotosAddAuthorization { granted in
@@ -6181,12 +6631,26 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         }
       }
 
+      var depthImg: CIImage?
+      if let dURL = resolvedDepthURL,
+         let rawDepth = CIImage(contentsOf: dURL, options: [.applyOrientationProperty: true]) {
+        let dNorm = rawDepth.transformed(by: CGAffineTransform(translationX: -rawDepth.extent.minX, y: -rawDepth.extent.minY))
+        if dNorm.extent.width > 1, dNorm.extent.height > 1, decodedBase.extent.width > 1, decodedBase.extent.height > 1 {
+          let sx = decodedBase.extent.width / dNorm.extent.width
+          let sy = decodedBase.extent.height / dNorm.extent.height
+          depthImg = dNorm.transformed(by: CGAffineTransform(scaleX: sx, y: sy))
+        }
+      }
+
       var baseImg = Self.applyExportGeometry(to: decodedBase, crop: cropRect, rotationDeg: rotation, mirror: mirror)
       if let gm = gainMap {
         gainMap = Self.applyExportGeometry(to: gm, crop: cropRect, rotationDeg: rotation, mirror: mirror)
       }
       if let mi = maskImg {
         maskImg = Self.applyExportGeometry(to: mi, crop: cropRect, rotationDeg: rotation, mirror: mirror)
+      }
+      if let di = depthImg {
+        depthImg = Self.applyExportGeometry(to: di, crop: cropRect, rotationDeg: rotation, mirror: mirror)
       }
 
       let longest = max(baseImg.extent.width, baseImg.extent.height)
@@ -6198,6 +6662,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         }
         if let mi = maskImg {
           maskImg = Self.scaleImageLanczos(mi, scale: scale)
+        }
+        if let di = depthImg {
+          depthImg = Self.scaleImageLanczos(di, scale: scale)
         }
       }
 
@@ -6234,8 +6701,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           || trouvailleJsDouble(f, "opticalToe", default: 0) > 0.001
           || trouvailleJsDouble(f, "proToneStrength", default: 0) > 0.001
       }()
-      let needsFilmPipeline = !isOriginalPassThrough
-        && (hasLut || hasFinishEffects || halation > 0.005 || bloom > 0.005 || grain > 0.005 || vignette > 0.001 || smartLight || sharpenDetail > 0.001)
+      let needsFilmPipeline = hasDepthBokeh || (!isOriginalPassThrough
+        && (hasLut || hasFinishEffects || halation > 0.005 || bloom > 0.005 || grain > 0.005 || vignette > 0.001 || smartLight || sharpenDetail > 0.001))
 
       var outputImg = baseImg
       var retainedMetalTex: MTLTexture?
@@ -6268,6 +6735,52 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
              let cb = queue.makeCommandBuffer() {
             let bounds = CGRect(x: 0, y: 0, width: outW, height: outH)
             metalCI.render(baseImg, to: ioTex, commandBuffer: cb, bounds: bounds, colorSpace: p3Space)
+
+            // Phase C2: Apply true optical disc-of-confusion bokeh BEFORE film grading & grain
+            var filmSourceTex: MTLTexture = ioTex
+            var bokehTexRetain: MTLTexture?
+            if hasDepthBokeh, let di = depthImg, let stillV3 = self.stillV3Pipeline {
+              let dW = max(16, outW / 2)
+              let dH = max(16, outH / 2)
+              let dDesc = MTLTextureDescriptor.texture2DDescriptor(
+                pixelFormat: .rgba8Unorm,
+                width: dW,
+                height: dH,
+                mipmapped: false
+              )
+              dDesc.storageMode = .private
+              dDesc.usage = [.shaderRead, .renderTarget]
+              if let depthTex = dev.makeTexture(descriptor: dDesc),
+                 let bokehTex = dev.makeTexture(descriptor: ioDesc),
+                 di.extent.width > 1, di.extent.height > 1 {
+                let normD = di.transformed(by: CGAffineTransform(translationX: -di.extent.minX, y: -di.extent.minY))
+                let scaledD = normD.transformed(by: CGAffineTransform(
+                  scaleX: CGFloat(dW) / normD.extent.width,
+                  y: CGFloat(dH) / normD.extent.height
+                ))
+                let linearDepthSpace = CGColorSpace(name: CGColorSpace.linearSRGB)
+                  ?? CGColorSpaceCreateDeviceRGB()
+                metalCI.render(
+                  scaledD,
+                  to: depthTex,
+                  commandBuffer: cb,
+                  bounds: CGRect(x: 0, y: 0, width: dW, height: dH),
+                  colorSpace: linearDepthSpace
+                )
+                if stillV3.encodeOpticalBokeh(
+                  source: ioTex,
+                  destination: bokehTex,
+                  depth: depthTex,
+                  focusX: Float(depthFocusX),
+                  focusY: Float(depthFocusY),
+                  aperture: Float(depthAperture),
+                  commandBuffer: cb
+                ) {
+                  filmSourceTex = bokehTex
+                  bokehTexRetain = bokehTex
+                }
+              }
+            }
 
             if let finish = finishObj, let stillV3 = self.stillV3Pipeline {
               var maskTex: MTLTexture?
@@ -6372,7 +6885,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
               )
 
               if stillV3.render(
-                source: ioTex,
+                source: filmSourceTex,
                 destination: ioTex,
                 lut: lutPair?.texture,
                 mask: maskTex,
@@ -6384,6 +6897,14 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
                   retainedMetalTex = ioTex
                   didRunMetal = true
                 }
+              }
+            } else if bokehTexRetain != nil && !hasLut && halation <= 0.005 && bloom <= 0.005 && grain <= 0.005 && vignette <= 0.001 && !smartLight && sharpenDetail <= 0.001 {
+              cb.commit()
+              cb.waitUntilCompleted()
+              if cb.error == nil, let bTex = bokehTexRetain, let mtlCI = CIImage(mtlTexture: bTex, options: [.colorSpace: p3Space]) {
+                outputImg = mtlCI.cropped(to: bounds)
+                retainedMetalTex = bTex
+                didRunMetal = true
               }
             } else {
               var smartLightUniform: SIMD4<Float> = smartLight
@@ -6415,7 +6936,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
               )
 
               if pipeline.encodeStillTexture(
-                sourceTexture: ioTex,
+                sourceTexture: filmSourceTex,
                 destinationTexture: ioTex,
                 lutTexture: lutPair?.texture,
                 uniforms: uniforms,

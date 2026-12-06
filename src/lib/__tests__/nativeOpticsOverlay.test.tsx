@@ -28,6 +28,7 @@ vi.mock("@/lib/nativeCamera", () => ({
   setNativeExposureManual: vi.fn().mockResolvedValue({ iso: 100, exposureDurationSec: 1 / 120, locked: false }),
   setNativeFocusPeaking: vi.fn().mockResolvedValue({ enabled: false }),
   setNativeManualFocus: vi.fn().mockResolvedValue({ lensPosition: 0.5, locked: false, focusPeaking: false }),
+  setNativeMeteringMode: vi.fn().mockResolvedValue({ mode: "matrix" }),
   setNativeScopes: vi.fn().mockResolvedValue({ histogram: false, zebra: false, zebraThreshold: 0.95 }),
   setNativeTorch: vi.fn().mockResolvedValue({ enabled: false }),
   setNativeVideoEffects: (...args: unknown[]) => setNativeVideoEffectsMock(...args),

@@ -37,6 +37,7 @@ import type {
   ExportFormat,
   FilmStockSpec,
   FinderStyle,
+  MeteringMode,
   RecipeValues,
   WhiteBalancePreset,
 } from "@/types";
@@ -156,6 +157,8 @@ interface CameraSettingsDeckProps {
   constantColorSupported?: boolean;
   flashStyle?: "film" | "true-color";
   onChangeFlashStyle?: (style: "film" | "true-color") => void;
+  meteringMode?: MeteringMode;
+  onChangeMeteringMode?: (mode: MeteringMode) => void;
   focusPeaking?: boolean;
   onToggleFocusPeaking?: (enabled: boolean) => void;
   manualFocus?: number | null;
@@ -306,6 +309,8 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     constantColorSupported = false,
     flashStyle = "film",
     onChangeFlashStyle,
+    meteringMode = "matrix",
+    onChangeMeteringMode,
     focusPeaking = false,
     onToggleFocusPeaking,
     manualFocus = null,
@@ -675,37 +680,79 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
         )}
 
         {mode === "ev" && (
-          <div className="settings-fine-slider" style={evLockedByManual ? { opacity: 0.45 } : undefined}>
-            <div className="settings-fine-labels" aria-hidden="true">
-              <span>-2.0</span>
-              <span>-1.0</span>
-              <label htmlFor={rangeId}>{evLockedByManual ? "Manual ISO & SS" : "0.0"}</label>
-              <span>+1.0</span>
-              <span>+2.0</span>
+          <>
+            {usingNativeIos && onChangeMeteringMode && (
+              <div className="settings-pref-row settings-metering-row">
+                <span className="settings-pref-left">
+                  <span className="settings-pref-copy">
+                    <span className="settings-pref-title">Metering</span>
+                    <span className="settings-pref-sub">
+                      {meteringMode === "highlight"
+                        ? "Protects sky, windows & neon from clipping"
+                        : "Balanced scene exposure"}
+                    </span>
+                  </span>
+                </span>
+                <div className="settings-pref-segment" role="group" aria-label="Metering mode">
+                  <button
+                    type="button"
+                    aria-pressed={meteringMode === "matrix"}
+                    onClick={() => {
+                      if (meteringMode !== "matrix") {
+                        onChangeMeteringMode("matrix");
+                        void triggerSelectionHaptic();
+                      }
+                    }}
+                  >
+                    Matrix
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={meteringMode === "highlight"}
+                    onClick={() => {
+                      if (meteringMode !== "highlight") {
+                        onChangeMeteringMode("highlight");
+                        void triggerSelectionHaptic();
+                      }
+                    }}
+                  >
+                    Highlight
+                  </button>
+                </div>
+              </div>
+            )}
+            <div className="settings-fine-slider" style={evLockedByManual ? { opacity: 0.45 } : undefined}>
+              <div className="settings-fine-labels" aria-hidden="true">
+                <span>-2.0</span>
+                <span>-1.0</span>
+                <label htmlFor={rangeId}>{evLockedByManual ? "Manual ISO & SS" : "0.0"}</label>
+                <span>+1.0</span>
+                <span>+2.0</span>
+              </div>
+              <div className="develop-ticks">
+                <input
+                  id={rangeId}
+                  className="develop-range"
+                  type="range"
+                  min={-24}
+                  max={24}
+                  step={1}
+                  disabled={evLockedByManual}
+                  value={lightOffset}
+                  aria-label="Exposure compensation"
+                  aria-valuetext={formatEv(lightOffset)}
+                  onChange={(e) => {
+                    const nextEv = Number(e.target.value);
+                    if (nextEv !== lightOffset) {
+                      playDialTick();
+                      void triggerMechanicalDetent(nextEv === 0 ? 0.88 : 0.42);
+                    }
+                    onChangeLightOffset(nextEv);
+                  }}
+                />
+              </div>
             </div>
-            <div className="develop-ticks">
-              <input
-                id={rangeId}
-                className="develop-range"
-                type="range"
-                min={-24}
-                max={24}
-                step={1}
-                disabled={evLockedByManual}
-                value={lightOffset}
-                aria-label="Exposure compensation"
-                aria-valuetext={formatEv(lightOffset)}
-                onChange={(e) => {
-                  const nextEv = Number(e.target.value);
-                  if (nextEv !== lightOffset) {
-                    playDialTick();
-                    void triggerMechanicalDetent(nextEv === 0 ? 0.88 : 0.42);
-                  }
-                  onChangeLightOffset(nextEv);
-                }}
-              />
-            </div>
-          </div>
+          </>
         )}
 
         {mode === "timer" && (

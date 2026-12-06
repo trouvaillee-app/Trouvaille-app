@@ -1834,6 +1834,11 @@ export interface NativeExportPayload {
     shadows: number;
     noise: number;
   };
+  depth?: {
+    aperture: number;
+    focusX: number;
+    focusY: number;
+  };
 }
 
 function encodeBytesToBase64(bytes: Uint8Array): string {
@@ -1868,8 +1873,14 @@ export function hasNonNeutralRawDevelop(raw?: RecipeValues["raw"]): boolean {
   );
 }
 
+export function hasNonNeutralDepthBokeh(depth?: RecipeValues["depth"]): boolean {
+  if (!depth) return false;
+  return typeof depth.aperture === "number" && depth.aperture < 15.8;
+}
+
 function hasNonNeutralColorOrEffects(recipe: RecipeValues): boolean {
   if (hasNonNeutralRawDevelop(recipe.raw)) return true;
+  if (hasNonNeutralDepthBokeh(recipe.depth)) return true;
   if (recipe.base !== "original") return true;
   if (recipe.mood || recipe.tone || recipe.customLutData) return true;
   if (hasAnyOpticsOverlay(recipe.optics)) return true;
@@ -2375,6 +2386,15 @@ export function bakeNativeExportPayload(
             highlights: recipe.raw!.highlights,
             shadows: recipe.raw!.shadows,
             noise: recipe.raw!.noise,
+          },
+        }
+      : {}),
+    ...(hasNonNeutralDepthBokeh(recipe.depth)
+      ? {
+          depth: {
+            aperture: recipe.depth!.aperture,
+            focusX: recipe.depth!.focusX ?? 0.5,
+            focusY: recipe.depth!.focusY ?? 0.5,
           },
         }
       : {}),

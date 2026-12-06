@@ -818,6 +818,7 @@ export function captureFrameToActiveRoll(
         photoFileUri?: string;
         masterFileUri?: string;
         rawFileUri?: string;
+        depthFileUri?: string;
         rawCaptureGeometry?: RollPhotoItem["rawCaptureGeometry"];
         previewDataUrl?: string;
         flashFired?: boolean;
@@ -859,6 +860,7 @@ export function captureFrameToActiveRoll(
     ...(resolvedFileUri ? { photoFileUri: resolvedFileUri } : {}),
     ...(resolvedMasterUri ? { masterFileUri: resolvedMasterUri } : {}),
     ...(meta.rawFileUri ? { rawFileUri: meta.rawFileUri } : {}),
+    ...(meta.depthFileUri ? { depthFileUri: meta.depthFileUri } : {}),
     ...(meta.rawCaptureGeometry ? { rawCaptureGeometry: meta.rawCaptureGeometry } : {}),
     ...(meta.previewDataUrl ? { previewDataUrl: meta.previewDataUrl } : {}),
     ...(meta.mediaType ? { mediaType: meta.mediaType } : {}),
@@ -1136,6 +1138,7 @@ function extractNativePhotoRefs(photo: RollPhotoItem): string[] {
   push(photo.photoFileUri);
   push(photo.maskFileUri);
   push(photo.rawFileUri);
+  push(photo.depthFileUri);
   if (photo.originalDataUrl?.startsWith("trouvaille-cam://media/photos/")) {
     push(photo.originalDataUrl);
   }
@@ -1146,15 +1149,17 @@ function extractNativePhotoRefs(photo: RollPhotoItem): string[] {
   if (safePhotoId) {
     refs.push(`trouvaille-cam://media/photos/${safePhotoId}-rawdev.jpg`);
     refs.push(`trouvaille-cam://media/photos/${safePhotoId}-export-rawdev.jpg`);
+    refs.push(`trouvaille-cam://media/photos/${safePhotoId}-depthdev.jpg`);
   }
-  for (const uri of [photo.masterFileUri, photo.photoFileUri, photo.rawFileUri]) {
+  for (const uri of [photo.masterFileUri, photo.photoFileUri, photo.rawFileUri, photo.depthFileUri]) {
     if (!uri) continue;
     const clean = stripUriQuery(uri);
-    const m = clean.match(/\/photos\/([A-Za-z0-9_-]+)-(?:master\.[^/]+|raw\.dng)$/);
+    const m = clean.match(/\/photos\/([A-Za-z0-9_-]+)-(?:master\.[^/]+|raw\.dng|depth\.png)$/);
     if (m?.[1]) {
       refs.push(`trouvaille-cam://media/photos/${m[1]}-preview.jpg`);
       refs.push(`trouvaille-cam://media/photos/${m[1]}-rawdev.jpg`);
       refs.push(`trouvaille-cam://media/photos/${m[1]}-export-rawdev.jpg`);
+      refs.push(`trouvaille-cam://media/photos/${m[1]}-depthdev.jpg`);
     }
   }
   return refs;

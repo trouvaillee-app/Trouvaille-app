@@ -18,7 +18,7 @@ import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe,
 import { drawFilmOptics, hasRenderableOptics, type OpticsFrame } from "@/lib/filmOpticsRenderer";
 import { bakeNativePreviewLook, DATE_STAMP_COLORS, formatFilmDateStamp, loadSubjectMaskImage, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
 import { triggerHaptic, triggerMechanicalDetent, triggerSelectionHaptic, triggerShutterHaptic } from "@/lib/haptics";
-import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setNativeExposureManual, setNativeFocusPeaking, setNativeManualFocus, setNativeScopes, setNativeTorch, setNativeVideoEffects, setNativeWhiteBalanceKelvin, startNativeVideoRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
+import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setNativeExposureManual, setNativeFocusPeaking, setNativeManualFocus, setNativeMeteringMode, setNativeScopes, setNativeTorch, setNativeVideoEffects, setNativeWhiteBalanceKelvin, startNativeVideoRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
 import { queueNativeCameraOperation } from "@/lib/nativeCameraSession";
 import { playDialTick, playFilmAdvance, playShutterSound } from "@/lib/soundEffects";
 import { useTranslation } from "@/lib/i18n";
@@ -51,6 +51,7 @@ interface CaptureScreenProps {
       photoFileUri?: string;
       maskFileUri?: string;
       rawFileUri?: string;
+      depthFileUri?: string;
       rawCaptureGeometry?: RollPhotoItem["rawCaptureGeometry"];
       onPhotoCreated?: (photoId: string) => void;
     },
@@ -292,6 +293,7 @@ export function CaptureScreen({
   const [doubleOpacity, setDoubleOpacity] = useState<number>(0.65);
   const [firstExposure, setFirstExposure] = useState<string>();
   const [captureProfile, setCaptureProfile] = useState<CaptureProfileMode>(() => initialPrefs?.captureProfile ?? "natural");
+  const [meteringMode, setMeteringMode] = useState<"matrix" | "highlight">(() => initialPrefs?.meteringMode ?? "matrix");
   const [photoResolution, setPhotoResolution] = useState<24 | 48>(() => initialPrefs?.photoResolution ?? 48);
   const [flashStyle, setFlashStyle] = useState<"film" | "true-color">(() => initialPrefs?.flashStyle ?? "film");
   const [rearMaxPhotoMp, setRearMaxPhotoMp] = useState<number>(0);
@@ -564,12 +566,13 @@ export function CaptureScreen({
       flashMode,
       photoResolution,
       flashStyle,
+      meteringMode,
     };
     const serialized = JSON.stringify(nextPrefs);
     if (serialized === lastSavedPrefsJson.current) return;
     lastSavedPrefsJson.current = serialized;
     onChangeSavedCameraPrefs(nextPrefs);
-  }, [preserveCameraSettings, ratio, guide, levelEnabled, showFocalTag, delay, wbPreset, tempOverride, tintOverride, doubleExposure, captureProfile, autoMotion180, focusPeaking, flashMode, photoResolution, flashStyle, onChangeSavedCameraPrefs]);
+  }, [preserveCameraSettings, ratio, guide, levelEnabled, showFocalTag, delay, wbPreset, tempOverride, tintOverride, doubleExposure, captureProfile, autoMotion180, focusPeaking, flashMode, photoResolution, flashStyle, meteringMode, onChangeSavedCameraPrefs]);
 
   useEffect(() => {
     if (!firstExposure) {
@@ -1400,6 +1403,11 @@ export function CaptureScreen({
   }, [usingNative, live, focusPeaking]);
 
   useEffect(() => {
+    if (!usingNative || !live) return;
+    void setNativeMeteringMode(meteringMode).catch(() => undefined);
+  }, [usingNative, live, meteringMode]);
+
+  useEffect(() => {
     if (!usingNative || !live || !nativePreviewActive) {
       if (usingNative && live) {
         void setNativeScopes({ histogram: false, zebra: false }).catch(() => undefined);
@@ -1786,6 +1794,7 @@ export function CaptureScreen({
     photoFileUri,
     maskFileUri,
     rawFileUri,
+    depthFileUri,
     rawCaptureGeometry,
     autoTone,
     onPhotoCreated,
@@ -1799,6 +1808,7 @@ export function CaptureScreen({
     photoFileUri?: string;
     maskFileUri?: string;
     rawFileUri?: string;
+    depthFileUri?: string;
     rawCaptureGeometry?: RollPhotoItem["rawCaptureGeometry"];
     autoTone?: AutoTone;
     onPhotoCreated?: (photoId: string) => void;
@@ -1858,6 +1868,7 @@ export function CaptureScreen({
       photoFileUri,
       maskFileUri,
       rawFileUri,
+      depthFileUri,
       rawCaptureGeometry,
       onPhotoCreated,
     });
@@ -2003,6 +2014,7 @@ export function CaptureScreen({
               photoFileUri: resolvedMasterFileUri,
               maskFileUri: res.maskFileUri,
               rawFileUri: res.rawFileUri,
+              depthFileUri: res.depthFileUri,
               rawCaptureGeometry,
               maskDataUrl: resolvedMaskSrc,
               onPhotoCreated: (photoId) => {
@@ -2074,6 +2086,7 @@ export function CaptureScreen({
             photoFileUri: resolvedMasterFileUri,
             maskFileUri: res.maskFileUri,
             rawFileUri: res.rawFileUri,
+            depthFileUri: res.depthFileUri,
             rawCaptureGeometry,
             maskDataUrl,
             autoTone,
@@ -3051,6 +3064,17 @@ export function CaptureScreen({
               constantColorSupported={constantColorSupported}
               flashStyle={flashStyle}
               onChangeFlashStyle={setFlashStyle}
+              meteringMode={meteringMode}
+              onChangeMeteringMode={(nextMode) => {
+                setMeteringMode(nextMode);
+                setCameraNotice(
+                  nextMode === "highlight"
+                    ? "Highlight-Safe · Protects bright skies & lights"
+                    : "Matrix · Balanced scene metering",
+                );
+                window.clearTimeout(cameraNoticeTimer.current);
+                cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 1800);
+              }}
               focusPeaking={focusPeaking}
               onToggleFocusPeaking={setFocusPeaking}
               manualFocus={manualFocus}

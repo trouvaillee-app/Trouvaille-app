@@ -674,6 +674,7 @@ export default function App() {
       masterFileUri?: string;
       maskFileUri?: string;
       rawFileUri?: string;
+      depthFileUri?: string;
       rawCaptureGeometry?: RollPhotoItem["rawCaptureGeometry"];
       onPhotoCreated?: (photoId: string) => void;
     },
@@ -691,6 +692,7 @@ export default function App() {
       masterFileUri: meta?.masterFileUri,
       maskFileUri: meta?.maskFileUri,
       rawFileUri: meta?.rawFileUri,
+      depthFileUri: meta?.depthFileUri,
       rawCaptureGeometry: meta?.rawCaptureGeometry,
     });
     void updateState(() => res.nextState);

@@ -1437,3 +1437,65 @@
   min-width: 30px;
   text-align: right;
 }
+
+.develop-depth-panel {
+  display: grid;
+  gap: 8px;
+}
+
+.develop-depth-presets {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.develop-depth-chip {
+  height: 30px;
+  border-radius: 999px;
+  border: none;
+  outline: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(246, 245, 242, 0.78);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.develop-depth-chip.is-active {
+  background: rgba(243, 210, 143, 0.24);
+  color: #ffe2a4;
+}
+
+.develop-depth-hint-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: rgba(246, 245, 242, 0.56);
+}
+
+.develop-depth-center-btn {
+  border: none;
+  outline: none;
+  border-radius: 999px;
+  padding: 2px 9px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #f6f5f2;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.develop-depth-reticle {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  margin-left: -22px;
+  margin-top: -22px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 222, 148, 0.92);
+  box-shadow: 0 0 12px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  z-index: 6;
+}

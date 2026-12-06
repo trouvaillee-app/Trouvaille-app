@@ -2,6 +2,7 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor
 import type { V3FinishParams } from "./filmEngine";
 
 export type NativeCaptureProfile = "natural" | "raw" | "superraw" | "proraw";
+export type NativeMeteringMode = "matrix" | "highlight";
 export type NativePhotoFormat = "heic" | "jpeg" | "png";
 export type NativeVideoCodec = "hevc10" | "h264";
 export type NativeMechanicalHapticKind =
@@ -103,6 +104,7 @@ export interface NativeCameraCaptureResult {
   format?: "heic" | "jpeg";
   isRaw?: boolean;
   rawFileUri?: string;
+  depthFileUri?: string;
   captureCrop?: NativeNormalizedCrop;
   captureRotation?: number;
   captureMirror?: boolean;
@@ -131,6 +133,27 @@ export interface NativeRawDevelopResult {
   webPath: string;
   width: number;
   height: number;
+}
+
+export interface NativeDepthBokehValues {
+  aperture: number; // 1.4..16
+  focusX: number; // 0..1
+  focusY: number; // 0..1
+}
+
+export interface NativeDepthPreviewOptions {
+  sourceFileUri: string;
+  depthFileUri: string;
+  aperture: number;
+  focusX?: number;
+  focusY?: number;
+  maxEdge?: number;
+  outputName?: string;
+  rawFileUri?: string;
+  raw?: NativeRawDevelopValues;
+  captureCrop?: NativeNormalizedCrop;
+  captureRotation?: number;
+  captureMirror?: boolean;
 }
 
 export interface NativePhotoExportOptions {
@@ -170,6 +193,8 @@ export interface NativePhotoExportOptions {
   dateStampStyle?: string;
   finish?: V3FinishParams;
   maskFileUri?: string;
+  depthFileUri?: string;
+  depth?: NativeDepthBokehValues;
 }
 
 export interface NativePhotoExportResult {
@@ -340,6 +365,7 @@ export interface TrouvailleCameraPluginInterface {
   }>;
   setFocusPoint(options: { x: number; y: number; lock?: boolean; reset?: boolean }): Promise<{ focused: boolean }>;
   setExposureBias(options: { ev: number }): Promise<{ ev: number }>;
+  setMeteringMode(options: { mode: NativeMeteringMode }): Promise<{ mode: NativeMeteringMode }>;
   setWhiteBalanceKelvin(options: {
     kelvin?: number;
     tint?: number;
@@ -385,6 +411,7 @@ export interface TrouvailleCameraPluginInterface {
   saveImageToLibrary(options: NativeSaveImageOptions): Promise<{ saved: boolean; format?: NativePhotoFormat }>;
   saveRawToLibrary(options: { rawFileUri: string }): Promise<{ saved: boolean }>;
   renderRawDevelop(options: NativeRawDevelopOptions): Promise<NativeRawDevelopResult>;
+  renderDepthPreview(options: NativeDepthPreviewOptions): Promise<NativeRawDevelopResult>;
   startVideoRecording(options: NativeVideoRecordingOptions): Promise<{ started: boolean }>;
   stopVideoRecording(): Promise<NativeVideoCaptureResult>;
   setTorch(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
@@ -645,6 +672,14 @@ export function saveRawToLibrary(options: { rawFileUri: string }): Promise<{ sav
 
 export function renderRawDevelop(options: NativeRawDevelopOptions): Promise<NativeRawDevelopResult> {
   return TrouvailleCamera.renderRawDevelop(options);
+}
+
+export function renderOpticalDepthPreview(options: NativeDepthPreviewOptions): Promise<NativeRawDevelopResult> {
+  return TrouvailleCamera.renderDepthPreview(options);
+}
+
+export function setNativeMeteringMode(mode: NativeMeteringMode): Promise<{ mode: NativeMeteringMode }> {
+  return TrouvailleCamera.setMeteringMode({ mode });
 }
 
 export async function readQuotaKeychain(key: string): Promise<string | null> {

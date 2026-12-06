@@ -89,6 +89,7 @@ export type VideoFps = 18 | 24 | 30 | 60;
 export type VideoAudioMode = "primary" | "slot" | "mix" | "mute";
 export type VideoDurationMode = "longest" | "shortest";
 export type CaptureProfileMode = "natural" | "raw" | "superraw" | "proraw";
+export type MeteringMode = "matrix" | "highlight";
 export type ExportFormat = "heic" | "jpeg" | "png";
 export type FlashMode = "off" | "auto" | "on";
 
@@ -124,6 +125,7 @@ export interface CameraPreservedSettings {
   flashMode?: FlashMode;
   photoResolution?: 24 | 48;
   flashStyle?: "film" | "true-color";
+  meteringMode?: MeteringMode;
 }
 
 export type FilmToneId =
@@ -291,6 +293,11 @@ export interface RecipeValues extends DateStampSettings {
     shadows: number; // 0..100 shadow lift
     noise: number; // 0..100 luminance/chroma NR
   };
+  depth?: {
+    aperture: number; // 1.4..16 (16 = off / native lens; lower = stronger f/1.4 optical bokeh)
+    focusX?: number; // 0..1 normalized tap-to-refocus X (default 0.5)
+    focusY?: number; // 0..1 normalized tap-to-refocus Y (default 0.5)
+  };
   flashFired?: boolean;
   autoTone?: AutoTone;
   /** Non-destructive toggle for Smart Scene-Aware Light (defaults to true when autoTone is present). */
@@ -348,6 +355,7 @@ export interface RollPhotoItem {
   captureRotation?: 0 | 90 | 180 | 270;
   subjectMaskDataUrl?: string;
   maskFileUri?: string;
+  depthFileUri?: string;
   caption?: string;
   createdAt: string;
   source: "capture" | "import";

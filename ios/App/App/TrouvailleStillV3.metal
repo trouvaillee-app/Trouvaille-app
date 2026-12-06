@@ -1192,3 +1192,98 @@ kernel void stillv3_composite(
 
     dstTex.write(half4(half3(clamp(c, float3(0.0f), float3(1.0f))), half(1.0h)), writeCoord);
 }
+
+// MARK: - Phase C2: True Optical Depth Disc-of-Confusion Bokeh (Vogel 48-Tap Linear Gather)
+struct OpticalBokehUniforms {
+    float4 p0; // (imgW, imgH, focusX, focusY) -- focusX, focusY in top-down UI [0..1]
+    float4 p1; // (apertureStrength, maxRadiusPx, 0, 0)
+};
+
+kernel void stillv3_optical_bokeh(
+    texture2d<half, access::sample> srcTex [[texture(0)]],
+    texture2d<half, access::sample> depthTex [[texture(1)]],
+    texture2d<half, access::write> dstTex [[texture(2)]],
+    constant OpticalBokehUniforms& B [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    uint outW = dstTex.get_width();
+    uint outH = dstTex.get_height();
+    if (gid.x >= outW || gid.y >= outH) return;
+
+    constexpr sampler linClamp(coord::normalized, address::clamp_to_edge, filter::linear);
+    float2 invSize = float2(1.0f / float(outW), 1.0f / float(outH));
+    float2 uv = (float2(gid) + 0.5f) * invSize;
+    float4 centerPx = float4(srcTex.sample(linClamp, uv));
+
+    float strength = clamp(B.p1.x, 0.0f, 1.0f);
+    float maxRadiusPx = max(0.0f, B.p1.y);
+    if (strength <= 0.002f || maxRadiusPx < 0.75f) {
+        dstTex.write(half4(centerPx), gid);
+        return;
+    }
+
+    // CoreImage -> Metal texture row 0 is bottom of image, so top-down UI focusY maps to (1 - focusY).
+    float2 focusUv = float2(clamp(B.p0.z, 0.0f, 1.0f), 1.0f - clamp(B.p0.w, 0.0f, 1.0f));
+    float2 fStep = float2(0.008f, 0.008f);
+    float focusDepth = (
+        float(depthTex.sample(linClamp, focusUv).r) * 2.0f +
+        float(depthTex.sample(linClamp, clamp(focusUv + float2( fStep.x, 0.0f), float2(0.0f), float2(1.0f))).r) +
+        float(depthTex.sample(linClamp, clamp(focusUv + float2(-fStep.x, 0.0f), float2(0.0f), float2(1.0f))).r) +
+        float(depthTex.sample(linClamp, clamp(focusUv + float2(0.0f,  fStep.y), float2(0.0f), float2(1.0f))).r) +
+        float(depthTex.sample(linClamp, clamp(focusUv + float2(0.0f, -fStep.y), float2(0.0f), float2(1.0f))).r)
+    ) / 6.0f;
+
+    float centerDepth = float(depthTex.sample(linClamp, uv).r);
+    float dz = 0.045f * (1.0f - 0.55f * strength);
+    float diff = abs(centerDepth - focusDepth);
+    float coc = smoothstep(dz, 0.52f, diff) * strength;
+
+    if (coc < 0.008f) {
+        dstTex.write(half4(centerPx), gid);
+        return;
+    }
+
+    float radiusPx = maxRadiusPx * coc;
+    float3 centerLin = max(stillv3_srgbToLinear(clamp(centerPx.rgb, float3(0.0f), float3(1.0f))), float3(0.0f));
+    float3 sumLin = centerLin * 0.65f;
+    float sumW = 0.65f;
+
+    constexpr int kTaps = 48;
+    constexpr float kGoldenAngle = 2.39996323f;
+
+    for (int i = 0; i < kTaps; i++) {
+        float fi = float(i);
+        float rNorm = sqrt((fi + 0.5f) / float(kTaps));
+        float theta = fi * kGoldenAngle;
+        float2 offsetPx = float2(cos(theta), sin(theta)) * (rNorm * radiusPx);
+        float2 sUv = clamp(uv + offsetPx * invSize, float2(0.0f), float2(1.0f));
+
+        float tapDepth = float(depthTex.sample(linClamp, sUv).r);
+        float tapDiff = abs(tapDepth - focusDepth);
+        float tapCoc = smoothstep(dz, 0.52f, tapDiff) * strength;
+
+        // Thin-lens occlusion guard: prevent sharp in-focus foreground subjects from bleeding into blurred background
+        float w = 1.0f;
+        bool tapCloserThanCenter = (tapDepth > centerDepth + 0.055f);
+        bool tapInFocus = (tapDiff < dz + 0.04f);
+        if (tapCloserThanCenter && tapInFocus) {
+            w *= 0.06f;
+        } else if (!tapCloserThanCenter) {
+            w *= mix(0.25f, 1.0f, smoothstep(0.0f, 0.20f, tapCoc));
+        }
+
+        float3 tapRgb = clamp(float3(srcTex.sample(linClamp, sUv).rgb), float3(0.0f), float3(1.0f));
+        float3 tapLin = max(stillv3_srgbToLinear(tapRgb), float3(0.0f));
+
+        // Luminous circular aperture discs on bright specular highlights (fairy lights, streetlamps, reflections)
+        float tapLum = dot(tapLin, float3(0.2126f, 0.7152f, 0.0722f));
+        float specBoost = 1.0f + 0.48f * smoothstep(0.70f, 1.25f, tapLum) * coc;
+        float effW = w * specBoost;
+
+        sumLin += tapLin * effW;
+        sumW += effW;
+    }
+
+    float3 outRgb = clamp(stillv3_linearToSrgb(sumLin / max(sumW, 1e-4f)), float3(0.0f), float3(1.0f));
+    dstTex.write(half4(half3(outRgb), half(1.0h)), gid);
+}

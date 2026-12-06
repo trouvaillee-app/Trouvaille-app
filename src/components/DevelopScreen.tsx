@@ -24,6 +24,7 @@ import {
   formatFilmDateStamp,
   getEffectiveCropDimensions,
   getFilmCropRatio,
+  hasNonNeutralDepthBokeh,
   hasNonNeutralRawDevelop,
   isFullCropRect,
   loadExportSourceImage,
@@ -32,7 +33,7 @@ import {
   renderPhotoForExport,
   resolveRawFallbackExportUrl,
 } from "@/lib/filmEngine";
-import { isNativeIosCameraSupported, renderRawDevelop, saveRawToLibrary, TrouvailleCamera } from "@/lib/nativeCamera";
+import { isNativeIosCameraSupported, renderOpticalDepthPreview, renderRawDevelop, saveRawToLibrary, TrouvailleCamera } from "@/lib/nativeCamera";
 import { exportBeforeAfterWipeVideo } from "@/lib/beforeAfterExport";
 import { getPhotoMasterFileUri } from "@/lib/rollStorage";
 import { FREE_PHOTO_MAX_EDGE, type ProPaywallContext } from "@/lib/proCatalog";
@@ -56,8 +57,29 @@ import { InteractiveCropStage } from "./InteractiveCropStage";
 import { RecipeCardSheet } from "./RecipeCardSheet";
 import "./DevelopSpatial.css";
 
-const toolGroups = ["Light", "Color", "Effects", "RAW"] as const;
+const toolGroups = ["Light", "Color", "Effects", "Depth", "RAW"] as const;
 type ToolGroup = (typeof toolGroups)[number];
+
+const DEPTH_APERTURE_PRESETS = [
+  { label: "Off", value: 16 },
+  { label: "f/5.6", value: 5.6 },
+  { label: "f/2.8", value: 2.8 },
+  { label: "f/1.8", value: 1.8 },
+  { label: "f/1.4", value: 1.4 },
+] as const;
+
+function apertureFromSlider(pct: number): number {
+  const clamped = Math.max(0, Math.min(100, pct));
+  if (clamped <= 0) return 16;
+  if (clamped >= 100) return 1.4;
+  return Math.round(16 * Math.pow(1.4 / 16, clamped / 100) * 10) / 10;
+}
+
+function sliderFromAperture(fStop: number): number {
+  const clamped = Math.max(1.4, Math.min(16, fStop));
+  if (clamped >= 15.8) return 0;
+  return Math.max(0, Math.min(100, Math.round((Math.log(clamped / 16) / Math.log(1.4 / 16)) * 100)));
+}
 
 const tools = [
   { id: "light", group: "Light" as ToolGroup, label: "Exposure", fullLabel: "Exposure", centered: true, Icon: Sun },
@@ -173,6 +195,9 @@ export function DevelopScreen({
   const [hslChannel, setHslChannel] = useState<"hue" | "sat" | "lum">("sat");
   const [customStampDate, setCustomStampDate] = useState<string>();
   const [rawPreviewSrc, setRawPreviewSrc] = useState<string>();
+  const [depthPreviewSrc, setDepthPreviewSrc] = useState<string>();
+  const [focusReticle, setFocusReticle] = useState<{ x: number; y: number } | null>(null);
+  const focusReticleTimerRef = useRef<number>(undefined);
   const [autoAnalyzing, setAutoAnalyzing] = useState(false);
   const [past, setPast] = useState<RecipeValues[]>([]);
   const [future, setFuture] = useState<RecipeValues[]>([]);
@@ -202,6 +227,9 @@ export function DevelopScreen({
       setSplitPos(0.5);
       setCustomStampDate(undefined);
       setRawPreviewSrc(undefined);
+      setDepthPreviewSrc(undefined);
+      setFocusReticle(null);
+      window.clearTimeout(focusReticleTimerRef.current);
       setVideoPlaying(true);
       setVideoTime(photo.videoMeta?.trimStart ?? 0);
       setVideoDuration(photo.videoMeta?.durationSec ?? 0);
@@ -216,6 +244,7 @@ export function DevelopScreen({
     videoExportAbortRef.current?.abort();
     window.clearTimeout(directSaveTimer.current);
     window.clearTimeout(sliderBatchTimer.current);
+    window.clearTimeout(focusReticleTimerRef.current);
     window.clearTimeout(singleTapTimerRef.current);
   }, []);
 
@@ -710,6 +739,7 @@ export function DevelopScreen({
         const res = await TrouvailleCamera.exportPhotoNative({
           sourceFileUri: masterUri,
           maskFileUri: photo.maskFileUri,
+          ...(photo.depthFileUri ? { depthFileUri: photo.depthFileUri } : {}),
           ...(photo.rawFileUri ? { rawFileUri: photo.rawFileUri } : {}),
           ...(photo.rawCaptureGeometry?.crop ? { captureCrop: photo.rawCaptureGeometry.crop } : {}),
           ...(photo.rawCaptureGeometry
@@ -857,6 +887,7 @@ export function DevelopScreen({
         const res = await TrouvailleCamera.exportPhotoNative({
           sourceFileUri: masterUri,
           maskFileUri: photo.maskFileUri,
+          ...(photo.depthFileUri ? { depthFileUri: photo.depthFileUri } : {}),
           ...(photo.rawFileUri ? { rawFileUri: photo.rawFileUri } : {}),
           ...(photo.rawCaptureGeometry?.crop ? { captureCrop: photo.rawCaptureGeometry.crop } : {}),
           ...(photo.rawCaptureGeometry
@@ -1010,7 +1041,20 @@ export function DevelopScreen({
   const hasActiveHslVal = hasActiveHsl(recipe.hsl);
   const hasActiveCurveVal = hasActiveCurve(recipe.curve);
   const canRawDevelop = !isVideo && Boolean(photo.rawFileUri);
-  const visibleToolGroups = canRawDevelop ? toolGroups : (["Light", "Color", "Effects"] as const);
+  const canDepthDevelop = !isVideo && Boolean(photo.depthFileUri);
+  const visibleToolGroups: readonly ToolGroup[] = useMemo(() => {
+    const groups: ToolGroup[] = ["Light", "Color", "Effects"];
+    if (canDepthDevelop) groups.push("Depth");
+    if (canRawDevelop) groups.push("RAW");
+    return groups;
+  }, [canDepthDevelop, canRawDevelop]);
+  const hasActiveDepth = hasNonNeutralDepthBokeh(recipe.depth);
+  const depthAperture = recipe.depth?.aperture ?? 16;
+  const depthFocusX = recipe.depth?.focusX ?? 0.5;
+  const depthFocusY = recipe.depth?.focusY ?? 0.5;
+  const depthKey = hasActiveDepth
+    ? `${depthAperture.toFixed(1)}|${depthFocusX.toFixed(3)}|${depthFocusY.toFixed(3)}`
+    : "";
   const hasActiveRaw = hasNonNeutralRawDevelop(recipe.raw);
   const rawExposure = recipe.raw?.exposure ?? 0;
   const rawHighlights = recipe.raw?.highlights ?? 0;
@@ -1024,7 +1068,69 @@ export function DevelopScreen({
     if (!canRawDevelop && toolGroup === "RAW") {
       setToolGroup("Light");
     }
-  }, [canRawDevelop, toolGroup]);
+    if (!canDepthDevelop && toolGroup === "Depth") {
+      setToolGroup("Light");
+    }
+  }, [canDepthDevelop, canRawDevelop, toolGroup]);
+
+  useEffect(() => {
+    const masterUri = getPhotoMasterFileUri(photo);
+    if (!canDepthDevelop || !depthKey || !photo.depthFileUri || !masterUri) {
+      setDepthPreviewSrc(undefined);
+      return;
+    }
+    if (!isNativeIosCameraSupported()) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void renderOpticalDepthPreview({
+        sourceFileUri: masterUri,
+        depthFileUri: photo.depthFileUri!,
+        aperture: depthAperture,
+        focusX: depthFocusX,
+        focusY: depthFocusY,
+        maxEdge: 1440,
+        outputName: photo.id,
+        ...(hasActiveRaw && photo.rawFileUri
+          ? {
+              rawFileUri: photo.rawFileUri,
+              raw: {
+                exposure: rawExposure,
+                highlights: rawHighlights,
+                shadows: rawShadows,
+                noise: rawNoise,
+              },
+              captureCrop: photo.rawCaptureGeometry?.crop,
+              captureRotation: photo.rawCaptureGeometry?.rotation ?? 0,
+              captureMirror: photo.rawCaptureGeometry?.mirror ?? false,
+            }
+          : {}),
+      })
+        .then((res) => {
+          if (!cancelled && res.webPath) {
+            setDepthPreviewSrc(res.webPath);
+          }
+        })
+        .catch(() => {
+          // Keep existing preview if native optical depth render fails.
+        });
+    }, 140);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    canDepthDevelop,
+    depthAperture,
+    depthFocusX,
+    depthFocusY,
+    depthKey,
+    hasActiveRaw,
+    photo,
+    rawExposure,
+    rawHighlights,
+    rawNoise,
+    rawShadows,
+  ]);
 
   useEffect(() => {
     if (!canRawDevelop || !rawKey || !photo.rawFileUri) {
@@ -1094,6 +1200,31 @@ export function DevelopScreen({
     const next: RecipeValues = { ...recipe };
     delete next.raw;
     setRawPreviewSrc(undefined);
+    commitRecipe(next);
+  };
+
+  const updateDepthBokeh = (patch: Partial<NonNullable<RecipeValues["depth"]>>) => {
+    const nextDepth = {
+      aperture: recipe.depth?.aperture ?? 16,
+      focusX: recipe.depth?.focusX ?? 0.5,
+      focusY: recipe.depth?.focusY ?? 0.5,
+      ...patch,
+    };
+    commitRecipe(
+      {
+        ...recipe,
+        engineVersion: 3,
+        depth: hasNonNeutralDepthBokeh(nextDepth) ? nextDepth : undefined,
+      },
+      true,
+    );
+  };
+
+  const resetDepthBokeh = () => {
+    const next: RecipeValues = { ...recipe };
+    delete next.depth;
+    setDepthPreviewSrc(undefined);
+    setFocusReticle(null);
     commitRecipe(next);
   };
   const hasDateStamp = Boolean(recipe.dateStamp);
@@ -1576,6 +1707,25 @@ export function DevelopScreen({
         return;
       }
       lastTapRef.current = { time: now, x: event.clientX, y: event.clientY };
+      if (toolGroup === "Depth" && canDepthDevelop && zoom <= 1.05) {
+        const photoEl = event.currentTarget.querySelector(".develop-photo") ?? event.currentTarget;
+        const rect = photoEl.getBoundingClientRect();
+        if (rect.width > 1 && rect.height > 1) {
+          const fx = Math.max(0.02, Math.min(0.98, (event.clientX - rect.left) / rect.width));
+          const fy = Math.max(0.02, Math.min(0.98, (event.clientY - rect.top) / rect.height));
+          setOriginal(false);
+          updateDepthBokeh({
+            aperture: hasActiveDepth ? depthAperture : 2.8,
+            focusX: fx,
+            focusY: fy,
+          });
+          setFocusReticle({ x: fx, y: fy });
+          window.clearTimeout(focusReticleTimerRef.current);
+          focusReticleTimerRef.current = window.setTimeout(() => setFocusReticle(null), 1100);
+          void triggerSelectionHaptic();
+        }
+        return;
+      }
       if (zoom <= 1.01) {
         window.clearTimeout(singleTapTimerRef.current);
         singleTapTimerRef.current = window.setTimeout(() => {
@@ -1652,7 +1802,7 @@ export function DevelopScreen({
             onPointerCancel={handlePhotoStagePointerCancel}
           >
             <FilmCanvas
-              sourceUrl={rawPreviewSrc ?? photo.originalDataUrl}
+              sourceUrl={depthPreviewSrc ?? rawPreviewSrc ?? photo.originalDataUrl}
               subjectMaskUrl={photo.subjectMaskDataUrl}
               createdAt={effectiveStampDate}
               recipe={recipe}
@@ -1660,6 +1810,13 @@ export function DevelopScreen({
               fitSource
               className="develop-photo"
             />
+            {toolGroup === "Depth" && focusReticle && !original && (
+              <span
+                className="develop-depth-reticle"
+                aria-hidden="true"
+                style={{ left: `${(focusReticle.x * 100).toFixed(1)}%`, top: `${(focusReticle.y * 100).toFixed(1)}%` }}
+              />
+            )}
             {splitCompare && !original && (
               <FilmCanvas
                 sourceUrl={photo.originalDataUrl}
@@ -2148,13 +2305,15 @@ export function DevelopScreen({
               <label htmlFor="develop-adjustment">
                 {toolGroup === "RAW"
                   ? "RAW Develop"
-                  : colorPanel === "curve"
-                    ? "Tone Curve"
-                    : colorPanel === "split"
-                      ? `Split Tone · ${splitZone === "shadow" ? "Shadows" : "Highlights"}`
-                      : colorPanel === "hsl"
-                        ? `Color Mix · ${activeHslSpec.label}`
-                        : label}
+                  : toolGroup === "Depth"
+                    ? "Optical Depth"
+                    : colorPanel === "curve"
+                      ? "Tone Curve"
+                      : colorPanel === "split"
+                        ? `Split Tone · ${splitZone === "shadow" ? "Shadows" : "Highlights"}`
+                        : colorPanel === "hsl"
+                          ? `Color Mix · ${activeHslSpec.label}`
+                          : label}
               </label>
               <div className="develop-value-meta">
                 <div className="develop-history-btns" role="group" aria-label="Edit history">
@@ -2211,6 +2370,22 @@ export function DevelopScreen({
                       onClick={() => {
                         setOriginal(false);
                         resetRawDevelop();
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      <RotateCcw size={12} />
+                      <span>Reset</span>
+                    </button>
+                  ) : null
+                ) : toolGroup === "Depth" ? (
+                  hasActiveDepth ? (
+                    <button
+                      type="button"
+                      aria-label="Reset Optical Depth"
+                      className="develop-reset-btn"
+                      onClick={() => {
+                        setOriginal(false);
+                        resetDepthBokeh();
                         void triggerSelectionHaptic();
                       }}
                     >
@@ -2294,18 +2469,89 @@ export function DevelopScreen({
                 <output htmlFor="develop-adjustment">
                   {toolGroup === "RAW"
                     ? `${rawExposure >= 0 ? "+" : ""}${rawExposure.toFixed(1)} EV`
-                    : colorPanel === "curve"
-                      ? (hasActiveCurveVal ? "Custom" : "Linear")
-                      : colorPanel === "split"
-                        ? `${Math.round(activeSplitAmount)}%`
-                        : colorPanel === "hsl"
-                          ? (activeHslValue > 0 ? `+${activeHslValue}` : String(activeHslValue))
-                          : formatToolValue(activeToolSpec, currentToolValue)}
+                    : toolGroup === "Depth"
+                      ? (hasActiveDepth ? `f/${depthAperture.toFixed(1)}` : "Off")
+                      : colorPanel === "curve"
+                        ? (hasActiveCurveVal ? "Custom" : "Linear")
+                        : colorPanel === "split"
+                          ? `${Math.round(activeSplitAmount)}%`
+                          : colorPanel === "hsl"
+                            ? (activeHslValue > 0 ? `+${activeHslValue}` : String(activeHslValue))
+                            : formatToolValue(activeToolSpec, currentToolValue)}
                 </output>
               </div>
             </div>
 
-            {toolGroup === "RAW" && canRawDevelop ? (
+            {toolGroup === "Depth" && canDepthDevelop ? (
+              <div className="develop-grade-panel develop-depth-panel" role="group" aria-label="Optical Depth bokeh controls">
+                <div className="develop-depth-presets" role="group" aria-label="Aperture presets">
+                  {DEPTH_APERTURE_PRESETS.map((preset) => {
+                    const active = preset.value >= 15.8 ? !hasActiveDepth : Math.abs(depthAperture - preset.value) < 0.15;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className={`develop-depth-chip${active ? " is-active" : ""}`}
+                        aria-pressed={active}
+                        onClick={() => {
+                          setOriginal(false);
+                          if (preset.value >= 15.8) {
+                            resetDepthBokeh();
+                          } else {
+                            updateDepthBokeh({ aperture: preset.value });
+                          }
+                          void triggerSelectionHaptic();
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="develop-ticks">
+                  <input
+                    id="develop-depth-aperture"
+                    aria-label="Optical bokeh aperture"
+                    className="develop-range"
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={sliderFromAperture(depthAperture)}
+                    onChange={(event) => {
+                      const pct = Number(event.target.value);
+                      const prevPct = sliderFromAperture(depthAperture);
+                      if (Math.floor(pct / 4) !== Math.floor(prevPct / 4)) {
+                        playDialTick();
+                        void triggerMechanicalDetent(0.36);
+                      }
+                      setOriginal(false);
+                      const nextF = apertureFromSlider(pct);
+                      if (nextF >= 15.8) {
+                        resetDepthBokeh();
+                      } else {
+                        updateDepthBokeh({ aperture: nextF });
+                      }
+                    }}
+                  />
+                </div>
+                <div className="develop-depth-hint-row">
+                  <span>Tap anywhere on photo to shift focus plane</span>
+                  {(Math.abs(depthFocusX - 0.5) > 0.03 || Math.abs(depthFocusY - 0.5) > 0.03) && (
+                    <button
+                      type="button"
+                      className="develop-depth-center-btn"
+                      onClick={() => {
+                        updateDepthBokeh({ focusX: 0.5, focusY: 0.5 });
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      Center
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : toolGroup === "RAW" && canRawDevelop ? (
               <div className="develop-grade-panel" role="group" aria-label="RAW Develop controls">
                 <div className="develop-grade-sliders">
                   <div className="develop-ticks">
@@ -2726,6 +2972,7 @@ export function DevelopScreen({
                   (group === "Light" && hasActiveCurveVal) ||
                   (group === "Color" && (hasActiveSplit || hasActiveHslVal)) ||
                   (group === "Effects" && hasActiveOptics) ||
+                  (group === "Depth" && hasActiveDepth) ||
                   (group === "RAW" && hasActiveRaw);
                 return (
                   <button
