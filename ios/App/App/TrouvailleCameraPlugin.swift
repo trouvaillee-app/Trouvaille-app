@@ -1688,6 +1688,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "setVideoEffects", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "startVideoRecording", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "stopVideoRecording", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "setRecordingPaused", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "captureVideoSnapshot", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setTorch", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "pickVideo", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "saveVideoToLibrary", returnType: CAPPluginReturnPromise),
@@ -1880,7 +1882,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   // Native video recording state (writer properties owned exclusively on writerQueue)
   private let recordingStateLock = NSLock()
   private var isRecordingActive = false
+  private var isRecordingPaused = false
   private var videoFrameWriteInFlight = false
+  private var pendingVideoSnapshotCompletion: ((Result<[String: Any], Error>) -> Void)?
   private var assetWriter: AVAssetWriter?
   private var videoWriterInput: AVAssetWriterInput?
   private var videoWriterAdaptor: AVAssetWriterInputPixelBufferAdaptor?
@@ -1900,6 +1904,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var recordingNeedsSoftwarePacing = false
   private var recordingSessionStarted = false
   private var recordingStartPTS: CMTime = .invalid
+  private var recordingPauseOffset: CMTime = .zero
+  private var recordingLastRawVideoPTS: CMTime = .invalid
+  private var recordingLastAdjustedVideoPTS: CMTime = .invalid
+  private var recordingLastAdjustedAudioPTS: CMTime = .invalid
+  private var recordingNeedsPauseAdjust = false
   private var recordingWrittenFrames: Int64 = 0
   private let posterLock = NSLock()
   private var recordingPosterDataUrl: String?
@@ -4794,7 +4803,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
     if output is AVCaptureAudioDataOutput {
       recordingStateLock.lock()
-      let active = isRecordingActive
+      let active = isRecordingActive && !isRecordingPaused
       recordingStateLock.unlock()
       guard active else { return }
       writerQueue.async { [weak self] in
@@ -4811,11 +4820,25 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let convertedPB = CMSampleBufferGetImageBuffer(sampleBuffer).map { convertVideoPixelBufferToHalfIfNeeded($0) }
 
     recordingStateLock.lock()
-    let shouldWriteVideo = isRecordingActive && !videoFrameWriteInFlight
+    let snapCompletion = pendingVideoSnapshotCompletion
+    if snapCompletion != nil {
+      pendingVideoSnapshotCompletion = nil
+    }
+    let shouldWriteVideo = isRecordingActive && !isRecordingPaused && !videoFrameWriteInFlight
     if shouldWriteVideo {
       videoFrameWriteInFlight = true
     }
     recordingStateLock.unlock()
+
+    if let snapCompletion {
+      if let pb = convertedPB {
+        writerQueue.async { [weak self] in
+          self?.captureVideoSnapshotOnWriterQueue(pb, completion: snapCompletion)
+        }
+      } else {
+        snapCompletion(.failure(NSError(domain: "Trouvaille", code: -1, userInfo: [NSLocalizedDescriptionKey: "NO_FRAME_AVAILABLE"])))
+      }
+    }
 
     if shouldWriteVideo {
       if let pb = convertedPB {
@@ -8726,15 +8749,89 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.recordingNeedsSoftwarePacing = needsSoftwarePacing
       self.recordingSessionStarted = false
       self.recordingStartPTS = .invalid
+      self.recordingPauseOffset = .zero
+      self.recordingLastRawVideoPTS = .invalid
+      self.recordingLastAdjustedVideoPTS = .invalid
+      self.recordingLastAdjustedAudioPTS = .invalid
+      self.recordingNeedsPauseAdjust = false
       self.recordingWrittenFrames = 0
     }
 
     recordingStateLock.lock()
     videoFrameWriteInFlight = false
+    isRecordingPaused = false
+    pendingVideoSnapshotCompletion = nil
     isRecordingActive = true
     recordingStateLock.unlock()
 
     call.resolve(["started": true])
+  }
+
+  @objc func setRecordingPaused(_ call: CAPPluginCall) {
+    let paused = call.getBool("paused") ?? false
+    previewLock.lock()
+    let mc = multiCamController
+    previewLock.unlock()
+    if let mc {
+      let actual = mc.setRecordingPaused(paused)
+      call.resolve(["paused": actual])
+      return
+    }
+    recordingStateLock.lock()
+    let active = isRecordingActive
+    let wasPaused = isRecordingPaused
+    if active {
+      isRecordingPaused = paused
+    }
+    recordingStateLock.unlock()
+    guard active else {
+      call.reject("NOT_RECORDING")
+      return
+    }
+    if wasPaused && !paused {
+      writerQueue.async { [weak self] in
+        self?.recordingNeedsPauseAdjust = true
+      }
+    }
+    call.resolve(["paused": paused])
+  }
+
+  @objc func captureVideoSnapshot(_ call: CAPPluginCall) {
+    previewLock.lock()
+    let mc = multiCamController
+    previewLock.unlock()
+    if let mc {
+      mc.captureSnapshot { result in
+        switch result {
+        case .success(let payload):
+          call.resolve(payload)
+        case .failure(let error):
+          call.reject(error.localizedDescription)
+        }
+      }
+      return
+    }
+    recordingStateLock.lock()
+    let active = isRecordingActive
+    let busy = (pendingVideoSnapshotCompletion != nil)
+    if active && !busy {
+      pendingVideoSnapshotCompletion = { result in
+        switch result {
+        case .success(let payload):
+          call.resolve(payload)
+        case .failure(let error):
+          call.reject(error.localizedDescription)
+        }
+      }
+    }
+    recordingStateLock.unlock()
+    guard active else {
+      call.reject("NOT_RECORDING")
+      return
+    }
+    if busy {
+      call.reject("SNAPSHOT_BUSY")
+    }
   }
 
   @objc func stopVideoRecording(_ call: CAPPluginCall) {
@@ -8746,7 +8843,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.recordingStateLock.lock()
       let wasRecording = self.isRecordingActive
       self.isRecordingActive = false
+      self.isRecordingPaused = false
+      let staleSnap = self.pendingVideoSnapshotCompletion
+      self.pendingVideoSnapshotCompletion = nil
       self.recordingStateLock.unlock()
+      staleSnap?(.failure(NSError(domain: "Trouvaille", code: -1, userInfo: [NSLocalizedDescriptionKey: "RECORDING_STOPPED"])))
 
       guard wasRecording else {
         call.reject("NOT_RECORDING")
@@ -8783,6 +8884,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         self.recordingOutputURL = nil
         self.recordingSessionStarted = false
         self.recordingStartPTS = .invalid
+        self.recordingPauseOffset = .zero
+        self.recordingLastRawVideoPTS = .invalid
+        self.recordingLastAdjustedVideoPTS = .invalid
+        self.recordingLastAdjustedAudioPTS = .invalid
+        self.recordingNeedsPauseAdjust = false
         self.recordingWrittenFrames = 0
 
         if !sessionStarted {
@@ -8836,8 +8942,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     recordingStateLock.lock()
     let wasRecording = isRecordingActive
     isRecordingActive = false
+    isRecordingPaused = false
     videoFrameWriteInFlight = false
+    let staleSnap = pendingVideoSnapshotCompletion
+    pendingVideoSnapshotCompletion = nil
     recordingStateLock.unlock()
+    staleSnap?(.failure(NSError(domain: "Trouvaille", code: -1, userInfo: [NSLocalizedDescriptionKey: "RECORDING_STOPPED"])))
 
     guard wasRecording else { return }
     restoreCameraAfterVideoRecordingOnSessionQueue()
@@ -8855,6 +8965,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.recordingOutputURL = nil
       self.recordingSessionStarted = false
       self.recordingStartPTS = .invalid
+      self.recordingPauseOffset = .zero
+      self.recordingLastRawVideoPTS = .invalid
+      self.recordingLastAdjustedVideoPTS = .invalid
+      self.recordingLastAdjustedAudioPTS = .invalid
+      self.recordingNeedsPauseAdjust = false
       self.recordingWrittenFrames = 0
     }
   }
@@ -8881,23 +8996,192 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     teardownPreparedVideoModeOnSessionQueue()
   }
 
+  private func renderVideoFrameOnWriterQueue(
+    _ pixelBuffer: CVPixelBuffer,
+    to outputBuffer: CVPixelBuffer,
+    dstPixelFmt: MTLPixelFormat
+  ) -> Bool {
+    let targetW = CGFloat(recordingTargetWidth)
+    let targetH = CGFloat(recordingTargetHeight)
+    let targetBounds = CGRect(x: 0, y: 0, width: targetW, height: targetH)
+    var renderedWithMetal = false
+
+    if recordingBakeFilmLook,
+       let pipeline = recordingMetalPipeline,
+       let dstWrap = pipeline.makeZeroCopyTexture(from: outputBuffer, pixelFormat: dstPixelFmt),
+       let cb = pipeline.commandQueue.makeCommandBuffer() {
+      previewLock.lock()
+      let lutTex = previewLutTexture
+      let lutSize = previewLutSize
+      let vig = previewVignette
+      let hal = previewHalation
+      let blm = previewBloom
+      let grn = previewGrain
+      let soften = previewPreGrainSoften
+      let weave = previewGateWeave
+      let flicker = previewShutterFlicker
+      let ccd = previewCcdMode
+      let wideCol = previewWideColor
+      let tonePad = previewTonePad
+      previewLock.unlock()
+
+      let frameNum = Float(recordingWrittenFrames % 4096)
+      let weaveX: Float = weave ? ((sin(frameNum * 0.73) * 0.0018 + cos(frameNum * 1.91) * 0.0010)) : 0.0
+      let weaveY: Float = weave ? ((cos(frameNum * 0.61) * 0.0018 + sin(frameNum * 1.47) * 0.0010)) : 0.0
+      let flickerEv: Float = flicker ? ((sin(frameNum * 2.37) * 0.6 + cos(frameNum * 5.13) * 0.4) * 0.022) : 0.0
+      let srcW = Float(CVPixelBufferGetWidth(pixelBuffer))
+      let srcH = Float(CVPixelBufferGetHeight(pixelBuffer))
+      let shortEdge = max(1.0, min(Float(targetW), Float(targetH)))
+      let uniforms = TrouvailleFilmUniforms(
+        srcSize: SIMD2<Float>(srcW, srcH),
+        dstSize: SIMD2<Float>(Float(targetW), Float(targetH)),
+        cropTransform: TrouvailleMetalFilmPipeline.computeAspectFillCropTransform(
+          srcW: srcW, srcH: srcH, dstW: Float(targetW), dstH: Float(targetH), residualZoom: Float(recordingResidualZoom)
+        ),
+        effectsA: SIMD4<Float>(Float(vig), Float(hal), Float(blm), Float(grn)),
+        effectsB: SIMD4<Float>(Float(soften), 0.0, 0.18, flickerEv),
+        motionAndFlags: SIMD4<Float>(weaveX, weaveY, recordingMirrored ? 1.0 : 0.0, lutTex != nil ? 1.0 : 0.0),
+        extra: SIMD4<Float>(frameNum, Float(lutSize), max(1.2, (shortEdge / 1080.0) * 3.2), ccd ? 1.0 : 0.0),
+        smartLight: smartLightAnalyzer.currentUniform(),
+        finishB: SIMD4<Float>(0.0, 1.0, 0.0, wideCol ? 1.0 : 0.0),
+        tonePad: tonePad
+      )
+      let recSrcPixelFormat: MTLPixelFormat =
+        CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_64RGBAHalf ? .rgba16Float : .bgra8Unorm
+      if pipeline.encode(
+        sourcePixelBuffer: pixelBuffer,
+        destinationTexture: dstWrap.texture,
+        lutTexture: lutTex,
+        uniforms: uniforms,
+        commandBuffer: cb,
+        sourcePixelFormat: recSrcPixelFormat
+      ) {
+        let keepDst = dstWrap.cvTexture
+        cb.addCompletedHandler { _ in _ = keepDst }
+        cb.commit()
+        cb.waitUntilCompleted()
+        trouvailleAttachDisplayP3ColorMetadata(to: outputBuffer)
+        renderedWithMetal = true
+      }
+    }
+
+    if !renderedWithMetal {
+      var img = recordingAppleLog
+        ? CIImage(cvPixelBuffer: pixelBuffer, options: [.colorSpace: NSNull()])
+        : CIImage(cvPixelBuffer: pixelBuffer)
+      let iw = img.extent.width
+      let ih = img.extent.height
+      guard iw > 1, ih > 1 else { return false }
+      if img.extent.origin != .zero {
+        img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+      }
+      // Apply aspect-fill + residualZoom crop cleanly.
+      let s = max(targetW / iw, targetH / ih) * max(1.0, recordingResidualZoom)
+      let tx = (targetW - iw * s) * 0.5
+      let ty = (targetH - ih * s) * 0.5
+      img = img
+        .transformed(by: CGAffineTransform(scaleX: s, y: s).concatenating(CGAffineTransform(translationX: tx, y: ty)))
+        .cropped(to: targetBounds)
+
+      if recordingMirrored {
+        img = img.transformed(by: CGAffineTransform(scaleX: -1, y: 1).translatedBy(x: -targetW, y: 0))
+      }
+
+      if recordingAppleLog {
+        ciContext.render(img, to: outputBuffer, bounds: targetBounds, colorSpace: nil)
+        CVBufferSetAttachment(outputBuffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_2020, .shouldPropagate)
+        CVBufferSetAttachment(outputBuffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_2020, .shouldPropagate)
+        if #available(iOS 17.2, *) {
+          CVBufferSetAttachment(outputBuffer, kCVImageBufferLogTransferFunctionKey, kCVImageBufferLogTransferFunction_AppleLog, .shouldPropagate)
+        }
+      } else {
+        let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
+          ?? CGColorSpace(name: CGColorSpace.sRGB)
+          ?? CGColorSpaceCreateDeviceRGB()
+        ciContext.render(img, to: outputBuffer, bounds: targetBounds, colorSpace: p3Space)
+      }
+    }
+    return true
+  }
+
+  private func captureVideoSnapshotOnWriterQueue(
+    _ pixelBuffer: CVPixelBuffer,
+    completion: @escaping (Result<[String: Any], Error>) -> Void
+  ) {
+    let targetW = max(2, recordingTargetWidth)
+    let targetH = max(2, recordingTargetHeight)
+    let rot = recordingRotationDegrees
+    var snapBufOut: CVPixelBuffer?
+    let attrs: [String: Any] = [
+      kCVPixelBufferMetalCompatibilityKey as String: true,
+      kCVPixelBufferIOSurfacePropertiesKey as String: [:],
+    ]
+    guard CVPixelBufferCreate(
+      kCFAllocatorDefault,
+      targetW,
+      targetH,
+      kCVPixelFormatType_32BGRA,
+      attrs as CFDictionary,
+      &snapBufOut
+    ) == kCVReturnSuccess, let snapBuf = snapBufOut else {
+      completion(.failure(NSError(domain: "Trouvaille", code: -1, userInfo: [NSLocalizedDescriptionKey: "SNAPSHOT_BUFFER_FAILED"])))
+      return
+    }
+    guard renderVideoFrameOnWriterQueue(pixelBuffer, to: snapBuf, dstPixelFmt: .bgra8Unorm) else {
+      completion(.failure(NSError(domain: "Trouvaille", code: -1, userInfo: [NSLocalizedDescriptionKey: "SNAPSHOT_RENDER_FAILED"])))
+      return
+    }
+    processingQueue.async { [weak self] in
+      guard let self else {
+        completion(.failure(NSError(domain: "Trouvaille", code: -1, userInfo: [NSLocalizedDescriptionKey: "CAMERA_UNAVAILABLE"])))
+        return
+      }
+      do {
+        let payload = try trouvailleWriteVideoSnapshot(from: snapBuf, rotationDegrees: rot, ciContext: self.ciContext)
+        completion(.success(payload))
+      } catch {
+        completion(.failure(error))
+      }
+    }
+  }
+
   private func appendVideoPixelBufferOnWriterQueue(_ pixelBuffer: CVPixelBuffer, pts: CMTime) {
     guard let writer = assetWriter,
           let vInput = videoWriterInput,
           let adaptor = videoWriterAdaptor,
           writer.status == .writing else { return }
 
+    if recordingNeedsPauseAdjust {
+      if recordingLastRawVideoPTS.isValid {
+        let frameStep = CMTime(value: 1, timescale: CMTimeScale(max(1, recordingTargetFps)))
+        let rawGap = CMTimeSubtract(pts, recordingLastRawVideoPTS)
+        let gap = CMTimeSubtract(rawGap, frameStep)
+        if CMTimeCompare(gap, .zero) > 0 {
+          recordingPauseOffset = CMTimeAdd(recordingPauseOffset, gap)
+        }
+      }
+      recordingNeedsPauseAdjust = false
+    }
+
+    let adjustedPTS = CMTimeSubtract(pts, recordingPauseOffset)
+    guard adjustedPTS.isValid else { return }
+
     if !recordingSessionStarted {
-      writer.startSession(atSourceTime: pts)
+      writer.startSession(atSourceTime: adjustedPTS)
       recordingSessionStarted = true
-      recordingStartPTS = pts
+      recordingStartPTS = adjustedPTS
       recordingWrittenFrames = 0
-    } else if recordingNeedsSoftwarePacing && recordingWrittenFrames > 0 {
-      let targetDelta = CMTime(value: recordingWrittenFrames, timescale: CMTimeScale(recordingTargetFps))
-      let nextTargetPTS = CMTimeAdd(recordingStartPTS, targetDelta)
-      let diff = CMTimeGetSeconds(CMTimeSubtract(pts, nextTargetPTS))
-      if diff < -0.004 {
+    } else {
+      if recordingLastAdjustedVideoPTS.isValid && CMTimeCompare(adjustedPTS, recordingLastAdjustedVideoPTS) <= 0 {
         return
+      }
+      if recordingNeedsSoftwarePacing && recordingWrittenFrames > 0 {
+        let targetDelta = CMTime(value: recordingWrittenFrames, timescale: CMTimeScale(recordingTargetFps))
+        let nextTargetPTS = CMTimeAdd(recordingStartPTS, targetDelta)
+        let diff = CMTimeGetSeconds(CMTimeSubtract(adjustedPTS, nextTargetPTS))
+        if diff < -0.004 {
+          return
+        }
       }
     }
 
@@ -8908,107 +9192,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       let status = CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &dstBuffer)
       guard status == kCVReturnSuccess, let outputBuffer = dstBuffer else { return }
 
-      let targetW = CGFloat(recordingTargetWidth)
-      let targetH = CGFloat(recordingTargetHeight)
-      let targetBounds = CGRect(x: 0, y: 0, width: targetW, height: targetH)
       let dstPixelFmt: MTLPixelFormat = recordingUsesHalfFloatBuffer ? .rgba16Float : .bgra8Unorm
-      var renderedWithMetal = false
-
-      if recordingBakeFilmLook,
-         let pipeline = recordingMetalPipeline,
-         let dstWrap = pipeline.makeZeroCopyTexture(from: outputBuffer, pixelFormat: dstPixelFmt),
-         let cb = pipeline.commandQueue.makeCommandBuffer() {
-        previewLock.lock()
-        let lutTex = previewLutTexture
-        let lutSize = previewLutSize
-        let vig = previewVignette
-        let hal = previewHalation
-        let blm = previewBloom
-        let grn = previewGrain
-        let soften = previewPreGrainSoften
-        let weave = previewGateWeave
-        let flicker = previewShutterFlicker
-        let ccd = previewCcdMode
-        let wideCol = previewWideColor
-        let tonePad = previewTonePad
-        previewLock.unlock()
-
-        let frameNum = Float(recordingWrittenFrames % 4096)
-        let weaveX: Float = weave ? ((sin(frameNum * 0.73) * 0.0018 + cos(frameNum * 1.91) * 0.0010)) : 0.0
-        let weaveY: Float = weave ? ((cos(frameNum * 0.61) * 0.0018 + sin(frameNum * 1.47) * 0.0010)) : 0.0
-        let flickerEv: Float = flicker ? ((sin(frameNum * 2.37) * 0.6 + cos(frameNum * 5.13) * 0.4) * 0.022) : 0.0
-        let srcW = Float(CVPixelBufferGetWidth(pixelBuffer))
-        let srcH = Float(CVPixelBufferGetHeight(pixelBuffer))
-        let shortEdge = max(1.0, min(Float(targetW), Float(targetH)))
-        let uniforms = TrouvailleFilmUniforms(
-          srcSize: SIMD2<Float>(srcW, srcH),
-          dstSize: SIMD2<Float>(Float(targetW), Float(targetH)),
-          cropTransform: TrouvailleMetalFilmPipeline.computeAspectFillCropTransform(
-            srcW: srcW, srcH: srcH, dstW: Float(targetW), dstH: Float(targetH), residualZoom: Float(recordingResidualZoom)
-          ),
-          effectsA: SIMD4<Float>(Float(vig), Float(hal), Float(blm), Float(grn)),
-          effectsB: SIMD4<Float>(Float(soften), 0.0, 0.18, flickerEv),
-          motionAndFlags: SIMD4<Float>(weaveX, weaveY, recordingMirrored ? 1.0 : 0.0, lutTex != nil ? 1.0 : 0.0),
-          extra: SIMD4<Float>(frameNum, Float(lutSize), max(1.2, (shortEdge / 1080.0) * 3.2), ccd ? 1.0 : 0.0),
-          smartLight: smartLightAnalyzer.currentUniform(),
-          finishB: SIMD4<Float>(0.0, 1.0, 0.0, wideCol ? 1.0 : 0.0),
-          tonePad: tonePad
-        )
-        let recSrcPixelFormat: MTLPixelFormat =
-          CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_64RGBAHalf ? .rgba16Float : .bgra8Unorm
-        if pipeline.encode(
-          sourcePixelBuffer: pixelBuffer,
-          destinationTexture: dstWrap.texture,
-          lutTexture: lutTex,
-          uniforms: uniforms,
-          commandBuffer: cb,
-          sourcePixelFormat: recSrcPixelFormat
-        ) {
-          let keepDst = dstWrap.cvTexture
-          cb.addCompletedHandler { _ in _ = keepDst }
-          cb.commit()
-          cb.waitUntilCompleted()
-          trouvailleAttachDisplayP3ColorMetadata(to: outputBuffer)
-          renderedWithMetal = true
-        }
-      }
-
-      if !renderedWithMetal {
-        var img = recordingAppleLog
-          ? CIImage(cvPixelBuffer: pixelBuffer, options: [.colorSpace: NSNull()])
-          : CIImage(cvPixelBuffer: pixelBuffer)
-        let iw = img.extent.width
-        let ih = img.extent.height
-        guard iw > 1, ih > 1 else { return }
-        if img.extent.origin != .zero {
-          img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
-        }
-        // Apply aspect-fill + residualZoom crop cleanly.
-        let s = max(targetW / iw, targetH / ih) * max(1.0, recordingResidualZoom)
-        let tx = (targetW - iw * s) * 0.5
-        let ty = (targetH - ih * s) * 0.5
-        img = img
-          .transformed(by: CGAffineTransform(scaleX: s, y: s).concatenating(CGAffineTransform(translationX: tx, y: ty)))
-          .cropped(to: targetBounds)
-
-        if recordingMirrored {
-          img = img.transformed(by: CGAffineTransform(scaleX: -1, y: 1).translatedBy(x: -targetW, y: 0))
-        }
-
-        if recordingAppleLog {
-          ciContext.render(img, to: outputBuffer, bounds: targetBounds, colorSpace: nil)
-          CVBufferSetAttachment(outputBuffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_2020, .shouldPropagate)
-          CVBufferSetAttachment(outputBuffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_2020, .shouldPropagate)
-          if #available(iOS 17.2, *) {
-            CVBufferSetAttachment(outputBuffer, kCVImageBufferLogTransferFunctionKey, kCVImageBufferLogTransferFunction_AppleLog, .shouldPropagate)
-          }
-        } else {
-          let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
-            ?? CGColorSpace(name: CGColorSpace.sRGB)
-            ?? CGColorSpaceCreateDeviceRGB()
-          ciContext.render(img, to: outputBuffer, bounds: targetBounds, colorSpace: p3Space)
-        }
-      }
+      guard renderVideoFrameOnWriterQueue(pixelBuffer, to: outputBuffer, dstPixelFmt: dstPixelFmt) else { return }
 
       // Generate Frame-0 poster asynchronously OFF writerQueue so video writing never stalls.
       posterLock.lock()
@@ -9035,21 +9220,31 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         }
       }
 
-      if adaptor.append(outputBuffer, withPresentationTime: pts) {
+      if adaptor.append(outputBuffer, withPresentationTime: adjustedPTS) {
         recordingWrittenFrames += 1
+        recordingLastRawVideoPTS = pts
+        recordingLastAdjustedVideoPTS = adjustedPTS
       }
     }
   }
 
   private func appendAudioSampleBufferOnWriterQueue(_ sampleBuffer: CMSampleBuffer) {
     guard recordingSessionStarted,
+          !recordingNeedsPauseAdjust,
           let writer = assetWriter,
           let aInput = audioWriterInput,
           writer.status == .writing,
           aInput.isReadyForMoreMediaData else { return }
-    let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-    guard recordingStartPTS.isValid, CMTimeCompare(pts, recordingStartPTS) >= 0 else { return }
-    aInput.append(sampleBuffer)
+    let rawPTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+    let adjPTS = CMTimeSubtract(rawPTS, recordingPauseOffset)
+    guard recordingStartPTS.isValid,
+          adjPTS.isValid,
+          CMTimeCompare(adjPTS, recordingStartPTS) >= 0,
+          (!recordingLastAdjustedAudioPTS.isValid || CMTimeCompare(adjPTS, recordingLastAdjustedAudioPTS) > 0),
+          let adjustedBuffer = trouvailleOffsetSampleBuffer(sampleBuffer, by: recordingPauseOffset) else { return }
+    if aInput.append(adjustedBuffer) {
+      recordingLastAdjustedAudioPTS = adjPTS
+    }
   }
 
   private func targetVideoDimensions(
@@ -9464,6 +9659,99 @@ func trouvailleDocumentsSubdir(_ name: String) throws -> URL {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
   }
   return dir
+}
+
+func trouvailleOffsetSampleBuffer(_ sampleBuffer: CMSampleBuffer, by offset: CMTime) -> CMSampleBuffer? {
+  if !offset.isValid || CMTimeCompare(offset, .zero) == 0 {
+    return sampleBuffer
+  }
+  var count: CMItemCount = 0
+  guard CMSampleBufferGetSampleTimingInfoArray(
+    sampleBuffer,
+    entryCount: 0,
+    arrayToFill: nil,
+    entriesNeededOut: &count
+  ) == noErr, count > 0 else {
+    return nil
+  }
+  let emptyTiming = CMSampleTimingInfo(
+    duration: .invalid,
+    presentationTimeStamp: .invalid,
+    decodeTimeStamp: .invalid
+  )
+  var timingInfo = [CMSampleTimingInfo](repeating: emptyTiming, count: count)
+  guard CMSampleBufferGetSampleTimingInfoArray(
+    sampleBuffer,
+    entryCount: count,
+    arrayToFill: &timingInfo,
+    entriesNeededOut: &count
+  ) == noErr else {
+    return nil
+  }
+  for i in 0..<count {
+    if timingInfo[i].presentationTimeStamp.isValid {
+      timingInfo[i].presentationTimeStamp = CMTimeSubtract(timingInfo[i].presentationTimeStamp, offset)
+    }
+    if timingInfo[i].decodeTimeStamp.isValid {
+      timingInfo[i].decodeTimeStamp = CMTimeSubtract(timingInfo[i].decodeTimeStamp, offset)
+    }
+  }
+  var outBuffer: CMSampleBuffer?
+  let status = CMSampleBufferCreateCopyWithNewTiming(
+    allocator: kCFAllocatorDefault,
+    sampleBuffer: sampleBuffer,
+    sampleTimingEntryCount: count,
+    sampleTimingArray: &timingInfo,
+    sampleBufferOut: &outBuffer
+  )
+  return status == noErr ? outBuffer : nil
+}
+
+func trouvailleWriteVideoSnapshot(
+  from pixelBuffer: CVPixelBuffer,
+  rotationDegrees: Int,
+  ciContext: CIContext
+) throws -> [String: Any] {
+  var img = CIImage(cvPixelBuffer: pixelBuffer)
+  if rotationDegrees != 0 {
+    img = img.transformed(by: CGAffineTransform(rotationAngle: CGFloat(rotationDegrees) * .pi / 180.0))
+  }
+  if img.extent.origin != .zero {
+    img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+  }
+  let outW = max(1, Int(round(img.extent.width)))
+  let outH = max(1, Int(round(img.extent.height)))
+  let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
+    ?? CGColorSpace(name: CGColorSpace.sRGB)
+    ?? CGColorSpaceCreateDeviceRGB()
+  let jpegOpts: [CIImageRepresentationOption: Any] = [
+    CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.92,
+  ]
+  guard let masterData = ciContext.jpegRepresentation(of: img, colorSpace: p3Space, options: jpegOpts) else {
+    throw NSError(domain: "Trouvaille", code: -2, userInfo: [NSLocalizedDescriptionKey: "SNAPSHOT_ENCODE_FAILED"])
+  }
+  let dir = try trouvailleDocumentsSubdir("photos")
+  let snapId = "snap-\(UUID().uuidString.lowercased().prefix(12))"
+  let filename = "\(snapId)-master.jpg"
+  let fileURL = dir.appendingPathComponent(filename)
+  try masterData.write(to: fileURL, options: .atomic)
+
+  let longEdge = max(img.extent.width, img.extent.height)
+  let previewScale = longEdge > 960.0 ? (960.0 / longEdge) : 1.0
+  let previewImg = previewScale < 0.999
+    ? img.transformed(by: CGAffineTransform(scaleX: previewScale, y: previewScale))
+    : img
+  let previewOpts: [CIImageRepresentationOption: Any] = [
+    CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.82,
+  ]
+  let previewData = ciContext.jpegRepresentation(of: previewImg, colorSpace: p3Space, options: previewOpts) ?? masterData
+  return [
+    "photoFileUri": fileURL.absoluteString,
+    "photoWebPath": "trouvaille-cam://media/photos/\(filename)",
+    "previewDataUrl": "data:image/jpeg;base64,\(previewData.base64EncodedString())",
+    "width": outW,
+    "height": outH,
+  ]
 }
 
 private func trouvailleRebaseDocumentsURLIfStale(_ url: URL) -> URL {

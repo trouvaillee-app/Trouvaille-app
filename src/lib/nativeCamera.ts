@@ -260,6 +260,14 @@ export interface NativeVideoEffectsOptions {
   ccdMode?: boolean;
 }
 
+export interface NativeVideoSnapshotResult {
+  photoFileUri: string;
+  photoWebPath: string;
+  previewDataUrl: string;
+  width: number;
+  height: number;
+}
+
 export interface NativeVideoCaptureResult {
   filePath: string;
   webPath: string;
@@ -459,6 +467,8 @@ export interface TrouvailleCameraPluginInterface {
   renderDepthPreview(options: NativeDepthPreviewOptions): Promise<NativeRawDevelopResult>;
   startVideoRecording(options: NativeVideoRecordingOptions): Promise<{ started: boolean }>;
   stopVideoRecording(): Promise<NativeVideoCaptureResult>;
+  setRecordingPaused(options: { paused: boolean }): Promise<{ paused: boolean }>;
+  captureVideoSnapshot(): Promise<NativeVideoSnapshotResult>;
   setTorch(options: { enabled: boolean }): Promise<{ enabled: boolean }>;
   setVideoEffects(options: NativeVideoEffectsOptions): Promise<void>;
   pickVideo(): Promise<NativePickedVideoResult>;
@@ -549,6 +559,14 @@ export function startNativeVideoRecording(
 
 export function stopNativeVideoRecording(): Promise<NativeVideoCaptureResult> {
   return TrouvailleCamera.stopVideoRecording();
+}
+
+export function setNativeRecordingPaused(paused: boolean): Promise<{ paused: boolean }> {
+  return TrouvailleCamera.setRecordingPaused({ paused });
+}
+
+export function captureNativeVideoSnapshot(): Promise<NativeVideoSnapshotResult> {
+  return TrouvailleCamera.captureVideoSnapshot();
 }
 
 export function setNativeTorch(enabled: boolean): Promise<{ enabled: boolean }> {

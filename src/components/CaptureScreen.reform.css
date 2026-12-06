@@ -511,17 +511,13 @@ html.native-preview-active .capture-screen .capture-frame-space {
 
 .capture-screen .capture-header,
 .capture-screen .capture-quick-controls,
-.capture-screen .capture-mode-capsule,
-.capture-screen .capture-roll,
-.capture-screen .capture-flip-button {
+.capture-screen .capture-mode-capsule {
   transition: opacity 180ms ease;
 }
 
 .capture-screen[data-recording] .capture-header,
 .capture-screen[data-recording] .capture-quick-controls,
-.capture-screen[data-recording] .capture-mode-capsule,
-.capture-screen[data-recording] .capture-roll,
-.capture-screen[data-recording]:not([data-dual]) .capture-flip-button {
+.capture-screen[data-recording] .capture-mode-capsule {
   opacity: 0;
   pointer-events: none;
   visibility: hidden;
@@ -549,6 +545,47 @@ html.native-preview-active .capture-screen .capture-frame-space {
   background: #ff3b30;
   box-shadow: 0 0 8px rgba(255, 59, 48, 0.85);
   animation: capture-rec-pulse 1.1s ease-in-out infinite;
+}
+
+.capture-screen .video-hud-rec-dot.is-paused {
+  background: #ffd60a;
+  box-shadow: 0 0 6px rgba(255, 214, 10, 0.72);
+  animation: none;
+}
+
+.capture-screen .capture-rec-pause-btn {
+  color: #fffdf8;
+}
+
+.capture-screen .capture-rec-pause-btn.is-paused {
+  color: #ffd60a;
+  box-shadow: inset 0 0 0 1px rgba(255, 214, 10, 0.45);
+}
+
+.capture-screen .capture-instant-photo-btn {
+  padding: 4px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  background: rgba(16, 19, 25, 0.32);
+  display: grid;
+  place-items: center;
+  transition: transform 140ms var(--spring), opacity 140ms ease;
+}
+
+.capture-screen .capture-instant-photo-core {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 120ms var(--spring);
+}
+
+.capture-screen .capture-instant-photo-btn:active .capture-instant-photo-core {
+  transform: scale(0.84);
+}
+
+.capture-screen .capture-instant-photo-btn:disabled {
+  opacity: 0.48;
 }
 
 @keyframes capture-rec-pulse {

@@ -54,6 +54,8 @@ vi.mock("@/lib/nativeCamera", () => ({
   setNativeWhiteBalanceKelvin: vi.fn().mockResolvedValue({ kelvin: 5200, tint: 0, locked: false }),
   startNativeVideoRecording: vi.fn().mockResolvedValue({ started: false }),
   stopNativeVideoRecording: vi.fn().mockResolvedValue({}),
+  setNativeRecordingPaused: vi.fn().mockResolvedValue({ paused: false }),
+  captureNativeVideoSnapshot: vi.fn().mockResolvedValue({ photoFileUri: "", photoWebPath: "", previewDataUrl: "", width: 1080, height: 1920 }),
   TrouvailleCamera: {
     start: vi.fn().mockResolvedValue({
       ultraWideAvailable: true,

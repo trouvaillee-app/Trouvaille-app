@@ -44,6 +44,26 @@ const stopDualRecordingMock = vi.fn().mockResolvedValue({
   hasAudio: true,
   codec: "hevc",
 });
+const startNativeVideoRecordingMock = vi.fn().mockResolvedValue({ started: true });
+const stopNativeVideoRecordingMock = vi.fn().mockResolvedValue({
+  filePath: "/var/mobile/Containers/Data/Documents/videos/vid-test.mp4",
+  webPath: "capacitor://localhost/_capacitor_file_/videos/vid-test.mp4",
+  posterDataUrl: "data:image/jpeg;base64,/9j/4AAQ",
+  durationSec: 3.1,
+  width: 1080,
+  height: 1920,
+  fps: 24,
+  hasAudio: true,
+  codec: "hevc10",
+});
+const setNativeRecordingPausedMock = vi.fn().mockImplementation(async (paused: boolean) => ({ paused }));
+const captureNativeVideoSnapshotMock = vi.fn().mockResolvedValue({
+  photoFileUri: "file:///var/mobile/Containers/Data/Documents/photos/snap-1-master.jpg",
+  photoWebPath: "trouvaille-cam://media/photos/snap-1-master.jpg",
+  previewDataUrl: "data:image/jpeg;base64,/9j/SNAP",
+  width: 1080,
+  height: 1920,
+});
 
 vi.mock("@capacitor/core", () => ({
   Capacitor: {
@@ -70,8 +90,10 @@ vi.mock("@/lib/nativeCamera", () => ({
   setNativeTorch: vi.fn().mockResolvedValue({ enabled: false }),
   setNativeVideoEffects: vi.fn().mockResolvedValue(undefined),
   setNativeWhiteBalanceKelvin: vi.fn().mockResolvedValue({ kelvin: 5200, tint: 0, locked: false }),
-  startNativeVideoRecording: vi.fn().mockResolvedValue({ started: false }),
-  stopNativeVideoRecording: vi.fn().mockResolvedValue({}),
+  startNativeVideoRecording: (opts: unknown) => startNativeVideoRecordingMock(opts),
+  stopNativeVideoRecording: () => stopNativeVideoRecordingMock(),
+  setNativeRecordingPaused: (paused: boolean) => setNativeRecordingPausedMock(paused),
+  captureNativeVideoSnapshot: () => captureNativeVideoSnapshotMock(),
   startDualCamera: (opts?: unknown) => startDualCameraMock(opts),
   stopDualCamera: () => stopDualCameraMock(),
   setDualCameraConfig: (opts: unknown) => setDualCameraConfigMock(opts),
@@ -203,6 +225,19 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
     expect(swift).toContain("struct TrouvailleMultiCamUniforms");
     expect(swift).toContain("static func clampedPipRect");
     expect(swift).toContain('case "pip": return 0.0');
+    expect(swift).toContain("func setRecordingPaused(");
+    expect(swift).toContain("func captureSnapshot(");
+    expect(swift).toContain("pauseTimeOffset");
+
+    const pluginSwift = readFileSync(
+      resolve(process.cwd(), "ios/App/App/TrouvailleCameraPlugin.swift"),
+      "utf8",
+    );
+    expect(pluginSwift).toContain('CAPPluginMethod(name: "setRecordingPaused"');
+    expect(pluginSwift).toContain('CAPPluginMethod(name: "captureVideoSnapshot"');
+    expect(pluginSwift).toContain("func trouvailleOffsetSampleBuffer(");
+    expect(pluginSwift).toContain("func trouvailleWriteVideoSnapshot(");
+    expect(pluginSwift).toContain("recordingPauseOffset");
 
     const metal = readFileSync(resolve(process.cwd(), "ios/App/App/TrouvailleMultiCam.metal"), "utf8");
     expect(metal).toContain("struct TrouvailleMultiCamUniforms");
@@ -236,8 +271,9 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
     expect(edgeClamped.y).toBeCloseTo(1 - DUAL_PIP_MARGIN_Y - sqBox.h / 2, 4);
   });
 
-  it("switches to Dual mode with Square default, allows hold-drag PiP repositioning, removes corner/focal clutter, and records dual vlog clip", async () => {
+  it("switches to Dual mode with Square default, allows instant PiP drag, Pause/Resume & Instant Photo while recording in Dual & Video modes", async () => {
     const capturedVideos: Array<{ videoUri: string; width: number; height: number; fps: number }> = [];
+    const capturedPhotos: Array<{ url: string; photoFileUri?: string }> = [];
 
     function Harness() {
       const [looks, setLooks] = useState<CameraLookLayer[]>([]);
@@ -246,7 +282,9 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
           activeRoll={baseRoll}
           resumeCamera
           onCameraConnected={() => undefined}
-          onCaptureFrame={() => undefined}
+          onCaptureFrame={(url, _recipe, _preview, meta) => {
+            capturedPhotos.push({ url, photoFileUri: meta?.photoFileUri });
+          }}
           onCaptureVideo={(clip) => {
             const videoUri = clip.videoUri ?? "";
             capturedVideos.push({
@@ -438,17 +476,54 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
     });
     expect(startDualRecordingMock).toHaveBeenCalledWith({ withAudio: true });
 
-    // Clean recording HUD: data-recording set, REC pill outside frame, header inert, Swap & PiP drag still active
+    // Clean recording HUD: data-recording set, REC pill outside frame, header inert, Pause (left) + Stop (center) + Instant Photo (right)
     const screenEl = container.querySelector<HTMLElement>("main.capture-screen");
     expect(screenEl?.hasAttribute("data-recording")).toBe(true);
     expect(screenEl?.hasAttribute("data-dual")).toBe(true);
     const recPill = container.querySelector(".video-hud-rec-pill");
     expect(recPill).not.toBeNull();
+    expect(recPill?.textContent).toContain("REC ");
     expect(container.querySelector(".capture-frame-space .video-hud-rec-pill")).toBeNull();
     const headerEl = container.querySelector<HTMLElement>("header.capture-header");
     expect(headerEl?.hasAttribute("inert")).toBe(true);
-    const bottomSwapBtn = container.querySelector<HTMLButtonElement>(".capture-flip-button");
-    expect(bottomSwapBtn?.disabled).toBe(false);
+
+    const actionButtons = Array.from(container.querySelectorAll<HTMLButtonElement>(".capture-actions > button"));
+    expect(actionButtons.map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Pause recording",
+      "Stop recording",
+      "Take instant photo",
+    ]);
+
+    // Pause -> PAUSED pill -> Resume -> REC pill
+    await act(async () => {
+      actionButtons[0]?.click();
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    expect(setNativeRecordingPausedMock).toHaveBeenLastCalledWith(true);
+    expect(container.querySelector(".video-hud-rec-pill")?.textContent).toContain("PAUSED ");
+    const resumeBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Resume recording"]');
+    expect(resumeBtn).not.toBeNull();
+
+    // Instant Photo while recording (works even while paused!)
+    const instantPhotoBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Take instant photo"]');
+    await act(async () => {
+      instantPhotoBtn?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(captureNativeVideoSnapshotMock).toHaveBeenCalledTimes(1);
+    expect(capturedPhotos).toEqual([
+      {
+        url: "trouvaille-cam://media/photos/snap-1-master.jpg",
+        photoFileUri: "file:///var/mobile/Containers/Data/Documents/photos/snap-1-master.jpg",
+      },
+    ]);
+
+    await act(async () => {
+      resumeBtn?.click();
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    expect(setNativeRecordingPausedMock).toHaveBeenLastCalledWith(false);
+    expect(container.querySelector(".video-hud-rec-pill")?.textContent).toContain("REC ");
 
     // Drag PiP mid-recording
     const livePipHandle = container.querySelector<HTMLDivElement>(".capture-dual-pip-handle")!;
@@ -483,5 +558,40 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
         fps: 30,
       },
     ]);
+
+    // Standard Video mode also shows Pause (left) + Stop (center) + Instant Photo (right)
+    const videoBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Video",
+    );
+    await act(async () => {
+      videoBtn?.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    const vidShutter = container.querySelector<HTMLButtonElement>(".capture-shutter");
+    await act(async () => {
+      vidShutter?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(startNativeVideoRecordingMock).toHaveBeenCalledTimes(1);
+    const vidActionLabels = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(".capture-actions > button"),
+    ).map((b) => b.getAttribute("aria-label"));
+    expect(vidActionLabels).toEqual([
+      "Pause recording",
+      "Stop recording",
+      "Take instant photo",
+    ]);
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Take instant photo"]')?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(captureNativeVideoSnapshotMock).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      vidShutter?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(stopNativeVideoRecordingMock).toHaveBeenCalledTimes(1);
   });
 });

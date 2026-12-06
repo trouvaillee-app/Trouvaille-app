@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Aperture, ArrowLeftRight, ArrowUpRight, CalendarDays, ChevronDown, ImagePlus, Images, LayoutTemplate, Mic, MicOff, Plus, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, Upload, X, Zap, ZapOff } from "lucide-react";
+import { Aperture, ArrowLeftRight, ArrowUpRight, CalendarDays, ChevronDown, ImagePlus, Images, LayoutTemplate, Mic, MicOff, Pause, Play, Plus, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, Upload, X, Zap, ZapOff } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
 import type { AutoTone, CameraFramePreset, CameraPreservedSettings, CaptureAspect, CaptureProfileMode, DateStampSettings, DualCameraLayout, DualPipPosition, ExportFormat, FilmMoodId, FilmRollSession, FilmStockId, FilmStockSpec, FilmToneId, FinderStyle, FinishingWashRef, FlashMode, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, TonePadValues, VideoMediaMeta, WhiteBalancePreset } from "@/types";
 import { analyzeAutoTone, getSmartLightScale } from "@/lib/autoTone";
@@ -18,7 +18,7 @@ import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe,
 import { drawFilmOptics, hasRenderableOptics, type OpticsFrame } from "@/lib/filmOpticsRenderer";
 import { bakeNativePreviewLook, DATE_STAMP_COLORS, DEFAULT_TONE_PAD, formatFilmDateStamp, hasNonNeutralTonePad, loadSubjectMaskImage, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
 import { triggerHaptic, triggerMechanicalDetent, triggerSelectionHaptic, triggerShutterHaptic } from "@/lib/haptics";
-import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setDualCameraConfig, setNativeCaptureProfile, setNativeExposureManual, setNativeFocusPeaking, setNativeLivePhotoEnabled, setNativeManualFocus, setNativeMeteringMode, setNativeScopes, setNativeTonePad, setNativeTorch, setNativeVideoEffects, setNativeWhiteBalanceKelvin, startDualCamera, startDualRecording, startNativeVideoRecording, stopDualCamera, stopDualRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
+import { captureNativeVideoSnapshot, fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setDualCameraConfig, setNativeCaptureProfile, setNativeExposureManual, setNativeFocusPeaking, setNativeLivePhotoEnabled, setNativeManualFocus, setNativeMeteringMode, setNativeRecordingPaused, setNativeScopes, setNativeTonePad, setNativeTorch, setNativeVideoEffects, setNativeWhiteBalanceKelvin, startDualCamera, startDualRecording, startNativeVideoRecording, stopDualCamera, stopDualRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
 import { queueNativeCameraOperation } from "@/lib/nativeCameraSession";
 import { playDialTick, playFilmAdvance, playShutterSound } from "@/lib/soundEffects";
 import { useTranslation } from "@/lib/i18n";
@@ -392,7 +392,12 @@ export function CaptureScreen({
   const [videoPhase, setVideoPhase] = useState<"idle" | "starting" | "recording" | "finishing">("idle");
   const recording = videoPhase === "recording";
   const videoBusy = videoPhase !== "idle";
+  const [recordingPaused, setRecordingPaused] = useState(false);
+  const [pauseBusy, setPauseBusy] = useState(false);
+  const [instantPhotoBusy, setInstantPhotoBusy] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const recordingElapsedMsRef = useRef(0);
+  const webRecorderControlsRef = useRef<{ pause: () => void; resume: () => void } | null>(null);
   const [justSavedVideo, setJustSavedVideo] = useState<{
     photoId: string;
     durationSec: number;
@@ -1815,19 +1820,24 @@ export function CaptureScreen({
   }, [usingNative]);
 
   useEffect(() => {
-    if (!recording) return;
-    const startedAt = performance.now();
+    if (!recording || recordingPaused) return;
+    const segStart = performance.now();
     const timer = window.setInterval(() => {
-      setRecordingSeconds(Math.floor((performance.now() - startedAt) / 1000));
-    }, 250);
-    return () => window.clearInterval(timer);
-  }, [recording]);
+      setRecordingSeconds(Math.floor((recordingElapsedMsRef.current + (performance.now() - segStart)) / 1000));
+    }, 200);
+    return () => {
+      window.clearInterval(timer);
+      recordingElapsedMsRef.current += Math.max(0, performance.now() - segStart);
+    };
+  }, [recording, recordingPaused]);
 
   const interruptVideo = useCallback(() => {
+    setRecordingPaused(false);
+    webRecorderControlsRef.current = null;
     if (nativeRecordingRef.current) {
       nativeRecordingRef.current = false;
       setVideoPhase("finishing");
-      void stopNativeVideoRecording()
+      void (dualModeRef.current ? stopDualRecording() : stopNativeVideoRecording())
         .catch(() => undefined)
         .finally(() => setVideoPhase("idle"));
       return;
@@ -2602,6 +2612,8 @@ export function CaptureScreen({
           const res = await startDualRecording({ withAudio: micEnabled });
           if (!res.started) throw new Error("Could not start dual recording.");
           nativeRecordingRef.current = true;
+          recordingElapsedMsRef.current = 0;
+          setRecordingPaused(false);
           setVideoPhase("recording");
           setRecordingSeconds(0);
           void triggerHaptic("light");
@@ -2622,6 +2634,8 @@ export function CaptureScreen({
         });
         if (!res.started) throw new Error("Could not start video recording.");
         nativeRecordingRef.current = true;
+        recordingElapsedMsRef.current = 0;
+        setRecordingPaused(false);
         setVideoPhase("recording");
         setRecordingSeconds(0);
         void triggerHaptic("light");
@@ -2653,6 +2667,8 @@ export function CaptureScreen({
         () => {
           studioRedrawRef.current?.();
           recorderStarted.current = true;
+          recordingElapsedMsRef.current = 0;
+          setRecordingPaused(false);
           setVideoPhase("recording");
           setRecordingSeconds(0);
           void triggerHaptic("light");
@@ -2660,6 +2676,9 @@ export function CaptureScreen({
         () => {
           setMicEnabled(false);
           setVideoNotice("Microphone unavailable. Recording silent reel.");
+        },
+        (controls) => {
+          webRecorderControlsRef.current = controls;
         },
       );
       if (recorderSession.current !== session) return;
@@ -2697,12 +2716,68 @@ export function CaptureScreen({
         recorderSession.current = undefined;
         recorderStarted.current = false;
         takeSize.current = undefined;
+        webRecorderControlsRef.current = null;
+        setRecordingPaused(false);
         setVideoPhase("idle");
       }
     }
   };
 
+  const toggleRecordingPause = async () => {
+    if (!recording || pauseBusy) return;
+    const nextPaused = !recordingPaused;
+    if (nativeRecordingRef.current) {
+      setPauseBusy(true);
+      try {
+        const res = await setNativeRecordingPaused(nextPaused);
+        setRecordingPaused(Boolean(res.paused));
+        void triggerSelectionHaptic();
+      } catch {
+        setVideoNotice("Couldn’t pause recording.");
+      } finally {
+        setPauseBusy(false);
+      }
+      return;
+    }
+    const ctrl = webRecorderControlsRef.current;
+    if (!ctrl) return;
+    if (nextPaused) ctrl.pause();
+    else ctrl.resume();
+    setRecordingPaused(nextPaused);
+    void triggerSelectionHaptic();
+  };
+
+  const captureInstantPhoto = async () => {
+    if (!recording || instantPhotoBusy || rollLocked) return;
+    setInstantPhotoBusy(true);
+    setFlash(true);
+    window.setTimeout(() => setFlash(false), 110);
+    void triggerShutterHaptic("shutter");
+    try {
+      const snapRecipe: RecipeValues = recordingAppleLogRef.current
+        ? { ...createLookRecipe(stockId, { kind: "original" }, false), engineVersion: 3 }
+        : recipeForBakedNativeClip(recipe);
+      if (nativeRecordingRef.current) {
+        const snap = await captureNativeVideoSnapshot();
+        onCaptureFrame(snap.photoWebPath || snap.previewDataUrl, snapRecipe, snap.previewDataUrl, {
+          photoFileUri: snap.photoFileUri,
+        });
+      } else {
+        studioRedrawRef.current?.();
+        const reel = videoFrameRef.current;
+        if (!reel || !reel.width || !reel.height) return;
+        const dataUrl = reel.toDataURL("image/jpeg", 0.92);
+        onCaptureFrame(dataUrl, snapRecipe, dataUrl);
+      }
+    } catch {
+      setVideoNotice("Couldn’t capture photo.");
+    } finally {
+      setInstantPhotoBusy(false);
+    }
+  };
+
   const stopVideoRecording = async () => {
+    setRecordingPaused(false);
     if (nativeRecordingRef.current) {
       const wasDualRecord = dualModeRef.current;
       nativeRecordingRef.current = false;
@@ -3528,11 +3603,11 @@ export function CaptureScreen({
         </header>
         {(videoMode || dualMode) && !panel && (recording || videoPhase === "finishing") && (
           <div className="video-hud-stack">
-            <span className="liquid-glass video-hud-rec-pill" role="timer" aria-label="Recording duration">
-              <span className="video-hud-rec-dot" aria-hidden="true" />
+            <span className="liquid-glass video-hud-rec-pill" role="timer" aria-label={recordingPaused ? "Recording paused" : "Recording duration"}>
+              <span className={`video-hud-rec-dot${recordingPaused ? " is-paused" : ""}`} aria-hidden="true" />
               {videoPhase === "finishing"
                 ? "Saving…"
-                : `REC ${String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:${String(recordingSeconds % 60).padStart(2, "0")}`}
+                : `${recordingPaused ? "PAUSED" : "REC"} ${String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:${String(recordingSeconds % 60).padStart(2, "0")}`}
             </span>
           </div>
         )}
@@ -4132,6 +4207,18 @@ export function CaptureScreen({
                 )}
               </div>
               <div className="capture-actions">
+                {(videoMode || dualMode) && (recording || videoPhase === "finishing") ? (
+                  <button
+                    type="button"
+                    className={`liquid-glass capture-side-button capture-rec-pause-btn${recordingPaused ? " is-paused" : ""}`}
+                    aria-label={recordingPaused ? "Resume recording" : "Pause recording"}
+                    aria-pressed={recordingPaused}
+                    disabled={!recording || pauseBusy}
+                    onClick={() => void toggleRecordingPause()}
+                  >
+                    {recordingPaused ? <Play size={18} fill="currentColor" strokeWidth={1.8} aria-hidden="true" /> : <Pause size={18} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />}
+                  </button>
+                ) : (
                 <button
                   type="button"
                   className="liquid-glass capture-side-button capture-roll"
@@ -4161,6 +4248,7 @@ export function CaptureScreen({
                     </span>
                   )}
                 </button>
+                )}
                 <button
                   type="button"
                   className={`capture-shutter${videoMode || dualMode ? " is-video" : ""}${recording || videoPhase === "finishing" ? " is-recording" : ""}${meteringFlash ? " is-metering" : ""}`}
@@ -4177,12 +4265,23 @@ export function CaptureScreen({
                 >
                   <span className="capture-shutter-core" aria-hidden="true" />
                 </button>
+                {(videoMode || dualMode) && (recording || videoPhase === "finishing") ? (
+                  <button
+                    type="button"
+                    className="capture-side-button capture-instant-photo-btn"
+                    aria-label="Take instant photo"
+                    disabled={!recording || instantPhotoBusy || rollLocked}
+                    onClick={() => void captureInstantPhoto()}
+                  >
+                    <span className="capture-instant-photo-core" aria-hidden="true" />
+                  </button>
+                ) : (
                 <button
                   type="button"
                   className="liquid-glass capture-side-button capture-flip-button"
                   aria-label={dualMode ? "Swap primary and secondary cameras" : "Flip camera"}
                   title={dualMode ? "Swap front and rear views" : live ? "Flip camera" : "Camera inactive"}
-                  disabled={(dualMode ? (camera === "starting" || remaining > 0 || videoPhase === "finishing") : controlsDisabled) || !live || switchingLens}
+                  disabled={controlsDisabled || !live || switchingLens}
                   onClick={() => {
                     if (dualMode) {
                       setDualSwapped((v) => !v);
@@ -4267,6 +4366,7 @@ export function CaptureScreen({
                 >
                   <SwitchCamera size={20} strokeWidth={1.65} aria-hidden="true" />
                 </button>
+                )}
               </div>
             </>
           )}

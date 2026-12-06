@@ -84,13 +84,21 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
   // Recording state owned primarily on writerQueue (mirrored under recLock for low-overhead checks)
   private let recLock = NSLock()
   private var isRecording = false
+  private var isPaused = false
   private var frameWriteInFlight = false
+  private var pendingSnapshotCompletion: ((Result<[String: Any], Error>) -> Void)?
   private var assetWriter: AVAssetWriter?
   private var videoWriterInput: AVAssetWriterInput?
   private var videoAdaptor: AVAssetWriterInputPixelBufferAdaptor?
   private var audioWriterInput: AVAssetWriterInput?
   private var recordingURL: URL?
   private var recordingStarted = false
+  private var recordingStartPTS: CMTime = .invalid
+  private var pauseTimeOffset: CMTime = .zero
+  private var lastRawVideoPTS: CMTime = .invalid
+  private var lastAdjustedVideoPTS: CMTime = .invalid
+  private var lastAdjustedAudioPTS: CMTime = .invalid
+  private var needsPauseAdjust = false
   private var recordingHasAudio = false
   private var recordingCodec: String = "hevc"
   private var recordingPosterDataUrl: String?
@@ -614,6 +622,12 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
         self.audioWriterInput = aInput
         self.recordingURL = outputURL
         self.recordingStarted = false
+        self.recordingStartPTS = .invalid
+        self.pauseTimeOffset = .zero
+        self.lastRawVideoPTS = .invalid
+        self.lastAdjustedVideoPTS = .invalid
+        self.lastAdjustedAudioPTS = .invalid
+        self.needsPauseAdjust = false
         self.recordingHasAudio = (aInput != nil)
         self.recordingCodec = chosenCodec
         self.recordingPosterDataUrl = nil
@@ -623,10 +637,42 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
 
       self.recLock.lock()
       self.frameWriteInFlight = false
+      self.isPaused = false
+      self.pendingSnapshotCompletion = nil
       self.isRecording = true
       self.recLock.unlock()
 
       completion(.success(["started": true, "hasAudio": (aInput != nil), "codec": chosenCodec]))
+    }
+  }
+
+  func setRecordingPaused(_ paused: Bool) -> Bool {
+    recLock.lock()
+    let active = isRecording
+    let wasPaused = isPaused
+    if active {
+      isPaused = paused
+    }
+    let result = isPaused
+    recLock.unlock()
+    guard active else { return false }
+    if wasPaused && !paused {
+      writerQueue.async { [weak self] in
+        self?.needsPauseAdjust = true
+      }
+    }
+    return result
+  }
+
+  func captureSnapshot(completion: @escaping (Result<[String: Any], Error>) -> Void) {
+    recLock.lock()
+    let busy = (pendingSnapshotCompletion != nil)
+    if !busy {
+      pendingSnapshotCompletion = completion
+    }
+    recLock.unlock()
+    if busy {
+      completion(.failure(TrouvailleMultiCamError.writerFailed("SNAPSHOT_BUSY")))
     }
   }
 
@@ -639,7 +685,11 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
       self.recLock.lock()
       let wasRecording = self.isRecording
       self.isRecording = false
+      self.isPaused = false
+      let staleSnap = self.pendingSnapshotCompletion
+      self.pendingSnapshotCompletion = nil
       self.recLock.unlock()
+      staleSnap?(.failure(TrouvailleMultiCamError.writerFailed("RECORDING_STOPPED")))
 
       guard wasRecording else {
         completion(.failure(TrouvailleMultiCamError.notRecording))
@@ -672,6 +722,12 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
         self.audioWriterInput = nil
         self.recordingURL = nil
         self.recordingStarted = false
+        self.recordingStartPTS = .invalid
+        self.pauseTimeOffset = .zero
+        self.lastRawVideoPTS = .invalid
+        self.lastAdjustedVideoPTS = .invalid
+        self.lastAdjustedAudioPTS = .invalid
+        self.needsPauseAdjust = false
         self.recordingPosterDataUrl = nil
 
         if !started {
@@ -714,8 +770,12 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
     recLock.lock()
     let was = isRecording
     isRecording = false
+    isPaused = false
     frameWriteInFlight = false
+    let staleSnap = pendingSnapshotCompletion
+    pendingSnapshotCompletion = nil
     recLock.unlock()
+    staleSnap?(.failure(TrouvailleMultiCamError.writerFailed("RECORDING_STOPPED")))
     guard was else { return }
 
     writerQueue.async { [weak self] in
@@ -730,6 +790,12 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
       self.audioWriterInput = nil
       self.recordingURL = nil
       self.recordingStarted = false
+      self.recordingStartPTS = .invalid
+      self.pauseTimeOffset = .zero
+      self.lastRawVideoPTS = .invalid
+      self.lastAdjustedVideoPTS = .invalid
+      self.lastAdjustedAudioPTS = .invalid
+      self.needsPauseAdjust = false
       self.recordingPosterDataUrl = nil
     }
   }
@@ -776,18 +842,28 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
 
   private func handleAudioSample(_ sampleBuffer: CMSampleBuffer) {
     recLock.lock()
-    let active = isRecording
+    let active = isRecording && !isPaused
     recLock.unlock()
     guard active else { return }
 
     writerQueue.async { [weak self] in
       guard let self,
+            !self.needsPauseAdjust,
             let writer = self.assetWriter,
             let aInput = self.audioWriterInput,
             writer.status == .writing,
             self.recordingStarted,
             aInput.isReadyForMoreMediaData else { return }
-      aInput.append(sampleBuffer)
+      let rawPTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+      let adjPTS = CMTimeSubtract(rawPTS, self.pauseTimeOffset)
+      guard self.recordingStartPTS.isValid,
+            adjPTS.isValid,
+            CMTimeCompare(adjPTS, self.recordingStartPTS) >= 0,
+            (!self.lastAdjustedAudioPTS.isValid || CMTimeCompare(adjPTS, self.lastAdjustedAudioPTS) > 0),
+            let adjusted = trouvailleOffsetSampleBuffer(sampleBuffer, by: self.pauseTimeOffset) else { return }
+      if aInput.append(adjusted) {
+        self.lastAdjustedAudioPTS = adjPTS
+      }
     }
   }
 
@@ -947,15 +1023,91 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
       }
     }
 
-    // 2. Simultaneous 1080p30 composed recording (bounded in-flight = 1)
+    // 2. One-shot instant photo snapshot (works while recording OR paused)
     recLock.lock()
-    let recordingNow = isRecording
+    let snapCompletion = pendingSnapshotCompletion
+    if snapCompletion != nil {
+      pendingSnapshotCompletion = nil
+    }
+    let recordingNow = isRecording && !isPaused
     let writeBusy = frameWriteInFlight
     if recordingNow && !writeBusy {
       frameWriteInFlight = true
     }
     recLock.unlock()
 
+    if let snapCompletion {
+      let snapRear = rearBuffer
+      let snapFront = frontBuffer
+      writerQueue.async { [weak self] in
+        guard let self else {
+          snapCompletion(.failure(TrouvailleMultiCamError.writerFailed("MULTICAM_UNAVAILABLE")))
+          return
+        }
+        var snapBufOut: CVPixelBuffer?
+        let attrs: [String: Any] = [
+          kCVPixelBufferMetalCompatibilityKey as String: true,
+          kCVPixelBufferIOSurfacePropertiesKey as String: [:],
+        ]
+        guard CVPixelBufferCreate(
+          kCFAllocatorDefault,
+          self.recordingWidth,
+          self.recordingHeight,
+          kCVPixelFormatType_32BGRA,
+          attrs as CFDictionary,
+          &snapBufOut
+        ) == kCVReturnSuccess,
+              let snapBuf = snapBufOut,
+              let recRearWrap = self.makeZeroCopyBGRA(snapRear, from: self.writerTextureCache),
+              let recFrontWrap = self.makeZeroCopyBGRA(snapFront, from: self.writerTextureCache),
+              let dstWrap = self.makeZeroCopyBGRA(snapBuf, from: self.writerTextureCache),
+              let cb = self.commandQueue.makeCommandBuffer() else {
+          snapCompletion(.failure(TrouvailleMultiCamError.writerFailed("SNAPSHOT_RENDER_FAILED")))
+          return
+        }
+        let uniforms = self.makeUniforms(
+          outW: CVPixelBufferGetWidth(snapBuf),
+          outH: CVPixelBufferGetHeight(snapBuf),
+          rearTex: recRearWrap.tex,
+          frontTex: recFrontWrap.tex,
+          hasLut: hasLut,
+          lutSize: activeLutSize,
+          wideColor: activeWide,
+          swapped: activeSwapped,
+          layout: activeLayout,
+          pipX: activePipX,
+          pipY: activePipY,
+          dragging: false,
+          vignette: activeVignette,
+          tonePad: activeTonePad
+        )
+        self.encodeCompose(
+          cb: cb,
+          rearTex: recRearWrap.tex,
+          frontTex: recFrontWrap.tex,
+          lutTex: boundLut,
+          dstTex: dstWrap.tex,
+          uniforms: uniforms
+        )
+        cb.commit()
+        cb.waitUntilCompleted()
+        trouvailleAttachDisplayP3ColorMetadata(to: snapBuf)
+        DispatchQueue.global(qos: .userInitiated).async {
+          do {
+            let payload = try trouvailleWriteVideoSnapshot(
+              from: snapBuf,
+              rotationDegrees: 0,
+              ciContext: self.posterCIContext
+            )
+            snapCompletion(.success(payload))
+          } catch {
+            snapCompletion(.failure(error))
+          }
+        }
+      }
+    }
+
+    // 3. Simultaneous 1080p30 composed recording (bounded in-flight = 1)
     guard recordingNow && !writeBusy else { return }
 
     let rBufRetained = rearBuffer
@@ -968,7 +1120,7 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
         self.recLock.unlock()
       }
       self.recLock.lock()
-      let stillRecording = self.isRecording
+      let stillRecording = self.isRecording && !self.isPaused
       self.recLock.unlock()
       guard stillRecording,
             let writer = self.assetWriter,
@@ -978,10 +1130,28 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
         return
       }
 
+      if self.needsPauseAdjust {
+        if self.lastRawVideoPTS.isValid {
+          let frameStep = CMTime(value: 1, timescale: 30)
+          let rawGap = CMTimeSubtract(pts, self.lastRawVideoPTS)
+          let gap = CMTimeSubtract(rawGap, frameStep)
+          if CMTimeCompare(gap, .zero) > 0 {
+            self.pauseTimeOffset = CMTimeAdd(self.pauseTimeOffset, gap)
+          }
+        }
+        self.needsPauseAdjust = false
+      }
+
+      let adjustedPTS = CMTimeSubtract(pts, self.pauseTimeOffset)
+      guard adjustedPTS.isValid else { return }
+
       autoreleasepool {
         if !self.recordingStarted {
-          writer.startSession(atSourceTime: pts)
+          writer.startSession(atSourceTime: adjustedPTS)
           self.recordingStarted = true
+          self.recordingStartPTS = adjustedPTS
+        } else if self.lastAdjustedVideoPTS.isValid && CMTimeCompare(adjustedPTS, self.lastAdjustedVideoPTS) <= 0 {
+          return
         }
         guard vInput.isReadyForMoreMediaData, let pool = adaptor.pixelBufferPool else { return }
 
@@ -1025,12 +1195,16 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
         cb.waitUntilCompleted()
 
         trouvailleAttachDisplayP3ColorMetadata(to: dstBuf)
-        if adaptor.append(dstBuf, withPresentationTime: pts), self.recordingPosterDataUrl == nil {
-          let ciImg = CIImage(cvPixelBuffer: dstBuf)
-          if let cg = self.posterCIContext.createCGImage(ciImg, from: ciImg.extent) {
-            let thumb = UIImage(cgImage: cg)
-            if let jpg = thumb.jpegData(compressionQuality: 0.72) {
-              self.recordingPosterDataUrl = "data:image/jpeg;base64,\(jpg.base64EncodedString())"
+        if adaptor.append(dstBuf, withPresentationTime: adjustedPTS) {
+          self.lastRawVideoPTS = pts
+          self.lastAdjustedVideoPTS = adjustedPTS
+          if self.recordingPosterDataUrl == nil {
+            let ciImg = CIImage(cvPixelBuffer: dstBuf)
+            if let cg = self.posterCIContext.createCGImage(ciImg, from: ciImg.extent) {
+              let thumb = UIImage(cgImage: cg)
+              if let jpg = thumb.jpegData(compressionQuality: 0.72) {
+                self.recordingPosterDataUrl = "data:image/jpeg;base64,\(jpg.base64EncodedString())"
+              }
             }
           }
         }

@@ -120,6 +120,7 @@ export async function recordCameraClip(
   signal: AbortSignal,
   onStart: () => void,
   onMicDenied: () => void,
+  onControls?: (controls: { pause: () => void; resume: () => void }) => void,
 ): Promise<Blob> {
   if (typeof MediaRecorder === "undefined" || typeof canvas.captureStream !== "function") {
     throw new Error("Video recording unavailable.");
@@ -189,6 +190,18 @@ export async function recordCameraClip(
           resolve(new Blob(chunks, { type: recorder.mimeType || chunks[0].type }));
         };
         signal.addEventListener("abort", stop, { once: true });
+        onControls?.({
+          pause: () => {
+            if (recorder.state === "recording" && typeof recorder.pause === "function") {
+              recorder.pause();
+            }
+          },
+          resume: () => {
+            if (recorder.state === "paused" && typeof recorder.resume === "function") {
+              recorder.resume();
+            }
+          },
+        });
         recorder.start(200);
         onStart();
       });
