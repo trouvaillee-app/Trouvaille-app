@@ -3791,15 +3791,23 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   }
 
   private func isZoomSupportedForDepth(device: AVCaptureDevice) -> Bool {
-    let z = device.videoZoomFactor
+    let z: CGFloat = device.videoZoomFactor
+    let tol: CGFloat = 0.02
     if #available(iOS 17.2, *) {
       let ranges = device.activeFormat.supportedVideoZoomRangesForDepthDataDelivery
       if !ranges.isEmpty {
-        return ranges.contains { z >= $0.minZoomFactor - 0.02 && z <= $0.maxZoomFactor + 0.02 }
+        for range in ranges {
+          let minZ: CGFloat = range.minZoomFactor
+          let maxZ: CGFloat = range.maxZoomFactor
+          if z >= (minZ - tol) && z <= (maxZ + tol) {
+            return true
+          }
+        }
+        return false
       }
     }
     // iOS 15-17.1 fallback: depth requires >= wide lens zoom (never 0.5x Ultra Wide)
-    return z >= max(1.0, baseWideZoomFactor - 0.02)
+    return z >= max(1.0, baseWideZoomFactor - tol)
   }
 
   private func updateRawFormatSelection(pOut: AVCapturePhotoOutput, profile: String) {
