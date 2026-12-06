@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Aperture, ArrowUpRight, CalendarDays, ChevronDown, ImagePlus, Images, LayoutTemplate, Mic, MicOff, Plus, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, Upload, X, Zap, ZapOff } from "lucide-react";
+import { Aperture, ArrowLeftRight, ArrowUpRight, CalendarDays, ChevronDown, ImagePlus, Images, LayoutTemplate, Mic, MicOff, Plus, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, Upload, X, Zap, ZapOff } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
-import type { AutoTone, CameraFramePreset, CameraPreservedSettings, CaptureAspect, CaptureProfileMode, DateStampSettings, ExportFormat, FilmMoodId, FilmRollSession, FilmStockId, FilmStockSpec, FilmToneId, FinderStyle, FinishingWashRef, FlashMode, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, TonePadValues, VideoMediaMeta, WhiteBalancePreset } from "@/types";
+import type { AutoTone, CameraFramePreset, CameraPreservedSettings, CaptureAspect, CaptureProfileMode, DateStampSettings, DualCameraLayout, DualPipCorner, ExportFormat, FilmMoodId, FilmRollSession, FilmStockId, FilmStockSpec, FilmToneId, FinderStyle, FinishingWashRef, FlashMode, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, TonePadValues, VideoMediaMeta, WhiteBalancePreset } from "@/types";
 import { analyzeAutoTone, getSmartLightScale } from "@/lib/autoTone";
 import { enableContinuousAutofocus, getFocusModes, type FocusMode } from "@/lib/cameraAutofocus";
 import { recipeForBakedNativeClip, recordCameraClip } from "@/lib/cameraRecording";
@@ -18,7 +18,7 @@ import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe,
 import { drawFilmOptics, hasRenderableOptics, type OpticsFrame } from "@/lib/filmOpticsRenderer";
 import { bakeNativePreviewLook, DATE_STAMP_COLORS, DEFAULT_TONE_PAD, formatFilmDateStamp, hasNonNeutralTonePad, loadSubjectMaskImage, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
 import { triggerHaptic, triggerMechanicalDetent, triggerSelectionHaptic, triggerShutterHaptic } from "@/lib/haptics";
-import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setNativeCaptureProfile, setNativeExposureManual, setNativeFocusPeaking, setNativeLivePhotoEnabled, setNativeManualFocus, setNativeMeteringMode, setNativeScopes, setNativeTonePad, setNativeTorch, setNativeVideoEffects, setNativeWhiteBalanceKelvin, startNativeVideoRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
+import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setDualCameraConfig, setNativeCaptureProfile, setNativeExposureManual, setNativeFocusPeaking, setNativeLivePhotoEnabled, setNativeManualFocus, setNativeMeteringMode, setNativeScopes, setNativeTonePad, setNativeTorch, setNativeVideoEffects, setNativeWhiteBalanceKelvin, startDualCamera, startDualRecording, startNativeVideoRecording, stopDualCamera, stopDualRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
 import { queueNativeCameraOperation } from "@/lib/nativeCameraSession";
 import { playDialTick, playFilmAdvance, playShutterSound } from "@/lib/soundEffects";
 import { useTranslation } from "@/lib/i18n";
@@ -308,6 +308,19 @@ export function CaptureScreen({
   const [livePhotoSupported, setLivePhotoSupported] = useState(false);
   const [livePhotoEnabled, setLivePhotoEnabled] = useState(() => Boolean(initialPrefs?.livePhotoEnabled));
   const [livePhotoCapturing, setLivePhotoCapturing] = useState(false);
+  const [multiCamSupported, setMultiCamSupported] = useState(false);
+  const [dualMode, setDualMode] = useState(false);
+  const [dualLayout, setDualLayout] = useState<DualCameraLayout>("pip");
+  const [dualCorner, setDualCorner] = useState<DualPipCorner>("tr");
+  const [dualSwapped, setDualSwapped] = useState(false);
+  const dualLayoutRef = useRef(dualLayout);
+  dualLayoutRef.current = dualLayout;
+  const dualCornerRef = useRef(dualCorner);
+  dualCornerRef.current = dualCorner;
+  const dualSwappedRef = useRef(dualSwapped);
+  dualSwappedRef.current = dualSwapped;
+  const dualModeRef = useRef(dualMode);
+  dualModeRef.current = dualMode;
   const [tonePad, setTonePad] = useState<TonePadValues>(() => initialPrefs?.tonePad ?? DEFAULT_TONE_PAD);
   const [tonePadOpen, setTonePadOpen] = useState(false);
   const [hudExpanded, setHudExpanded] = useState(false);
@@ -429,6 +442,7 @@ export function CaptureScreen({
     livePhotoSupported &&
     livePhotoEnabled &&
     !videoMode &&
+    !dualMode &&
     !doubleExposure &&
     captureProfile === "natural" &&
     captureDepthAperture >= 15.8;
@@ -504,16 +518,16 @@ export function CaptureScreen({
   const full = activeRoll.frameIds.length >= activeRoll.frameLimit;
   const rollLocked = Boolean(puristRollMode) && full;
   const selectedPreset = framePreset && getCameraFramePreset(framePreset);
-  const preset = videoMode ? undefined : selectedPreset;
+  const preset = videoMode || dualMode ? undefined : selectedPreset;
   const firstEmptySlot = capturedSlotPhotos.findIndex((item) => !item);
   const activeSlotIndex = selectedPreset
     ? (firstEmptySlot >= 0 ? firstEmptySlot : Math.min(capturedSlotPhotos.length, Math.max(0, selectedPreset.slots.length - 1)))
     : 0;
   const activeSlot = preset?.slots[activeSlotIndex];
   const availableAspects: readonly FrameRatio[] = videoMode ? VIDEO_ASPECT_CHOICES : PHOTO_ASPECTS;
-  const fullFrame = !preset && ratio === "full";
+  const fullFrame = !dualMode && !preset && ratio === "full";
   const sourceRatio = live ? videoRatio : sampleRatio;
-  const captureRatio = preset ? getPosterRatio(preset.aspect) : (ratio === "full" ? sourceRatio : frameRatios[ratio]);
+  const captureRatio = dualMode ? 9 / 16 : preset ? getPosterRatio(preset.aspect) : (ratio === "full" ? sourceRatio : frameRatios[ratio]);
   const resolvedFixedAspect = preset
     ? getPosterRatio(preset.aspect) * (activeSlot ? activeSlot.w / activeSlot.h : 1)
     : ratio === "full"
@@ -640,6 +654,7 @@ export function CaptureScreen({
   useEffect(() => {
     if (!wantsCamera) return;
     let cancelled = false;
+    const runDual = usingNative && dualMode;
     let stream: MediaStream | undefined;
     let torchRecheckTimer: number | undefined;
     let interruptedListener: { remove: () => Promise<void> } | undefined;
@@ -655,62 +670,92 @@ export function CaptureScreen({
 
     async function connectNative() {
       try {
-        const startProfile = captureProfileRef.current;
-        const startResMp = photoResolutionRef.current;
-        const res = await queueNativeCameraOperation(() =>
-          TrouvailleCamera.start({
-            facing: facingRef.current,
-            captureProfile: startProfile,
-            highResExport: highResExportRef.current,
-            targetMegapixels: highResExportRef.current ? startResMp : 12,
-            videoMode: videoModeRef.current,
-            withAudio: micEnabledRef.current,
-          }),
-        );
-        if (cancelled) return;
-        appliedProfileKeyRef.current = `${startProfile}|${highResExportRef.current ? startResMp : 12}`;
-        setFrontCamera(res.frontCamera);
-        if (!res.frontCamera) {
-          setRearRawAvailable(Boolean(res.rawAvailable || res.proRawAvailable));
-          setRearProRawAvailable(Boolean(res.proRawAvailable));
-          if (typeof res.maxPhotoMegapixels === "number" && res.maxPhotoMegapixels > 0) {
-            setRearMaxPhotoMp(res.maxPhotoMegapixels);
+        if (runDual) {
+          await queueNativeCameraOperation(() =>
+            startDualCamera({
+              layout: dualLayoutRef.current,
+              corner: dualCornerRef.current,
+              swapped: dualSwappedRef.current,
+            }),
+          );
+          if (cancelled) return;
+          appliedProfileKeyRef.current = "";
+          setFrontCamera(false);
+          setUltraWideAvailable(false);
+          setMaxHardwareZoom(1);
+          setHasTorch(false);
+          setNativeHasFlash(false);
+          setAppliedLensZoom(1);
+          setZoom(1);
+          setManualFocus(null);
+          setManualIso(null);
+          setManualShutterSec(null);
+          setManualKelvin(null);
+          setManualTint(0);
+          setVideoRatio(9 / 16);
+          lastNativeLookKeyRef.current = undefined;
+          setNativeSessionGen((g) => g + 1);
+          setCamera("live");
+          onCameraConnected(true);
+        } else {
+          const startProfile = captureProfileRef.current;
+          const startResMp = photoResolutionRef.current;
+          const res = await queueNativeCameraOperation(() =>
+            TrouvailleCamera.start({
+              facing: facingRef.current,
+              captureProfile: startProfile,
+              highResExport: highResExportRef.current,
+              targetMegapixels: highResExportRef.current ? startResMp : 12,
+              videoMode: videoModeRef.current,
+              withAudio: micEnabledRef.current,
+            }),
+          );
+          if (cancelled) return;
+          appliedProfileKeyRef.current = `${startProfile}|${highResExportRef.current ? startResMp : 12}`;
+          setFrontCamera(res.frontCamera);
+          if (!res.frontCamera) {
+            setRearRawAvailable(Boolean(res.rawAvailable || res.proRawAvailable));
+            setRearProRawAvailable(Boolean(res.proRawAvailable));
+            if (typeof res.maxPhotoMegapixels === "number" && res.maxPhotoMegapixels > 0) {
+              setRearMaxPhotoMp(res.maxPhotoMegapixels);
+            }
           }
+          setConstantColorSupported(Boolean(res.constantColorSupported));
+          setAppleLogSupported(Boolean(res.appleLogSupported));
+          setLivePhotoSupported(Boolean(res.livePhotoSupported));
+          setMultiCamSupported(Boolean(res.multiCamSupported));
+          if (res.width && res.height) setVideoRatio(res.width / res.height);
+          nativePhotoSizeRef.current = {
+            width: res.photoWidth || res.width || 3024,
+            height: res.photoHeight || res.height || 4032,
+          };
+          if (typeof res.lensFocalLength35mm === "number" && res.lensFocalLength35mm > 0) {
+            setLensFocalLength35mm(res.lensFocalLength35mm);
+          }
+          setSensorRanges({
+            minIso: res.minIso && res.minIso > 0 ? res.minIso : 50,
+            maxIso: res.maxIso && res.maxIso > 0 ? res.maxIso : 3200,
+            minExposureDurationSec:
+              res.minExposureDurationSec && res.minExposureDurationSec > 0 ? res.minExposureDurationSec : 1 / 8000,
+            maxExposureDurationSec:
+              res.maxExposureDurationSec && res.maxExposureDurationSec > 0 ? res.maxExposureDurationSec : 0.5,
+          });
+          setUltraWideAvailable(res.ultraWideAvailable);
+          setMaxHardwareZoom(Math.max(1, res.maxZoom || MAX_CAMERA_ZOOM));
+          setHasTorch(res.hasTorch);
+          setNativeHasFlash(res.hasFlash);
+          setAppliedLensZoom(1);
+          setZoom(1);
+          setManualFocus(null);
+          setManualIso(null);
+          setManualShutterSec(null);
+          setManualKelvin(null);
+          setManualTint(0);
+          lastNativeLookKeyRef.current = undefined;
+          setNativeSessionGen((g) => g + 1);
+          setCamera("live");
+          onCameraConnected(true);
         }
-        setConstantColorSupported(Boolean(res.constantColorSupported));
-        setAppleLogSupported(Boolean(res.appleLogSupported));
-        setLivePhotoSupported(Boolean(res.livePhotoSupported));
-        if (res.width && res.height) setVideoRatio(res.width / res.height);
-        nativePhotoSizeRef.current = {
-          width: res.photoWidth || res.width || 3024,
-          height: res.photoHeight || res.height || 4032,
-        };
-        if (typeof res.lensFocalLength35mm === "number" && res.lensFocalLength35mm > 0) {
-          setLensFocalLength35mm(res.lensFocalLength35mm);
-        }
-        setSensorRanges({
-          minIso: res.minIso && res.minIso > 0 ? res.minIso : 50,
-          maxIso: res.maxIso && res.maxIso > 0 ? res.maxIso : 3200,
-          minExposureDurationSec:
-            res.minExposureDurationSec && res.minExposureDurationSec > 0 ? res.minExposureDurationSec : 1 / 8000,
-          maxExposureDurationSec:
-            res.maxExposureDurationSec && res.maxExposureDurationSec > 0 ? res.maxExposureDurationSec : 0.5,
-        });
-        setUltraWideAvailable(res.ultraWideAvailable);
-        setMaxHardwareZoom(Math.max(1, res.maxZoom || MAX_CAMERA_ZOOM));
-        setHasTorch(res.hasTorch);
-        setNativeHasFlash(res.hasFlash);
-        setAppliedLensZoom(1);
-        setZoom(1);
-        setManualFocus(null);
-        setManualIso(null);
-        setManualShutterSec(null);
-        setManualKelvin(null);
-        setManualTint(0);
-        lastNativeLookKeyRef.current = undefined;
-        setNativeSessionGen((g) => g + 1);
-        setCamera("live");
-        onCameraConnected(true);
         const [interruptedHandle, shutterHandle, controlHandle, telemetryHandle, maskHandle, exposedHandle, thermalHandle, liveEndHandle, liveReadyHandle] = await Promise.all([
           TrouvailleCamera.addListener("cameraInterrupted", ({ interrupted }) => {
             if (cancelled) return;
@@ -845,6 +890,11 @@ export function CaptureScreen({
           setUltraWideAvailable(false);
           setNativeHasFlash(false);
           const msg = error instanceof Error ? error.message : String(error);
+          if (runDual && !/DENIED/i.test(msg)) {
+            setDualMode(false);
+            setVideoNotice(msg || "Dual Camera unavailable");
+            return;
+          }
           setCamera(/DENIED/i.test(msg) ? "denied" : "unavailable");
         }
       }
@@ -965,16 +1015,27 @@ export function CaptureScreen({
           nativeFrameRef.current.bitmap.close();
         }
         nativeFrameRef.current = undefined;
-        void queueNativeCameraOperation(() => TrouvailleCamera.stop()).catch(() => undefined);
+        void queueNativeCameraOperation(() =>
+          (runDual ? stopDualCamera().then(() => undefined) : TrouvailleCamera.stop()),
+        ).catch(() => undefined);
       }
       stream?.getTracks().forEach((track) => track.stop());
       if (video) video.srcObject = null;
     };
-  }, [wantsCamera, attempt, usingNative ? "native" : facing, onCameraConnected, usingNative]);
+  }, [wantsCamera, attempt, usingNative ? (dualMode ? "dual" : "native") : facing, onCameraConnected, usingNative, dualMode]);
+
+  useEffect(() => {
+    if (!usingNative || !dualMode || !live) return;
+    void setDualCameraConfig({
+      layout: dualLayout,
+      corner: dualCorner,
+      swapped: dualSwapped,
+    }).catch(() => undefined);
+  }, [usingNative, dualMode, live, dualLayout, dualCorner, dualSwapped]);
 
   // Hot-reconfigure captureProfile / resolution in-place without stopping AVCaptureSession or tearing down nativePreviewView.
   useEffect(() => {
-    if (!usingNative || !live) return;
+    if (!usingNative || !live || dualMode) return;
     const targetMp = highResExport ? photoResolution : 12;
     const nextKey = `${captureProfile}|${targetMp}`;
     if (appliedProfileKeyRef.current === nextKey) return;
@@ -1024,10 +1085,10 @@ export function CaptureScreen({
     return () => {
       cancelled = true;
     };
-  }, [usingNative, live, captureProfile, photoResolution, highResExport]);
+  }, [usingNative, live, dualMode, captureProfile, photoResolution, highResExport]);
 
   useEffect(() => {
-    if (!live || !usingNative) return;
+    if (!live || !usingNative || dualMode) return;
     let cancelled = false;
     void TrouvailleCamera.setExposureBias({ ev: lightOffset / 12 }).catch(() => undefined);
     if (Math.abs(requestedLensZoom - appliedLensZoom) >= 0.05) {
@@ -1051,7 +1112,7 @@ export function CaptureScreen({
       });
     }
     return () => { cancelled = true; };
-  }, [live, usingNative, lightOffset, requestedLensZoom, appliedLensZoom]);
+  }, [live, usingNative, dualMode, lightOffset, requestedLensZoom, appliedLensZoom]);
 
   useEffect(() => {
     if (usingNative || !live || (!hasHardwareUltraWide && maxHardwareZoom <= 1)) return;
@@ -1534,7 +1595,7 @@ export function CaptureScreen({
   const effectiveAppleLog = usingNative && videoMode && appleLogSupported && appleLog;
 
   useEffect(() => {
-    if (!usingNative || !live) return;
+    if (!usingNative || !live || dualMode) return;
     void prepareNativeVideoMode({
       enabled: videoMode,
       withAudio: micEnabled,
@@ -1542,26 +1603,26 @@ export function CaptureScreen({
       autoMotion180,
       appleLog: effectiveAppleLog,
     }).catch(() => undefined);
-  }, [usingNative, live, videoMode, micEnabled, videoFps, autoMotion180, effectiveAppleLog]);
+  }, [usingNative, live, dualMode, videoMode, micEnabled, videoFps, autoMotion180, effectiveAppleLog]);
 
   useEffect(() => {
-    if (!usingNative || !live) return;
+    if (!usingNative || !live || dualMode) return;
     void setNativeFocusPeaking(focusPeaking).catch(() => undefined);
-  }, [usingNative, live, focusPeaking]);
+  }, [usingNative, live, dualMode, focusPeaking]);
 
   useEffect(() => {
-    if (!usingNative || !live) return;
+    if (!usingNative || !live || dualMode) return;
     void setNativeMeteringMode(meteringMode).catch(() => undefined);
-  }, [usingNative, live, nativeSessionGen, meteringMode]);
+  }, [usingNative, live, dualMode, nativeSessionGen, meteringMode]);
 
   useEffect(() => {
-    if (!usingNative || !live) return;
+    if (!usingNative || !live || dualMode) return;
     void setNativeLivePhotoEnabled(effectiveLivePhoto).catch(() => undefined);
-  }, [usingNative, live, nativeSessionGen, effectiveLivePhoto]);
+  }, [usingNative, live, dualMode, nativeSessionGen, effectiveLivePhoto]);
 
   useEffect(() => {
-    if (!usingNative || !live || !nativePreviewActive) {
-      if (usingNative && live) {
+    if (!usingNative || !live || dualMode || !nativePreviewActive) {
+      if (usingNative && live && !dualMode) {
         void setNativeScopes({ histogram: false, zebra: false }).catch(() => undefined);
       }
       return;
@@ -1572,10 +1633,10 @@ export function CaptureScreen({
     return () => {
       void setNativeScopes({ histogram: false, zebra: false }).catch(() => undefined);
     };
-  }, [usingNative, live, nativePreviewActive, histogramEnabled, zebraEnabled, panel]);
+  }, [usingNative, live, dualMode, nativePreviewActive, histogramEnabled, zebraEnabled, panel]);
 
   useEffect(() => {
-    if (!usingNative || !live || !nativePreviewActive || !histogramEnabled || Boolean(panel)) {
+    if (!usingNative || !live || dualMode || !nativePreviewActive || !histogramEnabled || Boolean(panel)) {
       setNativeHistogram(null);
       return;
     }
@@ -1595,10 +1656,10 @@ export function CaptureScreen({
       cancelled = true;
       void handle?.remove();
     };
-  }, [usingNative, live, nativePreviewActive, histogramEnabled, panel]);
+  }, [usingNative, live, dualMode, nativePreviewActive, histogramEnabled, panel]);
 
   useEffect(() => {
-    if (!usingNative || !live) return;
+    if (!usingNative || !live || dualMode) return;
     if (manualFocus === null) {
       void setNativeManualFocus({ auto: true, focusPeaking }).catch(() => undefined);
       return;
@@ -2522,6 +2583,16 @@ export function CaptureScreen({
     if (usingNative) {
       setVideoPhase("starting");
       try {
+        if (dualMode) {
+          recordingAppleLogRef.current = false;
+          const res = await startDualRecording({ withAudio: micEnabled });
+          if (!res.started) throw new Error("Could not start dual recording.");
+          nativeRecordingRef.current = true;
+          setVideoPhase("recording");
+          setRecordingSeconds(0);
+          void triggerHaptic("light");
+          return;
+        }
         recordingAppleLogRef.current = effectiveAppleLog;
         const res = await startNativeVideoRecording({
           fps: videoFps,
@@ -2619,20 +2690,23 @@ export function CaptureScreen({
 
   const stopVideoRecording = async () => {
     if (nativeRecordingRef.current) {
+      const wasDualRecord = dualModeRef.current;
       nativeRecordingRef.current = false;
       setVideoPhase("finishing");
       void triggerHaptic("heavy");
       try {
-        const res = await stopNativeVideoRecording();
+        const res = wasDualRecord
+          ? await stopDualRecording()
+          : await stopNativeVideoRecording();
         const videoMeta: VideoMediaMeta = {
           durationSec: res.durationSec || Math.max(1, recordingSecondsRef.current),
           width: res.width || 1080,
           height: res.height || 1920,
-          fps: res.fps || videoFps,
+          fps: res.fps || (wasDualRecord ? 30 : videoFps),
           hasAudio: res.hasAudio,
           muted: !res.hasAudio,
-          ...(videoGateWeave ? { gateWeave: true } : {}),
-          ...(videoShutterFlicker ? { shutterFlicker: true } : {}),
+          ...(!wasDualRecord && videoGateWeave ? { gateWeave: true } : {}),
+          ...(!wasDualRecord && videoShutterFlicker ? { shutterFlicker: true } : {}),
         };
         // Native recording bakes film look unless Apple Log ungraded mode is active;
         // persist a clean Original v3 recipe for Apple Log clips and neutral recipe for baked clips.
@@ -2668,7 +2742,7 @@ export function CaptureScreen({
     }
     if (torchExposure.current || switchingLens || videoBusy) return;
     if (shutterTimer.current !== undefined) return cancelCountdown();
-    if (videoMode) {
+    if (videoMode || dualMode) {
       void startVideoRecording();
       return;
     }
@@ -2699,7 +2773,7 @@ export function CaptureScreen({
     : videoPhase === "starting" ? "Starting recording"
     : remaining ? "Cancel timer"
     : !live ? (camera === "unavailable" || camera === "denied" ? "Retry camera" : "Open camera")
-    : videoMode ? "Start recording"
+    : videoMode || dualMode ? "Start recording"
     : rollLocked ? "Roll complete. Open contact sheet" : "Shutter";
 
   const lookPreviewSource = (live && opticPreviewUrl) || CAMERA_SAMPLE_IMAGE;
@@ -2828,49 +2902,57 @@ export function CaptureScreen({
         />
         <div className="capture-frame-space" data-full={fullFrame || undefined}>
           <div className="capture-frame-wrap" style={{ "--frame-ratio": captureRatio } as CSSProperties}>
-            {!fullFrame && !preset && (showFocalTag || (usingNative && !videoMode && (captureDepthAperture < 15.8 || meteringMode === "highlight" || effectiveLivePhoto))) && (
+            {!fullFrame && !preset && (dualMode || showFocalTag || (usingNative && !videoMode && (captureDepthAperture < 15.8 || meteringMode === "highlight" || effectiveLivePhoto))) && (
               <div className="capture-focal-row">
-                {showFocalTag && (
-                  <span className="capture-focal-tag" aria-hidden="true">
-                    {Math.round((lensFocalLength35mm ?? 26) * (lensFocalLength35mm ? residualZoom : effectiveZoom))}mm
+                {dualMode ? (
+                  <span className="capture-focal-tag" aria-label="Dual camera mode">
+                    {dualSwapped ? "DUAL · Front + Rear" : "DUAL · Rear + Front"}
                   </span>
-                )}
-                {effectiveLivePhoto && (
-                  <span className="capture-depth-badge capture-live-badge" aria-label="Live Photo active">
-                    LIVE
-                  </span>
-                )}
-                {usingNative && !videoMode && meteringMode === "highlight" && (
-                  <button
-                    type="button"
-                    className="capture-depth-badge capture-hl-badge"
-                    aria-label="Highlight-Safe Metering active, tap for Matrix"
-                    onClick={() => {
-                      setMeteringMode("matrix");
-                      setCameraNotice("Matrix Metering");
-                      window.clearTimeout(cameraNoticeTimer.current);
-                      cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 1600);
-                      void triggerSelectionHaptic();
-                    }}
-                  >
-                    HL
-                  </button>
-                )}
-                {usingNative && !videoMode && captureDepthAperture < 15.8 && (
-                  <button
-                    type="button"
-                    className="capture-depth-badge"
-                    aria-label={`Optical depth f/${captureDepthAperture.toFixed(1)}, open depth settings`}
-                    onClick={() => {
-                      closeZoomDial();
-                      setSettingsInitialMode("depth");
-                      setPanel("settings");
-                      void triggerSelectionHaptic();
-                    }}
-                  >
-                    <Aperture size={10} strokeWidth={2} aria-hidden="true" />
-                    <span>f/{captureDepthAperture.toFixed(1)}</span>
-                  </button>
+                ) : (
+                  <>
+                    {showFocalTag && (
+                      <span className="capture-focal-tag" aria-hidden="true">
+                        {Math.round((lensFocalLength35mm ?? 26) * (lensFocalLength35mm ? residualZoom : effectiveZoom))}mm
+                      </span>
+                    )}
+                    {effectiveLivePhoto && (
+                      <span className="capture-depth-badge capture-live-badge" aria-label="Live Photo active">
+                        LIVE
+                      </span>
+                    )}
+                    {usingNative && !videoMode && meteringMode === "highlight" && (
+                      <button
+                        type="button"
+                        className="capture-depth-badge capture-hl-badge"
+                        aria-label="Highlight-Safe Metering active, tap for Matrix"
+                        onClick={() => {
+                          setMeteringMode("matrix");
+                          setCameraNotice("Matrix Metering");
+                          window.clearTimeout(cameraNoticeTimer.current);
+                          cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 1600);
+                          void triggerSelectionHaptic();
+                        }}
+                      >
+                        HL
+                      </button>
+                    )}
+                    {usingNative && !videoMode && captureDepthAperture < 15.8 && (
+                      <button
+                        type="button"
+                        className="capture-depth-badge"
+                        aria-label={`Optical depth f/${captureDepthAperture.toFixed(1)}, open depth settings`}
+                        onClick={() => {
+                          closeZoomDial();
+                          setSettingsInitialMode("depth");
+                          setPanel("settings");
+                          void triggerSelectionHaptic();
+                        }}
+                      >
+                        <Aperture size={10} strokeWidth={2} aria-hidden="true" />
+                        <span>f/{captureDepthAperture.toFixed(1)}</span>
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             )}
@@ -2965,7 +3047,7 @@ export function CaptureScreen({
                 </span>
               )}
             </div>
-            {videoMode && !panel && (recording || videoPhase === "finishing") && (
+            {(videoMode || dualMode) && !panel && (recording || videoPhase === "finishing") && (
               <div className="video-hud-stack">
                 <span className="liquid-glass video-hud-rec-pill" role="timer" aria-label="Recording duration">
                   <span className="video-hud-rec-dot" aria-hidden="true" />
@@ -2981,8 +3063,13 @@ export function CaptureScreen({
 
         <header className="capture-header" inert={dockOpen}>
           <h1 className="sr-only">Trouvaille</h1>
-          <button
-            ref={(element) => focusTrigger("frame", element)}
+          {dualMode ? (
+            <div className="liquid-glass capture-dual-status-pill" aria-label="Dual camera resolution 1080p 30fps">
+              <span>1080p · 30fps</span>
+            </div>
+          ) : (
+            <button
+              ref={(element) => focusTrigger("frame", element)}
             type="button"
             className="liquid-glass capture-aspect-pill"
             data-active={Boolean(preset) || undefined}
@@ -3003,8 +3090,67 @@ export function CaptureScreen({
               </>
             )}
           </button>
+          )}
 
-          {videoMode ? (
+          {dualMode ? (
+            <div className="capture-dual-capsule liquid-glass" role="group" aria-label="Dual camera controls">
+              <button
+                type="button"
+                className="capture-dual-text-btn"
+                aria-label={`Dual layout: ${dualLayout}`}
+                disabled={controlsDisabled}
+                onClick={() => {
+                  const order: DualCameraLayout[] = ["pip", "circle", "split"];
+                  const next = order[(order.indexOf(dualLayout) + 1) % order.length];
+                  setDualLayout(next);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                {dualLayout === "pip" ? "PiP" : dualLayout === "circle" ? "Circle" : "Split"}
+              </button>
+              <span className="vc-divider" aria-hidden="true" />
+              <button
+                type="button"
+                className={`vc-icon-btn${dualSwapped ? " is-amber" : ""}`}
+                aria-label="Swap primary and secondary cameras"
+                aria-pressed={dualSwapped}
+                disabled={controlsDisabled}
+                onClick={() => {
+                  setDualSwapped((v) => !v);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                <ArrowLeftRight size={14} strokeWidth={1.9} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="capture-dual-text-btn"
+                aria-label={`PiP corner: ${dualCorner.toUpperCase()}`}
+                disabled={controlsDisabled || dualLayout === "split"}
+                onClick={() => {
+                  const corners: DualPipCorner[] = ["tr", "tl", "br", "bl"];
+                  const next = corners[(corners.indexOf(dualCorner) + 1) % corners.length];
+                  setDualCorner(next);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                {dualCorner.toUpperCase()}
+              </button>
+              <button
+                type="button"
+                className={`vc-icon-btn${micEnabled ? " is-active" : " is-muted"}`}
+                aria-label={micEnabled ? "Mute microphone" : "Record ambient audio"}
+                aria-pressed={micEnabled}
+                disabled={controlsDisabled}
+                onClick={() => {
+                  setMicEnabled((v) => !v);
+                  void triggerSelectionHaptic();
+                }}
+              >
+                {micEnabled ? <Mic size={14} strokeWidth={1.9} aria-hidden="true" /> : <MicOff size={14} strokeWidth={1.9} aria-hidden="true" />}
+              </button>
+            </div>
+          ) : videoMode ? (
             <div className="capture-video-capsule liquid-glass" role="group" aria-label="Video capture controls">
               <div className="capture-fps-anchor">
                 <button
@@ -3735,7 +3881,12 @@ export function CaptureScreen({
           ) : (
             <>
               <div className="capture-quick-controls">
-                <div className="capture-zoom-hud">
+                {dualMode ? (
+                  <div className="liquid-glass capture-dual-lens-pill" aria-label="Dual camera stream order">
+                    <span>{dualSwapped ? "Front + Rear" : "Rear + Front"}</span>
+                  </div>
+                ) : (
+                  <div className="capture-zoom-hud">
                   {zoomDialOpen && (
                     <div ref={zoomDialRef} className="liquid-glass capture-zoom-dial">
                       <input type="range" className="develop-range" aria-label="Fine zoom"
@@ -3771,6 +3922,7 @@ export function CaptureScreen({
                     })}
                   </div>
                 </div>
+                )}
                 <button
                   ref={(element) => focusTrigger("film", element)}
                   type="button"
@@ -3815,14 +3967,15 @@ export function CaptureScreen({
               <div className="liquid-glass capture-mode-capsule" role="group" aria-label="Capture mode">
                 <button
                   type="button"
-                  aria-pressed={!videoMode}
+                  aria-pressed={!videoMode && !dualMode}
                   disabled={controlsDisabled || switchingLens || Boolean(firstExposure)}
                   onClick={() => {
-                    if (!videoMode || recorderSession.current || nativeRecordingRef.current || torchExposure.current) return;
+                    if ((!videoMode && !dualMode) || recorderSession.current || nativeRecordingRef.current || torchExposure.current) return;
                     closeZoomDial();
                     setFpsPopoverOpen(false);
                     setVideoNotice("");
                     if (ratio === "16:9" || ratio === "2.39:1") setRatio("3:4");
+                    setDualMode(false);
                     setVideoMode(false);
                     void triggerSelectionHaptic();
                   }}
@@ -3831,20 +3984,42 @@ export function CaptureScreen({
                 </button>
                 <button
                   type="button"
-                  aria-pressed={videoMode}
+                  aria-pressed={videoMode && !dualMode}
                   disabled={controlsDisabled || switchingLens || Boolean(firstExposure)}
                   onClick={() => {
-                    if (videoMode || recorderSession.current || nativeRecordingRef.current || torchExposure.current) return;
+                    if ((videoMode && !dualMode) || recorderSession.current || nativeRecordingRef.current || torchExposure.current) return;
                     closeZoomDial();
                     setFpsPopoverOpen(false);
                     setVideoNotice("");
+                    setDualMode(false);
                     setVideoMode(true);
                     void triggerSelectionHaptic();
                   }}
                 >
-                  {videoMode && <span className="capture-mode-rec-dot" aria-hidden="true" />}
+                  {videoMode && !dualMode && <span className="capture-mode-rec-dot" aria-hidden="true" />}
                   Video
                 </button>
+                {usingNative && multiCamSupported && (
+                  <button
+                    type="button"
+                    aria-pressed={dualMode}
+                    disabled={controlsDisabled || switchingLens || Boolean(firstExposure)}
+                    onClick={() => {
+                      if (dualMode || recorderSession.current || nativeRecordingRef.current || torchExposure.current) return;
+                      closeZoomDial();
+                      setFpsPopoverOpen(false);
+                      setHudExpanded(false);
+                      setTonePadOpen(false);
+                      setVideoNotice("");
+                      setVideoMode(false);
+                      setDualMode(true);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    {dualMode && <span className="capture-mode-rec-dot" aria-hidden="true" />}
+                    Dual
+                  </button>
+                )}
               </div>
               <div className="capture-actions">
                 <button
@@ -3878,7 +4053,7 @@ export function CaptureScreen({
                 </button>
                 <button
                   type="button"
-                  className={`capture-shutter${videoMode ? " is-video" : ""}${recording || videoPhase === "finishing" ? " is-recording" : ""}${meteringFlash ? " is-metering" : ""}`}
+                  className={`capture-shutter${videoMode || dualMode ? " is-video" : ""}${recording || videoPhase === "finishing" ? " is-recording" : ""}${meteringFlash ? " is-metering" : ""}`}
                   aria-label={shutterLabel}
                   disabled={!recording && (videoBusy || camera === "starting" || switchingLens || retinaFlash)}
                   onPointerDown={(event) => {
@@ -3895,10 +4070,15 @@ export function CaptureScreen({
                 <button
                   type="button"
                   className="liquid-glass capture-side-button capture-flip-button"
-                  aria-label="Flip camera"
-                  title={live ? "Flip camera" : "Camera inactive"}
+                  aria-label={dualMode ? "Swap primary and secondary cameras" : "Flip camera"}
+                  title={dualMode ? "Swap front and rear views" : live ? "Flip camera" : "Camera inactive"}
                   disabled={controlsDisabled || !live || switchingLens}
                   onClick={() => {
+                    if (dualMode) {
+                      setDualSwapped((v) => !v);
+                      void triggerSelectionHaptic();
+                      return;
+                    }
                     cancelCountdown();
                     setLockedPoint(undefined);
                     lastTapFocusRef.current = null;

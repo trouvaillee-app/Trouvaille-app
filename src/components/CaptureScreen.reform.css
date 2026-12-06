@@ -1124,11 +1124,80 @@ html.native-preview-active .capture-screen .capture-frame-space {
   text-overflow: ellipsis;
 }
 
+/* Dual Cam Vlog Mode Header & Pill Controls */
+.capture-screen .capture-dual-status-pill {
+  height: 42px;
+  padding: 0 14px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  font: 600 12px/1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  color: rgba(255, 253, 248, 0.94);
+  --glass-base: rgba(14, 17, 24, 0.50);
+  --glass-blur: 22px;
+  flex-shrink: 0;
+}
+
+.capture-screen .capture-dual-capsule {
+  height: 42px;
+  padding: 3px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  --glass-base: rgba(14, 17, 24, 0.52);
+  --glass-blur: 22px;
+}
+
+.capture-screen .capture-dual-text-btn {
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.10) 100%);
+  font: 630 11px/1 var(--font-ui);
+  letter-spacing: -0.01em;
+  color: #fffdf8;
+  white-space: nowrap;
+  transition: transform 140ms var(--spring), opacity 140ms ease, background 140ms ease;
+}
+
+.capture-screen .capture-dual-text-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.capture-screen .capture-dual-text-btn:disabled {
+  opacity: 0.4;
+}
+
+.capture-screen .capture-dual-lens-pill {
+  height: 38px;
+  padding: 0 13px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  font: 600 11.5px/1 var(--font-ui);
+  letter-spacing: -0.01em;
+  color: rgba(255, 253, 248, 0.92);
+  --glass-base: rgba(16, 20, 28, 0.48);
+  --glass-blur: 20px;
+}
+
 @media (max-width: 374px) {
   .capture-screen .capture-aspect-pill,
+  .capture-screen .capture-dual-status-pill,
+  .capture-screen .capture-dual-capsule,
   .capture-screen .capture-hud-capsule,
   .capture-screen .capture-video-capsule {
     height: 38px;
+  }
+
+  .capture-screen .capture-dual-text-btn {
+    height: 32px;
+    padding: 0 9px;
   }
 
   .capture-screen .capture-hud-btn,

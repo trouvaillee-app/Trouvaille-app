@@ -25,6 +25,8 @@
 		AFA400022FEA000400000002 /* TrouvailleRawFusion.metal in Sources */ = {isa = PBXBuildFile; fileRef = AFA400012FEA000400000001 /* TrouvailleRawFusion.metal */; };
 		AFA400042FEA000400000004 /* TrouvailleRawFusionPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFA400032FEA000400000003 /* TrouvailleRawFusionPipeline.swift */; };
 		AFA500022FEA000500000002 /* TrouvailleLivePhotoPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFA500012FEA000500000001 /* TrouvailleLivePhotoPipeline.swift */; };
+		AFA500042FEA000500000004 /* TrouvailleMultiCam.metal in Sources */ = {isa = PBXBuildFile; fileRef = AFA500032FEA000500000003 /* TrouvailleMultiCam.metal */; };
+		AFA500062FEA000500000006 /* TrouvailleMultiCamController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFA500052FEA000500000005 /* TrouvailleMultiCamController.swift */; };
 		AFA200042FEA000200000004 /* TrouvailleWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFA200032FEA000200000003 /* TrouvailleWidget.swift */; };
 		AFA200072FEA000200000007 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AFA200062FEA000200000006 /* PrivacyInfo.xcprivacy */; };
 		AFA200092FEA000200000009 /* TrouvailleWidgetExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AFA200082FEA000200000008 /* TrouvailleWidgetExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -76,6 +78,8 @@
 		AFA400012FEA000400000001 /* TrouvailleRawFusion.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = TrouvailleRawFusion.metal; sourceTree = "<group>"; };
 		AFA400032FEA000400000003 /* TrouvailleRawFusionPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrouvailleRawFusionPipeline.swift; sourceTree = "<group>"; };
 		AFA500012FEA000500000001 /* TrouvailleLivePhotoPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrouvailleLivePhotoPipeline.swift; sourceTree = "<group>"; };
+		AFA500032FEA000500000003 /* TrouvailleMultiCam.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = TrouvailleMultiCam.metal; sourceTree = "<group>"; };
+		AFA500052FEA000500000005 /* TrouvailleMultiCamController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrouvailleMultiCamController.swift; sourceTree = "<group>"; };
 		AFA200032FEA000200000003 /* TrouvailleWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrouvailleWidget.swift; sourceTree = "<group>"; };
 		AFA200052FEA000200000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AFA200062FEA000200000006 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -132,6 +136,8 @@
 				AFA400012FEA000400000001 /* TrouvailleRawFusion.metal */,
 				AFA400032FEA000400000003 /* TrouvailleRawFusionPipeline.swift */,
 				AFA500012FEA000500000001 /* TrouvailleLivePhotoPipeline.swift */,
+				AFA500032FEA000500000003 /* TrouvailleMultiCam.metal */,
+				AFA500052FEA000500000005 /* TrouvailleMultiCamController.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -280,6 +286,8 @@
 				AFA400022FEA000400000002 /* TrouvailleRawFusion.metal in Sources */,
 				AFA400042FEA000400000004 /* TrouvailleRawFusionPipeline.swift in Sources */,
 				AFA500022FEA000500000002 /* TrouvailleLivePhotoPipeline.swift in Sources */,
+				AFA500042FEA000500000004 /* TrouvailleMultiCam.metal in Sources */,
+				AFA500062FEA000500000006 /* TrouvailleMultiCamController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

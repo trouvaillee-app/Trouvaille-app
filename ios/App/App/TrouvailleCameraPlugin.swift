@@ -520,6 +520,7 @@ final class TrouvailleMetalFilmPipeline {
   private let blurVPSO: MTLComputePipelineState
   private let compositePSO: MTLComputePipelineState
   private let dummyLutTexture: MTLTexture
+  var fallbackLutTexture: MTLTexture { dummyLutTexture }
   private var textureCache: CVMetalTextureCache?
 
   private let poolLock = NSLock()
@@ -1673,6 +1674,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "setNativePreviewLook", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setNativeTonePad", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setLivePhotoEnabled", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "startDualCamera", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "stopDualCamera", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "setDualCameraConfig", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "startDualRecording", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "stopDualRecording", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "saveImageToLibrary", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "saveRawToLibrary", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "renderRawDevelop", returnType: CAPPluginReturnPromise),
@@ -1812,6 +1818,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var livePhotoEnabled = false
   private var livePhotoAudioInput: AVCaptureDeviceInput?
   private var pendingLivePhotoByUniqueID: [Int64: String] = [:]
+  private var multiCamController: TrouvailleMultiCamController?
+  private var isDualCameraActive = false
 
   // Shared lock for videoDataQueue reads of session state
   private let cameraStateLock = NSLock()
@@ -2001,6 +2009,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self?.ciContext.clearCaches()
       self?.metalFilmPipeline?.flushTextureCache()
       self?.recordingMetalPipeline?.flushTextureCache()
+      self?.multiCamController?.flushCaches()
       CameraFrameBufferStore.shared.purgeMemoryCaches()
     }
   }
@@ -2190,16 +2199,30 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     }
     let proceed = {
       self.sessionQueue.async {
-        self.configureAndStartSession(
-          facing: facing,
-          captureProfile: profile,
-          highResExport: highRes,
-          targetMegapixels: targetMp,
-          videoMode: enterVideoMode,
-          withAudio: withAudio,
-          focalStop: focalStop,
-          call: call
-        )
+        let startSingleSession = {
+          self.configureAndStartSession(
+            facing: facing,
+            captureProfile: profile,
+            highResExport: highRes,
+            targetMegapixels: targetMp,
+            videoMode: enterVideoMode,
+            withAudio: withAudio,
+            focalStop: focalStop,
+            call: call
+          )
+        }
+        if let multiCam = self.multiCamController {
+          self.isDualCameraActive = false
+          self.multiCamController = nil
+          multiCam.stop {
+            self.sessionQueue.async {
+              startSingleSession()
+            }
+          }
+        } else {
+          self.isDualCameraActive = false
+          startSingleSession()
+        }
       }
     }
     if status == .notDetermined {
@@ -2553,6 +2576,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.cancelAllPendingCaptures(reason: "CAMERA_STOPPED")
       self.abortActiveVideoRecordingOnSessionQueue()
       self.teardownPreparedVideoModeOnSessionQueue()
+      if let multiCam = self.multiCamController {
+        self.isDualCameraActive = false
+        self.multiCamController = nil
+        multiCam.stop()
+      }
       self.isFocusExposureLocked = false
       self.stopMotionTracking()
       self.captureSession?.stopRunning()
@@ -2719,7 +2747,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.previewPixelSize = pixelSize
       self.previewMirror = mirror
       self.previewZoom = zoom
+      let mc = self.multiCamController
       self.previewLock.unlock()
+      mc?.updatePreviewLayer(view.metalLayer, pixelSize: pixelSize)
 
       call.resolve(["active": true, "metalPipeline": useUnifiedMetal])
     }
@@ -2792,7 +2822,13 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       if let optSmartLightEnabled { self.previewSmartLightEnabled = optSmartLightEnabled }
       if let optSmartLightScale { self.previewSmartLightScale = Float(max(0.0, min(1.0, optSmartLightScale))) }
       if let optWideColor { self.previewWideColor = optWideColor }
+      let mc = self.multiCamController
+      let mcLut = self.previewLutTexture
+      let mcLutSize = self.previewLutSize
+      let mcVig = Float(self.previewVignette)
+      let mcWide = self.previewWideColor
       self.previewLock.unlock()
+      mc?.updateLook(lutTexture: mcLut, lutSize: mcLutSize, vignette: mcVig, wideColor: mcWide)
       call.resolve()
     }
   }
@@ -2801,10 +2837,210 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let tone = Float(max(-100.0, min(100.0, call.getDouble("tone") ?? 0.0)))
     let warmth = Float(max(-100.0, min(100.0, call.getDouble("warmth") ?? 0.0)))
     let palette = Float(max(-50.0, min(50.0, call.getDouble("palette") ?? 0.0)))
+    let tp = SIMD4<Float>(tone, warmth, palette, 0.0)
     previewLock.lock()
-    previewTonePad = SIMD4<Float>(tone, warmth, palette, 0.0)
+    previewTonePad = tp
+    let mc = multiCamController
     previewLock.unlock()
+    mc?.updateTonePad(tp)
     call.resolve()
+  }
+
+  // MARK: - Dual Camera Vlog Mode (AVCaptureMultiCamSession)
+
+  @objc func startDualCamera(_ call: CAPPluginCall) {
+    guard AVCaptureMultiCamSession.isMultiCamSupported else {
+      call.reject("MULTICAM_UNSUPPORTED")
+      return
+    }
+    let layout = call.getString("layout") ?? "pip"
+    let corner = call.getString("corner") ?? "tr"
+    let swapped = call.getBool("swapped") ?? false
+
+    let status = AVCaptureDevice.authorizationStatus(for: .video)
+    if status == .denied || status == .restricted {
+      call.reject("CAMERA_DENIED")
+      return
+    }
+
+    let proceed = {
+      self.sessionQueue.async { [weak self] in
+        guard let self else {
+          call.reject("CAMERA_UNAVAILABLE")
+          return
+        }
+        guard let pipeline = self.metalFilmPipeline,
+              let mc = TrouvailleMultiCamController(
+                device: pipeline.device,
+                commandQueue: pipeline.commandQueue,
+                fallbackLutTexture: pipeline.fallbackLutTexture
+              ) else {
+          call.reject("MULTICAM_METAL_UNAVAILABLE")
+          return
+        }
+
+        // Tear down single-cam AVCaptureSession cleanly while keeping nativePreviewView alive.
+        self.cancelAllPendingCaptures(reason: "SWITCHING_TO_DUAL")
+        self.abortActiveVideoRecordingOnSessionQueue()
+        self.teardownPreparedVideoModeOnSessionQueue()
+        self.stopMotionTracking()
+        self.captureSession?.stopRunning()
+        self.captureSession = nil
+        self.videoInput = nil
+        self.videoOutput = nil
+        self.audioInput = nil
+        self.audioOutput = nil
+        self.livePhotoAudioInput = nil
+        self.pendingLivePhotoByUniqueID.removeAll()
+        self.photoOutput = nil
+        self.currentDevice = nil
+        self.cameraControlsProxy = nil
+        self.cameraStateLock.lock()
+        self.sharedCurrentDevice = nil
+        self.cameraStateLock.unlock()
+
+        if let prevMc = self.multiCamController {
+          prevMc.stop()
+        }
+
+        self.previewLock.lock()
+        let layer = self.previewLayer
+        let pixSize = self.previewPixelSize
+        let lutTex = self.previewLutTexture
+        let lutSz = self.previewLutSize
+        let vig = Float(self.previewVignette)
+        let wide = self.previewWideColor
+        let tp = self.previewTonePad
+        self.multiCamController = mc
+        self.isDualCameraActive = true
+        self.previewLock.unlock()
+
+        mc.updatePreviewLayer(layer, pixelSize: pixSize)
+        mc.updateLook(lutTexture: lutTex, lutSize: lutSz, vignette: vig, wideColor: wide)
+        mc.updateTonePad(tp)
+
+        mc.start(layout: layout, corner: corner, swapped: swapped) { result in
+          switch result {
+          case .success(let payload):
+            call.resolve(payload)
+          case .failure(let error):
+            self.sessionQueue.async { [weak self] in
+              self?.previewLock.lock()
+              self?.isDualCameraActive = false
+              self?.multiCamController = nil
+              self?.previewLock.unlock()
+            }
+            call.reject(error.localizedDescription)
+          }
+        }
+      }
+    }
+
+    let runStart = {
+      if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+        AVCaptureDevice.requestAccess(for: .audio) { _ in
+          proceed()
+        }
+      } else {
+        proceed()
+      }
+    }
+
+    if status == .notDetermined {
+      AVCaptureDevice.requestAccess(for: .video) { granted in
+        if granted {
+          runStart()
+        } else {
+          call.reject("CAMERA_DENIED")
+        }
+      }
+      return
+    }
+    runStart()
+  }
+
+  @objc func stopDualCamera(_ call: CAPPluginCall) {
+    sessionQueue.async { [weak self] in
+      guard let self else {
+        call.resolve(["stopped": true])
+        return
+      }
+      self.previewLock.lock()
+      let mc = self.multiCamController
+      self.multiCamController = nil
+      self.isDualCameraActive = false
+      self.previewLock.unlock()
+      if let mc {
+        mc.stop {
+          call.resolve(["stopped": true])
+        }
+      } else {
+        call.resolve(["stopped": true])
+      }
+    }
+  }
+
+  @objc func setDualCameraConfig(_ call: CAPPluginCall) {
+    let layout = call.getString("layout")
+    let corner = call.getString("corner")
+    let swapped = call.getBool("swapped")
+    previewLock.lock()
+    let mc = multiCamController
+    previewLock.unlock()
+    mc?.updateConfig(layout: layout, corner: corner, swapped: swapped)
+    call.resolve(["updated": mc != nil])
+  }
+
+  @objc func startDualRecording(_ call: CAPPluginCall) {
+    let withAudio = call.getBool("withAudio") ?? true
+    previewLock.lock()
+    let mc = multiCamController
+    previewLock.unlock()
+    guard let mc else {
+      call.reject("DUAL_CAMERA_NOT_ACTIVE")
+      return
+    }
+    mc.startRecording(withAudio: withAudio) { result in
+      switch result {
+      case .success(let payload):
+        call.resolve(payload)
+      case .failure(let error):
+        call.reject(error.localizedDescription)
+      }
+    }
+  }
+
+  @objc func stopDualRecording(_ call: CAPPluginCall) {
+    previewLock.lock()
+    let mc = multiCamController
+    previewLock.unlock()
+    guard let mc else {
+      call.reject("DUAL_CAMERA_NOT_ACTIVE")
+      return
+    }
+    mc.stopRecording { [weak self] result in
+      switch result {
+      case .success(let info):
+        guard let self, let fileURL = info["fileURL"] as? URL else {
+          call.reject("DUAL_RECORDING_FAILED")
+          return
+        }
+        let webPath = self.bridge?.portablePath(fromLocalURL: fileURL)?.absoluteString ?? fileURL.absoluteString
+        call.resolve([
+          "filePath": info["filePath"] as? String ?? fileURL.path,
+          "webPath": webPath,
+          "posterDataUrl": info["posterDataUrl"] as? String ?? "",
+          "durationSec": info["durationSec"] as? Double ?? 0.0,
+          "width": info["width"] as? Int ?? 1080,
+          "height": info["height"] as? Int ?? 1920,
+          "fps": info["fps"] as? Int ?? 30,
+          "hasAudio": info["hasAudio"] as? Bool ?? false,
+          "codec": info["codec"] as? String ?? "hevc",
+        ])
+      case .failure(let error):
+        call.reject(error.localizedDescription)
+      }
+    }
   }
 
   @objc func setVideoEffects(_ call: CAPPluginCall) {

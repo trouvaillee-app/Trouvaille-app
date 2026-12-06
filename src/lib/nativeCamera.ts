@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+import type { DualCameraLayout, DualPipCorner } from "@/types";
 import type { V3FinishParams } from "./filmEngine";
 
 export type NativeCaptureProfile = "natural" | "raw" | "superraw" | "proraw";
@@ -384,6 +385,27 @@ export interface TrouvailleCameraPluginInterface {
   setMeteringMode(options: { mode: NativeMeteringMode }): Promise<{ mode: NativeMeteringMode }>;
   setLivePhotoEnabled(options: { enabled: boolean }): Promise<{ enabled: boolean; supported: boolean }>;
   setNativeTonePad(options: { tone: number; warmth: number; palette: number }): Promise<void>;
+  startDualCamera(options?: {
+    layout?: DualCameraLayout;
+    corner?: DualPipCorner;
+    swapped?: boolean;
+  }): Promise<{
+    active: boolean;
+    multiCam: boolean;
+    hasAudio?: boolean;
+    rearWidth?: number;
+    rearHeight?: number;
+    frontWidth?: number;
+    frontHeight?: number;
+  }>;
+  stopDualCamera(): Promise<{ stopped: boolean }>;
+  setDualCameraConfig(options: {
+    layout?: DualCameraLayout;
+    corner?: DualPipCorner;
+    swapped?: boolean;
+  }): Promise<{ updated: boolean }>;
+  startDualRecording(options: { withAudio: boolean }): Promise<{ started: boolean; hasAudio?: boolean; codec?: string }>;
+  stopDualRecording(): Promise<NativeVideoCaptureResult>;
   setWhiteBalanceKelvin(options: {
     kelvin?: number;
     tint?: number;
@@ -720,6 +742,44 @@ export function setNativeTonePad(options: { tone: number; warmth: number; palett
 
 export function setNativeLivePhotoEnabled(enabled: boolean): Promise<{ enabled: boolean; supported: boolean }> {
   return TrouvailleCamera.setLivePhotoEnabled({ enabled });
+}
+
+export function startDualCamera(options?: {
+  layout?: DualCameraLayout;
+  corner?: DualPipCorner;
+  swapped?: boolean;
+}): Promise<{
+  active: boolean;
+  multiCam: boolean;
+  hasAudio?: boolean;
+  rearWidth?: number;
+  rearHeight?: number;
+  frontWidth?: number;
+  frontHeight?: number;
+}> {
+  return TrouvailleCamera.startDualCamera(options);
+}
+
+export function stopDualCamera(): Promise<{ stopped: boolean }> {
+  return TrouvailleCamera.stopDualCamera();
+}
+
+export function setDualCameraConfig(options: {
+  layout?: DualCameraLayout;
+  corner?: DualPipCorner;
+  swapped?: boolean;
+}): Promise<{ updated: boolean }> {
+  return TrouvailleCamera.setDualCameraConfig(options);
+}
+
+export function startDualRecording(options: {
+  withAudio: boolean;
+}): Promise<{ started: boolean; hasAudio?: boolean; codec?: string }> {
+  return TrouvailleCamera.startDualRecording(options);
+}
+
+export function stopDualRecording(): Promise<NativeVideoCaptureResult> {
+  return TrouvailleCamera.stopDualRecording();
 }
 
 export function setNativeCaptureProfile(options: {
