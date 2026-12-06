@@ -522,6 +522,7 @@ final class TrouvailleMetalFilmPipeline {
   private var textureCache: CVMetalTextureCache?
 
   private let poolLock = NSLock()
+  private var cacheFlushCounter: UInt32 = 0
   private var baseTex: MTLTexture?
   private var glowTexA: MTLTexture?
   private var glowTexB: MTLTexture?
@@ -725,8 +726,31 @@ final class TrouvailleMetalFilmPipeline {
     return (tex, size)
   }
 
+  func flushTextureCache() {
+    if let cache = textureCache {
+      CVMetalTextureCacheFlush(cache, 0)
+    }
+  }
+
+  func releaseIntermediatePool() {
+    poolLock.lock()
+    baseTex = nil
+    glowTexA = nil
+    glowTexB = nil
+    cacheFlushCounter = 0
+    poolLock.unlock()
+    flushTextureCache()
+  }
+
   func makeZeroCopyTexture(from pixelBuffer: CVPixelBuffer, pixelFormat: MTLPixelFormat) -> (cvTexture: CVMetalTexture, texture: MTLTexture)? {
     guard let cache = textureCache else { return nil }
+    poolLock.lock()
+    cacheFlushCounter &+= 1
+    let shouldFlush = (cacheFlushCounter % 120) == 0
+    poolLock.unlock()
+    if shouldFlush {
+      CVMetalTextureCacheFlush(cache, 0)
+    }
     let w = CVPixelBufferGetWidth(pixelBuffer)
     let h = CVPixelBufferGetHeight(pixelBuffer)
     guard w > 0, h > 0 else { return nil }
@@ -1269,6 +1293,19 @@ private final class CameraFrameBufferStore {
     latestHeight = 0
   }
 
+  func purgeMemoryCaches() {
+    lock.lock()
+    latestJpeg = nil
+    latestPixelBuffer = nil
+    photos.removeAll()
+    photoOrder.removeAll()
+    latestSeq &+= 1
+    latestWidth = 0
+    latestHeight = 0
+    lock.unlock()
+    snapshotCIContext.clearCaches()
+  }
+
   func readLatestFrame(afterSeq: Int) -> (data: Data, seq: Int, width: Int, height: Int, zoom: Double, front: Bool)? {
     lock.lock()
     defer { lock.unlock() }
@@ -1678,20 +1715,23 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let workingSpace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
       ?? CGColorSpace(name: CGColorSpace.displayP3)
       ?? CGColorSpaceCreateDeviceRGB()
+    let opts: [CIContextOption: Any] = [
+      .workingColorSpace: workingSpace,
+      .workingFormat: CIFormat.RGBAh,
+      .cacheIntermediates: false,
+    ]
     if let dev = metalDevice {
-      return CIContext(mtlDevice: dev, options: [.workingColorSpace: workingSpace])
+      return CIContext(mtlDevice: dev, options: opts)
     }
-    return CIContext(options: [.useSoftwareRenderer: false, .workingColorSpace: workingSpace])
+    var fallbackOpts = opts
+    fallbackOpts[.useSoftwareRenderer] = false
+    return CIContext(options: fallbackOpts)
   }()
   private lazy var metalDevice: MTLDevice? = MTLCreateSystemDefaultDevice()
   private lazy var metalQueue: MTLCommandQueue? = metalDevice?.makeCommandQueue()
-  private lazy var metalCIContext: CIContext? = {
-    guard let dev = metalDevice else { return nil }
-    let workingSpace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
-      ?? CGColorSpace(name: CGColorSpace.displayP3)
-      ?? CGColorSpaceCreateDeviceRGB()
-    return CIContext(mtlDevice: dev, options: [.workingColorSpace: workingSpace])
-  }()
+  private var metalCIContext: CIContext? {
+    metalDevice != nil ? ciContext : nil
+  }
   private lazy var metalFilmPipeline: TrouvailleMetalFilmPipeline? = {
     guard let dev = metalDevice, let q = metalQueue else { return nil }
     return TrouvailleMetalFilmPipeline(device: dev, commandQueue: q)
@@ -1937,6 +1977,21 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       name: AVCaptureDevice.subjectAreaDidChangeNotification,
       object: nil
     )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleMemoryWarning(_:)),
+      name: UIApplication.didReceiveMemoryWarningNotification,
+      object: nil
+    )
+  }
+
+  @objc private func handleMemoryWarning(_ notification: Notification) {
+    processingQueue.async { [weak self] in
+      self?.ciContext.clearCaches()
+      self?.metalFilmPipeline?.flushTextureCache()
+      self?.recordingMetalPipeline?.flushTextureCache()
+      CameraFrameBufferStore.shared.purgeMemoryCaches()
+    }
   }
 
   deinit {
@@ -2434,6 +2489,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         self.videoDataQueue.async { [weak self] in
           self?.smartLightAnalyzer.reset()
         }
+        self.metalFilmPipeline?.flushTextureCache()
         self.updateRawFormatSelection(pOut: pOut, profile: profile)
         self.savedPhotoFormatBeforeLog = nil
         if self.videoModePrepared {
@@ -2534,6 +2590,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.sessionGeneration += 1
       let stopGen = self.sessionGeneration
       CameraFrameBufferStore.shared.resetFrames()
+      self.metalFilmPipeline?.releaseIntermediatePool()
+      self.recordingMetalPipeline?.releaseIntermediatePool()
+      self.processingQueue.async { [weak self] in
+        self?.ciContext.clearCaches()
+      }
       DispatchQueue.main.async {
         if let obs = self.thermalObserver {
           NotificationCenter.default.removeObserver(obs)
@@ -3601,7 +3662,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   }
 
   private static func selectFusionBracketOffsets(isHighDR: Bool, maxBracketCount: Int) -> [Float] {
-    let count = min(4, maxBracketCount)
+    let lowRamDevice = ProcessInfo.processInfo.physicalMemory < 5_500_000_000
+    let maxAllowed = lowRamDevice ? 3 : 4
+    let count = min(maxAllowed, maxBracketCount)
     guard count >= 3 else { return [] }
     if isHighDR {
       return Array([-1.5, 0.0, 0.0, 0.0].prefix(count))
@@ -3626,7 +3689,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       cameraStateLock.unlock()
       let hasFusionRamHeadroom: Bool = {
         if #available(iOS 13.0, *) {
-          return UInt64(os_proc_available_memory()) >= 380_000_000
+          let minHeadroom: UInt64 = ProcessInfo.processInfo.physicalMemory < 5_500_000_000 ? 520_000_000 : 380_000_000
+          return UInt64(os_proc_available_memory()) >= minHeadroom
         }
         return true
       }()
@@ -3871,7 +3935,13 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           if abs(aFps - bFps) > 1.0 { return aFps < bFps }
           let ad = CMVideoFormatDescriptionGetDimensions(a.formatDescription)
           let bd = CMVideoFormatDescriptionGetDimensions(b.formatDescription)
-          return (Int64(ad.width) * Int64(ad.height)) < (Int64(bd.width) * Int64(bd.height))
+          let aPx = Int64(ad.width) * Int64(ad.height)
+          let bPx = Int64(bd.width) * Int64(bd.height)
+          // Avoid 12MP (4032x3024, 48.8 MB/frame) live preview streams when 1440p (<= 2.8 MP, 11 MB/frame) is available.
+          let aSanePreview = (aPx <= 2_800_000) ? 1 : 0
+          let bSanePreview = (bPx <= 2_800_000) ? 1 : 0
+          if aSanePreview != bSanePreview { return aSanePreview < bSanePreview }
+          return aPx < bPx
         }
 
       if let best = bestFormat, best !== device.activeFormat {
@@ -3950,18 +4020,29 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let activePx = Int64(photoPortraitW) * Int64(photoPortraitH)
     self.sensorMaxPhotoMegapixels = (Double(max(sensorMaxPx, activePx)) / 1_000_000.0).rounded()
     let isNatural = (profile == "natural")
+    if pOut.isContentAwareDistortionCorrectionSupported {
+      pOut.isContentAwareDistortionCorrectionEnabled = isNatural
+    } else {
+      pOut.isContentAwareDistortionCorrectionEnabled = false
+    }
     if #available(iOS 17.0, *) {
       if pOut.isAutoDeferredPhotoDeliverySupported {
         pOut.isAutoDeferredPhotoDeliveryEnabled = false
       }
       if pOut.isZeroShutterLagSupported {
         pOut.isZeroShutterLagEnabled = isNatural
+      } else {
+        pOut.isZeroShutterLagEnabled = false
       }
       if pOut.isResponsiveCaptureSupported {
         pOut.isResponsiveCaptureEnabled = isNatural
+      } else {
+        pOut.isResponsiveCaptureEnabled = false
       }
       if pOut.isFastCapturePrioritizationSupported {
         pOut.isFastCapturePrioritizationEnabled = isNatural
+      } else {
+        pOut.isFastCapturePrioritizationEnabled = false
       }
     }
     if #available(iOS 18.0, *) {
@@ -3969,12 +4050,16 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.constantColorSupported = ccSupported
       if ccSupported {
         pOut.isConstantColorEnabled = isNatural
+      } else {
+        pOut.isConstantColorEnabled = false
       }
     } else {
       self.constantColorSupported = false
     }
     if pOut.isDepthDataDeliverySupported {
       pOut.isDepthDataDeliveryEnabled = isNatural
+    } else {
+      pOut.isDepthDataDeliveryEnabled = false
     }
   }
 
@@ -4379,9 +4464,10 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       return
     }
 
-    if let dev = lockedCurrentDevice() {
-      emitTelemetryIfDue(device: dev)
-    }
+    autoreleasepool {
+      if let dev = lockedCurrentDevice() {
+        emitTelemetryIfDue(device: dev)
+      }
 
     let convertedPB = CMSampleBufferGetImageBuffer(sampleBuffer).map { convertVideoPixelBufferToHalfIfNeeded($0) }
 
@@ -4609,13 +4695,14 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.80]
     ) else { return }
 
-    CameraFrameBufferStore.shared.updateFrame(
-      jpeg: jpeg,
-      width: Int(ciImage.extent.width),
-      height: Int(ciImage.extent.height),
-      zoom: curZoom,
-      front: curFront
-    )
+      CameraFrameBufferStore.shared.updateFrame(
+        jpeg: jpeg,
+        width: Int(ciImage.extent.width),
+        height: Int(ciImage.extent.height),
+        zoom: curZoom,
+        front: curFront
+      )
+    }
   }
 
   private func renderCoreImagePreviewFallback(
@@ -4823,6 +4910,15 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       return
     }
     let fallbackRefIdx = frames.indices.min { abs(frames[$0].evOffset) < abs(frames[$1].evOffset) } ?? 0
+    let fallbackData = frames[fallbackRefIdx].data
+    let fallbackMeta = frames[fallbackRefIdx].metadata
+    let fallbackFlash = frames[fallbackRefIdx].flashFired
+    let frameMetaList = frames.map { (metadata: $0.metadata, flashFired: $0.flashFired) }
+    var fusionInput: [(data: Data, evOffset: Float)] = (frames.count >= 2)
+      ? frames.map { (data: $0.data, evOffset: $0.evOffset) }
+      : []
+    // Drop array immediately so per-frame DNG buffers inside fusionInput release progressively.
+    frames.removeAll()
 
     processingQueue.async { [weak self] in
       guard let self else { return }
@@ -4830,12 +4926,23 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         ?? CGColorSpace(name: CGColorSpace.sRGB)
         ?? CGColorSpaceCreateDeviceRGB()
 
-      if frames.count >= 2,
+      self.ciContext.clearCaches()
+      self.metalFilmPipeline?.flushTextureCache()
+
+      let hasHeadroom: Bool = {
+        if #available(iOS 13.0, *) {
+          let threshold: UInt64 = ProcessInfo.processInfo.physicalMemory < 5_500_000_000 ? 500_000_000 : 350_000_000
+          return UInt64(os_proc_available_memory()) >= threshold
+        }
+        return true
+      }()
+
+      if fusionInput.count >= 2,
+         hasHeadroom,
          let fusion = self.rawFusionPipeline,
          let metalCI = self.metalCIContext {
-        let fusionInput = frames.map { (data: $0.data, evOffset: $0.evOffset) }
-        if let fused = fusion.fuseAndToneMap(
-          rawFrames: fusionInput,
+        let fusedOpt = fusion.fuseAndToneMap(
+          rawFrames: &fusionInput,
           applyGeometry: { img in
             Self.applyCaptureGeometry(
               to: img,
@@ -4846,15 +4953,19 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           },
           metalCIContext: metalCI,
           p3Space: p3Space
-        ) {
-          let ref = frames[fused.referenceIndex]
-          frames.removeAll()
+        )
+        fusionInput.removeAll()
+        self.ciContext.clearCaches()
+        if let fused = fusedOpt {
+          let refMeta = frameMetaList.indices.contains(fused.referenceIndex)
+            ? frameMetaList[fused.referenceIndex]
+            : (metadata: fallbackMeta, flashFired: fallbackFlash)
           self.processCapturedPhoto(
             capture: capture,
-            rawData: ref.data,
-            photoMetadata: ref.metadata,
+            rawData: fallbackData,
+            photoMetadata: refMeta.metadata,
             wasRaw: true,
-            flashFired: ref.flashFired,
+            flashFired: refMeta.flashFired,
             frontCam: frontCam,
             fallbackFocal35: fallbackFocal35,
             preFusedSdr: fused.sdrImage,
@@ -4864,15 +4975,14 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         }
       }
 
+      fusionInput.removeAll()
       // Seamless fallback to single-frame Bayer RAW on the 0 EV reference frame
-      let ref = frames[fallbackRefIdx]
-      frames.removeAll()
       self.processCapturedPhoto(
         capture: capture,
-        rawData: ref.data,
-        photoMetadata: ref.metadata,
+        rawData: fallbackData,
+        photoMetadata: fallbackMeta,
         wasRaw: true,
-        flashFired: ref.flashFired,
+        flashFired: fallbackFlash,
         frontCam: frontCam,
         fallbackFocal35: fallbackFocal35,
         preFusedSdr: nil,
@@ -5072,10 +5182,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
           if let sidecar = self.makePreviewSidecar(from: baseImg, maxEdge: 1440, quality: 0.86, colorSpace: p3Space) {
             previewJpeg = sidecar.jpeg
-            visionImg = sidecar.previewCI
+            visionImg = CIImage(data: sidecar.jpeg) ?? sidecar.previewCI
           } else {
             visionImg = baseImg
           }
+          self.ciContext.clearCaches()
         }
 
         guard let finalMasterData = masterData else {
@@ -6351,6 +6462,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         let fileName = "\(safeName)-depthdev.jpg"
         let outURL = dir.appendingPathComponent(fileName)
         try jpeg.write(to: outURL, options: .atomic)
+        self.ciContext.clearCaches()
         let ts = Int(Date().timeIntervalSince1970 * 1000)
         call.resolve([
           "webPath": "trouvaille-cam://media/photos/\(fileName)?v=\(ts)",
@@ -6359,6 +6471,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           "mode": subjectMode ? "subject" : "optical",
         ])
       } catch {
+        self.ciContext.clearCaches()
         call.reject(error.localizedDescription, "DEPTH_WRITE_FAILED")
       }
     }
@@ -7364,6 +7477,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           colorSpace: p3Space
         )
       }
+      self.ciContext.clearCaches()
 
       guard let encoded else {
         call.reject("Could not encode exported photo", "ENCODE_FAILED")
@@ -9099,10 +9213,17 @@ class TrouvailleVideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
     let workingSpace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
       ?? CGColorSpace(name: CGColorSpace.displayP3)
       ?? CGColorSpaceCreateDeviceRGB()
+    let opts: [CIContextOption: Any] = [
+      .workingColorSpace: workingSpace,
+      .workingFormat: CIFormat.RGBAh,
+      .cacheIntermediates: false,
+    ]
     if let dev = metalDevice {
-      return CIContext(mtlDevice: dev, options: [.workingColorSpace: workingSpace])
+      return CIContext(mtlDevice: dev, options: opts)
     }
-    return CIContext(options: [.useSoftwareRenderer: false, .workingColorSpace: workingSpace])
+    var fallbackOpts = opts
+    fallbackOpts[.useSoftwareRenderer] = false
+    return CIContext(options: fallbackOpts)
   }()
 
   deinit {
@@ -9635,6 +9756,7 @@ class TrouvailleVideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
         writer.finishWriting { [weak self] in
           guard let self else { return }
           self.exportQueue.async {
+            self.ciContext.clearCaches()
             if writer.status != .completed {
               try? FileManager.default.removeItem(at: tempVideoURL)
               call.reject(writer.error?.localizedDescription ?? "VIDEO_WRITE_FAILED")

@@ -97,6 +97,8 @@ describe("Phase A + Phase B Pro Optical Engine & Multi-Frame RAW Fusion", () => 
     expect(fusionSwift).toContain("readWriteTextureSupport != .tierNone");
     expect(fusionSwift).toContain("func fuseAndToneMap(");
     expect(fusionSwift).toContain("func synthesizeGainMap(");
+    expect(fusionSwift).toContain("metalCIContext.clearCaches()");
+    expect(fusionSwift).toContain("rawFrames[idx].data = Data()");
     expect(pluginSwift).toContain("AVCapturePhotoBracketSettings");
     expect(pluginSwift).toContain("didFinishCaptureFor resolvedSettings");
     expect(pluginSwift).toContain("selectFusionBracketOffsets");
@@ -104,6 +106,13 @@ describe("Phase A + Phase B Pro Optical Engine & Multi-Frame RAW Fusion", () => 
     expect(pluginSwift).toContain("pOut.isResponsiveCaptureEnabled = isNatural");
     expect(pluginSwift).toContain("pOut.isFastCapturePrioritizationEnabled = isNatural");
     expect(pluginSwift).toContain("pOut.isConstantColorEnabled = isNatural");
+    expect(pluginSwift).toContain(".cacheIntermediates: false");
+    expect(pluginSwift).toContain("CIFormat.RGBAh");
+    expect(pluginSwift).toContain("clearCaches()");
+    expect(pluginSwift).toContain("CVMetalTextureCacheFlush");
+    expect(pluginSwift).toContain("didReceiveMemoryWarningNotification");
+    expect(pluginSwift).toContain("aSanePreview");
+    expect(pluginSwift).toContain("physicalMemory");
     expect(pbxproj).toContain("TrouvailleRawFusion.metal in Sources");
     expect(pbxproj).toContain("TrouvailleRawFusionPipeline.swift in Sources");
 

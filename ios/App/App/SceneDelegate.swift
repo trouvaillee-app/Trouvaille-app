@@ -101,7 +101,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 let p3 = CGColorSpace(name: CGColorSpace.displayP3)
                     ?? CGColorSpace(name: CGColorSpace.sRGB)
                     ?? CGColorSpaceCreateDeviceRGB()
-                let ctx = CIContext(options: [.workingColorSpace: p3, .outputColorSpace: p3])
+                let ctx = CIContext(options: [.workingColorSpace: p3, .outputColorSpace: p3, .cacheIntermediates: false])
                 if let jpeg = ctx.jpegRepresentation(
                     of: CIImage(cgImage: thumbCG),
                     colorSpace: p3,
@@ -113,6 +113,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                         previewWebPath = "trouvaille-cam://media/photos/\(previewName)"
                     }
                 }
+                ctx.clearCaches()
             }
         }
 
