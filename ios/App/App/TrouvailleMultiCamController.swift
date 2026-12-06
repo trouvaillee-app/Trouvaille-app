@@ -164,15 +164,17 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
       radiusRatio = 0.21
     }
 
-    let marginX: Float = 0.052
-    let marginY: Float = 0.032
+    let marginX: Float = 0.04
+    let marginY: Float = 0.028
+    let defaultMarginY: Float = 0.088
     let minX = marginX + bw * 0.5
     let maxX = max(minX, 1.0 - marginX - bw * 0.5)
     let minY = marginY + bh * 0.5
     let maxY = max(minY, 1.0 - marginY - bh * 0.5)
+    let defaultY = min(maxY, max(minY, defaultMarginY + bh * 0.5))
 
     let cx = min(maxX, max(minX, customX ?? maxX))
-    let cy = min(maxY, max(minY, customY ?? minY))
+    let cy = min(maxY, max(minY, customY ?? defaultY))
     let cornerPx = max(6.0, (bw * fw) * radiusRatio)
     return (SIMD4<Float>(cx, cy, bw, bh), cornerPx)
   }

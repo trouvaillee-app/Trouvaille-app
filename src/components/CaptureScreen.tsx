@@ -543,6 +543,7 @@ export function CaptureScreen({
   const activeSlot = preset?.slots[activeSlotIndex];
   const availableAspects: readonly FrameRatio[] = videoMode ? VIDEO_ASPECT_CHOICES : PHOTO_ASPECTS;
   const fullFrame = !dualMode && !preset && ratio === "full";
+  const tallVideoFrame = !fullFrame && !preset && (dualMode || (videoMode && ratio === "9:16"));
   const sourceRatio = live ? videoRatio : sampleRatio;
   const captureRatio = dualMode ? 9 / 16 : preset ? getPosterRatio(preset.aspect) : (ratio === "full" ? sourceRatio : frameRatios[ratio]);
   const resolvedFixedAspect = preset
@@ -2991,7 +2992,7 @@ export function CaptureScreen({
           clipHi={nativePreviewActive ? nativeHistogram?.clipHi : undefined}
           active={histogramEnabled && !panel}
         />
-        <div className="capture-frame-space" data-full={fullFrame || undefined}>
+        <div className="capture-frame-space" data-full={fullFrame || undefined} data-tall-video={tallVideoFrame || undefined}>
           <div className="capture-frame-wrap" style={{ "--frame-ratio": captureRatio } as CSSProperties}>
             {!fullFrame && !preset && !dualMode && usingNative && !videoMode && (captureDepthAperture < 15.8 || meteringMode === "highlight" || effectiveLivePhoto) && (
               <div className="capture-focal-row">

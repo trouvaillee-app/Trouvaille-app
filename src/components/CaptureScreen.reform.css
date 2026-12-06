@@ -442,6 +442,14 @@ html.native-preview-active .capture-screen .capture-frame-space {
   inset: 0;
 }
 
+.capture-screen .capture-frame-space[data-tall-video] {
+  inset: var(--top-inset) 0 calc(var(--bottom-inset) + 82px);
+}
+
+.capture-screen .capture-frame-space[data-tall-video] .capture-frame {
+  border-radius: 18px;
+}
+
 /* Keep Live Viewfinder + Live Date Stamp Unobstructed Above Tactile Glass Dial Sheet */
 .capture-screen[data-stamp-open] .capture-frame-space:not([data-full]) {
   inset: calc(var(--top-inset) + 56px) 22px min(45dvh, 376px);

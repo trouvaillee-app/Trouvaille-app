@@ -8,6 +8,7 @@ import type { DateStampSettings, FilmRollSession } from "@/types";
 import type { CameraLookLayer } from "@/lib/cameraLooks";
 import {
   clampDualPipPosition,
+  DUAL_PIP_DEFAULT_MARGIN_Y,
   DUAL_PIP_MARGIN_X,
   DUAL_PIP_MARGIN_Y,
   DUAL_VIEWFINDER_ASPECT,
@@ -260,7 +261,7 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
 
     const def = getDefaultDualPipPosition("square");
     expect(def.x).toBeCloseTo(1 - DUAL_PIP_MARGIN_X - sqBox.w / 2, 4);
-    expect(def.y).toBeCloseTo(DUAL_PIP_MARGIN_Y + sqBox.h / 2, 4);
+    expect(def.y).toBeCloseTo(DUAL_PIP_DEFAULT_MARGIN_Y + sqBox.h / 2, 4);
 
     const centerFree = clampDualPipPosition("square", { x: 0.42, y: 0.58 });
     expect(centerFree.x).toBeCloseTo(0.42, 4);
@@ -354,6 +355,7 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
 
     expect(container.textContent).not.toContain("26mm");
     expect(container.textContent).not.toContain("28mm");
+    expect(container.querySelector(".capture-frame-space")?.hasAttribute("data-tall-video")).toBe(false);
 
     const dualBtn = Array.from(container.querySelectorAll("button")).find(
       (b) => b.textContent?.trim() === "Dual",
@@ -377,6 +379,7 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
     });
     expect(container.textContent).toContain("1080p · 30fps");
     expect(container.textContent).not.toContain("DUAL ·");
+    expect(container.querySelector(".capture-frame-space")?.hasAttribute("data-tall-video")).toBe(true);
     expect(container.querySelector('button[aria-label^="PiP corner:"]')).toBeNull();
 
     const layoutBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Dual layout:"]');
