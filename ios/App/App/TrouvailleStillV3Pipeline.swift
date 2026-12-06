@@ -12,7 +12,7 @@ struct TrouvailleStillUniforms {
   var u5: SIMD4<Float> // (ccdMode, flashFired, flashFalloffEV, hasMask)
   var u6: SIMD4<Float> // (leakMode, leakStrength, flareMode, flareStrength)
   var u7: SIMD4<Float> // (lensMode, lensStrength, lutSize, 0)
-  var u8: SIMD4<Float> // (smartLocalContrast, clarity, 0, 0)
+  var u8: SIMD4<Float> // (smartLocalContrast, clarity, opticalToe, proToneStrength)
   var u9: SIMD4<Float> // strip tiling: base=(srcY0, writeY0, rows, endY), composite=(stripY0, stripSrcH, dstY0, dstY1), full=(0,0,0,0)
 }
 
@@ -182,9 +182,9 @@ final class TrouvailleStillV3Pipeline {
     let halStep = max(0.25, (shortEdge * 0.25) / 280.0)
     let bloomStep = max(0.25, (shortEdge * 0.125) / 72.0)
 
-    // Pass 0: Coarse 1/10-res blurred log2-luminance (only when Smart Local Contrast or Clarity is active)
+    // Pass 0: Coarse 1/10-res blurred luminance moments (Smart Local Contrast, Clarity, or Guided-Filter Pro Tone)
     var lumaBlurTex: MTLTexture = dummyMaskTexture
-    if u.u8.x > 0.001 || u.u8.y > 0.001 {
+    if u.u8.x > 0.001 || u.u8.y > 0.001 || u.u8.w > 0.001 {
       let lumaW = max(8, Int(round(Double(dstW) / 10.0)))
       let lumaH = max(8, Int(round(Double(dstH) / 10.0)))
       if let lumaA = makePrivateTexture(width: lumaW, height: lumaH),
@@ -227,9 +227,9 @@ final class TrouvailleStillV3Pipeline {
     encodeBlur(encoder: encGlow, source: bloomB, destination: bloomA, dirX: 1.0 / Float(bloomW), dirY: 0.0, step: bloomStep * 0.75)
     encGlow.endEncoding()
 
-    // Pass 4b: Half-res edge-preserving skin finish blur (only when skinFinish > 0.001 && hasMask)
+    // Pass 4b: Half-res edge-preserving skin finish & chroma denoise blur (when skinFinish or proToneStrength active with mask)
     var skinBlurTex: MTLTexture = baseTex
-    if u.u3.y > 0.001 && u.u5.w > 0.5 {
+    if (u.u3.y > 0.001 || u.u8.w > 0.001) && u.u5.w > 0.5 {
       let skinW = max(16, Int(round(Double(dstW) * 0.5)))
       let skinH = max(16, Int(round(Double(dstH) * 0.5)))
       if let skinA = makePrivateTexture(width: skinW, height: skinH),
@@ -349,7 +349,7 @@ final class TrouvailleStillV3Pipeline {
       let bloomStep = max(0.25, (shortEdge * 0.125) / 72.0)
 
       var lumaBlurTex: MTLTexture = dummyMaskTexture
-      if preU.u8.x > 0.001 || preU.u8.y > 0.001 {
+      if preU.u8.x > 0.001 || preU.u8.y > 0.001 || preU.u8.w > 0.001 {
         let lumaW = max(8, Int(round(Double(dstW) / 10.0)))
         let lumaH = max(8, Int(round(Double(dstH) / 10.0)))
         if let lumaA = makePrivateTexture(width: lumaW, height: lumaH),
@@ -389,7 +389,7 @@ final class TrouvailleStillV3Pipeline {
       encGlow.endEncoding()
 
       var skinBlurTex: MTLTexture = baseHalfTex
-      if preU.u3.y > 0.001 && preU.u5.w > 0.5 {
+      if (preU.u3.y > 0.001 || preU.u8.w > 0.001) && preU.u5.w > 0.5 {
         if let skinA = makePrivateTexture(width: halfW, height: halfH),
            let skinB = makePrivateTexture(width: halfW, height: halfH),
            let encSkin = preCB.makeComputeCommandEncoder() {

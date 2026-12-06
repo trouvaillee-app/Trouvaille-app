@@ -10,7 +10,7 @@ struct TrouvailleStillUniforms {
     float4 u5; // (ccdMode, flashFired, flashFalloffEV, hasMask)
     float4 u6; // (leakMode, leakStrength, flareMode, flareStrength)
     float4 u7; // (lensMode, lensStrength, lutSize, 0)
-    float4 u8; // (smartLocalContrast, clarity, 0, 0)
+    float4 u8; // (smartLocalContrast, clarity, opticalToe, proToneStrength)
     float4 u9; // strip tiling: base=(srcY0, writeY0, rows, endY), composite=(stripY0, stripSrcH, dstY0, dstY1), full=(0,0,0,0)
 };
 
@@ -196,7 +196,8 @@ kernel void stillv3_luma_extract(
     float3 lin = max(stillv3_srgbToLinear(src), float3(0.0f));
     float lum = max(dot(lin, float3(0.2126f, 0.7152f, 0.0722f)), 1e-4f);
     float enc = clamp((log2(lum) + 13.5f) / 14.0f, 0.0f, 1.0f);
-    dstTex.write(half4(half(enc), half(enc), half(enc), half(1.0h)), gid);
+    // R,G = log2-luma moments (SmartLocalContrast/Clarity); B,A = linear luma moments E[I], E[I^2] (Guided Filter)
+    dstTex.write(half4(half(enc), half(enc * enc), half(lum), half(lum * lum)), gid);
 }
 
 // MARK: - Pass 1: Still V3 Base (Local Contrast/Clarity + Xenon flash mask + Tetrahedral 3D LUT + Skin Protect)
@@ -240,18 +241,24 @@ kernel void stillv3_base(
     int lutSize = int(U.u7.z + 0.5f);
     float smartLocalContrast = U.u8.x;
     float clarity = U.u8.y;
+    float opticalToe = U.u8.z;
+    float proToneStrength = U.u8.w;
 
     float mask = hasMask > 0.5f ? clamp(sampleGL(maskTex, linearClamp, glUv).r, 0.0f, 1.0f) : 0.0f;
 
     float3 workRgb = src;
     bool needsLocal = (smartLocalContrast > 0.001f || clarity > 0.001f);
+    bool needsProTone = (proToneStrength > 0.001f);
     bool needsXenon = (flashFired > 0.5f && hasMask > 0.5f);
-    if (needsLocal || needsXenon) {
+    if (needsLocal || needsProTone || needsXenon) {
         float3 lin = max(stillv3_srgbToLinear(workRgb), float3(0.0f));
+        float4 lumaStats = (needsLocal || needsProTone)
+            ? sampleGL(lumaBlurTex, linearClamp, glUv)
+            : float4(0.0f);
         if (needsLocal) {
             float lum = max(dot(lin, float3(0.2126f, 0.7152f, 0.0722f)), 1e-5f);
             float logL = log2(lum);
-            float encBlur = sampleGL(lumaBlurTex, linearClamp, glUv).r;
+            float encBlur = lumaStats.r;
             float blurLogL = encBlur * 14.0f - 13.5f;
             float detailLog = clamp(logL - blurLogL, -0.75f, 0.75f);
             float localGain = 0.0f;
@@ -264,6 +271,28 @@ kernel void stillv3_base(
                 localGain += detailLog * clarity * midW;
             }
             lin = max(lin * exp2(localGain), float3(0.0f));
+        }
+        if (needsProTone) {
+            // He-Sun-Tang Edge-Aware Guided Filter local tone mapping (zero halo on backlight silhouettes)
+            float lum = max(dot(lin, float3(0.2126f, 0.7152f, 0.0722f)), 1e-5f);
+            float meanI = clamp(lumaStats.b, 1e-5f, 1.0f);
+            float varI = max(0.0f, lumaStats.a - meanI * meanI);
+            float a = varI / (varI + 0.018f);
+            float guidedBase = a * lum + (1.0f - a) * meanI;
+            float midGate = smoothstep(0.025f, 0.14f, lum) * (1.0f - smoothstep(0.75f, 0.96f, lum));
+            float detailScale = clamp(1.0f + ((lum - guidedBase) / max(lum, 0.06f)) * 0.22f * proToneStrength * midGate, 0.85f, 1.22f);
+            lin = max(lin * detailScale, float3(0.0f));
+
+            // Chroma-preserving AgX highlight roll-off above 0.82 linear
+            float peak = max(lin.r, max(lin.g, lin.b));
+            if (peak > 0.82f) {
+                float excess = peak - 0.82f;
+                float rolledPeak = 0.82f + excess / (1.0f + excess * (1.25f * proToneStrength));
+                float3 compressed = lin * (rolledPeak / max(peak, 1e-5f));
+                float desatT = smoothstep(0.82f, 1.35f, peak) * 0.24f * proToneStrength;
+                float cLum = dot(compressed, float3(0.2126f, 0.7152f, 0.0722f));
+                lin = mix(compressed, float3(cLum), desatT);
+            }
         }
         if (needsXenon) {
             lin = applySubjectXenonFlash(lin, mask, flashFalloffEV);
@@ -279,6 +308,20 @@ kernel void stillv3_base(
             graded = clamp(stillv3_linearToSrgb(max(stillv3_srgbLinearToP3(stillv3_srgbToLinear(srgbOut)), float3(0.0f))), float3(0.0f), float3(1.0f));
         } else {
             graded = stillv3_sampleLutTetrahedral(lutTex, workRgb, lutSize);
+        }
+    }
+
+    // Filmic Optical Shadow Toe: smooth logarithmic floor strictly below linear 0.035 (prevents black crush)
+    if (opticalToe > 0.001f) {
+        float3 gLin = max(stillv3_srgbToLinear(graded), float3(0.0f));
+        float gLum = dot(gLin, float3(0.2126f, 0.7152f, 0.0722f));
+        if (gLum < 0.035f) {
+            float t = (0.035f - gLum) / 0.035f;
+            float lift = t * t * 0.0085f * clamp(opticalToe, 0.0f, 1.0f);
+            float chromaKeep = smoothstep(0.0005f, 0.008f, gLum);
+            float3 scaled = gLin * ((gLum + lift) / max(gLum, 1e-4f));
+            gLin = mix(gLin + float3(lift), scaled, chromaKeep);
+            graded = clamp(stillv3_linearToSrgb(gLin), float3(0.0f), float3(1.0f));
         }
     }
 
@@ -1041,11 +1084,23 @@ kernel void stillv3_composite(
         c = clamp(c + delta * u_detail * 1.45f * (1.0f - 0.72f * skinA), float3(0.0f), float3(1.0f));
     }
 
-    // 5. Edge-preserving subject skin finish
-    if (u_skinFinish > 0.001f && skinW > 0.001f) {
+    // 5. Edge-preserving subject skin finish + frequency-separated skin chroma denoise
+    float u_proToneStrength = U.u8.w;
+    if (skinW > 0.001f && (u_skinFinish > 0.001f || u_proToneStrength > 0.001f)) {
         float3 blurred = clamp(sampleGL(u_skinBlurTex, linearClamp, v_uv).rgb, float3(0.0f), float3(1.0f));
         float edgePreserve = 1.0f - clamp(length(c - blurred) * 6.0f, 0.0f, 1.0f);
-        c = mix(c, blurred, 0.5f * u_skinFinish * skinW * edgePreserve);
+        if (u_proToneStrength > 0.001f) {
+            // Preserve high-frequency luma pores while smoothing low-frequency high-ISO chroma blotches
+            float yC = dot(c, float3(0.2126f, 0.7152f, 0.0722f));
+            float yB = dot(blurred, float3(0.2126f, 0.7152f, 0.0722f));
+            float3 chromaC = c - float3(yC);
+            float3 chromaB = blurred - float3(yB);
+            float chromaW = clamp(0.42f * u_proToneStrength * skinW * edgePreserve, 0.0f, 0.45f);
+            c = clamp(float3(yC) + mix(chromaC, chromaB, chromaW), float3(0.0f), float3(1.0f));
+        }
+        if (u_skinFinish > 0.001f) {
+            c = mix(c, blurred, 0.5f * u_skinFinish * skinW * edgePreserve);
+        }
     }
 
     // 6. Dual-Scale Red-Layer Halation Pass

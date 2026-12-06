@@ -1664,6 +1664,10 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     guard let dev = metalDevice, let q = metalQueue else { return nil }
     return TrouvailleStillV3Pipeline(device: dev, commandQueue: q)
   }()
+  private lazy var rawFusionPipeline: TrouvailleRawFusionPipeline? = {
+    guard let dev = metalDevice, let q = metalQueue else { return nil }
+    return TrouvailleRawFusionPipeline(device: dev, commandQueue: q)
+  }()
 
   // Native Metal preview state (protected by previewLock)
   private var nativePreviewView: MetalPreviewView?
@@ -1713,6 +1717,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var usingPhysicalPrimeLens = false
   private var isFrontCamera = false
   private var wantsRawCapture = false
+  private var latestIsHighDRScene = false
   private var rawPixelFormat: OSType?
   private var baseWideZoomFactor: CGFloat = 1.0
   private var uiZoomFactor: CGFloat = 1.0
@@ -1823,6 +1828,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     var lockedFlashExposure: Bool = false
     var isProcessing: Bool = false
     var isFinished: Bool = false
+    var expectedFrameCount: Int = 1
+    var bracketOffsets: [Float] = [0.0]
+    var collectedRawFrames: [(data: Data, evOffset: Float, metadata: [String: Any], flashFired: Bool)] = []
 
     init(
       captureId: String,
@@ -3326,18 +3334,60 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     priorFlashWhiteBalanceMode = nil
   }
 
+  private static func selectFusionBracketOffsets(isHighDR: Bool, maxBracketCount: Int) -> [Float] {
+    let count = min(4, maxBracketCount)
+    guard count >= 3 else { return [] }
+    if isHighDR {
+      return Array([-1.5, 0.0, 0.0, 0.0].prefix(count))
+    }
+    return [Float](repeating: 0.0, count: count)
+  }
+
   private func fireNativePhotoOutput(capture: InFlightCapture, photoOutput: AVCapturePhotoOutput, flashMode: String) {
+    let desired: AVCaptureDevice.FlashMode = flashMode == "on" ? .on : flashMode == "auto" ? .auto : .off
     let settings: AVCapturePhotoSettings
     let isRaw: Bool
     var isBayerRaw = false
+    var isBracketedFusion = false
     if wantsRawCapture,
        let fmt = rawPixelFormat,
        photoOutput.availableRawPhotoPixelFormatTypes.contains(fmt) {
-      settings = AVCapturePhotoSettings(rawPixelFormatType: fmt)
       isRaw = true
       isBayerRaw = AVCapturePhotoOutput.isBayerRAWPixelFormat(fmt)
-      if AVCapturePhotoOutput.isAppleProRAWPixelFormat(fmt) {
-        settings.photoQualityPrioritization = .quality
+      if isBayerRaw,
+         captureProfile == "superraw",
+         desired == .off,
+         photoOutput.maxBracketedCapturePhotoCount >= 3 {
+        cameraStateLock.lock()
+        let highDR = latestIsHighDRScene
+        cameraStateLock.unlock()
+        let rawOffsets = Self.selectFusionBracketOffsets(
+          isHighDR: highDR,
+          maxBracketCount: photoOutput.maxBracketedCapturePhotoCount
+        )
+        let minBias = currentDevice?.minExposureTargetBias ?? -2.0
+        let maxBias = currentDevice?.maxExposureTargetBias ?? 2.0
+        let clampedOffsets = rawOffsets.map { max(minBias, min(maxBias, $0)) }
+        let bracketSettings: [AVCaptureBracketedStillImageSettings] = clampedOffsets.map { ev in
+          AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: ev)
+        }
+        let bSettings = AVCapturePhotoBracketSettings(
+          rawPixelFormatType: fmt,
+          processedFormat: nil,
+          bracketedSettings: bracketSettings
+        )
+        if photoOutput.isLensStabilizationDuringBracketedCaptureSupported {
+          bSettings.isLensStabilizationEnabled = true
+        }
+        settings = bSettings
+        isBracketedFusion = true
+        capture.expectedFrameCount = clampedOffsets.count
+        capture.bracketOffsets = clampedOffsets
+      } else {
+        settings = AVCapturePhotoSettings(rawPixelFormatType: fmt)
+        if AVCapturePhotoOutput.isAppleProRAWPixelFormat(fmt) {
+          settings.photoQualityPrioritization = .quality
+        }
       }
     } else {
       if photoOutput.availablePhotoCodecTypes.contains(.hevc) {
@@ -3381,32 +3431,33 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       }
     }
 
-    let desired: AVCaptureDevice.FlashMode = flashMode == "on" ? .on : flashMode == "auto" ? .auto : .off
-    let willFireFlash = !isRaw && ((desired == .on) || (desired == .auto && photoOutput.isFlashScene))
-    if !isRaw {
-      // Balanced prioritization on flash keeps Photonic Engine & Smart HDR while cutting slow-sync lag ~45%.
-      settings.photoQualityPrioritization = willFireFlash ? .balanced : .quality
-    }
-    if photoOutput.supportedFlashModes.contains(desired) {
-      settings.flashMode = desired
-    } else if photoOutput.supportedFlashModes.contains(.off) {
-      settings.flashMode = .off
-    }
-    if #available(iOS 18.0, *) {
-      if capture.flashStyle == "true-color",
-         !isRaw,
-         willFireFlash,
-         settings.flashMode != .off,
-         photoOutput.isConstantColorSupported {
-        settings.isConstantColorEnabled = true
-        settings.isConstantColorFallbackPhotoDeliveryEnabled = false
-        settings.photoQualityPrioritization = .quality
-        capture.usedConstantColor = true
+    if !isBracketedFusion {
+      let willFireFlash = !isRaw && ((desired == .on) || (desired == .auto && photoOutput.isFlashScene))
+      if !isRaw {
+        // Balanced prioritization on flash keeps Photonic Engine & Smart HDR while cutting slow-sync lag ~45%.
+        settings.photoQualityPrioritization = willFireFlash ? .balanced : .quality
       }
-    }
-    if photoOutput.isAutoRedEyeReductionSupported {
-      // Disable extra red-eye pre-flash burst (+300-500ms lag & eye-blink reflex), matching modern Camera.app.
-      settings.isAutoRedEyeReductionEnabled = false
+      if photoOutput.supportedFlashModes.contains(desired) {
+        settings.flashMode = desired
+      } else if photoOutput.supportedFlashModes.contains(.off) {
+        settings.flashMode = .off
+      }
+      if #available(iOS 18.0, *) {
+        if capture.flashStyle == "true-color",
+           !isRaw,
+           willFireFlash,
+           settings.flashMode != .off,
+           photoOutput.isConstantColorSupported {
+          settings.isConstantColorEnabled = true
+          settings.isConstantColorFallbackPhotoDeliveryEnabled = false
+          settings.photoQualityPrioritization = .quality
+          capture.usedConstantColor = true
+        }
+      }
+      if photoOutput.isAutoRedEyeReductionSupported {
+        // Disable extra red-eye pre-flash burst (+300-500ms lag & eye-blink reflex), matching modern Camera.app.
+        settings.isAutoRedEyeReductionEnabled = false
+      }
     }
     if let conn = photoOutput.connection(with: .video) {
       if #available(iOS 17.0, *) {
@@ -4085,6 +4136,10 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           scale: smartLightScale,
           manualExposureBias: curEvBias
         )
+        let isHighDR = (smartLightUniform.z < -0.22) || (smartLightUniform.y > 0.35 && smartLightUniform.z < -0.10)
+        cameraStateLock.lock()
+        latestIsHighDRScene = isHighDR
+        cameraStateLock.unlock()
         // Live viewfinder clarity parity driven by per-stock organicClarity (stays 0.0 on Original).
         smartLightUniform.w = (lutTex != nil) ? Float(organicClarity) : 0.0
 
@@ -4291,6 +4346,40 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
             let capture = self.inFlightCapturesByUniqueID[photo.resolvedSettings.uniqueID],
             !capture.isProcessing,
             !capture.isFinished else { return }
+
+      let flashFired = capture.screenFlashFired || photo.resolvedSettings.isFlashEnabled
+      let frontCam = self.isFrontCamera
+      let wasRaw = capture.wasRawCapture || photo.isRawPhoto
+      let photoMetadata = photo.metadata
+      let fallbackFocal35 = self.currentDevice.map { self.computeFocalLength35mm(for: $0, uiZoom: Double(self.uiZoomFactor)) }
+
+      if capture.expectedFrameCount > 1 {
+        if error == nil, let frameData = photo.fileDataRepresentation() {
+          let evOffset: Float
+          if let ae = photo.bracketSettings as? AVCaptureAutoExposureBracketedStillImageSettings {
+            evOffset = ae.exposureTargetBias
+          } else {
+            let idx = min(capture.collectedRawFrames.count, max(0, capture.bracketOffsets.count - 1))
+            evOffset = capture.bracketOffsets.isEmpty ? 0.0 : capture.bracketOffsets[idx]
+          }
+          capture.collectedRawFrames.append((
+            data: frameData,
+            evOffset: evOffset,
+            metadata: photoMetadata,
+            flashFired: flashFired
+          ))
+        }
+        if capture.collectedRawFrames.count >= capture.expectedFrameCount {
+          capture.isProcessing = true
+          if capture.screenFlashFired {
+            DispatchQueue.main.async { self.dismissRetinaFlashOverlay() }
+          }
+          self.releaseFlashExposureLock(for: capture)
+          self.finalizeMultiFrameRawCapture(capture: capture, frontCam: frontCam, fallbackFocal35: fallbackFocal35)
+        }
+        return
+      }
+
       capture.isProcessing = true
 
       if capture.screenFlashFired {
@@ -4299,12 +4388,6 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         }
       }
       self.releaseFlashExposureLock(for: capture)
-
-      let flashFired = capture.screenFlashFired || photo.resolvedSettings.isFlashEnabled
-      let frontCam = self.isFrontCamera
-      let wasRaw = capture.wasRawCapture || photo.isRawPhoto
-      let photoMetadata = photo.metadata
-      let fallbackFocal35 = self.currentDevice.map { self.computeFocalLength35mm(for: $0, uiZoom: Double(self.uiZoomFactor)) }
 
       if let error {
         self.failCapture(capture, reason: error.localizedDescription)
@@ -4315,7 +4398,126 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         return
       }
 
-      self.processingQueue.async { [weak self] in
+      self.processCapturedPhoto(
+        capture: capture,
+        rawData: rawData,
+        photoMetadata: photoMetadata,
+        wasRaw: wasRaw,
+        flashFired: flashFired,
+        frontCam: frontCam,
+        fallbackFocal35: fallbackFocal35,
+        preFusedSdr: nil,
+        preFusedGainMap: nil
+      )
+    }
+  }
+
+  func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
+    sessionQueue.async { [weak self] in
+      guard let self,
+            let capture = self.inFlightCapturesByUniqueID[resolvedSettings.uniqueID],
+            !capture.isProcessing,
+            !capture.isFinished else { return }
+
+      if capture.expectedFrameCount > 1 {
+        capture.isProcessing = true
+        if capture.screenFlashFired {
+          DispatchQueue.main.async { self.dismissRetinaFlashOverlay() }
+        }
+        self.releaseFlashExposureLock(for: capture)
+        if !capture.collectedRawFrames.isEmpty {
+          let frontCam = self.isFrontCamera
+          let fallbackFocal35 = self.currentDevice.map { self.computeFocalLength35mm(for: $0, uiZoom: Double(self.uiZoomFactor)) }
+          self.finalizeMultiFrameRawCapture(capture: capture, frontCam: frontCam, fallbackFocal35: fallbackFocal35)
+        } else {
+          self.failCapture(capture, reason: error?.localizedDescription ?? "RAW burst capture returned no frames.")
+        }
+      } else if let error {
+        self.failCapture(capture, reason: error.localizedDescription)
+      }
+    }
+  }
+
+  private func finalizeMultiFrameRawCapture(
+    capture: InFlightCapture,
+    frontCam: Bool,
+    fallbackFocal35: Double?
+  ) {
+    let frames = capture.collectedRawFrames
+    capture.collectedRawFrames.removeAll()
+    guard !frames.isEmpty else {
+      failCapture(capture, reason: "RAW burst capture returned no frames.")
+      return
+    }
+    let fallbackRefIdx = frames.indices.min { abs(frames[$0].evOffset) < abs(frames[$1].evOffset) } ?? 0
+
+    processingQueue.async { [weak self] in
+      guard let self else { return }
+      let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
+        ?? CGColorSpace(name: CGColorSpace.sRGB)
+        ?? CGColorSpaceCreateDeviceRGB()
+
+      if frames.count >= 2,
+         let fusion = self.rawFusionPipeline,
+         let metalCI = self.metalCIContext {
+        let fusionInput = frames.map { (data: $0.data, evOffset: $0.evOffset) }
+        if let fused = fusion.fuseAndToneMap(
+          rawFrames: fusionInput,
+          applyGeometry: { img in
+            Self.applyCaptureGeometry(
+              to: img,
+              crop: capture.cropRect,
+              rotationDeg: capture.rotation,
+              mirror: capture.mirror
+            )
+          },
+          metalCIContext: metalCI,
+          p3Space: p3Space
+        ) {
+          let ref = frames[fused.referenceIndex]
+          self.processCapturedPhoto(
+            capture: capture,
+            rawData: ref.data,
+            photoMetadata: ref.metadata,
+            wasRaw: true,
+            flashFired: ref.flashFired,
+            frontCam: frontCam,
+            fallbackFocal35: fallbackFocal35,
+            preFusedSdr: fused.sdrImage,
+            preFusedGainMap: fused.gainMap
+          )
+          return
+        }
+      }
+
+      // Seamless fallback to single-frame Bayer RAW on the 0 EV reference frame
+      let ref = frames[fallbackRefIdx]
+      self.processCapturedPhoto(
+        capture: capture,
+        rawData: ref.data,
+        photoMetadata: ref.metadata,
+        wasRaw: true,
+        flashFired: ref.flashFired,
+        frontCam: frontCam,
+        fallbackFocal35: fallbackFocal35,
+        preFusedSdr: nil,
+        preFusedGainMap: nil
+      )
+    }
+  }
+
+  private func processCapturedPhoto(
+    capture: InFlightCapture,
+    rawData: Data,
+    photoMetadata: [String: Any],
+    wasRaw: Bool,
+    flashFired: Bool,
+    frontCam: Bool,
+    fallbackFocal35: Double?,
+    preFusedSdr: CIImage?,
+    preFusedGainMap: CIImage?
+  ) {
+    self.processingQueue.async { [weak self] in
         guard let self else { return }
         let p3Space = CGColorSpace(name: CGColorSpace.displayP3)
           ?? CGColorSpace(name: CGColorSpace.sRGB)
@@ -4326,7 +4528,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           guard let c = capture.cropRect, c.width > 0.001, c.height > 0.001 else { return true }
           return c.width >= 0.985 && c.height >= 0.985
         }()
-        let canUseUntouchedFastPath = !wasRaw && !capture.mirror && capture.rotation == 0 && isFullSensorCrop
+        let canUseUntouchedFastPath = !wasRaw && preFusedSdr == nil && !capture.mirror && capture.rotation == 0 && isFullSensorCrop
 
         var masterData: Data?
         var actualFormat = "heic"
@@ -4377,48 +4579,85 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
             }
           }
         } else {
-          // Full-Res Gain-Map-Preserving Cropped / Mirrored / Rotated / RAW Master (ZERO maxEdge downscale!).
-          let decodedImg: CIImage?
-          if wasRaw {
-            if let rawFilter = CIRAWFilter(imageData: rawData, identifierHint: "com.adobe.raw-image") {
-              // Soft organic RAW decode for film-grade latitude without ISP oversharpening halos.
-              rawFilter.boostAmount = 0.25
-              rawFilter.sharpnessAmount = 0.15
-              rawFilter.luminanceNoiseReductionAmount = 0.12
-              rawFilter.colorNoiseReductionAmount = 0.55
-              rawFilter.isLensCorrectionEnabled = true
-              rawFilter.extendedDynamicRangeAmount = 0.0
-              if rawFilter.isLocalToneMapSupported {
-                rawFilter.localToneMapAmount = 0.25
+          // Full-Res Gain-Map-Preserving Cropped / Mirrored / Rotated / RAW / Multi-Frame Fused Master (ZERO maxEdge downscale!).
+          var baseImg: CIImage
+          var transformedGainMap: CIImage?
+          if let fusedSdr = preFusedSdr {
+            baseImg = fusedSdr
+            transformedGainMap = preFusedGainMap
+          } else {
+            let decodedImg: CIImage?
+            if wasRaw {
+              if let rawFilter = CIRAWFilter(imageData: rawData, identifierHint: "com.adobe.raw-image") {
+                // Soft organic RAW decode for film-grade latitude without ISP oversharpening halos.
+                rawFilter.boostAmount = 0.25
+                rawFilter.sharpnessAmount = 0.15
+                rawFilter.luminanceNoiseReductionAmount = 0.14
+                rawFilter.colorNoiseReductionAmount = 0.58
+                rawFilter.isLensCorrectionEnabled = true
+                rawFilter.extendedDynamicRangeAmount = 0.0
+                if rawFilter.isLocalToneMapSupported {
+                  rawFilter.localToneMapAmount = 0.25
+                }
+                decodedImg = rawFilter.outputImage
+              } else {
+                decodedImg = CIImage(data: rawData, options: [.applyOrientationProperty: true])
               }
-              decodedImg = rawFilter.outputImage
             } else {
               decodedImg = CIImage(data: rawData, options: [.applyOrientationProperty: true])
             }
-          } else {
-            decodedImg = CIImage(data: rawData, options: [.applyOrientationProperty: true])
-          }
-          guard let baseDecoded = decodedImg else {
-            self.sessionQueue.async { self.failCapture(capture, reason: "Couldn’t decode captured photo.") }
-            return
-          }
+            guard let baseDecoded = decodedImg else {
+              self.sessionQueue.async { self.failCapture(capture, reason: "Couldn’t decode captured photo.") }
+              return
+            }
 
-          var baseImg = Self.applyCaptureGeometry(
-            to: baseDecoded,
-            crop: capture.cropRect,
-            rotationDeg: capture.rotation,
-            mirror: capture.mirror
-          )
+            baseImg = Self.applyCaptureGeometry(
+              to: baseDecoded,
+              crop: capture.cropRect,
+              rotationDeg: capture.rotation,
+              mirror: capture.mirror
+            )
 
-          var transformedGainMap: CIImage?
-          if !wasRaw, #available(iOS 17.0, *) {
-            if let rawGainMap = CIImage(data: rawData, options: [.applyOrientationProperty: true, .auxiliaryHDRGainMap: true]) {
-              transformedGainMap = Self.applyCaptureGeometry(
-                to: rawGainMap,
-                crop: capture.cropRect,
-                rotationDeg: capture.rotation,
-                mirror: capture.mirror
-              )
+            if #available(iOS 17.0, *) {
+              if let rawGainMap = Self.loadBestGainMap(fromData: rawData) {
+                transformedGainMap = Self.applyCaptureGeometry(
+                  to: rawGainMap,
+                  crop: capture.cropRect,
+                  rotationDeg: capture.rotation,
+                  mirror: capture.mirror
+                )
+              } else if wasRaw,
+                        let fusion = self.rawFusionPipeline,
+                        let metalCI = self.metalCIContext {
+                // Synthesize authentic quarter-res HDR Gain Map from single-frame linear RAW headroom
+                transformedGainMap = autoreleasepool {
+                  guard let hdrFilter = CIRAWFilter(imageData: rawData, identifierHint: "com.adobe.raw-image") else {
+                    return nil
+                  }
+                  hdrFilter.boostAmount = 0.0
+                  hdrFilter.sharpnessAmount = 0.0
+                  hdrFilter.luminanceNoiseReductionAmount = 0.0
+                  hdrFilter.colorNoiseReductionAmount = 0.45
+                  hdrFilter.isLensCorrectionEnabled = true
+                  hdrFilter.extendedDynamicRangeAmount = 1.0
+                  if hdrFilter.isLocalToneMapSupported {
+                    hdrFilter.localToneMapAmount = 0.0
+                  }
+                  guard let hdrOut = hdrFilter.outputImage else { return nil }
+                  let hdrGeo = Self.applyCaptureGeometry(
+                    to: hdrOut,
+                    crop: capture.cropRect,
+                    rotationDeg: capture.rotation,
+                    mirror: capture.mirror
+                  )
+                  return fusion.synthesizeGainMap(
+                    fromLinearHDR: hdrGeo,
+                    sdrImage: baseImg,
+                    metalCIContext: metalCI,
+                    p3Space: p3Space
+                  )
+                }
+              }
             }
           }
 
@@ -4442,7 +4681,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           baseImg = baseImg.settingProperties(mergedMeta)
 
           let targetFmt = capture.format == "jpeg" ? "jpeg" : "heic"
-          let encQuality = max(0.95, min(1.0, capture.quality))
+          let encQuality = Self.effectiveEncodingQuality(format: targetFmt, requested: capture.quality)
           if let encoded = self.encodeImageWithGainMap(
             image: baseImg,
             gainMap: transformedGainMap,
@@ -4589,7 +4828,6 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           }
           self.resolveCapture(capture, payload: payload)
         }
-      }
     }
   }
 
@@ -4630,8 +4868,78 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     if orient >= 5 && orient <= 8 {
       swap(&w, &h)
     }
-    let hasGainMap = (CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil)
+    var hasGainMap = (CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil)
+    if !hasGainMap, #available(iOS 18.0, *) {
+      hasGainMap = (CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kCGImageAuxiliaryDataTypeISOGainMap) != nil)
+    }
     return (w, h, format, ext, props, hasGainMap)
+  }
+
+  /// Caps 10-bit HEIC lossy quality to Apple's perceptual sweet spot (~0.88, ~2.3-2.8 MB on 12MP)
+  /// so invisible high-ISO shot noise doesn't bloat files to 6-7 MB while keeping JPEG untouched.
+  private static func effectiveEncodingQuality(format: String, requested: CGFloat) -> CGFloat {
+    let clamped = max(0.5, min(1.0, requested))
+    let reqFmt = (format == "jpg") ? "jpeg" : format.lowercased()
+    if reqFmt == "heic" {
+      if clamped >= 0.92 { return 0.88 }
+      return min(0.90, clamped)
+    }
+    return clamped
+  }
+
+  @available(iOS 17.0, *)
+  private static func loadBestGainMap(fromData data: Data) -> CIImage? {
+    if let hdr = CIImage(data: data, options: [.applyOrientationProperty: true, .auxiliaryHDRGainMap: true]) {
+      return hdr
+    }
+    if #available(iOS 18.0, *),
+       let src = CGImageSourceCreateWithData(data as CFData, nil) {
+      return extractIsoGainMap(from: src)
+    }
+    return nil
+  }
+
+  @available(iOS 17.0, *)
+  private static func loadBestGainMap(fromURL url: URL) -> CIImage? {
+    if let hdr = CIImage(contentsOf: url, options: [.applyOrientationProperty: true, .auxiliaryHDRGainMap: true]) {
+      return hdr
+    }
+    if #available(iOS 18.0, *),
+       let src = CGImageSourceCreateWithURL(url as CFURL, nil) {
+      return extractIsoGainMap(from: src)
+    }
+    return nil
+  }
+
+  @available(iOS 18.0, *)
+  private static func extractIsoGainMap(from src: CGImageSource) -> CIImage? {
+    guard let aux = CGImageSourceCopyAuxiliaryDataInfoAtIndex(src, 0, kCGImageAuxiliaryDataTypeISOGainMap) as? [String: Any],
+          let bitmapData = aux[kCGImageAuxiliaryDataInfoData as String] as? Data,
+          let desc = aux[kCGImageAuxiliaryDataInfoDataDescription as String] as? [String: Any],
+          let w = (desc[kCGImagePropertyWidth as String] as? NSNumber)?.intValue,
+          let h = (desc[kCGImagePropertyHeight as String] as? NSNumber)?.intValue,
+          let bpr = (desc[kCGImagePropertyBytesPerRow as String] as? NSNumber)?.intValue,
+          w > 0, h > 0, bpr >= w, bitmapData.count >= bpr * h else {
+      return nil
+    }
+    let format: CIFormat = (bpr >= w * 4) ? .RGBA8 : .L8
+    let cs = (format == .RGBA8) ? (CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()) : CGColorSpaceCreateDeviceGray()
+    var img = CIImage(
+      bitmapData: bitmapData,
+      bytesPerRow: bpr,
+      size: CGSize(width: w, height: h),
+      format: format,
+      colorSpace: cs
+    )
+    if let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] {
+      let orient = (props[kCGImagePropertyOrientation as String] as? NSNumber)?.intValue
+        ?? ((props[kCGImagePropertyTIFFDictionary as String] as? [String: Any])?[kCGImagePropertyTIFFOrientation as String] as? NSNumber)?.intValue
+        ?? 1
+      if orient != 1 {
+        img = img.oriented(forExifOrientation: Int32(orient))
+      }
+    }
+    return img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
   }
 
   private static func applyCaptureGeometry(
@@ -4708,8 +5016,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     quality: CGFloat,
     colorSpace: CGColorSpace
   ) -> (data: Data, format: String, ext: String, uti: String, preservedGainMap: Bool)? {
-    let clampedQ = max(0.5, min(1.0, quality))
     let reqFmt = (format == "jpg") ? "jpeg" : format
+    let clampedQ = Self.effectiveEncodingQuality(format: reqFmt, requested: quality)
 
     if reqFmt == "png" {
       if let pngData = ciContext.pngRepresentation(of: image, format: .RGBA8, colorSpace: colorSpace, options: [:]),
@@ -5066,8 +5374,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
             resolvedFormat = "png"
           }
         } else if requestedFormat == "heic" {
+          let heicQ = Self.effectiveEncodingQuality(format: "heic", requested: quality)
           let opts: [CIImageRepresentationOption: Any] = [
-            CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): quality
+            CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): heicQ
           ]
           if let heif10 = try? self.ciContext.heif10Representation(of: tagged, colorSpace: p3Space, options: opts),
              !heif10.isEmpty {
@@ -5855,7 +6164,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         }
         decodedBase = masterDecoded
         if #available(iOS 17.0, *), gainMapScale > 0.001 {
-          gainMap = CIImage(contentsOf: masterURL, options: [.applyOrientationProperty: true, .auxiliaryHDRGainMap: true])
+          gainMap = Self.loadBestGainMap(fromURL: masterURL)
         }
       }
       var maskImg: CIImage?
@@ -5922,6 +6231,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           || trouvailleJsDouble(f, "lensMode", default: 0) > 0.5
           || trouvailleJsDouble(f, "smartLocalContrast", default: 0) > 0.001
           || trouvailleJsDouble(f, "clarity", default: 0) > 0.001
+          || trouvailleJsDouble(f, "opticalToe", default: 0) > 0.001
+          || trouvailleJsDouble(f, "proToneStrength", default: 0) > 0.001
       }()
       let needsFilmPipeline = !isOriginalPassThrough
         && (hasLut || hasFinishEffects || halation > 0.005 || bloom > 0.005 || grain > 0.005 || vignette > 0.001 || smartLight || sharpenDetail > 0.001)
@@ -6054,8 +6365,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
                 u8: SIMD4<Float>(
                   Float(trouvailleJsDouble(finish, "smartLocalContrast", default: 0.0)),
                   Float(trouvailleJsDouble(finish, "clarity", default: 0.0)),
-                  0.0,
-                  0.0
+                  Float(trouvailleJsDouble(finish, "opticalToe", default: 0.0)),
+                  Float(trouvailleJsDouble(finish, "proToneStrength", default: 0.0))
                 ),
                 u9: .zero
               )
@@ -6190,7 +6501,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       )
       outputImg = outputImg.settingProperties(mergedMeta)
 
-      let effectiveQuality: CGFloat = isOriginalPassThrough ? max(0.95, quality) : quality
+      let effectiveQuality: CGFloat = Self.effectiveEncodingQuality(format: requestedFormat, requested: quality)
       // Keep Metal output texture alive until CoreImage finishes reading and encoding pixels.
       let encoded = withExtendedLifetime(retainedMetalTex) {
         self.encodeImageWithGainMap(

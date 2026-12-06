@@ -1964,7 +1964,7 @@ export function CaptureScreen({
           const res = await TrouvailleCamera.capturePhoto({
             flashMode: flashAvailable ? flashMode : "off",
             maxEdge: 0,
-            quality: highResExport ? 0.96 : 0.95,
+            quality: highResExport ? 0.89 : 0.86,
             crop: normalizedCrop,
             mirror: mirrorCapture,
             highResExport,
@@ -2840,55 +2840,89 @@ export function CaptureScreen({
               </button>
             </div>
           ) : (
-            <div className="capture-header-actions liquid-glass">
-              <button
-                type="button"
-                className="capture-flash-trigger"
-                aria-label={`Flash: ${flashMode}`}
-                aria-pressed={flashArmed}
-                title={flashAvailable ? `Flash: ${flashMode}` : "Flash unavailable on this camera"}
-                disabled={controlsDisabled || !flashAvailable}
-                onClick={() => {
-                  const order: FlashMode[] = ["off", "auto", "on"];
-                  setFlashMode(order[(order.indexOf(flashMode) + 1) % order.length]);
-                  void triggerSelectionHaptic();
-                }}
-              >
-                {flashArmed ? (
-                  <>
-                    <Zap size={16} strokeWidth={1.8} aria-hidden="true" />
-                    {flashMode === "auto" && (
-                      <span className="capture-flash-auto-badge" aria-hidden="true">A</span>
-                    )}
-                  </>
-                ) : (
-                  <ZapOff size={16} strokeWidth={1.8} aria-hidden="true" />
-                )}
-              </button>
-              <button
-                type="button"
-                className={recipe.dateStamp ? "is-amber" : undefined}
-                aria-label="Date stamp"
-                aria-expanded={stampSheetOpen}
-                disabled={controlsDisabled}
-                onClick={() => {
-                  closeZoomDial();
-                  setStampSheetOpen(true);
-                  void triggerSelectionHaptic();
-                }}
-              >
-                <CalendarDays size={16} strokeWidth={1.8} aria-hidden="true" />
-              </button>
-              <button
-                ref={(element) => focusTrigger("settings", element)}
-                type="button"
-                aria-label="Camera settings"
-                aria-expanded={panel === "settings"}
-                disabled={controlsDisabled}
-                onClick={() => { closeZoomDial(); setPanel("settings"); }}
-              >
-                <SlidersHorizontal size={16} strokeWidth={1.8} aria-hidden="true" />
-              </button>
+            <div className="capture-header-right">
+              {usingNative && facing === "environment" && rearRawAvailable && (
+                <button
+                  type="button"
+                  className={`capture-profile-pill liquid-glass${captureProfile !== "natural" ? " is-active" : ""}`}
+                  aria-pressed={captureProfile !== "natural"}
+                  aria-label={
+                    captureProfile !== "natural"
+                      ? "Switch to Natural capture"
+                      : rearProRawAvailable
+                        ? "Switch to ProRAW capture"
+                        : "Switch to Fusion RAW capture"
+                  }
+                  disabled={controlsDisabled}
+                  onClick={() => {
+                    const rawMode: CaptureProfileMode = rearProRawAvailable ? "proraw" : "superraw";
+                    const nextMode: CaptureProfileMode = captureProfile === "natural" ? rawMode : "natural";
+                    setCaptureProfile(nextMode);
+                    void triggerSelectionHaptic();
+                    setCameraNotice(
+                      nextMode === "natural"
+                        ? "Natural · Instant capture"
+                        : rearProRawAvailable
+                          ? "ProRAW · 12-bit linear capture"
+                          : "Fusion RAW · 4-frame optical merge",
+                    );
+                    window.clearTimeout(cameraNoticeTimer.current);
+                    cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 1800);
+                  }}
+                >
+                  {rearProRawAvailable ? "ProRAW" : "FUSION"}
+                </button>
+              )}
+              <div className="capture-header-actions liquid-glass">
+                <button
+                  type="button"
+                  className="capture-flash-trigger"
+                  aria-label={`Flash: ${flashMode}`}
+                  aria-pressed={flashArmed}
+                  title={flashAvailable ? `Flash: ${flashMode}` : "Flash unavailable on this camera"}
+                  disabled={controlsDisabled || !flashAvailable}
+                  onClick={() => {
+                    const order: FlashMode[] = ["off", "auto", "on"];
+                    setFlashMode(order[(order.indexOf(flashMode) + 1) % order.length]);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  {flashArmed ? (
+                    <>
+                      <Zap size={16} strokeWidth={1.8} aria-hidden="true" />
+                      {flashMode === "auto" && (
+                        <span className="capture-flash-auto-badge" aria-hidden="true">A</span>
+                      )}
+                    </>
+                  ) : (
+                    <ZapOff size={16} strokeWidth={1.8} aria-hidden="true" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className={recipe.dateStamp ? "is-amber" : undefined}
+                  aria-label="Date stamp"
+                  aria-expanded={stampSheetOpen}
+                  disabled={controlsDisabled}
+                  onClick={() => {
+                    closeZoomDial();
+                    setStampSheetOpen(true);
+                    void triggerSelectionHaptic();
+                  }}
+                >
+                  <CalendarDays size={16} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+                <button
+                  ref={(element) => focusTrigger("settings", element)}
+                  type="button"
+                  aria-label="Camera settings"
+                  aria-expanded={panel === "settings"}
+                  disabled={controlsDisabled}
+                  onClick={() => { closeZoomDial(); setPanel("settings"); }}
+                >
+                  <SlidersHorizontal size={16} strokeWidth={1.8} aria-hidden="true" />
+                </button>
+              </div>
             </div>
           )}
           {camera === "starting" && (

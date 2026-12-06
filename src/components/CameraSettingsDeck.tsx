@@ -1270,7 +1270,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                               ? "Rear photo only"
                               : proRawSupported
                                 ? "ProRAW · Rear photo"
-                                : "Bayer RAW · Rear photo"
+                                : "Fusion RAW · 4-frame merge"
                             : "Fast HEIC · Full HDR"}
                         </span>
                       </span>
@@ -1301,7 +1301,7 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                           }
                         }}
                       >
-                        RAW
+                        {proRawSupported ? "ProRAW" : "Fusion"}
                       </button>
                     </div>
                   </div>

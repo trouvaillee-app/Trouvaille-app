@@ -247,7 +247,7 @@ describe("CameraSettingsDeck", () => {
       onChangeCaptureProfile: bayerCb,
     });
     clickButton(bayerHost, "Prefs");
-    expect(bayerHost.textContent).toContain("Bayer RAW · Rear photo");
+    expect(bayerHost.textContent).toContain("Fusion RAW · 4-frame merge");
     clickButton(bayerHost, "Capture Natural");
     expect(bayerCb).toHaveBeenCalledWith("natural");
 

@@ -667,6 +667,30 @@ html.native-preview-active .capture-preview {
   gap: 8px;
 }
 .capture-source { position: absolute; top: 49px; left: 50%; translate: -50% 0; white-space: nowrap; color: #f6f5f2; font-size: 11px; font-weight: 650; text-shadow: 0 1px 8px #000; }
+.capture-header-right { justify-self: end; display: flex; align-items: center; gap: 8px; }
+.capture-profile-pill {
+  height: 44px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: none;
+  outline: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 253, 247, 0.74);
+  white-space: nowrap;
+  transition: background-color 160ms ease, color 160ms ease, transform 120ms ease;
+}
+.capture-profile-pill:active { transform: scale(0.96); }
+.capture-profile-pill:disabled { opacity: 0.42; }
+.capture-profile-pill.is-active {
+  --glass-base: rgba(232, 184, 92, 0.28);
+  color: #ffe2a4;
+}
 .capture-header-actions { justify-self: end; display: flex; border-radius: 999px; }
 .capture-header-actions.capture-header-left { justify-self: start; }
 .capture-header-actions button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }

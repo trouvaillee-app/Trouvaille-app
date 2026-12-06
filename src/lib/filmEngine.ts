@@ -1648,6 +1648,8 @@ export interface V3FinishParams {
   lensStrength: number;
   smartLocalContrast: number;
   clarity: number;
+  opticalToe?: number;
+  proToneStrength?: number;
   wideColor: boolean;
   seed: number;
 }
@@ -1756,6 +1758,8 @@ export function computeV3FinishParams(
     (Math.abs(smartEvVal) > 0.0005 || smartShadowVal > 0.0005 || Math.abs(smartHighlightVal) > 0.0005);
   const smartLocalContrast = hasSmartTone ? (at?.localContrast ?? 0) * smartScale : 0;
   const clarity = clamp01((recipe.clarity ?? 0) / 100) * 0.6;
+  const opticalToe = linear ? (hasSmartTone ? 0.65 : 0.35) : 0.25;
+  const proToneStrength = linear ? 0.45 : 0.0;
 
   return {
     frameRect,
@@ -1782,6 +1786,8 @@ export function computeV3FinishParams(
     lensStrength: lensMode > 0 ? opticsAlpha : 0,
     smartLocalContrast,
     clarity,
+    opticalToe,
+    proToneStrength,
     wideColor: opts.wideColor ?? wideColorGamutEnabled,
     seed: opts.seed ?? recipe.opticsSeed ?? 73,
   };
@@ -2111,8 +2117,6 @@ export function bakeNativeExportPayload(
     !linear && !isCcdStock && grain > 0.005
       ? clamp01((0.78 - userSharpen * 0.7) * lookMix)
       : 0;
-  // Graded photos default to SDR Display P3 (gainMapScale = 0); opt-in HDR Film retains a 0.6 scaled Apple gain map.
-  const gainMapScale = options?.hdrFilm ? 0.6 : 0;
 
   const custom = recipe.customLutData ? decodeCustomLut(recipe.customLutData) : undefined;
   const floatLut = custom?.floatLut ?? (!linear ? getV3PrintLutFloat(recipe, stockSpec, V3_LUT_SIZE) : undefined);
@@ -2127,6 +2131,22 @@ export function bakeNativeExportPayload(
   const sSh = useSmartAuto ? (at?.smartShadow ?? 0) * smartScale : 0;
   const sHi = useSmartAuto ? (at?.smartHighlight ?? 0) : 0;
   const hasSmartAuto = useSmartAuto && (Math.abs(sEv) > 0.0005 || sSh > 0.0005 || Math.abs(sHi) > 0.0005);
+  const hasManualToneOrColorEdit =
+    Math.abs((recipe.light ?? 50) - 50) > 0.001 ||
+    Math.abs((recipe.color ?? 50) - 50) > 0.001 ||
+    (recipe.temp !== undefined && Math.abs(recipe.temp - 50) > 0.001) ||
+    (recipe.tint !== undefined && Math.abs(recipe.tint - 50) > 0.001) ||
+    (recipe.contrast !== undefined && Math.abs(recipe.contrast - 50) > 0.001) ||
+    (recipe.highlights !== undefined && Math.abs(recipe.highlights - 50) > 0.001) ||
+    (recipe.shadows !== undefined && Math.abs(recipe.shadows - 50) > 0.001) ||
+    (recipe.fade ?? 0) > 0.001 ||
+    hasCustomColorGrade(recipe);
+  // Preserve Apple/ISO HDR Gain Map on Original + SmartLight (0.85) or neutral Original (1.0);
+  // graded stocks & manual exposure edits stay SDR Display P3 (0) unless opt-in HDR Film (0.6).
+  const gainMapScale =
+    linear && !hasManualToneOrColorEdit
+      ? (hasSmartAuto ? 0.85 : 1.0)
+      : (options?.hdrFilm ? 0.6 : 0);
   const autoWbTemp = useSmartAuto && (recipe.temp ?? 50) === 50 ? (at?.wbTemp ?? 0) : 0;
   const autoWbTint = useSmartAuto && (recipe.tint ?? 50) === 50 ? (at?.wbTint ?? 0) : 0;
   const autoCon = useSmartAuto && (recipe.contrast ?? 50) === 50 ? (at?.autoContrast ?? 0) : 0;
