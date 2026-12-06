@@ -166,7 +166,7 @@ final class TrouvailleLivePhotoPipeline {
     var metaAdaptor: AVAssetWriterInputMetadataAdaptor?
     let spec: [String: Any] = [
       kCMMetadataFormatDescriptionMetadataSpecificationKey_Identifier as String: "mdta/com.apple.quicktime.still-image-time",
-      kCMMetadataFormatDescriptionMetadataSpecificationKey_DataType as String: kCMMetadataDataType_SInt8 as String,
+      kCMMetadataFormatDescriptionMetadataSpecificationKey_DataType as String: kCMMetadataBaseDataType_SInt8 as String,
     ]
     var metaDesc: CMMetadataFormatDescription?
     if CMMetadataFormatDescriptionCreateWithMetadataSpecifications(

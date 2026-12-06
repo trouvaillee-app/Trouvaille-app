@@ -2863,7 +2863,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       return
     }
 
-    let proceed = {
+    let proceed: () -> Void = { [weak self] in
+      guard let self else {
+        call.reject("CAMERA_UNAVAILABLE")
+        return
+      }
       self.sessionQueue.async { [weak self] in
         guard let self else {
           call.reject("CAMERA_UNAVAILABLE")
@@ -2919,12 +2923,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         mc.updateLook(lutTexture: lutTex, lutSize: lutSz, vignette: vig, wideColor: wide)
         mc.updateTonePad(tp)
 
-        mc.start(layout: layout, corner: corner, swapped: swapped) { result in
+        mc.start(layout: layout, corner: corner, swapped: swapped) { [weak self] result in
           switch result {
           case .success(let payload):
             call.resolve(payload)
           case .failure(let error):
-            self.sessionQueue.async { [weak self] in
+            self?.sessionQueue.async {
               self?.previewLock.lock()
               self?.isDualCameraActive = false
               self?.multiCamController = nil
@@ -6713,14 +6717,6 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let rawSh = rawObj.map { trouvailleJsDouble($0, "shadows", default: 0.0) } ?? 0.0
     let rawNoise = rawObj.map { trouvailleJsDouble($0, "noise", default: 0.0) } ?? 0.0
     let hasNonNeutralRaw = rawObj != nil && (abs(rawExp) > 0.001 || rawHi > 0.5 || rawSh > 0.5 || rawNoise > 0.5)
-    let livePhotoVideoUri = call.getString("livePhotoVideoUri")
-    let resolvedLiveVideoURL: URL? = {
-      guard let uri = livePhotoVideoUri,
-            !uri.isEmpty,
-            let url = trouvailleResolveLocalFileURL(uri),
-            FileManager.default.fileExists(atPath: url.path) else { return nil }
-      return url
-    }()
 
     processingQueue.async { [weak self] in
       guard let self else {
@@ -7319,14 +7315,6 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let rawSh = rawObj.map { trouvailleJsDouble($0, "shadows", default: 0.0) } ?? 0.0
     let rawNoise = rawObj.map { trouvailleJsDouble($0, "noise", default: 0.0) } ?? 0.0
     let hasNonNeutralRaw = rawObj != nil && (abs(rawExp) > 0.001 || rawHi > 0.5 || rawSh > 0.5 || rawNoise > 0.5)
-    let livePhotoVideoUri = call.getString("livePhotoVideoUri")
-    let resolvedLiveVideoURL: URL? = {
-      guard let uri = livePhotoVideoUri,
-            !uri.isEmpty,
-            let url = trouvailleResolveLocalFileURL(uri),
-            FileManager.default.fileExists(atPath: url.path) else { return nil }
-      return url
-    }()
 
     processingQueue.async { [weak self] in
       guard let self else {
