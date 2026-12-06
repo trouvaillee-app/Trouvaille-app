@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Aperture, ArrowUpRight, CalendarDays, ChevronDown, ImagePlus, Images, Layers, LayoutTemplate, Mic, MicOff, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, Upload, X, Zap, ZapOff } from "lucide-react";
+import { Aperture, ArrowUpRight, CalendarDays, ChevronDown, ImagePlus, Images, LayoutTemplate, Mic, MicOff, Plus, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, Upload, X, Zap, ZapOff } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
-import type { AutoTone, CameraFramePreset, CameraPreservedSettings, CaptureAspect, CaptureProfileMode, DateStampSettings, ExportFormat, FilmMoodId, FilmRollSession, FilmStockId, FilmStockSpec, FilmToneId, FinderStyle, FinishingWashRef, FlashMode, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, VideoMediaMeta, WhiteBalancePreset } from "@/types";
+import type { AutoTone, CameraFramePreset, CameraPreservedSettings, CaptureAspect, CaptureProfileMode, DateStampSettings, ExportFormat, FilmMoodId, FilmRollSession, FilmStockId, FilmStockSpec, FilmToneId, FinderStyle, FinishingWashRef, FlashMode, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, TonePadValues, VideoMediaMeta, WhiteBalancePreset } from "@/types";
 import { analyzeAutoTone, getSmartLightScale } from "@/lib/autoTone";
 import { enableContinuousAutofocus, getFocusModes, type FocusMode } from "@/lib/cameraAutofocus";
 import { recipeForBakedNativeClip, recordCameraClip } from "@/lib/cameraRecording";
@@ -16,9 +16,9 @@ import { ACTIVE_FINISHING_WASHES } from "@/lib/filmMoods";
 import { DEFAULT_OPTICS_INTENSITY, getOpticDefaultIntensity, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
 import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe, getRecipeLookName, selectOpticLayer, updateLookLayers, type CameraLook, type CameraLookLayer } from "@/lib/cameraLooks";
 import { drawFilmOptics, hasRenderableOptics, type OpticsFrame } from "@/lib/filmOpticsRenderer";
-import { bakeNativePreviewLook, DATE_STAMP_COLORS, formatFilmDateStamp, loadSubjectMaskImage, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
+import { bakeNativePreviewLook, DATE_STAMP_COLORS, DEFAULT_TONE_PAD, formatFilmDateStamp, hasNonNeutralTonePad, loadSubjectMaskImage, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
 import { triggerHaptic, triggerMechanicalDetent, triggerSelectionHaptic, triggerShutterHaptic } from "@/lib/haptics";
-import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setNativeCaptureProfile, setNativeExposureManual, setNativeFocusPeaking, setNativeManualFocus, setNativeMeteringMode, setNativeScopes, setNativeTorch, setNativeVideoEffects, setNativeWhiteBalanceKelvin, startNativeVideoRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
+import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setNativeCaptureProfile, setNativeExposureManual, setNativeFocusPeaking, setNativeManualFocus, setNativeMeteringMode, setNativeScopes, setNativeTonePad, setNativeTorch, setNativeVideoEffects, setNativeWhiteBalanceKelvin, startNativeVideoRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
 import { queueNativeCameraOperation } from "@/lib/nativeCameraSession";
 import { playDialTick, playFilmAdvance, playShutterSound } from "@/lib/soundEffects";
 import { useTranslation } from "@/lib/i18n";
@@ -32,6 +32,7 @@ import { DateStampSheet } from "./DateStampControls";
 import { FilmCanvas } from "./FilmCanvas";
 import { OpticPresetPicker } from "./OpticPresetPicker";
 import { GlassSheet } from "./GlassSheet";
+import { TonePadPopover } from "./TonePadPopover";
 import { ViewfinderLight } from "./ViewfinderLight";
 import { LiveTemplateOverlay } from "./LiveTemplateOverlay";
 import "./CaptureScreen.reform.css";
@@ -295,6 +296,10 @@ export function CaptureScreen({
   const [captureProfile, setCaptureProfile] = useState<CaptureProfileMode>(() => initialPrefs?.captureProfile ?? "natural");
   const [meteringMode, setMeteringMode] = useState<"matrix" | "highlight">(() => initialPrefs?.meteringMode ?? "matrix");
   const [captureDepthAperture, setCaptureDepthAperture] = useState<number>(() => initialPrefs?.captureDepthAperture ?? 16);
+  const [tonePad, setTonePad] = useState<TonePadValues>(() => initialPrefs?.tonePad ?? DEFAULT_TONE_PAD);
+  const [tonePadOpen, setTonePadOpen] = useState(false);
+  const [hudExpanded, setHudExpanded] = useState(false);
+  const tonePadActive = hasNonNeutralTonePad(tonePad);
   const [settingsInitialMode, setSettingsInitialMode] = useState<SettingsMode | undefined>(undefined);
   const [nativeSessionGen, setNativeSessionGen] = useState(0);
   const [photoResolution, setPhotoResolution] = useState<24 | 48>(() => initialPrefs?.photoResolution ?? 48);
@@ -380,8 +385,17 @@ export function CaptureScreen({
     prevActiveStockRef.current = activeRoll.stock;
     setStudioStock(activeRoll.stock);
     setPresetCategory(getFilmStock(activeRoll.stock).drawerTab ?? "film");
+    // Apple Photographic Styles discipline: reset 2D Tone Pad cleanly on Film Stock switch.
+    setTonePad(DEFAULT_TONE_PAD);
+    setTonePadOpen(false);
   }, [activeRoll.stock]);
   const dockOpen = panel === "film" || panel === "frame" || panel === "settings";
+  useEffect(() => {
+    if (dockOpen || stampSheetOpen) {
+      setHudExpanded(false);
+      setTonePadOpen(false);
+    }
+  }, [dockOpen, stampSheetOpen]);
   const [frameTools, setFrameTools] = useState(false);
   const [frameCategory, setFrameCategory] = useState<TemplateCategory>("all");
   const [pending, setPending] = useState<{ stock: FilmStockId; count: number; parked: number; savedLook?: SavedLookPreset }>();
@@ -441,6 +455,7 @@ export function CaptureScreen({
       ...(typeof contrastOverride === "number" ? { contrast: contrastOverride } : {}),
       ...(typeof vignetteOverride === "number" ? { vignette: vignetteOverride } : {}),
       ...(customLut ? { customLutData: customLut.data, customLutName: customLut.name } : {}),
+      ...(hasNonNeutralTonePad(tonePad) ? { tonePad } : {}),
       opticsSeed,
       engineVersion: lookVersion,
       dateStamp: effectiveDateStamp,
@@ -448,7 +463,7 @@ export function CaptureScreen({
       dateColor,
       datePosition,
     };
-  }, [stockId, usingNative, live, finishingWash, dateStamp, originalDateStampEnabled, dateStyle, dateColor, datePosition, opticsSeed, lookVersion, lightOffset, grainOverride, fadeOverride, halationOverride, bloomOverride, tempOverride, tintOverride, contrastOverride, vignetteOverride, customLut]);
+  }, [stockId, usingNative, live, finishingWash, dateStamp, originalDateStampEnabled, dateStyle, dateColor, datePosition, opticsSeed, lookVersion, lightOffset, grainOverride, fadeOverride, halationOverride, bloomOverride, tempOverride, tintOverride, contrastOverride, vignetteOverride, customLut, tonePad]);
   const recipe = useMemo(() => buildRecipe(looks, opticsIntensity), [buildRecipe, looks, opticsIntensity]);
   const hasActiveOptics = hasRenderableOptics(recipe.optics);
   const previewOptic = (id?: FilmOpticId) => buildRecipe(
@@ -577,12 +592,13 @@ export function CaptureScreen({
       flashStyle,
       meteringMode,
       captureDepthAperture: captureDepthAperture < 15.8 ? captureDepthAperture : undefined,
+      tonePad: hasNonNeutralTonePad(tonePad) ? tonePad : undefined,
     };
     const serialized = JSON.stringify(nextPrefs);
     if (serialized === lastSavedPrefsJson.current) return;
     lastSavedPrefsJson.current = serialized;
     onChangeSavedCameraPrefs(nextPrefs);
-  }, [preserveCameraSettings, ratio, guide, levelEnabled, showFocalTag, delay, wbPreset, tempOverride, tintOverride, doubleExposure, captureProfile, autoMotion180, focusPeaking, flashMode, photoResolution, flashStyle, meteringMode, captureDepthAperture, onChangeSavedCameraPrefs]);
+  }, [preserveCameraSettings, ratio, guide, levelEnabled, showFocalTag, delay, wbPreset, tempOverride, tintOverride, doubleExposure, captureProfile, autoMotion180, focusPeaking, flashMode, photoResolution, flashStyle, meteringMode, captureDepthAperture, tonePad, onChangeSavedCameraPrefs]);
 
   useEffect(() => {
     if (!firstExposure) {
@@ -1337,7 +1353,7 @@ export function CaptureScreen({
     let cancelled = false;
     const timer = window.setTimeout(() => {
       if (cancelled) return;
-      const baked = bakeNativePreviewLook(recipe);
+      const baked = bakeNativePreviewLook(recipe, { includeTonePad: false });
       const linear = recipe.base === "original" && !recipe.mood && !recipe.tone && !recipe.customLutData;
       const activeStock = getFilmStock(recipe.stock);
       const opticStrength = Math.max(0, Math.min(1, (recipe.opticsIntensity ?? DEFAULT_OPTICS_INTENSITY) / 100));
@@ -1406,6 +1422,11 @@ export function CaptureScreen({
       ccdMode: recipe.stock === "ccd-200",
     }).catch(() => undefined);
   }, [usingNative, live, videoMode, nativePreviewActive, recipe.base, recipe.mood, recipe.tone, recipe.customLutData, recipe.stock, recipe.halation, recipe.bloom, recipe.grain, recipe.optics?.flare, recipe.optics?.lens, recipe.opticsIntensity, videoGateWeave, videoShutterFlicker, focusPeaking]);
+
+  useEffect(() => {
+    if (!nativePreviewActive) return;
+    void setNativeTonePad(tonePad).catch(() => undefined);
+  }, [nativePreviewActive, nativeSessionGen, tonePad]);
 
   useEffect(() => {
     const canvas = nativeOpticsRef.current;
@@ -1753,6 +1774,9 @@ export function CaptureScreen({
 
   const selectLook = (next: CameraLook, opts?: { keepIfSameStock?: boolean }) => {
     setLookVersion(3);
+    if ((next.kind === "original" && !isOriginalLook) || (next.kind === "stock" && isOriginalLook)) {
+      setTonePad(DEFAULT_TONE_PAD);
+    }
     if (next.kind === "original" || next.kind === "mood") {
       if (next.kind === "original") {
         setLightOffset(0);
@@ -1789,6 +1813,7 @@ export function CaptureScreen({
     setTintOverride(saved.recipe.tint);
     setContrastOverride(saved.recipe.contrast);
     setVignetteOverride(saved.recipe.vignette);
+    setTonePad(saved.recipe.tonePad ?? DEFAULT_TONE_PAD);
     if (saved.recipe.optics) setOpticsIntensity(saved.recipe.opticsIntensity ?? DEFAULT_OPTICS_INTENSITY);
     const { dateStyle, dateColor, datePosition } = saved.recipe;
     if (dateStyle || dateColor || datePosition) onChangeDateStamp({
@@ -1830,6 +1855,8 @@ export function CaptureScreen({
       setBloomOverride(undefined);
       setVignetteOverride(undefined);
       setContrastOverride(undefined);
+      setTonePad(DEFAULT_TONE_PAD);
+      setTonePadOpen(false);
     }
     selectLook({ kind: "stock" }, { keepIfSameStock: switchingStock });
   };
@@ -2689,8 +2716,15 @@ export function CaptureScreen({
       />
 
       <div ref={stageRef} className="capture-stage" onPointerDownCapture={(event) => {
-        if (zoomDialOpen && event.target instanceof Element && !event.target.closest(".capture-zoom-hud")) closeZoomDial();
-        if (fpsPopoverOpen && event.target instanceof Element && !event.target.closest(".capture-fps-anchor")) setFpsPopoverOpen(false);
+        const el = event.target instanceof Element ? event.target : null;
+        if (zoomDialOpen && el && !el.closest(".capture-zoom-hud")) closeZoomDial();
+        if (fpsPopoverOpen && el && !el.closest(".capture-fps-anchor")) setFpsPopoverOpen(false);
+        if (tonePadOpen && el && !el.closest(".capture-tonepad-popover") && !el.closest(".capture-tonepad-trigger")) {
+          setTonePadOpen(false);
+        }
+        if (hudExpanded && el && !el.closest(".capture-hud-capsule")) {
+          setHudExpanded(false);
+        }
       }}>
         <video ref={videoRef} playsInline muted aria-hidden="true"
           className={live ? "capture-photo opacity-0 pointer-events-none" : "hidden"}
@@ -2706,12 +2740,28 @@ export function CaptureScreen({
         />
         <div className="capture-frame-space" data-full={fullFrame || undefined}>
           <div className="capture-frame-wrap" style={{ "--frame-ratio": captureRatio } as CSSProperties}>
-            {!fullFrame && !preset && (showFocalTag || (usingNative && !videoMode && captureDepthAperture < 15.8)) && (
+            {!fullFrame && !preset && (showFocalTag || (usingNative && !videoMode && (captureDepthAperture < 15.8 || meteringMode === "highlight"))) && (
               <div className="capture-focal-row">
                 {showFocalTag && (
                   <span className="capture-focal-tag" aria-hidden="true">
                     {Math.round((lensFocalLength35mm ?? 26) * (lensFocalLength35mm ? residualZoom : effectiveZoom))}mm
                   </span>
+                )}
+                {usingNative && !videoMode && meteringMode === "highlight" && (
+                  <button
+                    type="button"
+                    className="capture-depth-badge capture-hl-badge"
+                    aria-label="Highlight-Safe Metering active, tap for Matrix"
+                    onClick={() => {
+                      setMeteringMode("matrix");
+                      setCameraNotice("Matrix Metering");
+                      window.clearTimeout(cameraNoticeTimer.current);
+                      cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 1600);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    HL
+                  </button>
                 )}
                 {usingNative && !videoMode && captureDepthAperture < 15.8 && (
                   <button
@@ -2808,6 +2858,13 @@ export function CaptureScreen({
                 <ViewfinderLight light={lightOffset} onLightChange={setLightOffset} onSelectPoint={focusCameraAt}
                   lockedPoint={lockedPoint} onToggleLock={canLockFocus ? toggleFocusLock : undefined}
                   zoom={effectiveZoom} onZoomChange={applyZoom} />
+              )}
+              {tonePadOpen && !videoMode && !panel && (
+                <TonePadPopover
+                  value={tonePad}
+                  onChange={setTonePad}
+                  onReset={() => setTonePad(DEFAULT_TONE_PAD)}
+                />
               )}
             </div>
             {videoMode && !panel && (recording || videoPhase === "finishing") && (
@@ -2957,51 +3014,68 @@ export function CaptureScreen({
             </div>
           ) : (
             <div className="capture-header-right">
-              {usingNative && facing === "environment" && rearRawAvailable && (
-                <button
-                  type="button"
-                  className={`capture-profile-pill liquid-glass${captureProfile !== "natural" ? " is-active" : ""}`}
-                  aria-pressed={captureProfile !== "natural"}
-                  aria-label={
-                    captureProfile !== "natural"
-                      ? "Switch to Natural capture"
-                      : rearProRawAvailable
-                        ? "Switch to ProRAW capture"
-                        : "Switch to Fusion RAW capture"
-                  }
-                  title={
-                    captureProfile !== "natural"
-                      ? rearProRawAvailable
-                        ? "ProRAW active · tap for Natural"
-                        : "Fusion RAW active · tap for Natural"
-                      : rearProRawAvailable
-                        ? "Enable ProRAW"
-                        : "Enable Fusion RAW"
-                  }
-                  disabled={controlsDisabled}
-                  onClick={() => {
-                    const rawMode: CaptureProfileMode = rearProRawAvailable ? "proraw" : "superraw";
-                    const nextMode: CaptureProfileMode = captureProfile === "natural" ? rawMode : "natural";
-                    setCaptureProfile(nextMode);
-                    void triggerSelectionHaptic();
-                    setCameraNotice(
-                      nextMode === "natural"
-                        ? "Natural · Instant capture"
-                        : rearProRawAvailable
-                          ? "ProRAW · 12-bit linear capture"
-                          : "Fusion RAW · 4-frame optical merge",
-                    );
-                    window.clearTimeout(cameraNoticeTimer.current);
-                    cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 1800);
-                  }}
+              <div
+                className={`capture-hud-capsule liquid-glass${hudExpanded ? " is-expanded" : ""}`}
+                role="toolbar"
+                aria-label="Camera quick controls"
+              >
+                <div
+                  className={`capture-hud-drawer capture-hud-drawer-pro${hudExpanded ? " is-open" : ""}`}
+                  aria-hidden={!hudExpanded}
                 >
-                  <Layers size={16} strokeWidth={1.85} aria-hidden="true" />
-                </button>
-              )}
-              <div className="capture-header-actions liquid-glass">
+                  {usingNative && (
+                    <button
+                      type="button"
+                      className={`capture-hud-btn capture-hud-text-btn${meteringMode === "highlight" ? " is-amber" : ""}`}
+                      aria-label="Highlight-Safe Metering"
+                      aria-pressed={meteringMode === "highlight"}
+                      title={meteringMode === "highlight" ? "HL Metering: On" : "HL Metering: Off"}
+                      disabled={controlsDisabled}
+                      tabIndex={hudExpanded ? 0 : -1}
+                      onClick={() => {
+                        const next = meteringMode === "highlight" ? "matrix" : "highlight";
+                        setMeteringMode(next);
+                        setCameraNotice(next === "highlight" ? "HL Metering · Highlights Protected" : "Matrix Metering");
+                        window.clearTimeout(cameraNoticeTimer.current);
+                        cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 1600);
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      HL
+                    </button>
+                  )}
+                  {usingNative && !doubleExposure && (
+                    <button
+                      type="button"
+                      className={`capture-hud-btn${captureDepthAperture < 15.8 ? " capture-hud-text-btn is-amber" : ""}`}
+                      aria-label="Optical Depth Aperture"
+                      aria-pressed={captureDepthAperture < 15.8}
+                      title={captureDepthAperture < 15.8 ? `Depth f/${captureDepthAperture.toFixed(1)}` : "Optical Depth Off"}
+                      disabled={controlsDisabled}
+                      tabIndex={hudExpanded ? 0 : -1}
+                      onClick={() => {
+                        const stops = [16, 2.8, 1.8, 1.4];
+                        const curIdx = stops.findIndex((s) => Math.abs(s - captureDepthAperture) < 0.25);
+                        const next = stops[(curIdx + 1) % stops.length];
+                        setCaptureDepthAperture(next);
+                        setCameraNotice(next < 15.8 ? `Optical Depth f/${next.toFixed(1)}` : "Optical Depth Off");
+                        window.clearTimeout(cameraNoticeTimer.current);
+                        cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 1600);
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      {captureDepthAperture < 15.8 ? (
+                        `f/${captureDepthAperture.toFixed(1)}`
+                      ) : (
+                        <Aperture size={15} strokeWidth={1.85} aria-hidden="true" />
+                      )}
+                    </button>
+                  )}
+                </div>
+
                 <button
                   type="button"
-                  className="capture-flash-trigger"
+                  className={`capture-hud-btn capture-flash-trigger${flashArmed ? " is-amber" : ""}`}
                   aria-label={`Flash: ${flashMode}`}
                   aria-pressed={flashArmed}
                   title={flashAvailable ? `Flash: ${flashMode}` : "Flash unavailable on this camera"}
@@ -3014,38 +3088,70 @@ export function CaptureScreen({
                 >
                   {flashArmed ? (
                     <>
-                      <Zap size={16} strokeWidth={1.8} aria-hidden="true" />
+                      <Zap size={15} strokeWidth={1.85} aria-hidden="true" />
                       {flashMode === "auto" && (
                         <span className="capture-flash-auto-badge" aria-hidden="true">A</span>
                       )}
                     </>
                   ) : (
-                    <ZapOff size={16} strokeWidth={1.8} aria-hidden="true" />
+                    <ZapOff size={15} strokeWidth={1.85} aria-hidden="true" />
                   )}
                 </button>
+
+                <div
+                  className={`capture-hud-drawer capture-hud-drawer-tools${hudExpanded ? " is-open" : ""}`}
+                  aria-hidden={!hudExpanded}
+                >
+                  <button
+                    type="button"
+                    className={`capture-hud-btn${recipe.dateStamp ? " is-amber" : ""}`}
+                    aria-label="Date stamp"
+                    aria-expanded={stampSheetOpen}
+                    disabled={controlsDisabled}
+                    tabIndex={hudExpanded ? 0 : -1}
+                    onClick={() => {
+                      closeZoomDial();
+                      setHudExpanded(false);
+                      setStampSheetOpen(true);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <CalendarDays size={15} strokeWidth={1.85} aria-hidden="true" />
+                  </button>
+                  <button
+                    ref={(element) => focusTrigger("settings", element)}
+                    type="button"
+                    className={`capture-hud-btn${panel === "settings" ? " is-amber" : ""}`}
+                    aria-label="Camera settings"
+                    aria-expanded={panel === "settings"}
+                    disabled={controlsDisabled}
+                    tabIndex={hudExpanded ? 0 : -1}
+                    onClick={() => {
+                      closeZoomDial();
+                      setHudExpanded(false);
+                      setSettingsInitialMode(undefined);
+                      setPanel("settings");
+                    }}
+                  >
+                    <SlidersHorizontal size={15} strokeWidth={1.85} aria-hidden="true" />
+                  </button>
+                </div>
+
                 <button
                   type="button"
-                  className={recipe.dateStamp ? "is-amber" : undefined}
-                  aria-label="Date stamp"
-                  aria-expanded={stampSheetOpen}
-                  disabled={controlsDisabled}
+                  className={`capture-hud-btn capture-hud-plus${hudExpanded ? " is-expanded" : ""}`}
+                  aria-label={hudExpanded ? "Collapse camera controls" : "Expand camera controls"}
+                  aria-expanded={hudExpanded}
+                  title={hudExpanded ? "Minimize controls" : "More camera controls"}
                   onClick={() => {
-                    closeZoomDial();
-                    setStampSheetOpen(true);
+                    setHudExpanded((v) => !v);
                     void triggerSelectionHaptic();
                   }}
                 >
-                  <CalendarDays size={16} strokeWidth={1.8} aria-hidden="true" />
-                </button>
-                <button
-                  ref={(element) => focusTrigger("settings", element)}
-                  type="button"
-                  aria-label="Camera settings"
-                  aria-expanded={panel === "settings"}
-                  disabled={controlsDisabled}
-                  onClick={() => { closeZoomDial(); setSettingsInitialMode(undefined); setPanel("settings"); }}
-                >
-                  <SlidersHorizontal size={16} strokeWidth={1.8} aria-hidden="true" />
+                  <Plus size={16} strokeWidth={2} className="capture-hud-plus-icon" aria-hidden="true" />
+                  {!hudExpanded && (
+                    (usingNative && (meteringMode === "highlight" || captureDepthAperture < 15.8)) || Boolean(recipe.dateStamp)
+                  ) && <span className="capture-hud-active-dot" aria-hidden="true" />}
                 </button>
               </div>
             </div>
@@ -3553,6 +3659,29 @@ export function CaptureScreen({
                   {doubleExposure && <em className="capture-moat-badge">DBL</em>}
                   <ChevronDown size={13} strokeWidth={2} className="capture-film-chevron" aria-hidden="true" />
                 </button>
+                {!videoMode && (
+                  <button
+                    type="button"
+                    className={`capture-tonepad-trigger liquid-glass${tonePadOpen || tonePadActive ? " is-active" : ""}`}
+                    aria-label="Tone and Warmth Pad"
+                    aria-expanded={tonePadOpen}
+                    title="Tone & Warmth Pad"
+                    disabled={controlsDisabled}
+                    onClick={() => {
+                      closeZoomDial();
+                      setFpsPopoverOpen(false);
+                      setTonePadOpen((v) => !v);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" aria-hidden="true">
+                      <rect x="3" y="3" width="18" height="18" rx="4" />
+                      <path d="M12 3v18M3 12h18" />
+                      <circle cx="15" cy="9" r="2" fill="currentColor" />
+                    </svg>
+                    {tonePadActive && !tonePadOpen && <span className="capture-hud-active-dot" aria-hidden="true" />}
+                  </button>
+                )}
               </div>
               <div className="liquid-glass capture-mode-capsule" role="group" aria-label="Capture mode">
                 <button

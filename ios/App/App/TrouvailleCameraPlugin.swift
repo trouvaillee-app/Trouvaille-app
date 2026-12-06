@@ -56,6 +56,7 @@ struct TrouvailleFilmUniforms {
   var extra: SIMD4<Float>           // x = frameSeed, y = lutSize, z = blurRadiusPx, w = ccdMode (0/1)
   var smartLight: SIMD4<Float>      // x = smartEv, y = smartShadow, z = smartHighlight, w = organicClarity (still export)
   var finishB: SIMD4<Float>         // x = userSharpenDetail (0..0.5), y = grainSizeRatio (1 = stock default), zw = reserved
+  var tonePad: SIMD4<Float>         // x = tone (-100..100), y = warmth (-100..100), z = palette (-50..50), w = reserved
 }
 
 // MARK: - Zero-Alloc Smart Scene-Aware Low-Light Analyzer (5 Hz Sample + Smooth EMA)
@@ -1670,6 +1671,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "segmentImage", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setNativePreview", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setNativePreviewLook", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "setNativeTonePad", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "saveImageToLibrary", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "saveRawToLibrary", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "renderRawDevelop", returnType: CAPPluginReturnPromise),
@@ -1777,6 +1779,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var previewWideColor = false
   private var previewSmartLightEnabled: Bool = true
   private var previewSmartLightScale: Float = 1.0
+  private var previewTonePad: SIMD4<Float> = .zero
   private var previewFrameCounter: UInt64 = 0
   private let smartLightAnalyzer = TrouvailleSmartLightAnalyzer()
 
@@ -2562,6 +2565,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.previewFocusPeaking = false
       self.previewCcdMode = false
       self.previewWideColor = false
+      self.previewTonePad = .zero
       self.previewLock.unlock()
       self.cameraStateLock.lock()
       self.sharedCurrentDevice = nil
@@ -2781,6 +2785,16 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.previewLock.unlock()
       call.resolve()
     }
+  }
+
+  @objc func setNativeTonePad(_ call: CAPPluginCall) {
+    let tone = Float(max(-100.0, min(100.0, call.getDouble("tone") ?? 0.0)))
+    let warmth = Float(max(-100.0, min(100.0, call.getDouble("warmth") ?? 0.0)))
+    let palette = Float(max(-50.0, min(50.0, call.getDouble("palette") ?? 0.0)))
+    previewLock.lock()
+    previewTonePad = SIMD4<Float>(tone, warmth, palette, 0.0)
+    previewLock.unlock()
+    call.resolve()
   }
 
   @objc func setVideoEffects(_ call: CAPPluginCall) {
@@ -4522,6 +4536,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let wideColor = previewWideColor
     let smartLightEnabled = previewSmartLightEnabled
     let smartLightScale = previewSmartLightScale
+    let tonePad = previewTonePad
     previewFrameCounter &+= 1
     let frameIdx = previewFrameCounter
     previewLock.unlock()
@@ -4626,7 +4641,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           motionAndFlags: SIMD4<Float>(weaveX, weaveY, mirror ? 1.0 : 0.0, lutTex != nil ? 1.0 : 0.0),
           extra: SIMD4<Float>(Float(frameIdx % 4096), Float(lutSize), blurRadiusPx, ccdMode ? 1.0 : 0.0),
           smartLight: smartLightUniform,
-          finishB: SIMD4<Float>(0.0, 1.0, zebraEnabled ? Float(zebraThreshold) : 0.0, wideColor ? 1.0 : 0.0)
+          finishB: SIMD4<Float>(0.0, 1.0, zebraEnabled ? Float(zebraThreshold) : 0.0, wideColor ? 1.0 : 0.0),
+          tonePad: tonePad
         )
 
         let srcPreviewPixelFormat: MTLPixelFormat =
@@ -7376,7 +7392,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
                 motionAndFlags: SIMD4<Float>(0.0, 0.0, 0.0, lutPair != nil ? 1.0 : 0.0),
                 extra: SIMD4<Float>(seedVal, Float(lutPair?.size ?? lutDimension), blurRadiusPx, 0.0),
                 smartLight: smartLightUniform,
-                finishB: SIMD4<Float>(Float(sharpenDetail), Float(grainSizeRatio), 0.0, (finishObj.map { trouvailleJsBool($0, "wideColor", default: false) } ?? false) ? 1.0 : 0.0)
+                finishB: SIMD4<Float>(Float(sharpenDetail), Float(grainSizeRatio), 0.0, (finishObj.map { trouvailleJsBool($0, "wideColor", default: false) } ?? false) ? 1.0 : 0.0),
+                tonePad: .zero
               )
 
               if pipeline.encodeStillTexture(
@@ -8465,6 +8482,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         let flicker = previewShutterFlicker
         let ccd = previewCcdMode
         let wideCol = previewWideColor
+        let tonePad = previewTonePad
         previewLock.unlock()
 
         let frameNum = Float(recordingWrittenFrames % 4096)
@@ -8485,7 +8503,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           motionAndFlags: SIMD4<Float>(weaveX, weaveY, recordingMirrored ? 1.0 : 0.0, lutTex != nil ? 1.0 : 0.0),
           extra: SIMD4<Float>(frameNum, Float(lutSize), max(1.2, (shortEdge / 1080.0) * 3.2), ccd ? 1.0 : 0.0),
           smartLight: smartLightAnalyzer.currentUniform(),
-          finishB: SIMD4<Float>(0.0, 1.0, 0.0, wideCol ? 1.0 : 0.0)
+          finishB: SIMD4<Float>(0.0, 1.0, 0.0, wideCol ? 1.0 : 0.0),
+          tonePad: tonePad
         )
         let recSrcPixelFormat: MTLPixelFormat =
           CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_64RGBAHalf ? .rgba16Float : .bgra8Unorm
@@ -9676,7 +9695,8 @@ class TrouvailleVideoExportPlugin: CAPPlugin, CAPBridgedPlugin {
               motionAndFlags: SIMD4<Float>(weaveX, weaveY, mirrored ? 1.0 : 0.0, lutPair != nil ? 1.0 : 0.0),
               extra: SIMD4<Float>(t, Float(lutPair?.size ?? 33), blurRadiusPx, 0.0),
               smartLight: .zero,
-              finishB: SIMD4<Float>(0.0, 1.0, 0.0, 0.0)
+              finishB: SIMD4<Float>(0.0, 1.0, 0.0, 0.0),
+              tonePad: .zero
             )
 
             let exportSrcMTLFormat: MTLPixelFormat =

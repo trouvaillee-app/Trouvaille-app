@@ -7,7 +7,9 @@ import { DEFAULT_OPTICS_INTENSITY, type FilmOptics } from "./filmOptics";
 import { drawFilmOptics, type OpticsFrame } from "./filmOpticsRenderer";
 import { CUBE_SIZE, getPrintLut, getV3PrintLut, getV3PrintLutFloat, getV3PrintLutHalfFloat, samplePrintLut, samplePrintLutFloat, V3_EXPORT_LUT_SIZE, V3_LUT_SIZE } from "./printLut";
 import { decodeCustomLut } from "./cubeLutParser";
-import { applyColorGradeRgb, colorGradeCacheKey, hasCustomColorGrade } from "./colorGrade";
+import { applyColorGradeRgb, applyTonePadRgb, colorGradeCacheKey, DEFAULT_TONE_PAD, hasCustomColorGrade, hasNonNeutralTonePad, tonePadCacheKey } from "./colorGrade";
+
+export { applyTonePadRgb, DEFAULT_TONE_PAD, hasNonNeutralTonePad, tonePadCacheKey };
 import { getFlashExposureGain, getFlashHighlightChroma, XENON_COMPACT_FALLOFF_EV, XENON_DEFAULT_FALLOFF_EV } from "./flashGrade";
 import { makePrintLightField, finishPrintPixel, PRINT_SHADER } from "./printFinish";
 import { agxToneMapRGB, linearToSrgbChannel, srgbToLinearChannel } from "./shaders/agxToneMap";
@@ -320,14 +322,13 @@ export function computeFilmPixelTransform(
       seed,
     );
     const lookMix = typeof recipe.lookIntensity === "number" ? clamp01(recipe.lookIntensity / 100) : 1;
-    if (lookMix < 0.999) {
-      return [
-        clamp255(r + (rgbTuple[0] - r) * lookMix),
-        clamp255(g + (rgbTuple[1] - g) * lookMix),
-        clamp255(b + (rgbTuple[2] - b) * lookMix),
-      ];
+    let outR = lookMix < 0.999 ? (r + (rgbTuple[0] - r) * lookMix) / 255 : rgbTuple[0] / 255;
+    let outG = lookMix < 0.999 ? (g + (rgbTuple[1] - g) * lookMix) / 255 : rgbTuple[1] / 255;
+    let outB = lookMix < 0.999 ? (b + (rgbTuple[2] - b) * lookMix) / 255 : rgbTuple[2] / 255;
+    if (hasNonNeutralTonePad(recipe.tonePad)) {
+      [outR, outG, outB] = applyTonePadRgb(outR, outG, outB, recipe.tonePad);
     }
-    return [clamp255(rgbTuple[0]), clamp255(rgbTuple[1]), clamp255(rgbTuple[2])];
+    return [clamp255(outR * 255), clamp255(outG * 255), clamp255(outB * 255)];
   }
 
   let nr = r / 255;
@@ -418,14 +419,13 @@ export function computeFilmPixelTransform(
   }
 
   const lookMix = typeof recipe.lookIntensity === "number" ? clamp01(recipe.lookIntensity / 100) : 1;
-  if (lookMix < 0.999) {
-    return [
-      clamp255(r + (nr * 255 - r) * lookMix),
-      clamp255(g + (ng * 255 - g) * lookMix),
-      clamp255(b + (nb * 255 - b) * lookMix),
-    ];
+  let outR = lookMix < 0.999 ? r / 255 + (nr - r / 255) * lookMix : nr;
+  let outG = lookMix < 0.999 ? g / 255 + (ng - g / 255) * lookMix : ng;
+  let outB = lookMix < 0.999 ? b / 255 + (nb - b / 255) * lookMix : nb;
+  if (hasNonNeutralTonePad(recipe.tonePad)) {
+    [outR, outG, outB] = applyTonePadRgb(outR, outG, outB, recipe.tonePad);
   }
-  return [clamp255(nr * 255), clamp255(ng * 255), clamp255(nb * 255)];
+  return [clamp255(outR * 255), clamp255(outG * 255), clamp255(outB * 255)];
 }
 
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
@@ -839,6 +839,7 @@ export function renderFilmFrameToCanvas(
     hasCustomLut ||
     Boolean(recipe.flashFired) ||
     hasCustomColorGrade(recipe) ||
+    hasNonNeutralTonePad(recipe.tonePad) ||
     autoToneActive ||
     Boolean(options.subjectMask) ||
     Boolean(recipe.optics?.leak || recipe.optics?.flare || recipe.optics?.lens);
@@ -1448,11 +1449,18 @@ export async function renderPhotoForExport(
   return jpeg;
 }
 
-export function bakeNativePreviewLook(recipe: RecipeValues): {
+const nativePreviewLookCache = new Map<string, { key: string; cubeBase64: string; vignette: number }>();
+
+export function bakeNativePreviewLook(
+  recipe: RecipeValues,
+  options?: { includeTonePad?: boolean },
+): {
   key: string;
   cubeBase64: string;
   vignette: number;
 } {
+  const includeTonePad = options?.includeTonePad !== false;
+  const tpKey = includeTonePad ? tonePadCacheKey(recipe.tonePad) : "";
   const hasCustomLut = Boolean(recipe.customLutData);
   const linear = recipe.base === "original" && !recipe.tone && !recipe.mood && !hasCustomLut;
   const toneMix = recipe.dualMix !== undefined ? clamp01(recipe.dualMix / 100) : 1;
@@ -1488,9 +1496,13 @@ export function bakeNativePreviewLook(recipe: RecipeValues): {
     recipe.shadows ?? 50,
     recipe.vibrance ?? 0,
     recipe.fade,
+    tpKey,
     customLutTag,
     vignette.toFixed(4),
   ].join("|");
+
+  const cached = nativePreviewLookCache.get(key);
+  if (cached) return cached;
 
   const custom = recipe.customLutData ? decodeCustomLut(recipe.customLutData) : undefined;
   const floatLut = custom?.floatLut ?? (!linear ? getV3PrintLutFloat(recipe, stockSpec, V3_LUT_SIZE) : undefined);
@@ -1600,6 +1612,13 @@ export function bakeNativePreviewLook(recipe: RecipeValues): {
           sb = ob + (sb - ob) * lookMix;
         }
 
+        if (tpKey && hasNonNeutralTonePad(recipe.tonePad)) {
+          const [tr, tg, tb] = applyTonePadRgb(sr, sg, sb, recipe.tonePad);
+          sr = tr;
+          sg = tg;
+          sb = tb;
+        }
+
         const at = ((g * size + b) * size + r) * 4;
         cube[at] = clamp255(sr * 255);
         cube[at + 1] = clamp255(sg * 255);
@@ -1613,7 +1632,13 @@ export function bakeNativePreviewLook(recipe: RecipeValues): {
   for (let i = 0; i < cube.length; i += 4096) {
     bin += String.fromCharCode(...cube.subarray(i, Math.min(cube.length, i + 4096)));
   }
-  return { key, cubeBase64: btoa(bin), vignette };
+  const result = { key, cubeBase64: btoa(bin), vignette };
+  if (nativePreviewLookCache.size >= 8) {
+    const oldest = nativePreviewLookCache.keys().next().value;
+    if (oldest !== undefined) nativePreviewLookCache.delete(oldest);
+  }
+  nativePreviewLookCache.set(key, result);
+  return result;
 }
 
 export interface PureOriginalCheckOptions {
@@ -1881,6 +1906,7 @@ export function hasNonNeutralDepthBokeh(depth?: RecipeValues["depth"]): boolean 
 function hasNonNeutralColorOrEffects(recipe: RecipeValues): boolean {
   if (hasNonNeutralRawDevelop(recipe.raw)) return true;
   if (hasNonNeutralDepthBokeh(recipe.depth)) return true;
+  if (hasNonNeutralTonePad(recipe.tonePad)) return true;
   if (recipe.base !== "original") return true;
   if (recipe.mood || recipe.tone || recipe.customLutData) return true;
   if (hasAnyOpticsOverlay(recipe.optics)) return true;
@@ -1915,14 +1941,16 @@ function getGradedFloatLut(
   custom?: { floatLut: Float32Array; size: number },
 ): Float32Array | undefined {
   const gradeKey = colorGradeCacheKey(recipe.hsl, recipe.splitTone, recipe.curve);
-  if (!gradeKey) return undefined;
+  const tpKey = tonePadCacheKey(recipe.tonePad);
+  const combinedGradeKey = [gradeKey, tpKey].filter(Boolean).join("|");
+  if (!combinedGradeKey) return undefined;
   const key = [
     linear ? "orig" : stockSpec.id,
     recipe.mood ?? "",
     recipe.tone ?? "",
     recipe.dualMix ?? 100,
     custom ? `c:${recipe.customLutName ?? "lut"}:${custom.size}` : "std",
-    gradeKey,
+    combinedGradeKey,
   ].join("|");
   const cached = gradedFloatLutCache.get(key);
   if (cached) return cached;
@@ -1956,11 +1984,14 @@ function getGradedFloatLut(
             sb = tmp[2];
           }
         }
-        const [gr, gg, gb] = applyColorGradeRgb(sr, sg, sb, recipe.hsl, recipe.splitTone, recipe.curve);
+        const [gr, gg, gb] = gradeKey
+          ? applyColorGradeRgb(sr, sg, sb, recipe.hsl, recipe.splitTone, recipe.curve)
+          : [sr, sg, sb];
+        const [tr, tg, tb] = tpKey ? applyTonePadRgb(gr, gg, gb, recipe.tonePad) : [gr, gg, gb];
         const at = ((b * size + g) * size + r) * 4;
-        out[at] = gr;
-        out[at + 1] = gg;
-        out[at + 2] = gb;
+        out[at] = tr;
+        out[at + 1] = tg;
+        out[at + 2] = tb;
         out[at + 3] = 1.0;
       }
     }
@@ -2154,9 +2185,10 @@ export function bakeNativeExportPayload(
     hasCustomColorGrade(recipe);
   // Preserve Apple/ISO HDR Gain Map on Original + SmartLight (0.85) or neutral Original (1.0);
   // graded stocks & manual exposure edits stay SDR Display P3 (0) unless opt-in HDR Film (0.6).
+  const hasTonePad = hasNonNeutralTonePad(recipe.tonePad);
   const gainMapScale =
     linear && !hasManualToneOrColorEdit
-      ? (hasSmartAuto ? 0.85 : 1.0)
+      ? (hasSmartAuto || hasTonePad ? 0.85 : 1.0)
       : (options?.hdrFilm ? 0.6 : 0);
   const autoWbTemp = useSmartAuto && (recipe.temp ?? 50) === 50 ? (at?.wbTemp ?? 0) : 0;
   const autoWbTint = useSmartAuto && (recipe.tint ?? 50) === 50 ? (at?.wbTint ?? 0) : 0;
@@ -2324,6 +2356,13 @@ export function bakeNativeExportPayload(
           sr = rNorm + (sr - rNorm) * lookMix;
           sg = gNorm + (sg - gNorm) * lookMix;
           sb = bNorm + (sb - bNorm) * lookMix;
+        }
+
+        if (hasTonePad) {
+          const [tr, tg, tb] = applyTonePadRgb(sr, sg, sb, recipe.tonePad);
+          sr = tr;
+          sg = tg;
+          sb = tb;
         }
 
         // Standard 3D LUT r-fastest layout: ((b * 33 + g) * 33 + r) * 4 in Float32 RGBA

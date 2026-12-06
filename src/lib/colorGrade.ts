@@ -1,4 +1,4 @@
-import type { HslBandAdjustment, HslBandId, RecipeValues, SplitToneValues } from "@/types";
+import type { HslBandAdjustment, HslBandId, RecipeValues, SplitToneValues, TonePadValues } from "@/types";
 import { oklabToLinearRgb, oklabToOklch, srgbEncode, srgbToOklab } from "./filmLab";
 
 export interface HslBandSpec {
@@ -98,6 +98,78 @@ export function hasActiveCurve(curve?: RecipeValues["curve"]): boolean {
 
 export function hasCustomColorGrade(recipe: Pick<RecipeValues, "hsl" | "splitTone" | "curve">): boolean {
   return hasActiveHsl(recipe.hsl) || hasActiveSplitTone(recipe.splitTone) || hasActiveCurve(recipe.curve);
+}
+
+export const DEFAULT_TONE_PAD: TonePadValues = { tone: 0, warmth: 0, palette: 0 };
+
+export function hasNonNeutralTonePad(tonePad?: TonePadValues): boolean {
+  if (!tonePad) return false;
+  return (
+    Math.abs(tonePad.tone ?? 0) > 0.5 ||
+    Math.abs(tonePad.warmth ?? 0) > 0.5 ||
+    Math.abs(tonePad.palette ?? 0) > 0.5
+  );
+}
+
+export function tonePadCacheKey(tonePad?: TonePadValues): string {
+  if (!hasNonNeutralTonePad(tonePad) || !tonePad) return "";
+  return `tp:${Math.round(tonePad.tone)},${Math.round(tonePad.warmth)},${Math.round(tonePad.palette)}`;
+}
+
+/**
+ * Real-time Apple Photographic Styles-inspired 2D Tone x Warmth + Richness transform in [0, 1] sRGB.
+ * Pure analytic float polynomial — mirrored 1:1 in `TrouvailleFilmShaders.metal::applyTonePad`.
+ */
+export function applyTonePadRgb(
+  rIn: number,
+  gIn: number,
+  bIn: number,
+  tonePad?: TonePadValues,
+): [number, number, number] {
+  if (!hasNonNeutralTonePad(tonePad) || !tonePad) {
+    return [clamp01(rIn), clamp01(gIn), clamp01(bIn)];
+  }
+  const t = Math.max(-1, Math.min(1, (tonePad.tone ?? 0) / 100));
+  const w = Math.max(-1, Math.min(1, (tonePad.warmth ?? 0) / 100));
+  const p = Math.max(-1, Math.min(1, (tonePad.palette ?? 0) / 50));
+
+  let sr = clamp01(rIn);
+  let sg = clamp01(gIn);
+  let sb = clamp01(bIn);
+
+  if (Math.abs(t) > 0.004) {
+    const mr = 4 * sr * (1 - sr);
+    const mg = 4 * sg * (1 - sg);
+    const mb = 4 * sb * (1 - sb);
+    sr = clamp01(sr + (t * 0.14 - t * 0.16 * (sr - 0.5)) * mr);
+    sg = clamp01(sg + (t * 0.14 - t * 0.16 * (sg - 0.5)) * mg);
+    sb = clamp01(sb + (t * 0.14 - t * 0.16 * (sb - 0.5)) * mb);
+  }
+
+  if (Math.abs(w) > 0.004) {
+    const lum = clamp01(0.2126 * sr + 0.7152 * sg + 0.0722 * sb);
+    const u = 2 * lum - 1;
+    const u2 = u * u;
+    const wBell = Math.max(0, 1 - u2 * u2);
+    const shift = w * wBell;
+    sr = clamp01(sr + shift * 0.088);
+    sg = clamp01(sg + shift * 0.014);
+    sb = clamp01(sb - shift * 0.108);
+  }
+
+  if (Math.abs(p) > 0.004) {
+    const luma = 0.2126 * sr + 0.7152 * sg + 0.0722 * sb;
+    const ch = Math.max(sr, sg, sb) - Math.min(sr, sg, sb);
+    const satScale =
+      p >= 0
+        ? 1 + p * 0.36 * (1 - smoothstep(0.15, 0.7, ch) * 0.65)
+        : 1 + p * 0.42;
+    sr = clamp01(luma + (sr - luma) * satScale);
+    sg = clamp01(luma + (sg - luma) * satScale);
+    sb = clamp01(luma + (sb - luma) * satScale);
+  }
+
+  return [sr, sg, sb];
 }
 
 export function cloneColorGrade(recipe: Pick<RecipeValues, "hsl" | "splitTone" | "curve">): {

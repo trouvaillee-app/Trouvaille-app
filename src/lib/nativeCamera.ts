@@ -375,6 +375,7 @@ export interface TrouvailleCameraPluginInterface {
   setFocusPoint(options: { x: number; y: number; lock?: boolean; reset?: boolean }): Promise<{ focused: boolean }>;
   setExposureBias(options: { ev: number }): Promise<{ ev: number }>;
   setMeteringMode(options: { mode: NativeMeteringMode }): Promise<{ mode: NativeMeteringMode }>;
+  setNativeTonePad(options: { tone: number; warmth: number; palette: number }): Promise<void>;
   setWhiteBalanceKelvin(options: {
     kelvin?: number;
     tint?: number;
@@ -689,6 +690,10 @@ export function renderOpticalDepthPreview(options: NativeDepthPreviewOptions): P
 
 export function setNativeMeteringMode(mode: NativeMeteringMode): Promise<{ mode: NativeMeteringMode }> {
   return TrouvailleCamera.setMeteringMode({ mode });
+}
+
+export function setNativeTonePad(options: { tone: number; warmth: number; palette: number }): Promise<void> {
+  return TrouvailleCamera.setNativeTonePad(options);
 }
 
 export function setNativeCaptureProfile(options: {

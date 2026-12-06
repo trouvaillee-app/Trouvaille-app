@@ -11,7 +11,44 @@ struct TrouvailleFilmUniforms {
     float4 extra;           // x = frameSeed, y = lutSize (33), z = blurRadiusPx, w = ccdMode (0/1)
     float4 smartLight;      // x = smartEv, y = smartShadow, z = smartHighlight, w = organicClarity (0..0.45, still export)
     float4 finishB;         // x = userSharpenDetail (0..0.5), y = grainSizeRatio (1 = stock default), z = zebraThreshold, w = wideColor (0/1)
+    float4 tonePad;         // x = tone (-100..100), y = warmth (-100..100), z = palette (-50..50), w = reserved
 };
+
+static inline float3 applyTonePad(float3 c, float4 tp) {
+    float t = clamp(tp.x / 100.0f, -1.0f, 1.0f);
+    float w = clamp(tp.y / 100.0f, -1.0f, 1.0f);
+    float p = clamp(tp.z / 50.0f, -1.0f, 1.0f);
+    if (abs(t) <= 0.004f && abs(w) <= 0.004f && abs(p) <= 0.004f) {
+        return clamp(c, float3(0.0f), float3(1.0f));
+    }
+
+    float3 rgb = clamp(c, float3(0.0f), float3(1.0f));
+
+    if (abs(t) > 0.004f) {
+        float3 m = 4.0f * rgb * (1.0f - rgb);
+        rgb = clamp(rgb + (t * 0.14f - t * 0.16f * (rgb - 0.5f)) * m, float3(0.0f), float3(1.0f));
+    }
+
+    if (abs(w) > 0.004f) {
+        float lum = clamp(dot(rgb, float3(0.2126f, 0.7152f, 0.0722f)), 0.0f, 1.0f);
+        float u = 2.0f * lum - 1.0f;
+        float u2 = u * u;
+        float wBell = max(0.0f, 1.0f - u2 * u2);
+        float shift = w * wBell;
+        rgb = clamp(rgb + float3(0.088f, 0.014f, -0.108f) * shift, float3(0.0f), float3(1.0f));
+    }
+
+    if (abs(p) > 0.004f) {
+        float luma = dot(rgb, float3(0.2126f, 0.7152f, 0.0722f));
+        float ch = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
+        float satScale = (p >= 0.0f)
+            ? (1.0f + p * 0.36f * (1.0f - smoothstep(0.15f, 0.70f, ch) * 0.65f))
+            : (1.0f + p * 0.42f);
+        rgb = clamp(float3(luma) + (rgb - float3(luma)) * satScale, float3(0.0f), float3(1.0f));
+    }
+
+    return rgb;
+}
 
 // Display P3 / sRGB piecewise transfer functions preserving unclamped HDR headroom (> 1.0).
 static inline float srgbToLinearChan(float c) {
@@ -180,9 +217,12 @@ kernel void trouvaille_base_grade(
         }
         float3 lutCoord = (baseClamped * (lutSize - 1.0f) + 0.5f) / lutSize;
         rgb = float3(lutTex.sample(linearClamp, lutCoord).rgb);
+        rgb = applyTonePad(rgb, u.tonePad);
         if (u.finishB.w > 0.5f) {
             rgb = clamp(linearToSrgb(max(srgbLinearToP3(srgbToLinear(rgb)), float3(0.0f))), float3(0.0f), float3(1.0f));
         }
+    } else {
+        rgb = applyTonePad(rgb, u.tonePad);
     }
 
     dstTex.write(half4(half3(rgb), half(1.0h)), gid);

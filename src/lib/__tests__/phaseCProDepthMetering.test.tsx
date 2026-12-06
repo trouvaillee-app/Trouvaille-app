@@ -260,10 +260,11 @@ describe("Phase C — Highlight-Weighted Metering & True Optical Depth Bokeh", (
     expect(captureTsx).toContain("setNativeCaptureProfile");
     expect(captureTsx).toContain("nativeSessionGen");
 
-    // Single-row Develop sub-tabs & circular 44x44 Fusion icon button
+    // Single-row Develop sub-tabs & expandable Top HUD capsule (HL, f/x badges)
     expect(indexCss).toMatch(/\.develop-group-tabs\s*\{\s*display:\s*flex;/);
     expect(indexCss).not.toMatch(/\.develop-group-tabs\s*\{[^}]*repeat\(3/);
-    expect(captureTsx).toContain("<Layers size={16}");
+    expect(captureTsx).toContain("capture-hud-capsule");
+    expect(captureTsx).toContain("capture-hl-badge");
     expect(captureTsx).toContain("capture-depth-badge");
 
     // Metal optical disc-of-confusion bokeh (3D + Subject Bokeh modes)

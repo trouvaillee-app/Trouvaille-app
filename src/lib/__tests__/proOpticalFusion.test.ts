@@ -116,8 +116,10 @@ describe("Phase A + Phase B Pro Optical Engine & Multi-Frame RAW Fusion", () => 
     expect(pbxproj).toContain("TrouvailleRawFusion.metal in Sources");
     expect(pbxproj).toContain("TrouvailleRawFusionPipeline.swift in Sources");
 
-    // Top HUD 1-tap quick icon toggle
-    expect(captureTsx).toContain("capture-profile-pill");
-    expect(captureTsx).toContain("Fusion RAW · 4-frame optical merge");
+    // Fusion RAW stays in Settings -> Prefs, removed from top camera HUD
+    const deckTsx = readFileSync(resolve(process.cwd(), "src/components/CameraSettingsDeck.tsx"), "utf8");
+    expect(captureTsx).not.toContain("capture-profile-pill");
+    expect(deckTsx).toContain("Fusion RAW");
+    expect(deckTsx).toContain("4-frame merge");
   });
 });

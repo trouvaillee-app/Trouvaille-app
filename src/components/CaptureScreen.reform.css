@@ -25,8 +25,8 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 38px;
-  min-width: 68px;
+  height: 42px;
+  min-width: 58px;
   max-width: 148px;
   padding: 0 13px;
   border-radius: 999px;
@@ -35,7 +35,7 @@
   font-variant-numeric: tabular-nums;
   color: rgba(255, 253, 248, 0.94);
   white-space: nowrap;
-  flex-shrink: 0;
+  flex-shrink: 1;
   --glass-base: rgba(14, 17, 24, 0.50);
   --glass-blur: 22px;
   transition: transform 150ms var(--spring), background-color 150ms ease, opacity 150ms ease;
@@ -74,30 +74,72 @@
   opacity: 0.44;
 }
 
-/* Photo Mode Header Capsule */
+/* Minimal Apple-Style Expandable Photo Header Capsule: [Flash | +] -> [HL, f/x, Flash, Stamp, Control, x] */
+.capture-screen .capture-header-right {
+  flex-shrink: 0;
+}
+
+.capture-screen .capture-hud-capsule,
 .capture-screen .capture-header-actions {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  height: 38px;
+  height: 42px;
   padding: 3px;
   border-radius: 999px;
   flex-shrink: 0;
   --glass-base: rgba(14, 17, 24, 0.50);
   --glass-blur: 22px;
+  transition: box-shadow 220ms ease;
 }
 
+.capture-screen .capture-hud-drawer {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  max-width: 0;
+  opacity: 0;
+  gap: 0;
+  pointer-events: none;
+  transform: translateX(6px);
+  transform-origin: right center;
+  transition:
+    max-width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    gap 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.capture-screen .capture-hud-drawer.is-open {
+  max-width: 96px;
+  opacity: 1;
+  gap: 2px;
+  pointer-events: auto;
+  transform: translateX(0);
+}
+
+.capture-screen .capture-hud-btn,
 .capture-screen .capture-header-actions button {
+  position: relative;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  flex: none;
   border-radius: 50%;
   border: 1px solid transparent;
   color: rgba(255, 253, 248, 0.90);
   transition: background 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 140ms var(--spring);
 }
 
+.capture-screen .capture-hud-text-btn {
+  font: 660 10px/1 var(--font-ui);
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.capture-screen .capture-hud-btn:hover:not(:disabled),
 .capture-screen .capture-header-actions button:hover:not(:disabled) {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.08) 100%);
   border-color: rgba(255, 255, 255, 0.20);
@@ -105,20 +147,44 @@
   color: #ffffff;
 }
 
+.capture-screen .capture-hud-btn:active,
 .capture-screen .capture-header-actions button:active {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.12) 100%);
-  transform: scale(0.93);
+  transform: scale(0.92);
 }
 
+.capture-screen .capture-hud-btn:disabled,
 .capture-screen .capture-header-actions button:disabled {
   opacity: 0.42;
 }
 
+.capture-screen .capture-hud-btn.is-amber,
 .capture-screen .capture-header-actions button.is-amber {
   background: linear-gradient(180deg, rgba(255, 166, 76, 0.30) 0%, rgba(255, 140, 44, 0.16) 100%);
   border-color: rgba(255, 166, 76, 0.44);
   color: #ffc07a;
   box-shadow: inset 0 1px 0.5px rgba(255, 214, 166, 0.46), 0 3px 10px rgba(0, 0, 0, 0.30);
+}
+
+.capture-screen .capture-hud-plus-icon {
+  display: block;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.capture-screen .capture-hud-plus.is-expanded .capture-hud-plus-icon {
+  transform: rotate(45deg);
+}
+
+.capture-screen .capture-hud-active-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  background: #ffe2a4;
+  box-shadow: 0 0 6px rgba(255, 226, 164, 0.85);
+  pointer-events: none;
 }
 
 .capture-screen .capture-flash-trigger {
@@ -147,8 +213,8 @@
 
 /* Unified Spatial Video Capsule (Top-Right: [24fps v] | [Mic] | [Torch] | [Date]) */
 .capture-screen .capture-video-capsule {
-  height: 38px;
-  padding: 3px 4px 3px 3px;
+  height: 42px;
+  padding: 3px;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
@@ -165,8 +231,8 @@
 }
 
 .capture-screen .vc-fps-btn {
-  height: 32px;
-  padding: 0 10px;
+  height: 36px;
+  padding: 0 11px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.28);
   display: inline-flex;
@@ -201,8 +267,8 @@
 }
 
 .capture-screen .vc-icon-btn {
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
   border: 1px solid transparent;
   background: transparent;
@@ -583,6 +649,182 @@ html.native-preview-active .capture-screen .capture-frame-space {
   flex: none;
 }
 
+/* Symmetric 38x38 2D Tone Pad Trigger Orb beside Film Look Pill */
+.capture-screen .capture-tonepad-trigger {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 253, 248, 0.90);
+  --glass-base: rgba(16, 20, 28, 0.48);
+  --glass-blur: 20px;
+  transition: transform 140ms var(--spring), background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.capture-screen .capture-tonepad-trigger:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.capture-screen .capture-tonepad-trigger:disabled {
+  opacity: 0.42;
+}
+
+.capture-screen .capture-tonepad-trigger.is-active {
+  background: linear-gradient(180deg, rgba(255, 166, 76, 0.30) 0%, rgba(255, 140, 44, 0.16) 100%);
+  border-color: rgba(255, 166, 76, 0.44);
+  color: #ffc07a;
+  box-shadow: inset 0 1px 0.5px rgba(255, 214, 166, 0.46), 0 3px 10px rgba(0, 0, 0, 0.30);
+}
+
+/* Compact Apple-Minimal Square 2D Tone x Warmth Pad (~176px wide, floating bottom-right inside viewfinder) */
+.capture-screen .capture-tonepad-popover {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 16;
+  pointer-events: auto;
+  width: 176px;
+  padding: 8px;
+  border-radius: 20px;
+  color: #fffdf8;
+  --glass-base: rgba(14, 17, 24, 0.68);
+  --glass-blur: 24px;
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.24),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 14px 34px rgba(0, 0, 0, 0.46);
+  animation: capture-panel-enter 160ms var(--spring) both;
+}
+
+.capture-screen .capture-frame-space[data-full] .capture-tonepad-popover {
+  bottom: calc(var(--bottom-inset) + 188px);
+}
+
+.capture-screen .tonepad-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  padding: 0 2px;
+}
+
+.capture-screen .tonepad-readout {
+  font: 580 9.5px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  color: rgba(255, 253, 248, 0.84);
+}
+
+.capture-screen .tonepad-reset-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 253, 248, 0.9);
+  transition: transform 120ms ease, background 120ms ease, opacity 120ms ease;
+}
+
+.capture-screen .tonepad-reset-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.capture-screen .tonepad-reset-btn:active:not(:disabled) {
+  transform: scale(0.9);
+}
+
+.capture-screen .tonepad-reset-btn:disabled {
+  opacity: 0.34;
+}
+
+.capture-screen .tonepad-surface {
+  position: relative;
+  width: 100%;
+  height: 112px;
+  border-radius: 13px;
+  background-color: rgba(8, 10, 14, 0.42);
+  background-image: radial-gradient(rgba(255, 253, 248, 0.22) 1px, transparent 1px);
+  background-size: 20px 20px;
+  background-position: center;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.capture-screen .tonepad-axis-h {
+  position: absolute;
+  inset: 50% 0 auto;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.12);
+  pointer-events: none;
+}
+
+.capture-screen .tonepad-axis-v {
+  position: absolute;
+  inset: 0 auto 0 50%;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.12);
+  pointer-events: none;
+}
+
+.capture-screen .tonepad-puck {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  margin-left: -8px;
+  margin-top: -8px;
+  border-radius: 50%;
+  border: 1.75px solid #ffffff;
+  background: rgba(255, 255, 255, 0.22);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.capture-screen .tonepad-puck-core {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffe2a4;
+}
+
+.capture-screen .tonepad-rich-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 0 2px;
+  font: 540 9.5px/1 var(--font-ui);
+  color: rgba(255, 253, 248, 0.72);
+}
+
+.capture-screen .tonepad-rich-label {
+  flex: none;
+}
+
+.capture-screen .tonepad-rich-slider {
+  flex: 1;
+  min-width: 0;
+  height: 16px;
+  accent-color: #ffe2a4;
+  margin: 0;
+}
+
+.capture-screen .tonepad-rich-val {
+  flex: none;
+  width: 22px;
+  text-align: right;
+  font: 580 9.5px/1 ui-monospace, "SF Mono", Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 253, 248, 0.86);
+}
+
 /* Row 2: Floating Liquid Glass Photo | Video Mode Capsule */
 .capture-screen .capture-mode-capsule {
   display: inline-flex;
@@ -853,6 +1095,23 @@ html.native-preview-active .capture-screen .capture-frame-space {
 }
 
 @media (max-width: 374px) {
+  .capture-screen .capture-aspect-pill,
+  .capture-screen .capture-hud-capsule,
+  .capture-screen .capture-video-capsule {
+    height: 38px;
+  }
+
+  .capture-screen .capture-hud-btn,
+  .capture-screen .capture-header-actions button,
+  .capture-screen .vc-icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .capture-screen .vc-fps-btn {
+    height: 32px;
+  }
+
   .capture-screen .capture-zoom-stop {
     min-width: 28px;
     padding-inline: 3px;

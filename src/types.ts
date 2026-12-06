@@ -127,6 +127,13 @@ export interface CameraPreservedSettings {
   flashStyle?: "film" | "true-color";
   meteringMode?: MeteringMode;
   captureDepthAperture?: number;
+  tonePad?: TonePadValues;
+}
+
+export interface TonePadValues {
+  tone: number; // -100..100 (- = Moody/Deep contrast, + = Airy/Bright)
+  warmth: number; // -100..100 (- = Cool, + = Warm)
+  palette: number; // -50..50 (- = Muted pastel, + = Rich vibrance)
 }
 
 export type FilmToneId =
@@ -299,6 +306,7 @@ export interface RecipeValues extends DateStampSettings {
     focusX?: number; // 0..1 normalized tap-to-refocus X (default 0.5)
     focusY?: number; // 0..1 normalized tap-to-refocus Y (default 0.5)
   };
+  tonePad?: TonePadValues;
   flashFired?: boolean;
   autoTone?: AutoTone;
   /** Non-destructive toggle for Smart Scene-Aware Light (defaults to true when autoTone is present). */
