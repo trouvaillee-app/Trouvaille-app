@@ -10,6 +10,7 @@ import Foundation
 import ImageIO
 import Metal
 import MetalKit
+import os
 import Photos
 import PhotosUI
 import Security
@@ -2348,9 +2349,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       do {
         var activeDev = curDev
         var activeInput = oldInput
+        let candidateInput: AVCaptureDeviceInput? = needsInputSwap ? try AVCaptureDeviceInput(device: targetDevice) : nil
         session.beginConfiguration()
-        if needsInputSwap {
-          let newInput = try AVCaptureDeviceInput(device: targetDevice)
+        if let newInput = candidateInput {
           session.removeInput(oldInput)
           if session.canAddInput(newInput) {
             session.addInput(newInput)
