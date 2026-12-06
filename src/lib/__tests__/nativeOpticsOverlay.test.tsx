@@ -32,6 +32,7 @@ vi.mock("@/lib/nativeCamera", () => ({
   setNativeCaptureProfile: vi.fn().mockResolvedValue({ activeCaptureProfile: "natural" }),
   setNativeScopes: vi.fn().mockResolvedValue({ histogram: false, zebra: false, zebraThreshold: 0.95 }),
   setNativeTonePad: vi.fn().mockResolvedValue(undefined),
+  setNativeLivePhotoEnabled: vi.fn().mockResolvedValue({ enabled: false, supported: false }),
   setNativeTorch: vi.fn().mockResolvedValue({ enabled: false }),
   setNativeVideoEffects: (...args: unknown[]) => setNativeVideoEffectsMock(...args),
   setNativeWhiteBalanceKelvin: vi.fn().mockResolvedValue({ kelvin: 5200, tint: 0, locked: false }),

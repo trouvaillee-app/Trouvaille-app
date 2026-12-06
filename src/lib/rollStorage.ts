@@ -819,6 +819,8 @@ export function captureFrameToActiveRoll(
         masterFileUri?: string;
         rawFileUri?: string;
         depthFileUri?: string;
+        livePhotoVideoUri?: string;
+        livePhotoWebPath?: string;
         rawCaptureGeometry?: RollPhotoItem["rawCaptureGeometry"];
         previewDataUrl?: string;
         flashFired?: boolean;
@@ -861,6 +863,8 @@ export function captureFrameToActiveRoll(
     ...(resolvedMasterUri ? { masterFileUri: resolvedMasterUri } : {}),
     ...(meta.rawFileUri ? { rawFileUri: meta.rawFileUri } : {}),
     ...(meta.depthFileUri ? { depthFileUri: meta.depthFileUri } : {}),
+    ...(meta.livePhotoVideoUri ? { livePhotoVideoUri: meta.livePhotoVideoUri } : {}),
+    ...(meta.livePhotoWebPath ? { livePhotoWebPath: meta.livePhotoWebPath } : {}),
     ...(meta.rawCaptureGeometry ? { rawCaptureGeometry: meta.rawCaptureGeometry } : {}),
     ...(meta.previewDataUrl ? { previewDataUrl: meta.previewDataUrl } : {}),
     ...(meta.mediaType ? { mediaType: meta.mediaType } : {}),
@@ -1404,6 +1408,8 @@ export function attachPhotoMaskAndMetadata(
     maskFileUri?: string;
     previewDataUrl?: string;
     autoTone?: RollPhotoItem["autoTone"];
+    livePhotoVideoUri?: string;
+    livePhotoWebPath?: string;
   },
 ): AppStorageState {
   return {
@@ -1416,6 +1422,8 @@ export function attachPhotoMaskAndMetadata(
         ...(nextMask ? { subjectMaskDataUrl: nextMask } : {}),
         ...(patch.maskFileUri ? { maskFileUri: patch.maskFileUri } : {}),
         ...(patch.previewDataUrl ? { previewDataUrl: patch.previewDataUrl } : {}),
+        ...(patch.livePhotoVideoUri ? { livePhotoVideoUri: patch.livePhotoVideoUri } : {}),
+        ...(patch.livePhotoWebPath ? { livePhotoWebPath: patch.livePhotoWebPath } : {}),
         ...(patch.autoTone ? { autoTone: patch.autoTone, recipe: { ...photo.recipe, autoTone: patch.autoTone } } : {}),
       };
     }),

@@ -128,7 +128,11 @@ export interface CameraPreservedSettings {
   meteringMode?: MeteringMode;
   captureDepthAperture?: number;
   tonePad?: TonePadValues;
+  livePhotoEnabled?: boolean;
 }
+
+export type DualCameraLayout = "pip" | "circle" | "split";
+export type DualPipCorner = "tr" | "tl" | "bl" | "br";
 
 export interface TonePadValues {
   tone: number; // -100..100 (- = Moody/Deep contrast, + = Airy/Bright)
@@ -365,6 +369,8 @@ export interface RollPhotoItem {
   subjectMaskDataUrl?: string;
   maskFileUri?: string;
   depthFileUri?: string;
+  livePhotoVideoUri?: string;
+  livePhotoWebPath?: string;
   caption?: string;
   createdAt: string;
   source: "capture" | "import";

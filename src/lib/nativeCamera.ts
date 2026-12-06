@@ -52,6 +52,8 @@ export interface NativeCameraStartResult {
   continuousFocusSupported?: boolean;
   continuousExposureSupported?: boolean;
   continuousWhiteBalanceSupported?: boolean;
+  livePhotoSupported?: boolean;
+  multiCamSupported?: boolean;
 }
 
 export interface NativeNormalizedCrop {
@@ -83,6 +85,7 @@ export interface NativeCameraCaptureOptions {
   suppressShutterSound?: boolean;
   asyncMask?: boolean;
   captureId?: string;
+  livePhoto?: boolean;
 }
 
 export interface NativeCameraCaptureResult {
@@ -105,6 +108,9 @@ export interface NativeCameraCaptureResult {
   isRaw?: boolean;
   rawFileUri?: string;
   depthFileUri?: string;
+  livePhotoPending?: boolean;
+  livePhotoVideoUri?: string;
+  livePhotoWebPath?: string;
   captureCrop?: NativeNormalizedCrop;
   captureRotation?: number;
   captureMirror?: boolean;
@@ -198,6 +204,7 @@ export interface NativePhotoExportOptions {
   depthFileUri?: string;
   depthCacheKey?: string;
   depth?: NativeDepthBokehValues;
+  livePhotoVideoUri?: string;
 }
 
 export interface NativePhotoExportResult {
@@ -375,6 +382,7 @@ export interface TrouvailleCameraPluginInterface {
   setFocusPoint(options: { x: number; y: number; lock?: boolean; reset?: boolean }): Promise<{ focused: boolean }>;
   setExposureBias(options: { ev: number }): Promise<{ ev: number }>;
   setMeteringMode(options: { mode: NativeMeteringMode }): Promise<{ mode: NativeMeteringMode }>;
+  setLivePhotoEnabled(options: { enabled: boolean }): Promise<{ enabled: boolean; supported: boolean }>;
   setNativeTonePad(options: { tone: number; warmth: number; palette: number }): Promise<void>;
   setWhiteBalanceKelvin(options: {
     kelvin?: number;
@@ -471,6 +479,20 @@ export interface TrouvailleCameraPluginInterface {
   addListener(
     eventName: "cameraThermal",
     listenerFunc: (info: NativeCameraThermalEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: "livePhotoRecordingEnded",
+    listenerFunc: (info: { captureId: string }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: "livePhotoMovieReady",
+    listenerFunc: (info: {
+      captureId: string;
+      livePhotoVideoUri: string;
+      livePhotoWebPath?: string;
+      photoDisplayTimeSec?: number;
+      failed?: boolean;
+    }) => void,
   ): Promise<PluginListenerHandle>;
 }
 
@@ -694,6 +716,10 @@ export function setNativeMeteringMode(mode: NativeMeteringMode): Promise<{ mode:
 
 export function setNativeTonePad(options: { tone: number; warmth: number; palette: number }): Promise<void> {
   return TrouvailleCamera.setNativeTonePad(options);
+}
+
+export function setNativeLivePhotoEnabled(enabled: boolean): Promise<{ enabled: boolean; supported: boolean }> {
+  return TrouvailleCamera.setLivePhotoEnabled({ enabled });
 }
 
 export function setNativeCaptureProfile(options: {

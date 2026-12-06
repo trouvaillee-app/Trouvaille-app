@@ -111,7 +111,7 @@
 }
 
 .capture-screen .capture-hud-drawer.is-open {
-  max-width: 96px;
+  max-width: 140px;
   opacity: 1;
   gap: 2px;
   pointer-events: auto;
@@ -184,6 +184,36 @@
   border-radius: 50%;
   background: #ffe2a4;
   box-shadow: 0 0 6px rgba(255, 226, 164, 0.85);
+  pointer-events: none;
+}
+
+.capture-screen .capture-live-pill {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font: 700 10px/1 var(--font-ui);
+  letter-spacing: 0.1em;
+  color: #14120c;
+  background: rgba(255, 214, 102, 0.94);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  animation: capture-rec-pulse 1s ease-in-out infinite;
+}
+
+.capture-screen .capture-roll-live-badge {
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(14, 17, 24, 0.72);
+  color: #ffe2a4;
+  font: 700 7.5px/1.2 var(--font-ui);
+  letter-spacing: 0.06em;
   pointer-events: none;
 }
 
@@ -1106,6 +1136,10 @@ html.native-preview-active .capture-screen .capture-frame-space {
   .capture-screen .vc-icon-btn {
     width: 32px;
     height: 32px;
+  }
+
+  .capture-screen .capture-hud-drawer.is-open {
+    max-width: 120px;
   }
 
   .capture-screen .vc-fps-btn {

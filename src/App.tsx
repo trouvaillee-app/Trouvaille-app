@@ -657,6 +657,86 @@ export default function App() {
     [state, contactSheetRoll.id],
   );
 
+  const pendingLivePhotoAutoSaveRef = useRef<Set<string>>(new Set());
+
+  const autoSaveCapturedPhoto = (
+    snapshot: AppStorageState,
+    capturedPhoto: RollPhotoItem,
+    livePhotoVideoUriOverride?: string,
+  ) => {
+    const decision = evaluateExportAccess({
+      ledger: exportQuotaLedgerRef.current,
+      policy: monetizationPolicy,
+      hasPro,
+      isSignedIn: Boolean(ownerId),
+      itemId: capturedPhoto.id,
+    });
+    if (!decision.allowed) {
+      setNotice(
+        ownerId
+          ? "Saved to Roll · Upgrade to Pro for unlimited Auto-Save"
+          : "Saved to Roll · Sign in or upgrade for unlimited Auto-Save",
+      );
+      return;
+    }
+    const fmt = snapshot.exportFormat ?? defaultExportFormat;
+    const quality = hasPro ? (snapshot.exportQuality ?? "high") : "standard";
+    const masterUri = getPhotoMasterFileUri(capturedPhoto);
+    const liveUri = livePhotoVideoUriOverride ?? capturedPhoto.livePhotoVideoUri;
+    if (
+      isNativeIosCameraSupported() &&
+      masterUri &&
+      canUseNativePhotoExport(capturedPhoto.recipe, {
+        hasSubjectMask: Boolean(capturedPhoto.subjectMaskDataUrl),
+        quality,
+      })
+    ) {
+      const payload = bakeNativeExportPayload(capturedPhoto.recipe, {
+        stampDate: new Date(capturedPhoto.createdAt),
+        hdrFilm: Boolean(snapshot.hdrFilm),
+        wideColor: Boolean(snapshot.wideColor),
+      });
+      void TrouvailleCamera.exportPhotoNative({
+        sourceFileUri: masterUri,
+        maskFileUri: capturedPhoto.maskFileUri,
+        ...(capturedPhoto.depthFileUri ? { depthFileUri: capturedPhoto.depthFileUri } : {}),
+        ...(liveUri ? { livePhotoVideoUri: liveUri } : {}),
+        depthCacheKey: capturedPhoto.id,
+        ...(capturedPhoto.rawFileUri ? { rawFileUri: capturedPhoto.rawFileUri } : {}),
+        ...(capturedPhoto.rawCaptureGeometry?.crop ? { captureCrop: capturedPhoto.rawCaptureGeometry.crop } : {}),
+        ...(capturedPhoto.rawCaptureGeometry
+          ? {
+              captureRotation: capturedPhoto.rawCaptureGeometry.rotation,
+              captureMirror: capturedPhoto.rawCaptureGeometry.mirror,
+            }
+          : {}),
+        saveToLibrary: true,
+        format: fmt,
+        maxEdge: quality === "high" ? 0 : FREE_PHOTO_MAX_EDGE,
+        ...payload,
+      })
+        .then((exported) => {
+          if (exported.saved) commitExport(capturedPhoto.id);
+        })
+        .catch(() => undefined);
+    } else {
+      void renderPhotoForExport(capturedPhoto, quality, fmt)
+        .then((rendered) => {
+          const ext = extensionForImageDataUrl(rendered, fmt);
+          return saveImageToGallery(rendered, `trouvaille-${capturedPhoto.id}${ext}`, {
+            format: fmt,
+            stockName:
+              capturedPhoto.recipe.base === "original"
+                ? undefined
+                : getFilmStock(capturedPhoto.recipe.stock).name,
+            sourceFileUri: masterUri,
+          });
+        })
+        .then(() => commitExport(capturedPhoto.id))
+        .catch(() => undefined);
+    }
+  };
+
   // Handlers
   const handleSelectPrimaryTab = (tab: PrimaryTab) => {
     setPreviousTab(tab);
@@ -675,6 +755,9 @@ export default function App() {
       maskFileUri?: string;
       rawFileUri?: string;
       depthFileUri?: string;
+      livePhotoVideoUri?: string;
+      livePhotoWebPath?: string;
+      awaitingLivePhoto?: boolean;
       rawCaptureGeometry?: RollPhotoItem["rawCaptureGeometry"];
       onPhotoCreated?: (photoId: string) => void;
     },
@@ -693,6 +776,8 @@ export default function App() {
       maskFileUri: meta?.maskFileUri,
       rawFileUri: meta?.rawFileUri,
       depthFileUri: meta?.depthFileUri,
+      livePhotoVideoUri: meta?.livePhotoVideoUri,
+      livePhotoWebPath: meta?.livePhotoWebPath,
       rawCaptureGeometry: meta?.rawCaptureGeometry,
     });
     void updateState(() => res.nextState);
@@ -701,75 +786,10 @@ export default function App() {
     trackFunnelEvent("first_capture");
 
     if (snapshot.autoSaveToPhotos) {
-      const capturedPhoto = res.photo;
-      const decision = evaluateExportAccess({
-        ledger: exportQuotaLedgerRef.current,
-        policy: monetizationPolicy,
-        hasPro,
-        isSignedIn: Boolean(ownerId),
-        itemId: capturedPhoto.id,
-      });
-      if (!decision.allowed) {
-        setNotice(
-          ownerId
-            ? "Saved to Roll · Upgrade to Pro for unlimited Auto-Save"
-            : "Saved to Roll · Sign in or upgrade for unlimited Auto-Save",
-        );
+      if (meta?.awaitingLivePhoto && !meta?.livePhotoVideoUri) {
+        pendingLivePhotoAutoSaveRef.current.add(res.photo.id);
       } else {
-        const fmt = snapshot.exportFormat ?? defaultExportFormat;
-        const quality = hasPro ? (snapshot.exportQuality ?? "high") : "standard";
-        const masterUri = getPhotoMasterFileUri(capturedPhoto);
-        if (
-          isNativeIosCameraSupported() &&
-          masterUri &&
-          canUseNativePhotoExport(capturedPhoto.recipe, {
-            hasSubjectMask: Boolean(capturedPhoto.subjectMaskDataUrl),
-            quality,
-          })
-        ) {
-          const payload = bakeNativeExportPayload(capturedPhoto.recipe, {
-            stampDate: new Date(capturedPhoto.createdAt),
-            hdrFilm: Boolean(snapshot.hdrFilm),
-            wideColor: Boolean(snapshot.wideColor),
-          });
-          void TrouvailleCamera.exportPhotoNative({
-            sourceFileUri: masterUri,
-            maskFileUri: capturedPhoto.maskFileUri,
-            ...(capturedPhoto.depthFileUri ? { depthFileUri: capturedPhoto.depthFileUri } : {}),
-            depthCacheKey: capturedPhoto.id,
-            ...(capturedPhoto.rawFileUri ? { rawFileUri: capturedPhoto.rawFileUri } : {}),
-            ...(capturedPhoto.rawCaptureGeometry?.crop ? { captureCrop: capturedPhoto.rawCaptureGeometry.crop } : {}),
-            ...(capturedPhoto.rawCaptureGeometry
-              ? {
-                  captureRotation: capturedPhoto.rawCaptureGeometry.rotation,
-                  captureMirror: capturedPhoto.rawCaptureGeometry.mirror,
-                }
-              : {}),
-            saveToLibrary: true,
-            format: fmt,
-            maxEdge: quality === "high" ? 0 : FREE_PHOTO_MAX_EDGE,
-            ...payload,
-          })
-            .then((exported) => {
-              if (exported.saved) commitExport(capturedPhoto.id);
-            })
-            .catch(() => undefined);
-        } else {
-          void renderPhotoForExport(capturedPhoto, quality, fmt)
-            .then((rendered) => {
-              const ext = extensionForImageDataUrl(rendered, fmt);
-              return saveImageToGallery(rendered, `trouvaille-${capturedPhoto.id}${ext}`, {
-                format: fmt,
-                stockName:
-                  capturedPhoto.recipe.base === "original"
-                    ? undefined
-                    : getFilmStock(capturedPhoto.recipe.stock).name,
-                sourceFileUri: masterUri,
-              });
-            })
-            .then(() => commitExport(capturedPhoto.id))
-            .catch(() => undefined);
-        }
+        autoSaveCapturedPhoto(snapshot, res.photo);
       }
     }
 
@@ -808,6 +828,9 @@ export default function App() {
       previewDataUrl?: string;
       autoTone?: RollPhotoItem["autoTone"];
       autoToneEnabled?: boolean;
+      livePhotoVideoUri?: string;
+      livePhotoWebPath?: string;
+      livePhotoDone?: boolean;
     },
   ) => {
     void updateState((prev) => {
@@ -831,6 +854,22 @@ export default function App() {
         ),
       };
     });
+    if ((patch.livePhotoVideoUri || patch.livePhotoDone) && pendingLivePhotoAutoSaveRef.current.has(photoId)) {
+      pendingLivePhotoAutoSaveRef.current.delete(photoId);
+      const snapshot = latestState.current;
+      const targetPhoto = snapshot.photos.find((p) => p.id === photoId);
+      if (snapshot.autoSaveToPhotos && targetPhoto) {
+        autoSaveCapturedPhoto(
+          snapshot,
+          {
+            ...targetPhoto,
+            ...(patch.livePhotoVideoUri ? { livePhotoVideoUri: patch.livePhotoVideoUri } : {}),
+            ...(patch.livePhotoWebPath ? { livePhotoWebPath: patch.livePhotoWebPath } : {}),
+          },
+          patch.livePhotoVideoUri,
+        );
+      }
+    }
   };
 
   const analyzeImportedPhotoBestEffort = (

@@ -43,6 +43,7 @@ vi.mock("@/lib/nativeCamera", () => ({
   setNativeCaptureProfile: vi.fn().mockResolvedValue({ activeCaptureProfile: "natural" }),
   setNativeScopes: vi.fn().mockResolvedValue({ histogram: false, zebra: false, zebraThreshold: 0.95 }),
   setNativeTonePad: (...args: unknown[]) => setNativeTonePadMock(...args),
+  setNativeLivePhotoEnabled: vi.fn().mockResolvedValue({ enabled: false, supported: false }),
   setNativeTorch: vi.fn().mockResolvedValue({ enabled: false }),
   setNativeVideoEffects: vi.fn().mockResolvedValue(undefined),
   setNativeWhiteBalanceKelvin: vi.fn().mockResolvedValue({ kelvin: 5200, tint: 0, locked: false }),
@@ -70,6 +71,7 @@ vi.mock("@/lib/nativeCamera", () => ({
     setNativePreview: vi.fn().mockResolvedValue({ active: true, metalPipeline: true }),
     setNativePreviewLook: (...args: unknown[]) => setNativePreviewLookMock(...args),
     setNativeTonePad: (...args: unknown[]) => setNativeTonePadMock(...args),
+  setNativeLivePhotoEnabled: vi.fn().mockResolvedValue({ enabled: false, supported: false }),
     capturePhoto: vi.fn().mockResolvedValue({
       photoUrl: "trouvaille-cam://photo/1",
       width: 1080,

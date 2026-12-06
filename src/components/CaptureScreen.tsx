@@ -18,7 +18,7 @@ import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe,
 import { drawFilmOptics, hasRenderableOptics, type OpticsFrame } from "@/lib/filmOpticsRenderer";
 import { bakeNativePreviewLook, DATE_STAMP_COLORS, DEFAULT_TONE_PAD, formatFilmDateStamp, hasNonNeutralTonePad, loadSubjectMaskImage, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
 import { triggerHaptic, triggerMechanicalDetent, triggerSelectionHaptic, triggerShutterHaptic } from "@/lib/haptics";
-import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setNativeCaptureProfile, setNativeExposureManual, setNativeFocusPeaking, setNativeManualFocus, setNativeMeteringMode, setNativeScopes, setNativeTonePad, setNativeTorch, setNativeVideoEffects, setNativeWhiteBalanceKelvin, startNativeVideoRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
+import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setNativeCaptureProfile, setNativeExposureManual, setNativeFocusPeaking, setNativeLivePhotoEnabled, setNativeManualFocus, setNativeMeteringMode, setNativeScopes, setNativeTonePad, setNativeTorch, setNativeVideoEffects, setNativeWhiteBalanceKelvin, startNativeVideoRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
 import { queueNativeCameraOperation } from "@/lib/nativeCameraSession";
 import { playDialTick, playFilmAdvance, playShutterSound } from "@/lib/soundEffects";
 import { useTranslation } from "@/lib/i18n";
@@ -53,6 +53,9 @@ interface CaptureScreenProps {
       maskFileUri?: string;
       rawFileUri?: string;
       depthFileUri?: string;
+      livePhotoVideoUri?: string;
+      livePhotoWebPath?: string;
+      awaitingLivePhoto?: boolean;
       rawCaptureGeometry?: RollPhotoItem["rawCaptureGeometry"];
       onPhotoCreated?: (photoId: string) => void;
     },
@@ -65,6 +68,9 @@ interface CaptureScreenProps {
       previewDataUrl?: string;
       autoTone?: AutoTone;
       autoToneEnabled?: boolean;
+      livePhotoVideoUri?: string;
+      livePhotoWebPath?: string;
+      livePhotoDone?: boolean;
     },
   ) => void;
   onCaptureVideo?: (payload: {
@@ -216,6 +222,9 @@ export function CaptureScreen({
   const torchExposure = useRef<AbortController>(undefined);
   const inFlightCapturesRef = useRef(0);
   const pendingMaskPhotoIdsRef = useRef<Map<string, string>>(new Map());
+  const pendingLivePhotoIdsRef = useRef<Map<string, string>>(new Map());
+  const completedLivePhotoByCaptureIdRef = useRef<Map<string, { livePhotoVideoUri: string; livePhotoWebPath?: string; failed?: boolean }>>(new Map());
+  const liveCaptureTimerRef = useRef<number>(undefined);
   const pressShutterRef = useRef<() => void>(() => undefined);
   const shutterTimer = useRef<number>(undefined);
   const zoomDialTimer = useRef<number>(undefined);
@@ -296,6 +305,9 @@ export function CaptureScreen({
   const [captureProfile, setCaptureProfile] = useState<CaptureProfileMode>(() => initialPrefs?.captureProfile ?? "natural");
   const [meteringMode, setMeteringMode] = useState<"matrix" | "highlight">(() => initialPrefs?.meteringMode ?? "matrix");
   const [captureDepthAperture, setCaptureDepthAperture] = useState<number>(() => initialPrefs?.captureDepthAperture ?? 16);
+  const [livePhotoSupported, setLivePhotoSupported] = useState(false);
+  const [livePhotoEnabled, setLivePhotoEnabled] = useState(() => Boolean(initialPrefs?.livePhotoEnabled));
+  const [livePhotoCapturing, setLivePhotoCapturing] = useState(false);
   const [tonePad, setTonePad] = useState<TonePadValues>(() => initialPrefs?.tonePad ?? DEFAULT_TONE_PAD);
   const [tonePadOpen, setTonePadOpen] = useState(false);
   const [hudExpanded, setHudExpanded] = useState(false);
@@ -411,6 +423,15 @@ export function CaptureScreen({
   const nativePreviewActive = usingNative && live && nativePreviewEnabled && !(doubleExposure && Boolean(firstExposure));
   const nativePreviewActiveRef = useRef(nativePreviewActive);
   nativePreviewActiveRef.current = nativePreviewActive;
+  const effectiveLivePhoto =
+    usingNative &&
+    live &&
+    livePhotoSupported &&
+    livePhotoEnabled &&
+    !videoMode &&
+    !doubleExposure &&
+    captureProfile === "natural" &&
+    captureDepthAperture >= 15.8;
   const studio = camera === "studio" || camera === "unavailable" || camera === "denied";
   const mirrorPreview = live && frontCamera;
   const mirrorCapture = mirrorPreview && mirrorCamera;
@@ -593,12 +614,13 @@ export function CaptureScreen({
       meteringMode,
       captureDepthAperture: captureDepthAperture < 15.8 ? captureDepthAperture : undefined,
       tonePad: hasNonNeutralTonePad(tonePad) ? tonePad : undefined,
+      livePhotoEnabled,
     };
     const serialized = JSON.stringify(nextPrefs);
     if (serialized === lastSavedPrefsJson.current) return;
     lastSavedPrefsJson.current = serialized;
     onChangeSavedCameraPrefs(nextPrefs);
-  }, [preserveCameraSettings, ratio, guide, levelEnabled, showFocalTag, delay, wbPreset, tempOverride, tintOverride, doubleExposure, captureProfile, autoMotion180, focusPeaking, flashMode, photoResolution, flashStyle, meteringMode, captureDepthAperture, tonePad, onChangeSavedCameraPrefs]);
+  }, [preserveCameraSettings, ratio, guide, levelEnabled, showFocalTag, delay, wbPreset, tempOverride, tintOverride, doubleExposure, captureProfile, autoMotion180, focusPeaking, flashMode, photoResolution, flashStyle, meteringMode, captureDepthAperture, tonePad, livePhotoEnabled, onChangeSavedCameraPrefs]);
 
   useEffect(() => {
     if (!firstExposure) {
@@ -627,6 +649,8 @@ export function CaptureScreen({
     let maskReadyListener: { remove: () => Promise<void> } | undefined;
     let shutterExposedListener: { remove: () => Promise<void> } | undefined;
     let thermalListener: { remove: () => Promise<void> } | undefined;
+    let liveEndedListener: { remove: () => Promise<void> } | undefined;
+    let liveReadyListener: { remove: () => Promise<void> } | undefined;
     const video = videoRef.current;
 
     async function connectNative() {
@@ -655,6 +679,7 @@ export function CaptureScreen({
         }
         setConstantColorSupported(Boolean(res.constantColorSupported));
         setAppleLogSupported(Boolean(res.appleLogSupported));
+        setLivePhotoSupported(Boolean(res.livePhotoSupported));
         if (res.width && res.height) setVideoRatio(res.width / res.height);
         nativePhotoSizeRef.current = {
           width: res.photoWidth || res.width || 3024,
@@ -686,7 +711,7 @@ export function CaptureScreen({
         setNativeSessionGen((g) => g + 1);
         setCamera("live");
         onCameraConnected(true);
-        const [interruptedHandle, shutterHandle, controlHandle, telemetryHandle, maskHandle, exposedHandle, thermalHandle] = await Promise.all([
+        const [interruptedHandle, shutterHandle, controlHandle, telemetryHandle, maskHandle, exposedHandle, thermalHandle, liveEndHandle, liveReadyHandle] = await Promise.all([
           TrouvailleCamera.addListener("cameraInterrupted", ({ interrupted }) => {
             if (cancelled) return;
             if (interrupted) {
@@ -762,6 +787,29 @@ export function CaptureScreen({
               }
             }
           }),
+          TrouvailleCamera.addListener("livePhotoRecordingEnded", () => {
+            if (cancelled) return;
+            window.clearTimeout(liveCaptureTimerRef.current);
+            liveCaptureTimerRef.current = window.setTimeout(() => setLivePhotoCapturing(false), 320);
+          }),
+          TrouvailleCamera.addListener("livePhotoMovieReady", ({ captureId, livePhotoVideoUri, livePhotoWebPath, failed }) => {
+            if (cancelled || !captureId) return;
+            const photoId = pendingLivePhotoIdsRef.current.get(captureId);
+            if (photoId) {
+              pendingLivePhotoIdsRef.current.delete(captureId);
+              onAttachCaptureMetadataRef.current?.(photoId, {
+                ...(livePhotoVideoUri && !failed ? { livePhotoVideoUri } : {}),
+                ...(livePhotoWebPath && !failed ? { livePhotoWebPath } : {}),
+                livePhotoDone: true,
+              });
+            } else {
+              completedLivePhotoByCaptureIdRef.current.set(captureId, {
+                livePhotoVideoUri: livePhotoVideoUri || "",
+                livePhotoWebPath,
+                failed,
+              });
+            }
+          }),
         ]);
         interruptedListener = interruptedHandle;
         hardwareShutterListener = shutterHandle;
@@ -770,6 +818,8 @@ export function CaptureScreen({
         maskReadyListener = maskHandle;
         shutterExposedListener = exposedHandle;
         thermalListener = thermalHandle;
+        liveEndedListener = liveEndHandle;
+        liveReadyListener = liveReadyHandle;
         if (cancelled) {
           void interruptedListener.remove();
           void hardwareShutterListener.remove();
@@ -778,6 +828,8 @@ export function CaptureScreen({
           void maskReadyListener.remove();
           void shutterExposedListener.remove();
           void thermalListener.remove();
+          void liveEndedListener.remove();
+          void liveReadyListener.remove();
           interruptedListener = undefined;
           hardwareShutterListener = undefined;
           cameraControlListener = undefined;
@@ -785,6 +837,8 @@ export function CaptureScreen({
           maskReadyListener = undefined;
           shutterExposedListener = undefined;
           thermalListener = undefined;
+          liveEndedListener = undefined;
+          liveReadyListener = undefined;
         }
       } catch (error) {
         if (!cancelled) {
@@ -901,6 +955,9 @@ export function CaptureScreen({
       void maskReadyListener?.remove();
       void shutterExposedListener?.remove();
       void thermalListener?.remove();
+      void liveEndedListener?.remove();
+      void liveReadyListener?.remove();
+      window.clearTimeout(liveCaptureTimerRef.current);
       deferredShutterMapRef.current.clear();
       setMeteringFlash(false);
       if (usingNative) {
@@ -1498,6 +1555,11 @@ export function CaptureScreen({
   }, [usingNative, live, nativeSessionGen, meteringMode]);
 
   useEffect(() => {
+    if (!usingNative || !live) return;
+    void setNativeLivePhotoEnabled(effectiveLivePhoto).catch(() => undefined);
+  }, [usingNative, live, nativeSessionGen, effectiveLivePhoto]);
+
+  useEffect(() => {
     if (!usingNative || !live || !nativePreviewActive) {
       if (usingNative && live) {
         void setNativeScopes({ histogram: false, zebra: false }).catch(() => undefined);
@@ -1891,6 +1953,9 @@ export function CaptureScreen({
     maskFileUri,
     rawFileUri,
     depthFileUri,
+    livePhotoVideoUri,
+    livePhotoWebPath,
+    awaitingLivePhoto,
     rawCaptureGeometry,
     autoTone,
     onPhotoCreated,
@@ -1905,6 +1970,9 @@ export function CaptureScreen({
     maskFileUri?: string;
     rawFileUri?: string;
     depthFileUri?: string;
+    livePhotoVideoUri?: string;
+    livePhotoWebPath?: string;
+    awaitingLivePhoto?: boolean;
     rawCaptureGeometry?: RollPhotoItem["rawCaptureGeometry"];
     autoTone?: AutoTone;
     onPhotoCreated?: (photoId: string) => void;
@@ -1974,6 +2042,9 @@ export function CaptureScreen({
       maskFileUri,
       rawFileUri,
       depthFileUri,
+      ...(livePhotoVideoUri ? { livePhotoVideoUri } : {}),
+      ...(livePhotoWebPath ? { livePhotoWebPath } : {}),
+      ...(awaitingLivePhoto ? { awaitingLivePhoto: true } : {}),
       rawCaptureGeometry,
       onPhotoCreated,
     });
@@ -2077,6 +2148,11 @@ export function CaptureScreen({
             width: Math.max(0.01, Math.min(1, rawNorm.width)),
             height: Math.max(0.01, Math.min(1, rawNorm.height)),
           };
+          if (effectiveLivePhoto) {
+            window.clearTimeout(liveCaptureTimerRef.current);
+            setLivePhotoCapturing(true);
+            liveCaptureTimerRef.current = window.setTimeout(() => setLivePhotoCapturing(false), 2600);
+          }
           const res = await TrouvailleCamera.capturePhoto({
             flashMode: flashAvailable ? flashMode : "off",
             maxEdge: 0,
@@ -2090,6 +2166,7 @@ export function CaptureScreen({
             format: "heic",
             asyncMask: true,
             captureId,
+            livePhoto: effectiveLivePhoto,
           });
           if (deferredShutterMapRef.current.has(captureId)) {
             deferredShutterMapRef.current.delete(captureId);
@@ -2111,6 +2188,11 @@ export function CaptureScreen({
           // AutoTone + thumbnail preview generation off the shutter critical path.
           if (resolvedPhotoSrc && !doubleExposure) {
             const effectiveCaptureId = res.captureId || captureId;
+            const earlyLive = completedLivePhotoByCaptureIdRef.current.get(effectiveCaptureId);
+            if (earlyLive) completedLivePhotoByCaptureIdRef.current.delete(effectiveCaptureId);
+            const resolvedLiveUri = res.livePhotoVideoUri || (!earlyLive?.failed ? earlyLive?.livePhotoVideoUri : undefined);
+            const resolvedLiveWeb = res.livePhotoWebPath || (!earlyLive?.failed ? earlyLive?.livePhotoWebPath : undefined);
+            const stillAwaitingLive = Boolean(res.livePhotoPending) && !resolvedLiveUri && !earlyLive;
             commitCaptured({
               dataUrl: resolvedPhotoSrc,
               flashFired: res.flashFired,
@@ -2120,11 +2202,17 @@ export function CaptureScreen({
               maskFileUri: res.maskFileUri,
               rawFileUri: res.rawFileUri,
               depthFileUri: res.depthFileUri,
+              livePhotoVideoUri: resolvedLiveUri,
+              livePhotoWebPath: resolvedLiveWeb,
+              awaitingLivePhoto: stillAwaitingLive,
               rawCaptureGeometry,
               maskDataUrl: resolvedMaskSrc,
               onPhotoCreated: (photoId) => {
                 if (!res.maskFileUri && !res.maskUrl) {
                   pendingMaskPhotoIdsRef.current.set(effectiveCaptureId, photoId);
+                }
+                if (stillAwaitingLive) {
+                  pendingLivePhotoIdsRef.current.set(effectiveCaptureId, photoId);
                 }
                 void (async () => {
                   try {
@@ -2740,11 +2828,16 @@ export function CaptureScreen({
         />
         <div className="capture-frame-space" data-full={fullFrame || undefined}>
           <div className="capture-frame-wrap" style={{ "--frame-ratio": captureRatio } as CSSProperties}>
-            {!fullFrame && !preset && (showFocalTag || (usingNative && !videoMode && (captureDepthAperture < 15.8 || meteringMode === "highlight"))) && (
+            {!fullFrame && !preset && (showFocalTag || (usingNative && !videoMode && (captureDepthAperture < 15.8 || meteringMode === "highlight" || effectiveLivePhoto))) && (
               <div className="capture-focal-row">
                 {showFocalTag && (
                   <span className="capture-focal-tag" aria-hidden="true">
                     {Math.round((lensFocalLength35mm ?? 26) * (lensFocalLength35mm ? residualZoom : effectiveZoom))}mm
+                  </span>
+                )}
+                {effectiveLivePhoto && (
+                  <span className="capture-depth-badge capture-live-badge" aria-label="Live Photo active">
+                    LIVE
                   </span>
                 )}
                 {usingNative && !videoMode && meteringMode === "highlight" && (
@@ -2865,6 +2958,11 @@ export function CaptureScreen({
                   onChange={setTonePad}
                   onReset={() => setTonePad(DEFAULT_TONE_PAD)}
                 />
+              )}
+              {livePhotoCapturing && (
+                <span className="capture-live-pill" role="status" aria-live="polite">
+                  LIVE
+                </span>
               )}
             </div>
             {videoMode && !panel && (recording || videoPhase === "finishing") && (
@@ -3023,6 +3121,34 @@ export function CaptureScreen({
                   className={`capture-hud-drawer capture-hud-drawer-pro${hudExpanded ? " is-open" : ""}`}
                   aria-hidden={!hudExpanded}
                 >
+                  {usingNative && livePhotoSupported && !doubleExposure && captureProfile === "natural" && (
+                    <button
+                      type="button"
+                      className={`capture-hud-btn${effectiveLivePhoto ? " is-amber" : ""}`}
+                      aria-label="Live Photo"
+                      aria-pressed={effectiveLivePhoto}
+                      title={effectiveLivePhoto ? "Live Photo: On" : "Live Photo: Off"}
+                      disabled={controlsDisabled}
+                      tabIndex={hudExpanded ? 0 : -1}
+                      onClick={() => {
+                        const next = !livePhotoEnabled;
+                        setLivePhotoEnabled(next);
+                        if (next && captureDepthAperture < 15.8) {
+                          setCaptureDepthAperture(16);
+                        }
+                        setCameraNotice(next ? "Live Photo · On" : "Live Photo · Off");
+                        window.clearTimeout(cameraNoticeTimer.current);
+                        cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 1600);
+                        void triggerSelectionHaptic();
+                      }}
+                    >
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9" strokeDasharray="2.5 2" />
+                        <circle cx="12" cy="12" r="5.5" />
+                        <circle cx="12" cy="12" r="1.8" fill="currentColor" />
+                      </svg>
+                    </button>
+                  )}
                   {usingNative && (
                     <button
                       type="button"
@@ -3058,6 +3184,9 @@ export function CaptureScreen({
                         const curIdx = stops.findIndex((s) => Math.abs(s - captureDepthAperture) < 0.25);
                         const next = stops[(curIdx + 1) % stops.length];
                         setCaptureDepthAperture(next);
+                        if (next < 15.8 && livePhotoEnabled) {
+                          setLivePhotoEnabled(false);
+                        }
                         setCameraNotice(next < 15.8 ? `Optical Depth f/${next.toFixed(1)}` : "Optical Depth Off");
                         window.clearTimeout(cameraNoticeTimer.current);
                         cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 1600);
@@ -3150,7 +3279,7 @@ export function CaptureScreen({
                 >
                   <Plus size={16} strokeWidth={2} className="capture-hud-plus-icon" aria-hidden="true" />
                   {!hudExpanded && (
-                    (usingNative && (meteringMode === "highlight" || captureDepthAperture < 15.8)) || Boolean(recipe.dateStamp)
+                    (usingNative && (meteringMode === "highlight" || captureDepthAperture < 15.8 || effectiveLivePhoto)) || Boolean(recipe.dateStamp)
                   ) && <span className="capture-hud-active-dot" aria-hidden="true" />}
                 </button>
               </div>
@@ -3737,6 +3866,9 @@ export function CaptureScreen({
                   aria-label={hasFreshSavedVideo ? "Develop saved video clip" : "Open Roll gallery"}
                 >
                   {lastPhoto ? <img src={lastPhoto.previewDataUrl ?? lastPhoto.originalDataUrl} alt="" /> : <Images size={20} strokeWidth={1.6} />}
+                  {!showRollVideoDuration && Boolean(lastPhoto?.livePhotoVideoUri || lastPhoto?.livePhotoWebPath) && (
+                    <span className="capture-roll-live-badge" aria-hidden="true">LIVE</span>
+                  )}
                   {hasFreshSavedVideo && <span className="capture-roll-saved-dot" aria-hidden="true" />}
                   {showRollVideoDuration && (
                     <span className="capture-roll-duration" aria-hidden="true">
@@ -3805,6 +3937,7 @@ export function CaptureScreen({
                           }
                           setConstantColorSupported(Boolean(res.constantColorSupported));
         setAppleLogSupported(Boolean(res.appleLogSupported));
+        setLivePhotoSupported(Boolean(res.livePhotoSupported));
                           if (res.width && res.height) setVideoRatio(res.width / res.height);
                           nativePhotoSizeRef.current = {
                             width: res.photoWidth || res.width || 3024,

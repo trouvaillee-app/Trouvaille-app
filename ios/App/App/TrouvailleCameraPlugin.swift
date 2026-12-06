@@ -1672,6 +1672,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "setNativePreview", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setNativePreviewLook", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setNativeTonePad", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "setLivePhotoEnabled", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "saveImageToLibrary", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "saveRawToLibrary", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "renderRawDevelop", returnType: CAPPluginReturnPromise),
@@ -1808,6 +1809,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   private var uiZoomFactor: CGFloat = 1.0
   private var activePhotoPortraitWidth: Int = 3024
   private var activePhotoPortraitHeight: Int = 4032
+  private var livePhotoEnabled = false
+  private var livePhotoAudioInput: AVCaptureDeviceInput?
+  private var pendingLivePhotoByUniqueID: [Int64: String] = [:]
 
   // Shared lock for videoDataQueue reads of session state
   private let cameraStateLock = NSLock()
@@ -1912,6 +1916,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let asyncMask: Bool
     let suppressShutterSound: Bool
     let flashStyle: String
+    let livePhoto: Bool
+    var expectsLivePhoto: Bool = false
     var wasRawCapture: Bool = false
     var usedConstantColor: Bool = false
     var screenFlashFired: Bool = false
@@ -1934,7 +1940,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       format: String,
       asyncMask: Bool,
       suppressShutterSound: Bool,
-      flashStyle: String = "film"
+      flashStyle: String = "film",
+      livePhoto: Bool = false
     ) {
       self.captureId = captureId
       self.call = call
@@ -1948,6 +1955,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.asyncMask = asyncMask
       self.suppressShutterSound = suppressShutterSound
       self.flashStyle = flashStyle
+      self.livePhoto = livePhoto
     }
   }
 
@@ -2553,6 +2561,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       self.videoOutput = nil
       self.audioInput = nil
       self.audioOutput = nil
+      self.livePhotoAudioInput = nil
+      self.pendingLivePhotoByUniqueID.removeAll()
       self.photoOutput = nil
       self.currentDevice = nil
       self.cameraControlsProxy = nil
@@ -3479,6 +3489,56 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
   // MARK: - Concurrent Still Photo Capture (Cap 4, 10-bit P3 HEIC Disk Roll, Async Vision, EXIF)
 
+  @objc func setLivePhotoEnabled(_ call: CAPPluginCall) {
+    let enabled = call.getBool("enabled") ?? false
+    sessionQueue.async { [weak self] in
+      guard let self else {
+        call.resolve(["enabled": false, "supported": false])
+        return
+      }
+      self.livePhotoEnabled = enabled
+      guard let session = self.captureSession, let pOut = self.photoOutput else {
+        call.resolve(["enabled": false, "supported": false])
+        return
+      }
+      let supported = pOut.isLivePhotoCaptureSupported
+      let isNatural = (self.captureProfile == "natural")
+      session.beginConfiguration()
+      if enabled && supported && isNatural {
+        if pOut.isDepthDataDeliveryEnabled {
+          pOut.isDepthDataDeliveryEnabled = false
+        }
+        pOut.isLivePhotoCaptureEnabled = true
+        if !self.videoModePrepared,
+           self.audioInput == nil,
+           self.livePhotoAudioInput == nil,
+           AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+           let mic = AVCaptureDevice.default(for: .audio),
+           let aIn = try? AVCaptureDeviceInput(device: mic),
+           session.canAddInput(aIn) {
+          session.addInput(aIn)
+          self.livePhotoAudioInput = aIn
+        }
+      } else {
+        pOut.isLivePhotoCaptureEnabled = false
+        if pOut.isDepthDataDeliverySupported {
+          pOut.isDepthDataDeliveryEnabled = isNatural
+        }
+        if let lpIn = self.livePhotoAudioInput {
+          if session.inputs.contains(lpIn) {
+            session.removeInput(lpIn)
+          }
+          self.livePhotoAudioInput = nil
+        }
+      }
+      session.commitConfiguration()
+      call.resolve([
+        "enabled": pOut.isLivePhotoCaptureEnabled,
+        "supported": supported,
+      ])
+    }
+  }
+
   @objc func capturePhoto(_ call: CAPPluginCall) {
     let flashMode = call.getString("flashMode") ?? "off"
     let maxEdge = CGFloat(call.getDouble("maxEdge") ?? 2560)
@@ -3489,6 +3549,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let asyncMask = call.getBool("asyncMask") ?? true
     let suppressShutterSound = call.getBool("suppressShutterSound") ?? false
     let flashStyle = (call.getString("flashStyle") ?? "film").lowercased()
+    let livePhoto = call.getBool("livePhoto") ?? false
     let captureId = call.getString("captureId") ?? UUID().uuidString.lowercased()
 
     var cropRect: CGRect?
@@ -3525,7 +3586,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         format: format,
         asyncMask: asyncMask,
         suppressShutterSound: suppressShutterSound,
-        flashStyle: flashStyle
+        flashStyle: flashStyle,
+        livePhoto: livePhoto
       )
       self.preFireCaptures[captureId] = capture
 
@@ -3814,7 +3876,22 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         // Disable extra red-eye pre-flash burst (+300-500ms lag & eye-blink reflex), matching modern Camera.app.
         settings.isAutoRedEyeReductionEnabled = false
       }
-      if !isRaw,
+      let wantsLivePhoto = !isRaw && !willFireFlash && capture.livePhoto && photoOutput.isLivePhotoCaptureEnabled
+      if wantsLivePhoto, let dir = try? trouvailleDocumentsSubdir("photos") {
+        let safeId = Self.sanitizedFileId(capture.captureId)
+        let liveURL = dir.appendingPathComponent("\(safeId)-live.mov")
+        if FileManager.default.fileExists(atPath: liveURL.path) {
+          try? FileManager.default.removeItem(at: liveURL)
+        }
+        settings.livePhotoMovieFileURL = liveURL
+        if photoOutput.availableLivePhotoVideoCodecTypes.contains(.hevc) {
+          settings.livePhotoVideoCodecType = .hevc
+        }
+        pendingLivePhotoByUniqueID[settings.uniqueID] = capture.captureId
+        capture.expectsLivePhoto = true
+      }
+      if !wantsLivePhoto,
+         !isRaw,
          !willFireFlash,
          photoOutput.isDepthDataDeliveryEnabled,
          let dev = currentDevice,
@@ -3852,6 +3929,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let active = Array(inFlightCapturesByUniqueID.values)
     preFireCaptures.removeAll()
     inFlightCapturesByUniqueID.removeAll()
+    pendingLivePhotoByUniqueID.removeAll()
     for cap in pre + active where !cap.isFinished {
       cap.isFinished = true
       releaseFlashExposureLock(for: cap)
@@ -4070,10 +4148,12 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     } else {
       self.constantColorSupported = false
     }
-    if pOut.isDepthDataDeliverySupported {
-      pOut.isDepthDataDeliveryEnabled = isNatural
-    } else {
+    if isNatural && self.livePhotoEnabled && pOut.isLivePhotoCaptureSupported {
       pOut.isDepthDataDeliveryEnabled = false
+      pOut.isLivePhotoCaptureEnabled = true
+    } else {
+      pOut.isLivePhotoCaptureEnabled = false
+      pOut.isDepthDataDeliveryEnabled = isNatural && pOut.isDepthDataDeliverySupported
     }
   }
 
@@ -4373,6 +4453,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       "continuousFocusSupported": device.isFocusModeSupported(.continuousAutoFocus),
       "continuousExposureSupported": device.isExposureModeSupported(.continuousAutoExposure),
       "continuousWhiteBalanceSupported": device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance),
+      "livePhotoSupported": pOut.isLivePhotoCaptureSupported,
+      "multiCamSupported": AVCaptureMultiCamSession.isMultiCamSupported,
     ]
   }
 
@@ -4914,6 +4996,52 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     }
   }
 
+  func photoOutput(
+    _ output: AVCapturePhotoOutput,
+    didFinishRecordingLivePhotoMovieForEventualFileAt outputFileURL: URL,
+    resolvedSettings: AVCaptureResolvedPhotoSettings
+  ) {
+    sessionQueue.async { [weak self] in
+      guard let self,
+            let captureId = self.pendingLivePhotoByUniqueID[resolvedSettings.uniqueID] else { return }
+      DispatchQueue.main.async { [weak self] in
+        self?.notifyListeners("livePhotoRecordingEnded", data: [
+          "captureId": captureId,
+        ])
+      }
+    }
+  }
+
+  func photoOutput(
+    _ output: AVCapturePhotoOutput,
+    didFinishProcessingLivePhotoToMovieFileAt outputFileURL: URL,
+    duration: CMTime,
+    photoDisplayTime: CMTime,
+    resolvedSettings: AVCaptureResolvedPhotoSettings,
+    error: Error?
+  ) {
+    sessionQueue.async { [weak self] in
+      guard let self else { return }
+      let captureId = self.pendingLivePhotoByUniqueID.removeValue(forKey: resolvedSettings.uniqueID)
+        ?? outputFileURL.deletingPathExtension().lastPathComponent.replacingOccurrences(of: "-live", with: "")
+      let valid = (error == nil) && FileManager.default.fileExists(atPath: outputFileURL.path)
+      let webPath = "trouvaille-cam://media/photos/\(outputFileURL.lastPathComponent)"
+      let dispSec = CMTimeGetSeconds(photoDisplayTime)
+      var data: [String: Any] = [
+        "captureId": captureId,
+        "livePhotoVideoUri": valid ? outputFileURL.absoluteString : "",
+        "livePhotoWebPath": valid ? webPath : "",
+        "failed": !valid,
+      ]
+      if dispSec.isFinite && dispSec >= 0 {
+        data["photoDisplayTimeSec"] = dispSec
+      }
+      DispatchQueue.main.async { [weak self] in
+        self?.notifyListeners("livePhotoMovieReady", data: data)
+      }
+    }
+  }
+
   private func finalizeMultiFrameRawCapture(
     capture: InFlightCapture,
     frontCam: Bool,
@@ -5307,6 +5435,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         if capture.usedConstantColor {
           payload["constantColor"] = true
         }
+        if capture.expectsLivePhoto {
+          payload["livePhotoPending"] = true
+        }
         if !exifSummary.isEmpty { payload["exif"] = exifSummary }
 
         if capture.asyncMask {
@@ -5698,7 +5829,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     stockName: String?,
     width: Int,
     height: Int,
-    preserveHdrMetadata: Bool = true
+    preserveHdrMetadata: Bool = true,
+    livePhotoAssetIdentifier: String? = nil
   ) -> [String: Any] {
     var result: [String: Any] = [:]
     if let src = sourceMetadata {
@@ -5721,15 +5853,27 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           makerApple.removeValue(forKey: "33")
           makerApple.removeValue(forKey: "48")
         }
+        if let assetId = livePhotoAssetIdentifier, !assetId.isEmpty {
+          makerApple["17"] = assetId
+        }
         if !makerApple.isEmpty {
           result[kCGImagePropertyMakerAppleDictionary as String] = makerApple
         }
       } else if preserveHdrMetadata, let makerApple = src[kCGImagePropertyMakerAppleDictionary as String] {
-        result[kCGImagePropertyMakerAppleDictionary as String] = makerApple
+        if var dict = makerApple as? [String: Any], let assetId = livePhotoAssetIdentifier, !assetId.isEmpty {
+          dict["17"] = assetId
+          result[kCGImagePropertyMakerAppleDictionary as String] = dict
+        } else {
+          result[kCGImagePropertyMakerAppleDictionary as String] = makerApple
+        }
+      } else if let assetId = livePhotoAssetIdentifier, !assetId.isEmpty {
+        result[kCGImagePropertyMakerAppleDictionary as String] = ["17": assetId]
       }
       if let iptc = src[kCGImagePropertyIPTCDictionary as String] {
         result[kCGImagePropertyIPTCDictionary as String] = iptc
       }
+    } else if let assetId = livePhotoAssetIdentifier, !assetId.isEmpty {
+      result[kCGImagePropertyMakerAppleDictionary as String] = ["17": assetId]
     }
     var tiff = (result[kCGImagePropertyTIFFDictionary as String] as? [String: Any]) ?? [:]
     let cleanStock = stockName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -6333,6 +6477,14 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let rawSh = rawObj.map { trouvailleJsDouble($0, "shadows", default: 0.0) } ?? 0.0
     let rawNoise = rawObj.map { trouvailleJsDouble($0, "noise", default: 0.0) } ?? 0.0
     let hasNonNeutralRaw = rawObj != nil && (abs(rawExp) > 0.001 || rawHi > 0.5 || rawSh > 0.5 || rawNoise > 0.5)
+    let livePhotoVideoUri = call.getString("livePhotoVideoUri")
+    let resolvedLiveVideoURL: URL? = {
+      guard let uri = livePhotoVideoUri,
+            !uri.isEmpty,
+            let url = trouvailleResolveLocalFileURL(uri),
+            FileManager.default.fileExists(atPath: url.path) else { return nil }
+      return url
+    }()
 
     processingQueue.async { [weak self] in
       guard let self else {
@@ -6931,6 +7083,14 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     let rawSh = rawObj.map { trouvailleJsDouble($0, "shadows", default: 0.0) } ?? 0.0
     let rawNoise = rawObj.map { trouvailleJsDouble($0, "noise", default: 0.0) } ?? 0.0
     let hasNonNeutralRaw = rawObj != nil && (abs(rawExp) > 0.001 || rawHi > 0.5 || rawSh > 0.5 || rawNoise > 0.5)
+    let livePhotoVideoUri = call.getString("livePhotoVideoUri")
+    let resolvedLiveVideoURL: URL? = {
+      guard let uri = livePhotoVideoUri,
+            !uri.isEmpty,
+            let url = trouvailleResolveLocalFileURL(uri),
+            FileManager.default.fileExists(atPath: url.path) else { return nil }
+      return url
+    }()
 
     processingQueue.async { [weak self] in
       guard let self else {
@@ -6989,6 +7149,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
             PHPhotoLibrary.shared().performChanges({
               let req = PHAssetCreationRequest.forAsset()
               req.addResource(with: .photo, fileURL: masterURL, options: nil)
+              if let liveURL = resolvedLiveVideoURL {
+                let vidOpts = PHAssetResourceCreationOptions()
+                vidOpts.shouldMoveFile = false
+                req.addResource(with: .pairedVideo, fileURL: liveURL, options: vidOpts)
+              }
             }) { success, error in
               if success {
                 call.resolve([
@@ -7165,6 +7330,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
       var outputImg = baseImg
       var retainedMetalTex: MTLTexture?
+      var exportLutPair: (texture: MTLTexture, size: Int)?
 
       // Fast-Path B: Filtered / Film Stock — Native 16-bit half-float Metal pipeline
       if needsFilmPipeline {
@@ -7180,6 +7346,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           if lutPair == nil, let u8 = lutBase64, !u8.isEmpty {
             lutPair = pipeline.makeLutTexture(fromCubeBase64: u8)
           }
+          exportLutPair = lutPair
 
           let ioDesc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .rgba16Float,
@@ -7474,12 +7641,15 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       }
 
       let finalGainMap = Self.attenuateGainMap(gainMap, scale: gainMapScale)
+      let wantsGradedLivePair = saveToLibrary && resolvedLiveVideoURL != nil && requestedFormat != "png"
+      let liveAssetId: String? = wantsGradedLivePair ? UUID().uuidString : nil
       let mergedMeta = Self.buildPreservedMetadata(
         sourceMetadata: srcInfo.properties,
         stockName: stockName,
         width: outW,
         height: outH,
-        preserveHdrMetadata: finalGainMap != nil
+        preserveHdrMetadata: finalGainMap != nil,
+        livePhotoAssetIdentifier: liveAssetId
       )
       outputImg = outputImg.settingProperties(mergedMeta)
 
@@ -7494,9 +7664,36 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           colorSpace: p3Space
         )
       }
+      var gradedLiveURL: URL?
+      if wantsGradedLivePair,
+         let liveSrc = resolvedLiveVideoURL,
+         let assetId = liveAssetId,
+         let pipeline = self.metalFilmPipeline {
+        let wideCol = finishObj.map { trouvailleJsBool($0, "wideColor", default: false) } ?? false
+        let tempLiveURL = FileManager.default.temporaryDirectory.appendingPathComponent("trouvaille-live-\(assetId).mov")
+        gradedLiveURL = TrouvailleLivePhotoPipeline.gradeCompanionMovie(
+          sourceURL: liveSrc,
+          outputURL: tempLiveURL,
+          assetIdentifier: assetId,
+          pipeline: pipeline,
+          lutTexture: exportLutPair?.texture,
+          lutSize: exportLutPair?.size ?? lutDimension,
+          vignette: Float(vignette),
+          halation: Float(halation),
+          bloom: Float(bloom),
+          grain: Float(grain),
+          preGrainSoften: Float(preGrainSoften),
+          organicClarity: Float(organicClarity),
+          wideColor: wideCol,
+          crop: cropRect,
+          rotationDeg: Int(round(rotation)),
+          mirror: mirror
+        )
+      }
       self.ciContext.clearCaches()
 
       guard let encoded else {
+        if let gl = gradedLiveURL { try? FileManager.default.removeItem(at: gl) }
         call.reject("Could not encode exported photo", "ENCODE_FAILED")
         return
       }
@@ -7504,6 +7701,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       if saveToLibrary {
         Self.requestPhotosAddAuthorization { granted in
           guard granted else {
+            if let gl = gradedLiveURL { try? FileManager.default.removeItem(at: gl) }
             call.reject("Photos library add permission was denied", "PERMISSION_DENIED")
             return
           }
@@ -7512,7 +7710,15 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
             let options = PHAssetResourceCreationOptions()
             options.uniformTypeIdentifier = encoded.uti
             request.addResource(with: .photo, data: encoded.data, options: options)
+            if let pairedMovie = gradedLiveURL {
+              let vidOpts = PHAssetResourceCreationOptions()
+              vidOpts.shouldMoveFile = true
+              request.addResource(with: .pairedVideo, fileURL: pairedMovie, options: vidOpts)
+            }
           }) { success, error in
+            if let gl = gradedLiveURL, FileManager.default.fileExists(atPath: gl.path) {
+              try? FileManager.default.removeItem(at: gl)
+            }
             if success {
               call.resolve([
                 "saved": true,
@@ -7835,6 +8041,13 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       }
     }
 
+    // Remove any Live Photo audio input before attaching full video recording audio.
+    if let lpIn = livePhotoAudioInput {
+      session.beginConfiguration()
+      if session.inputs.contains(lpIn) { session.removeInput(lpIn) }
+      session.commitConfiguration()
+      livePhotoAudioInput = nil
+    }
     // Pre-configure AVAudioSession with .mixWithOthers so background music never cuts out and Record starts in 0ms.
     var audioAttached = (audioInput != nil && audioOutput != nil)
     if withAudio && !audioAttached {
@@ -9007,7 +9220,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
 // MARK: - Shared Native Video Utilities
 
-private func trouvailleDocumentsSubdir(_ name: String) throws -> URL {
+func trouvailleDocumentsSubdir(_ name: String) throws -> URL {
   guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
     throw NSError(domain: "Trouvaille", code: -1, userInfo: [NSLocalizedDescriptionKey: "Documents directory unavailable"])
   }
@@ -9040,7 +9253,7 @@ private func trouvailleRebaseDocumentsURLIfStale(_ url: URL) -> URL {
   return url
 }
 
-private func trouvailleResolveLocalFileURL(_ raw: String) -> URL? {
+func trouvailleResolveLocalFileURL(_ raw: String) -> URL? {
   let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
   guard !trimmed.isEmpty else { return nil }
   if trimmed.hasPrefix("trouvaille-cam://media/"),
@@ -9074,7 +9287,7 @@ private func trouvailleSnapCadenceFps(_ rawFps: Double) -> Int {
   return 60
 }
 
-private func trouvailleRecommendedVideoBitrate(width: Int, height: Int, fps: Int) -> Int {
+func trouvailleRecommendedVideoBitrate(width: Int, height: Int, fps: Int) -> Int {
   let longEdge = max(width, height)
   if longEdge >= 2160 {
     return 50_000_000 // 4K Pro
@@ -9085,7 +9298,7 @@ private func trouvailleRecommendedVideoBitrate(width: Int, height: Int, fps: Int
   return 24_000_000 // 1080p 18/24/30
 }
 
-private func trouvailleAttachDisplayP3ColorMetadata(to pixelBuffer: CVPixelBuffer) {
+func trouvailleAttachDisplayP3ColorMetadata(to pixelBuffer: CVPixelBuffer) {
   CVBufferSetAttachment(
     pixelBuffer,
     kCVImageBufferColorPrimariesKey,
@@ -9106,7 +9319,7 @@ private func trouvailleAttachDisplayP3ColorMetadata(to pixelBuffer: CVPixelBuffe
   )
 }
 
-private func trouvailleVideoRotationTransform(degrees: Int) -> CGAffineTransform {
+func trouvailleVideoRotationTransform(degrees: Int) -> CGAffineTransform {
   switch degrees {
   case 90:
     return CGAffineTransform(rotationAngle: -.pi / 2.0)

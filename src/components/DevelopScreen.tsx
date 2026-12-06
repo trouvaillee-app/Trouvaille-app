@@ -175,6 +175,7 @@ export function DevelopScreen({
   const [videoPlaying, setVideoPlaying] = useState(true);
   const [videoTime, setVideoTime] = useState(() => photo.videoMeta?.trimStart ?? 0);
   const [videoDuration, setVideoDuration] = useState(() => photo.videoMeta?.durationSec ?? 0);
+  const [livePlaying, setLivePlaying] = useState(false);
   const [videoSeekTime, setVideoSeekTime] = useState<number | null>(null);
   const [localVideoMeta, setLocalVideoMeta] = useState<Partial<VideoMediaMeta>>({});
   const [hudMinimized, setHudMinimized] = useState(false);
@@ -225,6 +226,7 @@ export function DevelopScreen({
       window.clearTimeout(singleTapTimerRef.current);
       setSplitCompare(false);
       setSplitPos(0.5);
+      setLivePlaying(false);
       setCustomStampDate(undefined);
       setRawPreviewSrc(undefined);
       setDepthPreviewSrc(undefined);
@@ -740,6 +742,7 @@ export function DevelopScreen({
           sourceFileUri: masterUri,
           maskFileUri: photo.maskFileUri,
           ...(photo.depthFileUri ? { depthFileUri: photo.depthFileUri } : {}),
+          ...(photo.livePhotoVideoUri ? { livePhotoVideoUri: photo.livePhotoVideoUri } : {}),
           depthCacheKey: photo.id,
           ...(photo.rawFileUri ? { rawFileUri: photo.rawFileUri } : {}),
           ...(photo.rawCaptureGeometry?.crop ? { captureCrop: photo.rawCaptureGeometry.crop } : {}),
@@ -889,6 +892,7 @@ export function DevelopScreen({
           sourceFileUri: masterUri,
           maskFileUri: photo.maskFileUri,
           ...(photo.depthFileUri ? { depthFileUri: photo.depthFileUri } : {}),
+          ...(photo.livePhotoVideoUri ? { livePhotoVideoUri: photo.livePhotoVideoUri } : {}),
           depthCacheKey: photo.id,
           ...(photo.rawFileUri ? { rawFileUri: photo.rawFileUri } : {}),
           ...(photo.rawCaptureGeometry?.crop ? { captureCrop: photo.rawCaptureGeometry.crop } : {}),
@@ -1815,6 +1819,16 @@ export function DevelopScreen({
               fitSource
               className="develop-photo"
             />
+            {livePlaying && (photo.livePhotoWebPath || photo.livePhotoVideoUri) && (
+              <video
+                src={photo.livePhotoWebPath ?? (photo.livePhotoVideoUri ? Capacitor.convertFileSrc(photo.livePhotoVideoUri) : undefined)}
+                autoPlay
+                playsInline
+                className="develop-photo develop-live-video"
+                style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", pointerEvents: "none" }}
+                onEnded={() => setLivePlaying(false)}
+              />
+            )}
             {toolGroup === "Depth" && focusReticle && !original && (
               <span
                 className="develop-depth-reticle"
@@ -1838,6 +1852,33 @@ export function DevelopScreen({
           </div>
         )}
         <div className="develop-shade" aria-hidden="true" />
+        {!isVideo && (photo.livePhotoWebPath || photo.livePhotoVideoUri) && !hudMinimized && (
+          <button
+            type="button"
+            className={`liquid-glass develop-live-pill${livePlaying ? " is-playing" : ""}`}
+            style={{
+              position: "absolute",
+              top: "calc(var(--top-inset) + 56px)",
+              left: "16px",
+              zIndex: 8,
+              padding: "4px 10px",
+              borderRadius: "999px",
+              fontSize: "10px",
+              fontWeight: 700,
+              letterSpacing: "0.08em",
+              color: livePlaying ? "#111216" : "#ffe2a4",
+              background: livePlaying ? "rgba(255, 214, 102, 0.94)" : "rgba(14, 17, 24, 0.54)",
+            }}
+            aria-label={livePlaying ? "Stop Live Photo playback" : "Play Live Photo"}
+            aria-pressed={livePlaying}
+            onClick={() => {
+              setLivePlaying((v) => !v);
+              void triggerSelectionHaptic();
+            }}
+          >
+            LIVE
+          </button>
+        )}
         {!isVideo && splitCompare && !original && (
           <div
             className="develop-split-overlay"

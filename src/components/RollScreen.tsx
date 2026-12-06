@@ -456,6 +456,14 @@ export function RollScreen({
                       }}
                     >
                       <FilmCanvas sourceUrl={photo.originalDataUrl} subjectMaskUrl={photo.subjectMaskDataUrl} recipe={photo.recipe} createdAt={photo.createdAt} className="library-tile" targetWidth={250} targetHeight={344} />
+                      {photo.mediaType !== "video" && (photo.livePhotoVideoUri || photo.livePhotoWebPath) && (
+                        <span
+                          className="pointer-events-none absolute left-1.5 bottom-1.5 inline-flex items-center gap-0.5 rounded-full bg-black/65 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-[#ffe2a4] backdrop-blur-sm"
+                          aria-label="Live Photo"
+                        >
+                          LIVE
+                        </span>
+                      )}
                       {photo.mediaType === "video" && (
                         <span
                           className="pointer-events-none absolute right-1.5 bottom-1.5 inline-flex items-center gap-1 rounded-full bg-black/70 px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none tabular-nums text-white backdrop-blur-sm"
