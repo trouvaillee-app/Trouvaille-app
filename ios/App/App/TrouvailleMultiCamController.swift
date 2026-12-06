@@ -10,6 +10,7 @@ struct TrouvailleMultiCamUniforms {
   var frontSize: SIMD2<Float>
   var lutAndFlags: SIMD4<Float>
   var layoutParams: SIMD4<Float>
+  var pipRect: SIMD4<Float>
   var tonePad: SIMD4<Float>
 }
 
@@ -68,8 +69,10 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
   private let stateLock = NSLock()
   private var previewLayer: CAMetalLayer?
   private var previewPixelSize: CGSize = CGSize(width: 1080, height: 1920)
-  private var layoutMode: Float = 0.0   // 0=pip, 1=circle, 2=split
-  private var cornerMode: Float = 0.0   // 0=tr, 1=tl, 2=br, 3=bl
+  private var layoutMode: Float = 3.0   // 0=pip, 1=circle, 2=split, 3=square
+  private var customPipX: Float?
+  private var customPipY: Float?
+  private var isDraggingPip: Bool = false
   private var isSwapped: Bool = false
   private var lutTexture: MTLTexture?
   private var lutSize: Int = 33
@@ -118,20 +121,52 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
   }
 
   private static func parseLayout(_ raw: String?) -> Float {
-    switch (raw ?? "pip").lowercased() {
+    switch (raw ?? "square").lowercased() {
+    case "pip": return 0.0
     case "circle": return 1.0
     case "split": return 2.0
-    default: return 0.0
+    default: return 3.0 // "square" rounded 1:1
     }
   }
 
-  private static func parseCorner(_ raw: String?) -> Float {
-    switch (raw ?? "tr").lowercased() {
-    case "tl": return 1.0
-    case "br": return 2.0
-    case "bl": return 3.0
-    default: return 0.0
+  private static func clampedPipRect(
+    layout: Float,
+    customX: Float?,
+    customY: Float?,
+    outW: Int,
+    outH: Int
+  ) -> (rect: SIMD4<Float>, cornerRadiusPx: Float) {
+    let fw = max(Float(outW), 2.0)
+    let fh = max(Float(outH), 2.0)
+    let aspect = fw / fh
+    let bw: Float
+    let bh: Float
+    let radiusRatio: Float
+    if layout == 1.0 {
+      bw = 0.34
+      bh = bw * aspect
+      radiusRatio = 0.5
+    } else if layout == 0.0 {
+      bw = 0.29
+      bh = bw * (4.0 / 3.0) * aspect
+      radiusRatio = 0.16
+    } else {
+      bw = 0.34
+      bh = bw * aspect
+      radiusRatio = 0.21
     }
+
+    let marginX: Float = 0.052
+    let marginY: Float = 0.032
+    let minX = marginX + bw * 0.5
+    let maxX = max(minX, 1.0 - marginX - bw * 0.5)
+    let minY = marginY + bh * 0.5
+    let maxY = max(minY, 1.0 - marginY - bh * 0.5)
+
+    let cx = min(maxX, max(minX, customX ?? maxX))
+    let cy = min(maxY, max(minY, customY ?? minY))
+    let cornerPx = max(6.0, (bw * fw) * radiusRatio)
+    return (SIMD4<Float>(cx, cy, bw, bh), cornerPx)
   }
 
   func updatePreviewLayer(_ layer: CAMetalLayer?, pixelSize: CGSize) {
@@ -158,11 +193,19 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
     stateLock.unlock()
   }
 
-  func updateConfig(layout: String?, corner: String?, swapped: Bool?) {
+  func updateConfig(
+    layout: String?,
+    pipX: Float?,
+    pipY: Float?,
+    swapped: Bool?,
+    dragging: Bool?
+  ) {
     stateLock.lock()
     if let layout { layoutMode = Self.parseLayout(layout) }
-    if let corner { cornerMode = Self.parseCorner(corner) }
+    if let pipX, pipX.isFinite { customPipX = pipX }
+    if let pipY, pipY.isFinite { customPipY = pipY }
     if let swapped { isSwapped = swapped }
+    if let dragging { isDraggingPip = dragging }
     stateLock.unlock()
   }
 
@@ -180,7 +223,8 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
 
   func start(
     layout: String?,
-    corner: String?,
+    pipX: Float?,
+    pipY: Float?,
     swapped: Bool?,
     completion: @escaping (Result<[String: Any], Error>) -> Void
   ) {
@@ -188,7 +232,12 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
       completion(.failure(TrouvailleMultiCamError.unsupported))
       return
     }
-    updateConfig(layout: layout, corner: corner, swapped: swapped)
+    stateLock.lock()
+    customPipX = nil
+    customPipY = nil
+    isDraggingPip = false
+    stateLock.unlock()
+    updateConfig(layout: layout, pipX: pipX, pipY: pipY, swapped: swapped, dragging: false)
 
     sessionQueue.async { [weak self] in
       guard let self else {
@@ -777,17 +826,27 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
     wideColor: Bool,
     swapped: Bool,
     layout: Float,
-    corner: Float,
+    pipX: Float?,
+    pipY: Float?,
+    dragging: Bool,
     vignette: Float,
     tonePad: SIMD4<Float>
   ) -> TrouvailleMultiCamUniforms {
     let minEdge = Float(min(outW, outH))
+    let pip = Self.clampedPipRect(
+      layout: layout,
+      customX: pipX,
+      customY: pipY,
+      outW: outW,
+      outH: outH
+    )
     return TrouvailleMultiCamUniforms(
       outSize: SIMD2<Float>(Float(outW), Float(outH)),
       rearSize: SIMD2<Float>(Float(rearTex.width), Float(rearTex.height)),
       frontSize: SIMD2<Float>(Float(frontTex.width), Float(frontTex.height)),
       lutAndFlags: SIMD4<Float>(hasLut ? 1.0 : 0.0, Float(lutSize), wideColor ? 1.0 : 0.0, swapped ? 1.0 : 0.0),
-      layoutParams: SIMD4<Float>(layout, corner, max(2.0, minEdge * 0.004), max(12.0, minEdge * 0.032)),
+      layoutParams: SIMD4<Float>(layout, max(2.0, minEdge * 0.004), pip.cornerRadiusPx, dragging ? 1.0 : 0.0),
+      pipRect: pip.rect,
       tonePad: SIMD4<Float>(tonePad.x, tonePad.y, tonePad.z, vignette)
     )
   }
@@ -832,7 +891,9 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
     let activeWide = wideColor
     let activeSwapped = isSwapped
     let activeLayout = layoutMode
-    let activeCorner = cornerMode
+    let activePipX = customPipX
+    let activePipY = customPipY
+    let activeDragging = isDraggingPip
     let activeTonePad = tonePad
     stateLock.unlock()
 
@@ -860,7 +921,9 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
         wideColor: activeWide,
         swapped: activeSwapped,
         layout: activeLayout,
-        corner: activeCorner,
+        pipX: activePipX,
+        pipY: activePipY,
+        dragging: activeDragging,
         vignette: activeVignette,
         tonePad: activeTonePad
       )
@@ -944,7 +1007,9 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
           wideColor: activeWide,
           swapped: activeSwapped,
           layout: activeLayout,
-          corner: activeCorner,
+          pipX: activePipX,
+          pipY: activePipY,
+          dragging: false,
           vignette: activeVignette,
           tonePad: activeTonePad
         )

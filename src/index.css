@@ -555,14 +555,6 @@ html.native-preview-active .capture-preview {
   gap: 6px;
   white-space: nowrap;
 }
-.capture-focal-tag {
-  font: 560 11px/1 var(--font-ui);
-  letter-spacing: 0.04em;
-  color: rgba(255, 253, 248, 0.78);
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
-  white-space: nowrap;
-  pointer-events: none;
-}
 .capture-depth-badge {
   display: inline-flex;
   align-items: center;
@@ -720,21 +712,6 @@ html.native-preview-active .capture-preview {
 .capture-header-actions button:disabled { opacity: 0.42; }
 .capture-flash-trigger[aria-pressed="true"] { color: #fff; background: #ffffff24; }
 .capture-flash-trigger:disabled[aria-pressed="false"] { opacity: .6; }
-.capture-hud-toast {
-  position: absolute;
-  top: calc(var(--top-inset) + 52px);
-  left: 50%;
-  translate: -50% 0;
-  z-index: 5;
-  padding: 6px 14px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: #fffdf7;
-  white-space: nowrap;
-  pointer-events: none;
-  animation: capture-panel-enter 160ms var(--spring) both;
-}
 .capture-date,
 .viewfinder-date-stamp {
   position: absolute;
@@ -2534,8 +2511,96 @@ html.native-preview-active .capture-preview {
 .compose-slots > button:hover { opacity: 1; }
 .editor-header button:disabled { opacity: .43; }
 .selectable-text { user-select: text; -webkit-user-select: text; }
-.app-notice { position: absolute; z-index: 45; bottom: calc(var(--bottom-inset) + 58px); inset-inline: 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-radius: 18px; padding: 4px 12px; font-size: 13px; }
-.app-notice button { min-height: 44px; font-weight: 600; }
+.top-pill-toast {
+  position: fixed;
+  inset-block-start: calc(var(--top-inset) + 10px);
+  left: 50%;
+  translate: -50% 0;
+  z-index: 60;
+  width: max-content;
+  max-width: min(calc(100vw - 24px), 368px);
+  min-height: 36px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font: 560 12.5px/1.2 var(--font-ui);
+  letter-spacing: -0.01em;
+  color: #fffdf8;
+  --glass-base: rgba(20, 20, 24, 0.78);
+  --glass-blur: 24px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+  animation: top-pill-enter 220ms var(--spring) both;
+}
+.top-pill-toast.is-below-header {
+  inset-block-start: calc(var(--top-inset) + 52px);
+}
+.top-pill-toast.is-light {
+  color: #181715;
+  --glass-base: rgba(255, 254, 250, 0.86);
+  box-shadow: 0 10px 26px rgba(24, 21, 18, 0.14), inset 0 0 0 0.5px rgba(24, 21, 18, 0.08);
+}
+.top-pill-toast[data-tone="danger"] .top-pill-toast-icon { color: #ff6961; }
+.top-pill-toast.is-light[data-tone="danger"] .top-pill-toast-icon { color: #d70015; }
+.top-pill-toast[data-tone="success"] .top-pill-toast-icon { color: #34c759; }
+.top-pill-toast.is-light[data-tone="success"] .top-pill-toast-icon { color: #1e8e3e; }
+.top-pill-toast-icon {
+  flex: none;
+  opacity: 0.92;
+}
+.top-pill-toast-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.top-pill-toast-btn {
+  flex: none;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font: 640 12px/1 var(--font-ui);
+  background: rgba(255, 255, 255, 0.14);
+  color: inherit;
+  transition: transform 140ms var(--spring), background 140ms ease;
+}
+.top-pill-toast.is-light .top-pill-toast-btn {
+  background: rgba(24, 21, 18, 0.08);
+}
+.top-pill-toast-btn.is-primary {
+  background: rgba(255, 255, 255, 0.22);
+}
+.top-pill-toast.is-light .top-pill-toast-btn.is-primary {
+  background: #181715;
+  color: #fffdf8;
+}
+.top-pill-toast-btn.is-danger {
+  background: #ff3b30;
+  color: #fff;
+}
+.top-pill-toast-btn:active {
+  transform: scale(0.95);
+}
+.top-pill-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 58;
+  background: rgba(8, 9, 12, 0.22);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+@keyframes top-pill-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
 
 .library-screen {
   --roll-paper: #ffffff;
@@ -3513,15 +3578,6 @@ html.native-preview-active .capture-preview {
   color: #fff8eb;
   font-size: 11px;
   font-weight: 600;
-}
-.app-undo-toast {
-  bottom: calc(var(--bottom-inset) + 68px);
-  padding: 6px 14px;
-}
-.app-undo-toast button {
-  color: currentColor;
-  font-weight: 700;
-  padding-inline: 6px;
 }
 
 /* Unified Slot-Based Template Overlays & Liquid Glass Controls */

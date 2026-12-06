@@ -6,6 +6,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DateStampSettings, FilmRollSession } from "@/types";
 import type { CameraLookLayer } from "@/lib/cameraLooks";
+import {
+  clampDualPipPosition,
+  DUAL_PIP_MARGIN_X,
+  DUAL_PIP_MARGIN_Y,
+  DUAL_VIEWFINDER_ASPECT,
+  getDefaultDualPipPosition,
+  getDualPipNormalizedBox,
+} from "@/lib/dualCamGeometry";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -193,15 +201,37 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
     expect(swift).toContain("alwaysDiscardsLateVideoFrames = true");
     expect(swift).toContain("kCVPixelFormatType_32BGRA");
     expect(swift).toContain("struct TrouvailleMultiCamUniforms");
+    expect(swift).toContain("static func clampedPipRect");
+    expect(swift).toContain('case "pip": return 0.0');
 
     const metal = readFileSync(resolve(process.cwd(), "ios/App/App/TrouvailleMultiCam.metal"), "utf8");
     expect(metal).toContain("struct TrouvailleMultiCamUniforms");
+    expect(metal).toContain("float4 pipRect;");
     expect(metal).toContain("kernel void multicam_compose_grade");
     expect(metal).toContain("multicamApplyTonePad");
     expect(metal).toContain("multicamAspectFillUV");
   });
 
-  it("switches to Dual mode, updates PiP/Circle/Split/Corner/Swap config, and records dual vlog clip", async () => {
+  it("computes 1:1 Square default top-right geometry and clamps free drag within safe viewfinder bounds", () => {
+    const sqBox = getDualPipNormalizedBox("square");
+    expect(sqBox.w).toBeCloseTo(0.34, 4);
+    expect(sqBox.h).toBeCloseTo(0.34 * DUAL_VIEWFINDER_ASPECT, 4);
+    expect(sqBox.cornerRadiusRatio).toBeCloseTo(0.21, 4);
+
+    const def = getDefaultDualPipPosition("square");
+    expect(def.x).toBeCloseTo(1 - DUAL_PIP_MARGIN_X - sqBox.w / 2, 4);
+    expect(def.y).toBeCloseTo(DUAL_PIP_MARGIN_Y + sqBox.h / 2, 4);
+
+    const centerFree = clampDualPipPosition("square", { x: 0.42, y: 0.58 });
+    expect(centerFree.x).toBeCloseTo(0.42, 4);
+    expect(centerFree.y).toBeCloseTo(0.58, 4);
+
+    const edgeClamped = clampDualPipPosition("square", { x: 0.01, y: 0.99 });
+    expect(edgeClamped.x).toBeCloseTo(DUAL_PIP_MARGIN_X + sqBox.w / 2, 4);
+    expect(edgeClamped.y).toBeCloseTo(1 - DUAL_PIP_MARGIN_Y - sqBox.h / 2, 4);
+  });
+
+  it("switches to Dual mode with Square default, allows hold-drag PiP repositioning, removes corner/focal clutter, and records dual vlog clip", async () => {
     const capturedVideos: Array<{ videoUri: string; width: number; height: number; fps: number }> = [];
 
     function Harness() {
@@ -244,7 +274,7 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
           onToggleSound={() => undefined}
           hapticsEnabled={false}
           onToggleHaptics={() => undefined}
-          showFocalTag={false}
+          showFocalTag={true}
           onToggleShowFocalTag={() => undefined}
           cameraDateStamp={baseDateStamp}
           onChangeDateStamp={() => undefined}
@@ -279,6 +309,9 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
       });
     }
 
+    expect(container.textContent).not.toContain("26mm");
+    expect(container.textContent).not.toContain("28mm");
+
     const dualBtn = Array.from(container.querySelectorAll("button")).find(
       (b) => b.textContent?.trim() === "Dual",
     );
@@ -294,34 +327,103 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
     }
 
     expect(startDualCameraMock).toHaveBeenCalledWith({
-      layout: "pip",
-      corner: "tr",
+      layout: "square",
+      pipX: undefined,
+      pipY: undefined,
       swapped: false,
     });
     expect(container.textContent).toContain("1080p · 30fps");
+    expect(container.textContent).not.toContain("DUAL ·");
+    expect(container.querySelector('button[aria-label^="PiP corner:"]')).toBeNull();
 
     const layoutBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Dual layout:"]');
-    const cornerBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="PiP corner:"]');
     const swapBtn = container.querySelector<HTMLButtonElement>(
       '.capture-dual-capsule button[aria-label="Swap primary and secondary cameras"]',
     );
-    expect(layoutBtn?.textContent).toBe("PiP");
-    expect(cornerBtn?.textContent).toBe("TR");
+    expect(layoutBtn?.textContent).toBe("Square");
+
+    const frameEl = container.querySelector<HTMLDivElement>(".capture-frame");
+    expect(frameEl).not.toBeNull();
+    vi.spyOn(frameEl!, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 360,
+      height: 640,
+      right: 360,
+      bottom: 640,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const pipHandle = container.querySelector<HTMLDivElement>(".capture-dual-pip-handle");
+    expect(pipHandle).not.toBeNull();
+    const defaultPos = getDefaultDualPipPosition("square");
+    const downX = defaultPos.x * 360;
+    const downY = defaultPos.y * 640;
+
+    const makePointerEvt = (type: string, clientX: number, clientY: number) => {
+      const evt = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0 });
+      Object.defineProperty(evt, "pointerId", { value: 1 });
+      Object.defineProperty(evt, "isPrimary", { value: true });
+      return evt;
+    };
+
+    await act(async () => {
+      pipHandle!.dispatchEvent(makePointerEvt("pointerdown", downX, downY));
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 260));
+    });
+
+    expect(pipHandle?.className).toContain("is-dragging");
+    expect(container.textContent).toContain("Hold & Drag");
+    expect(setDualCameraConfigMock).toHaveBeenCalledWith(
+      expect.objectContaining({ layout: "square", dragging: true }),
+    );
+
+    await act(async () => {
+      pipHandle!.dispatchEvent(makePointerEvt("pointermove", 120, 420));
+      await new Promise((r) => setTimeout(r, 25));
+    });
+    await act(async () => {
+      pipHandle!.dispatchEvent(makePointerEvt("pointerup", 120, 420));
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    expect(container.textContent).not.toContain("Hold & Drag");
+    const lastDragCall = setDualCameraConfigMock.mock.calls.at(-1)?.[0] as {
+      layout: string;
+      pipX: number;
+      pipY: number;
+      swapped: boolean;
+      dragging: boolean;
+    };
+    expect(lastDragCall.dragging).toBe(false);
+    expect(lastDragCall.pipX).toBeLessThan(0.5);
+    expect(lastDragCall.pipY).toBeGreaterThan(0.5);
 
     await act(async () => {
       layoutBtn?.click();
-      cornerBtn?.click();
       swapBtn?.click();
     });
     await act(async () => {
       await new Promise((r) => setTimeout(r, 15));
     });
 
-    expect(setDualCameraConfigMock).toHaveBeenLastCalledWith({
-      layout: "circle",
-      corner: "tl",
-      swapped: true,
+    expect(layoutBtn?.textContent).toBe("PiP");
+    expect(setDualCameraConfigMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        layout: "pip",
+        swapped: true,
+        dragging: false,
+      }),
+    );
+
+    await act(async () => {
+      layoutBtn?.click();
     });
+    expect(layoutBtn?.textContent).toBe("Circle");
 
     const shutterBtn = container.querySelector<HTMLButtonElement>(".capture-shutter");
     expect(shutterBtn?.className).toContain("is-video");

@@ -2853,8 +2853,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       call.reject("MULTICAM_UNSUPPORTED")
       return
     }
-    let layout = call.getString("layout") ?? "pip"
-    let corner = call.getString("corner") ?? "tr"
+    let layout = call.getString("layout") ?? "square"
+    let pipX = call.getDouble("pipX").map { Float($0) }
+    let pipY = call.getDouble("pipY").map { Float($0) }
     let swapped = call.getBool("swapped") ?? false
 
     let status = AVCaptureDevice.authorizationStatus(for: .video)
@@ -2923,7 +2924,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         mc.updateLook(lutTexture: lutTex, lutSize: lutSz, vignette: vig, wideColor: wide)
         mc.updateTonePad(tp)
 
-        mc.start(layout: layout, corner: corner, swapped: swapped) { [weak self] result in
+        mc.start(layout: layout, pipX: pipX, pipY: pipY, swapped: swapped) { [weak self] result in
           switch result {
           case .success(let payload):
             call.resolve(payload)
@@ -2986,12 +2987,14 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
   @objc func setDualCameraConfig(_ call: CAPPluginCall) {
     let layout = call.getString("layout")
-    let corner = call.getString("corner")
+    let pipX = call.getDouble("pipX").map { Float($0) }
+    let pipY = call.getDouble("pipY").map { Float($0) }
     let swapped = call.getBool("swapped")
+    let dragging = call.getBool("dragging")
     previewLock.lock()
     let mc = multiCamController
     previewLock.unlock()
-    mc?.updateConfig(layout: layout, corner: corner, swapped: swapped)
+    mc?.updateConfig(layout: layout, pipX: pipX, pipY: pipY, swapped: swapped, dragging: dragging)
     call.resolve(["updated": mc != nil])
   }
 

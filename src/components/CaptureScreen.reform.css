@@ -474,20 +474,6 @@ html.native-preview-active .capture-screen .capture-frame-space {
     radial-gradient(92% 20% at 50% 100%, rgba(168, 184, 214, 0.06), transparent 74%);
 }
 
-.capture-screen .capture-focal-tag {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  left: 10px;
-  translate: none;
-  z-index: 4;
-  font: 550 10px/1 ui-monospace, "SF Mono", Menlo, monospace;
-  letter-spacing: 0.08em;
-  color: rgba(255, 253, 248, 0.76);
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.68);
-  white-space: nowrap;
-  pointer-events: none;
-}
-
 /* Live Quartz Date Stamp Placement (including Vertical-Left -90deg Spine Rotation!) */
 .capture-screen .capture-date {
   letter-spacing: 0.11em;
@@ -554,14 +540,6 @@ html.native-preview-active .capture-screen .capture-frame-space {
 @keyframes capture-rec-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.38; }
-}
-
-.capture-screen .capture-hud-toast {
-  top: calc(var(--top-inset) + 54px);
-  z-index: 15;
-  max-width: calc(100% - 32px);
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* --- Ergonomic Thumb-Zone Bottom Controls Stack --- */
@@ -1184,6 +1162,42 @@ html.native-preview-active .capture-screen .capture-frame-space {
   color: rgba(255, 253, 248, 0.92);
   --glass-base: rgba(16, 20, 28, 0.48);
   --glass-blur: 20px;
+}
+
+.capture-screen .capture-dual-pip-handle {
+  position: absolute;
+  z-index: 6;
+  padding: 0;
+  border: 1.5px solid transparent;
+  background: transparent;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 160ms var(--spring), border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.capture-screen .capture-dual-pip-handle.is-dragging {
+  transform: scale(1.03);
+  border-color: rgba(255, 248, 224, 0.92);
+  box-shadow: 0 0 0 2px rgba(255, 212, 130, 0.30), 0 10px 26px rgba(0, 0, 0, 0.42);
+}
+
+.capture-screen .capture-dual-drag-pill {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  translate: -50% 0;
+  z-index: 7;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font: 600 10.5px/1 var(--font-ui);
+  letter-spacing: 0.02em;
+  color: #fffdf8;
+  background: rgba(16, 19, 25, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  pointer-events: none;
 }
 
 @media (max-width: 374px) {

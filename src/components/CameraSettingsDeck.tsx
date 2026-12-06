@@ -13,8 +13,8 @@ import {
   Film,
   Flame,
   FlipHorizontal2,
-  Focus,
   Gauge,
+  Focus,
   Grid2x2,
   ImagePlus,
   Layers2,
@@ -122,8 +122,8 @@ interface CameraSettingsDeckProps {
   onChangeGuide: (guide: FrameGuide) => void;
   levelEnabled: boolean;
   onToggleLevel: () => void;
-  showFocalTag: boolean;
-  onToggleFocalTag: (enabled: boolean) => void;
+  showFocalTag?: boolean;
+  onToggleFocalTag?: (enabled: boolean) => void;
   histogramEnabled?: boolean;
   onToggleHistogram?: () => void;
   zebraEnabled?: boolean;
@@ -278,8 +278,8 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     onChangeGuide,
     levelEnabled,
     onToggleLevel,
-    showFocalTag,
-    onToggleFocalTag,
+    showFocalTag: _showFocalTag,
+    onToggleFocalTag: _onToggleFocalTag,
     histogramEnabled = false,
     onToggleHistogram,
     zebraEnabled = false,
@@ -906,19 +906,6 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                 <Compass size={15} strokeWidth={1.65} aria-hidden="true" />
                 <span>Level</span>
                 <small>{levelEnabled ? "On" : "Off"}</small>
-              </button>
-              <button
-                type="button"
-                className="capture-tile"
-                aria-pressed={showFocalTag}
-                onClick={() => {
-                  onToggleFocalTag(!showFocalTag);
-                  void triggerSelectionHaptic();
-                }}
-              >
-                <Gauge size={15} strokeWidth={1.65} aria-hidden="true" />
-                <span>Focal (mm)</span>
-                <small>{showFocalTag ? "On" : "Off"}</small>
               </button>
               {onToggleHistogram && (
                 <button

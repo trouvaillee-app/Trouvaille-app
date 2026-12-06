@@ -388,6 +388,8 @@ export interface TrouvailleCameraPluginInterface {
   startDualCamera(options?: {
     layout?: DualCameraLayout;
     corner?: DualPipCorner;
+    pipX?: number;
+    pipY?: number;
     swapped?: boolean;
   }): Promise<{
     active: boolean;
@@ -402,7 +404,10 @@ export interface TrouvailleCameraPluginInterface {
   setDualCameraConfig(options: {
     layout?: DualCameraLayout;
     corner?: DualPipCorner;
+    pipX?: number;
+    pipY?: number;
     swapped?: boolean;
+    dragging?: boolean;
   }): Promise<{ updated: boolean }>;
   startDualRecording(options: { withAudio: boolean }): Promise<{ started: boolean; hasAudio?: boolean; codec?: string }>;
   stopDualRecording(): Promise<NativeVideoCaptureResult>;
@@ -747,6 +752,8 @@ export function setNativeLivePhotoEnabled(enabled: boolean): Promise<{ enabled: 
 export function startDualCamera(options?: {
   layout?: DualCameraLayout;
   corner?: DualPipCorner;
+  pipX?: number;
+  pipY?: number;
   swapped?: boolean;
 }): Promise<{
   active: boolean;
@@ -767,7 +774,10 @@ export function stopDualCamera(): Promise<{ stopped: boolean }> {
 export function setDualCameraConfig(options: {
   layout?: DualCameraLayout;
   corner?: DualPipCorner;
+  pipX?: number;
+  pipY?: number;
   swapped?: boolean;
+  dragging?: boolean;
 }): Promise<{ updated: boolean }> {
   return TrouvailleCamera.setDualCameraConfig(options);
 }

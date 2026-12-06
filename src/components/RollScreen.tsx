@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownUp, Check, ChevronLeft, ChevronRight, ClipboardPaste, Copy, Film, ImagePlus, Layers2, Play, Sparkles, Trash2, Video, X } from "lucide-react";
 import type { ComposeLayout, ComposedPosterItem, FilmRollSession, RecipeValues, RollPhotoItem, VideoMediaMeta } from "@/types";
 import { getRecipeLookName } from "@/lib/cameraLooks";
@@ -11,6 +11,7 @@ import { formatVideoDuration } from "@/lib/videoExposure";
 import { extractVideoPosterAndMeta, saveWebVideoBlob } from "@/lib/videoStorage";
 import { FilmCanvas } from "./FilmCanvas";
 import { GlassSheet } from "./GlassSheet";
+import { TopNotificationPill } from "./TopNotificationPill";
 
 export interface ImportedPhotoPayload {
   originalDataUrl: string;
@@ -136,6 +137,12 @@ export function RollScreen({
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  useEffect(() => {
+    if (!importMessage) return;
+    const timer = window.setTimeout(() => setImportMessage(""), 2800);
+    return () => window.clearTimeout(timer);
+  }, [importMessage]);
   const stock = getFilmStock(activeRoll.stock);
   const glass = dark ? "liquid-glass" : "liquid-glass-light";
   const showPhotos = tab === "photos";
@@ -430,8 +437,6 @@ export function RollScreen({
           <p aria-live="polite"><span className="sr-only">{showPhotos ? "Photographs: " : "Pieces: "}</span>{rollCount.format(count)}</p>
         </div>
 
-        {(importing || importMessage) && <p className="mt-2 text-sm" role="status">{importing ? "Importing photos…" : importMessage}</p>}
-
         {showPhotos && (photos.length ? (
           photoDays.map(([day, frames], dayIndex) => (
             <section className="library-day" key={day} aria-label={day}>
@@ -542,35 +547,38 @@ export function RollScreen({
         ))}
       </div>
 
-      {confirmDelete && selectedIds.length > 0 && (
-        <GlassSheet
-          title={`Delete ${selectedIds.length} ${showPhotos ? (selectedIds.length === 1 ? "photo" : "photos") : (selectedIds.length === 1 ? "piece" : "pieces")}?`}
-          appearance={dark ? "dark" : "light"}
-          onClose={() => setConfirmDelete(false)}
-        >
-          <p className="editor-note mt-3">
-            {showPhotos
-              ? "Removed photographs will be permanently cleared from this device’s Roll."
-              : "Removed composed pieces will be permanently cleared from this device."}
-          </p>
-          <div className="editor-actions mt-4">
-            <button type="button" className="control-quiet" onClick={() => setConfirmDelete(false)}>Cancel</button>
-            <button
-              type="button"
-              className="control-primary library-delete-confirm"
-              onClick={() => {
-                if (showPhotos) onDeletePhotos(selectedIds);
-                else onDeletePieces(selectedIds);
-                setConfirmDelete(false);
-                cancelSelection();
-                void triggerSelectionHaptic();
-              }}
-            >
-              Delete
-            </button>
-          </div>
-        </GlassSheet>
-      )}
+      {confirmDelete && selectedIds.length > 0 ? (
+        <>
+          <div className="top-pill-scrim" aria-hidden="true" onClick={() => setConfirmDelete(false)} />
+          <TopNotificationPill
+            role="alertdialog"
+            icon="trash"
+            tone="danger"
+            dark={dark}
+            message={`Delete ${selectedIds.length} ${showPhotos ? (selectedIds.length === 1 ? "photo" : "photos") : (selectedIds.length === 1 ? "piece" : "pieces")}?`}
+            secondaryLabel="Cancel"
+            onSecondaryAction={() => setConfirmDelete(false)}
+            actionLabel="Delete"
+            actionTone="danger"
+            onAction={() => {
+              if (showPhotos) onDeletePhotos(selectedIds);
+              else onDeletePieces(selectedIds);
+              setConfirmDelete(false);
+              cancelSelection();
+              void triggerSelectionHaptic();
+            }}
+          />
+        </>
+      ) : (importing || importMessage) ? (
+        <TopNotificationPill
+          dark={dark}
+          role={/couldn’t/i.test(importMessage) ? "alert" : "status"}
+          tone={/couldn’t/i.test(importMessage) ? "danger" : "neutral"}
+          icon={/couldn’t/i.test(importMessage) ? "alert" : "check"}
+          message={importing ? "Importing…" : importMessage}
+          onDismiss={importing ? undefined : () => setImportMessage("")}
+        />
+      ) : null}
 
       {options && (
         <GlassSheet

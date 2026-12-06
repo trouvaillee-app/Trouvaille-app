@@ -55,6 +55,7 @@ import { GlassSheet } from "./GlassSheet";
 import { DateStampSheet } from "./DateStampControls";
 import { InteractiveCropStage } from "./InteractiveCropStage";
 import { RecipeCardSheet } from "./RecipeCardSheet";
+import { TopNotificationPill } from "./TopNotificationPill";
 import "./DevelopSpatial.css";
 
 const toolGroups = ["Light", "Color", "Effects", "Depth", "RAW"] as const;
@@ -2026,13 +2027,23 @@ export function DevelopScreen({
           </div>
         </header>
 
+        {(exportError || (savedDirectNotice && !savingDirect)) && (
+          <TopNotificationPill
+            placement="below-header"
+            dark
+            role={exportError ? "alert" : "status"}
+            tone={exportError ? "danger" : "success"}
+            icon={exportError ? "alert" : "check"}
+            message={exportError || savedDirectNotice}
+            onDismiss={() => {
+              if (exportError) setExportError("");
+              else setSavedDirectNotice("");
+            }}
+          />
+        )}
+
         {hudMinimized && (
           <div className="hud-restore-bar">
-            {exportError && (
-              <p className="editor-note text-center" role="alert">
-                {exportError}
-              </p>
-            )}
             {videoExportProgress !== null ? (
               <div className="liquid-glass flex items-center justify-between gap-3 rounded-full px-3.5 py-2 text-xs text-white" role="status">
                 <span>Exporting graded video · {Math.round(videoExportProgress * 100)}%</span>
@@ -2044,9 +2055,9 @@ export function DevelopScreen({
                   <X size={12} aria-hidden="true" /> Cancel
                 </button>
               </div>
-            ) : (savingDirect || savedDirectNotice) ? (
+            ) : savingDirect ? (
               <p className="editor-note text-center" role="status">
-                {savingDirect ? "Saving to Photos…" : savedDirectNotice}
+                Saving to Photos…
               </p>
             ) : null}
             <div className="hud-restore-pills">
@@ -2076,7 +2087,6 @@ export function DevelopScreen({
         {!hudMinimized && (
         <div className="develop-dock">
           {photo.parentRecipe && <p className="editor-note">Remix of {photo.parentRecipe.title} by @{photo.parentRecipe.authorHandle}</p>}
-          {exportError && <p className="editor-note text-center" role="alert">{exportError}</p>}
           {videoExportProgress !== null ? (
             <div className="liquid-glass flex items-center justify-between gap-3 rounded-full px-3.5 py-2 text-xs text-white" role="status">
               <span>Exporting graded video · {Math.round(videoExportProgress * 100)}%</span>
@@ -2091,7 +2101,6 @@ export function DevelopScreen({
           ) : (exporting || savingDirect) ? (
             <p className="editor-note text-center" role="status">{savingDirect ? "Saving to Photos…" : isVideo ? "Preparing video…" : "Preparing photo…"}</p>
           ) : null}
-          {savedDirectNotice && !savingDirect && <p className="editor-note text-center" role="status">{savedDirectNotice}</p>}
 
           <div className="develop-utility-row" role="group" aria-label="Preview controls">
             <div className="develop-utility-group">

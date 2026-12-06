@@ -6,7 +6,8 @@ struct TrouvailleMultiCamUniforms {
     float2 rearSize;
     float2 frontSize;
     float4 lutAndFlags;    // x = hasLut (0/1), y = lutSize (33/64), z = wideColor (0/1), w = swapped (0/1)
-    float4 layoutParams;   // x = layout (0=pip, 1=circle, 2=split), y = corner (0=tr, 1=tl, 2=br, 3=bl), z = borderWidthPx, w = cornerRadiusPx
+    float4 layoutParams;   // x = layout (0=pip, 1=circle, 2=split, 3=square), y = borderWidthPx, z = cornerRadiusPx, w = dragging (0/1)
+    float4 pipRect;        // x = centerX (0..1), y = centerY (0..1), z = boxWidthNorm (0..1), w = boxHeightNorm (0..1)
     float4 tonePad;        // x = tone (-100..100), y = warmth (-100..100), z = palette (-50..50), w = vignette (0..1)
 };
 
@@ -164,9 +165,9 @@ kernel void multicam_compose_grade(
 
     bool swapped = u.lutAndFlags.w > 0.5f;
     int layout = int(round(u.layoutParams.x));
-    int corner = int(round(u.layoutParams.y));
-    float borderW = max(1.0f, u.layoutParams.z);
-    float cornerR = max(4.0f, u.layoutParams.w);
+    float borderW = max(1.0f, u.layoutParams.y);
+    float cornerR = max(4.0f, u.layoutParams.z);
+    bool dragging = u.layoutParams.w > 0.5f;
 
     texture2d<half, access::sample> primaryTex = swapped ? frontTex : rearTex;
     texture2d<half, access::sample> secondaryTex = swapped ? rearTex : frontTex;
@@ -193,50 +194,39 @@ kernel void multicam_compose_grade(
     } else {
         rgb = multicamSampleGraded(primaryTex, lutTex, uv, primarySize, outDims, u);
 
-        float xMargin = 0.045f * outDims.x;
-        float topMargin = 0.135f * outDims.y;
-        float bottomMargin = 0.215f * outDims.y;
-        bool isLeft = (corner == 1 || corner == 3);
-        bool isBottom = (corner == 2 || corner == 3);
-
-        float2 boxSize;
-        float2 center;
+        float2 center = float2(u.pipRect.x * outDims.x, u.pipRect.y * outDims.y);
+        float2 boxSize = float2(max(2.0f, u.pipRect.z * outDims.x), max(2.0f, u.pipRect.w * outDims.y));
         float sdf;
 
         if (layout == 1) {
             // Circular PiP bubble.
-            float radius = 0.165f * outDims.x;
+            float radius = 0.5f * boxSize.x;
             boxSize = float2(radius * 2.0f);
-            float cx = isLeft ? (xMargin + radius) : (outDims.x - xMargin - radius);
-            float cy = isBottom ? (outDims.y - bottomMargin - radius) : (topMargin + radius);
-            center = float2(cx, cy);
             sdf = length(px - center) - radius;
         } else {
-            // Rounded-rect PiP window.
-            boxSize = float2(0.29f * outDims.x, 0.29f * outDims.y);
+            // Rounded square (layout=3) or 3:4 portrait PiP (layout=0).
             float2 halfBox = boxSize * 0.5f;
-            float cx = isLeft ? (xMargin + halfBox.x) : (outDims.x - xMargin - halfBox.x);
-            float cy = isBottom ? (outDims.y - bottomMargin - halfBox.y) : (topMargin + halfBox.y);
-            center = float2(cx, cy);
             sdf = multicamRoundedRectSDF(px - center, halfBox, cornerR);
         }
 
         // Soft drop shadow behind PiP frame.
         if (sdf > 0.0f && sdf < 18.0f) {
-            float shadowAlpha = exp(-sdf * 0.22f) * 0.34f;
+            float shadowAlpha = exp(-sdf * 0.22f) * (dragging ? 0.42f : 0.34f);
             rgb *= (1.0f - shadowAlpha);
         }
 
         // Secondary sample + clean border inside PiP region.
+        float activeBorderW = dragging ? (borderW + 1.2f) : borderW;
         if (sdf < 1.5f) {
             float2 relUV = (px - (center - boxSize * 0.5f)) / max(boxSize, float2(1.0f));
             relUV = clamp(relUV, float2(0.0f), float2(1.0f));
             float3 pipRgb = multicamSampleGraded(secondaryTex, lutTex, relUV, secondarySize, boxSize, u);
 
             // Crisp semi-translucent rim inside outer boundary.
-            float borderInner = sdf + borderW;
+            float borderInner = sdf + activeBorderW;
             float borderMix = clamp(1.0f - smoothstep(-1.0f, 0.6f, -borderInner), 0.0f, 1.0f) * step(sdf, 0.8f);
-            float3 pipFinal = mix(pipRgb, float3(0.98f, 0.97f, 0.95f), borderMix * 0.68f);
+            float rimAlpha = dragging ? 0.94f : 0.68f;
+            float3 pipFinal = mix(pipRgb, float3(0.98f, 0.97f, 0.95f), borderMix * rimAlpha);
 
             float aaMask = 1.0f - smoothstep(-1.0f, 1.0f, sdf);
             rgb = mix(rgb, pipFinal, aaMask);

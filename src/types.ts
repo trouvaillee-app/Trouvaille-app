@@ -131,8 +131,13 @@ export interface CameraPreservedSettings {
   livePhotoEnabled?: boolean;
 }
 
-export type DualCameraLayout = "pip" | "circle" | "split";
+export type DualCameraLayout = "square" | "pip" | "circle" | "split";
 export type DualPipCorner = "tr" | "tl" | "bl" | "br";
+
+export interface DualPipPosition {
+  x: number;
+  y: number;
+}
 
 export interface TonePadValues {
   tone: number; // -100..100 (- = Moody/Deep contrast, + = Airy/Bright)

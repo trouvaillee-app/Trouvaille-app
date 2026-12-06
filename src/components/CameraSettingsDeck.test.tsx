@@ -173,10 +173,9 @@ describe("CameraSettingsDeck", () => {
     expect(host.querySelector(".settings-tile-grid")).not.toBeNull();
   });
 
-  it("renders Guides tab in a 2-column tile grid with all 6 working toggles", () => {
+  it("renders Guides tab in a 2-column tile grid with all 5 working toggles and omits Focal (mm)", () => {
     const onChangeGuide = vi.fn();
     const onToggleLevel = vi.fn();
-    const onToggleFocalTag = vi.fn();
     const onToggleHistogram = vi.fn();
     const onToggleZebra = vi.fn();
     const onToggleFocusPeaking = vi.fn();
@@ -185,7 +184,6 @@ describe("CameraSettingsDeck", () => {
     const host = renderDeck({
       onChangeGuide,
       onToggleLevel,
-      onToggleFocalTag,
       onToggleHistogram,
       onToggleZebra,
       onToggleFocusPeaking,
@@ -200,16 +198,14 @@ describe("CameraSettingsDeck", () => {
 
     const tileGrid = host.querySelector(".settings-tile-grid");
     expect(tileGrid).not.toBeNull();
-    expect(tileGrid!.querySelectorAll("button.capture-tile")).toHaveLength(6);
+    expect(tileGrid!.querySelectorAll("button.capture-tile")).toHaveLength(5);
+    expect(tileGrid?.textContent).not.toContain("Focal (mm)");
 
     clickButton(host, /3×3/);
     expect(onChangeGuide).toHaveBeenCalledWith("grid");
 
     clickButton(tileGrid as HTMLElement, /Level/i);
     expect(onToggleLevel).toHaveBeenCalledTimes(1);
-
-    clickButton(tileGrid as HTMLElement, /Focal \(mm\)/i);
-    expect(onToggleFocalTag).toHaveBeenCalledWith(false);
 
     clickButton(tileGrid as HTMLElement, /Histogram/i);
     expect(onToggleHistogram).toHaveBeenCalledTimes(1);

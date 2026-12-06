@@ -106,6 +106,7 @@ import { ProfileScreen } from "./components/ProfileScreen";
 import { BottomTabBar, type PrimaryTab } from "./components/BottomTabBar";
 import { ContactSheetModal } from "./components/ContactSheetModal";
 import { AuthPage } from "./components/AuthPage";
+import { TopNotificationPill } from "./components/TopNotificationPill";
 
 const FINISHING_WASH_STORAGE_KEY = "trouvaille_finishing_wash_v1";
 
@@ -266,7 +267,7 @@ export default function App() {
       if (force || snapshot === latestState.current) return saveAppState(snapshot);
     });
     writeTail.current = write;
-    void write.catch(() => setNotice("Couldn’t save changes to this device."));
+    void write.catch(() => setNotice("Couldn’t save changes"));
     return write;
   }, []);
 
@@ -376,7 +377,7 @@ export default function App() {
           setActivePhotoId(res.photo.id);
           setDevelopFrom("roll");
           setScreen("develop");
-          setNotice("Photo opened in Develop");
+          setNotice("Opened in Develop");
           return;
         }
         if (host === "recipe") {
@@ -561,7 +562,7 @@ export default function App() {
 
   useEffect(() => {
     if (!notice) return;
-    const t = window.setTimeout(() => setNotice(""), 3800);
+    const t = window.setTimeout(() => setNotice(""), 2800);
     return () => window.clearTimeout(t);
   }, [notice]);
 
@@ -674,8 +675,8 @@ export default function App() {
     if (!decision.allowed) {
       setNotice(
         ownerId
-          ? "Saved to Roll · Upgrade to Pro for unlimited Auto-Save"
-          : "Saved to Roll · Sign in or upgrade for unlimited Auto-Save",
+          ? "Saved to Roll · Pro unlocks Auto-Save"
+          : "Saved to Roll · Sign in for Auto-Save",
       );
       return;
     }
@@ -815,7 +816,7 @@ export default function App() {
       if (snapshot.puristRollMode) {
         setContactSheetRollId(res.photo.rollId ?? activeRoll.id);
       } else {
-        setNotice(`Roll complete (24/24) · Fresh ${getFilmStock(res.photo.recipe.stock).name} roll loaded`);
+        setNotice(`Roll complete · New ${getFilmStock(res.photo.recipe.stock).name}`);
       }
     }
   };
@@ -954,7 +955,7 @@ export default function App() {
       if (latestState.current.puristRollMode) {
         setContactSheetRollId(res.photo.rollId ?? activeRoll.id);
       } else {
-        setNotice(`Roll complete (24/24) · Fresh ${getFilmStock(res.photo.recipe.stock).name} roll loaded`);
+        setNotice(`Roll complete · New ${getFilmStock(res.photo.recipe.stock).name}`);
       }
     }
     return res.photo;
@@ -1398,7 +1399,7 @@ export default function App() {
           copiedRecipe={copiedRecipe}
           onCopyRecipe={(rec) => {
             setCopiedRecipe(rec);
-            setNotice("Look copied. Select photos in Roll to paste.");
+            setNotice("Look copied");
           }}
           onPasteRecipe={(photoIds) => {
             if (!copiedRecipe) return;
@@ -1455,7 +1456,7 @@ export default function App() {
             authorHandle={state.profile?.handle}
             onCopyRecipe={(rec) => {
               setCopiedRecipe(rec);
-              setNotice("Look copied. Paste in Develop or onto multiple photos in Roll.");
+              setNotice("Look copied");
             }}
             onUpdateRecipe={handleUpdateActiveRecipe}
             onUpdateVideoMeta={handleUpdateActiveVideoMeta}
@@ -1615,7 +1616,7 @@ export default function App() {
             void signOutCreator(current).then(() => {
               setProStatus(undefined);
               return updateState((prev) => clearLocalCreatorSession(prev));
-            }).catch(() => setNotice("Couldn’t sign out. Try again."));
+            }).catch(() => setNotice("Couldn’t sign out"));
           }}
           onSelectSavedLook={(look) => handleTryStudio(look.recipe)}
           onDeleteSavedLook={(id) => void updateState((prev) => deleteSavedLook(prev, id), true)}
@@ -1691,29 +1692,30 @@ export default function App() {
           onAuthenticated={handleAuthenticated}
         />
       )}
-      {undoToast && (
-        <div className={`app-notice app-undo-toast ${effectiveIsDark ? "liquid-glass" : "liquid-glass-light"}`} role="status">
-          <span>{undoToast.message}</span>
-          <button
-            type="button"
-            onClick={() => {
-              window.clearTimeout(undoTimer.current);
-              const snap = undoToast.snapshot;
-              undoToastRef.current = undefined;
-              setUndoToast(undefined);
-              void updateState(() => snap, true);
-            }}
-          >
-            Undo
-          </button>
-        </div>
-      )}
-      {notice && (
-        <div className={`app-notice ${effectiveIsDark ? "liquid-glass" : "liquid-glass-light"}`} role="status">
-          {notice}
-          <button type="button" onClick={() => setNotice("")}>Dismiss</button>
-        </div>
-      )}
+      {undoToast ? (
+        <TopNotificationPill
+          dark={effectiveIsDark}
+          icon={undoToast.message.startsWith("Deleted") ? "trash" : "sparkle"}
+          message={undoToast.message}
+          actionLabel="Undo"
+          onAction={() => {
+            window.clearTimeout(undoTimer.current);
+            const snap = undoToast.snapshot;
+            undoToastRef.current = undefined;
+            setUndoToast(undefined);
+            void updateState(() => snap, true);
+          }}
+        />
+      ) : notice ? (
+        <TopNotificationPill
+          dark={effectiveIsDark}
+          role={/couldn’t|failed/i.test(notice) ? "alert" : "status"}
+          tone={/couldn’t|failed/i.test(notice) ? "danger" : "neutral"}
+          icon={/couldn’t|failed/i.test(notice) ? "alert" : /copied|recipe|roll complete/i.test(notice) ? "sparkle" : "check"}
+          message={notice}
+          onDismiss={() => setNotice("")}
+        />
+      ) : null}
     </div>
   );
 }
