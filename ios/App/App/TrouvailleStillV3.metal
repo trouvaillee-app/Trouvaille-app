@@ -1193,10 +1193,10 @@ kernel void stillv3_composite(
     dstTex.write(half4(half3(clamp(c, float3(0.0f), float3(1.0f))), half(1.0h)), writeCoord);
 }
 
-// MARK: - Phase C2: True Optical Depth Disc-of-Confusion Bokeh (Vogel 48-Tap Linear Gather)
+// MARK: - Phase C2: True Optical Depth & Subject Disc-of-Confusion Bokeh (Vogel 48-Tap Linear Gather)
 struct OpticalBokehUniforms {
     float4 p0; // (imgW, imgH, focusX, focusY) -- focusX, focusY in top-down UI [0..1]
-    float4 p1; // (apertureStrength, maxRadiusPx, 0, 0)
+    float4 p1; // (apertureStrength, maxRadiusPx, subjectMode, 0)
 };
 
 kernel void stillv3_optical_bokeh(
@@ -1217,26 +1217,35 @@ kernel void stillv3_optical_bokeh(
 
     float strength = clamp(B.p1.x, 0.0f, 1.0f);
     float maxRadiusPx = max(0.0f, B.p1.y);
+    bool isSubjectMode = (B.p1.z > 0.5f);
     if (strength <= 0.002f || maxRadiusPx < 0.75f) {
         dstTex.write(half4(centerPx), gid);
         return;
     }
 
-    // CoreImage -> Metal texture row 0 is bottom of image, so top-down UI focusY maps to (1 - focusY).
-    float2 focusUv = float2(clamp(B.p0.z, 0.0f, 1.0f), 1.0f - clamp(B.p0.w, 0.0f, 1.0f));
-    float2 fStep = float2(0.008f, 0.008f);
-    float focusDepth = (
-        float(depthTex.sample(linClamp, focusUv).r) * 2.0f +
-        float(depthTex.sample(linClamp, clamp(focusUv + float2( fStep.x, 0.0f), float2(0.0f), float2(1.0f))).r) +
-        float(depthTex.sample(linClamp, clamp(focusUv + float2(-fStep.x, 0.0f), float2(0.0f), float2(1.0f))).r) +
-        float(depthTex.sample(linClamp, clamp(focusUv + float2(0.0f,  fStep.y), float2(0.0f), float2(1.0f))).r) +
-        float(depthTex.sample(linClamp, clamp(focusUv + float2(0.0f, -fStep.y), float2(0.0f), float2(1.0f))).r)
-    ) / 6.0f;
-
     float centerDepth = float(depthTex.sample(linClamp, uv).r);
+    float focusDepth = 1.0f;
     float dz = 0.045f * (1.0f - 0.55f * strength);
-    float diff = abs(centerDepth - focusDepth);
-    float coc = smoothstep(dz, 0.52f, diff) * strength;
+    float coc = 0.0f;
+
+    if (isSubjectMode) {
+        // Vision foreground subject mask: 1.0 = sharp subject, 0.0 = background bokeh
+        float bgFactor = clamp(1.0f - centerDepth, 0.0f, 1.0f);
+        coc = smoothstep(0.08f, 0.82f, bgFactor) * strength;
+    } else {
+        // CoreImage -> Metal texture row 0 is bottom of image, so top-down UI focusY maps to (1 - focusY).
+        float2 focusUv = float2(clamp(B.p0.z, 0.0f, 1.0f), 1.0f - clamp(B.p0.w, 0.0f, 1.0f));
+        float2 fStep = float2(0.008f, 0.008f);
+        focusDepth = (
+            float(depthTex.sample(linClamp, focusUv).r) * 2.0f +
+            float(depthTex.sample(linClamp, clamp(focusUv + float2( fStep.x, 0.0f), float2(0.0f), float2(1.0f))).r) +
+            float(depthTex.sample(linClamp, clamp(focusUv + float2(-fStep.x, 0.0f), float2(0.0f), float2(1.0f))).r) +
+            float(depthTex.sample(linClamp, clamp(focusUv + float2(0.0f,  fStep.y), float2(0.0f), float2(1.0f))).r) +
+            float(depthTex.sample(linClamp, clamp(focusUv + float2(0.0f, -fStep.y), float2(0.0f), float2(1.0f))).r)
+        ) / 6.0f;
+        float diff = abs(centerDepth - focusDepth);
+        coc = smoothstep(dz, 0.46f, diff) * strength;
+    }
 
     if (coc < 0.008f) {
         dstTex.write(half4(centerPx), gid);
@@ -1259,17 +1268,28 @@ kernel void stillv3_optical_bokeh(
         float2 sUv = clamp(uv + offsetPx * invSize, float2(0.0f), float2(1.0f));
 
         float tapDepth = float(depthTex.sample(linClamp, sUv).r);
-        float tapDiff = abs(tapDepth - focusDepth);
-        float tapCoc = smoothstep(dz, 0.52f, tapDiff) * strength;
-
-        // Thin-lens occlusion guard: prevent sharp in-focus foreground subjects from bleeding into blurred background
         float w = 1.0f;
-        bool tapCloserThanCenter = (tapDepth > centerDepth + 0.055f);
-        bool tapInFocus = (tapDiff < dz + 0.04f);
-        if (tapCloserThanCenter && tapInFocus) {
-            w *= 0.06f;
-        } else if (!tapCloserThanCenter) {
-            w *= mix(0.25f, 1.0f, smoothstep(0.0f, 0.20f, tapCoc));
+        if (isSubjectMode) {
+            // Prevent sharp foreground subject edges from halo-bleeding into blurred background
+            float tapBg = clamp(1.0f - tapDepth, 0.0f, 1.0f);
+            float tapCoc = smoothstep(0.08f, 0.82f, tapBg) * strength;
+            if (tapDepth > 0.55f) {
+                w *= 0.05f;
+            } else {
+                w *= mix(0.25f, 1.0f, smoothstep(0.0f, 0.25f, tapCoc));
+            }
+        } else {
+            float tapDiff = abs(tapDepth - focusDepth);
+            float tapCoc = smoothstep(dz, 0.46f, tapDiff) * strength;
+
+            // Thin-lens occlusion guard: prevent sharp in-focus foreground subjects from bleeding into blurred background
+            bool tapCloserThanCenter = (tapDepth > centerDepth + 0.055f);
+            bool tapInFocus = (tapDiff < dz + 0.04f);
+            if (tapCloserThanCenter && tapInFocus) {
+                w *= 0.06f;
+            } else if (!tapCloserThanCenter) {
+                w *= mix(0.25f, 1.0f, smoothstep(0.0f, 0.20f, tapCoc));
+            }
         }
 
         float3 tapRgb = clamp(float3(srcTex.sample(linClamp, sUv).rgb), float3(0.0f), float3(1.0f));

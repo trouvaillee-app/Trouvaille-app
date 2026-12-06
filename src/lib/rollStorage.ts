@@ -920,6 +920,7 @@ export function importPhotoToRoll(
   media?: {
     photoFileUri?: string;
     masterFileUri?: string;
+    depthFileUri?: string;
     mediaType?: MediaKind;
     videoUri?: string;
     videoFilePath?: string;
@@ -934,6 +935,7 @@ export function importPhotoToRoll(
     originalDataUrl,
     ...(resolvedFileUri ? { photoFileUri: resolvedFileUri } : {}),
     ...(resolvedMasterUri ? { masterFileUri: resolvedMasterUri } : {}),
+    ...(media?.depthFileUri ? { depthFileUri: media.depthFileUri } : {}),
     ...(media?.mediaType ? { mediaType: media.mediaType } : {}),
     ...(media?.videoUri ? { videoUri: media.videoUri } : {}),
     ...(media?.videoFilePath ? { videoFilePath: media.videoFilePath } : {}),
@@ -1150,6 +1152,7 @@ function extractNativePhotoRefs(photo: RollPhotoItem): string[] {
     refs.push(`trouvaille-cam://media/photos/${safePhotoId}-rawdev.jpg`);
     refs.push(`trouvaille-cam://media/photos/${safePhotoId}-export-rawdev.jpg`);
     refs.push(`trouvaille-cam://media/photos/${safePhotoId}-depthdev.jpg`);
+    refs.push(`trouvaille-cam://media/photos/${safePhotoId}-subjdepth.png`);
   }
   for (const uri of [photo.masterFileUri, photo.photoFileUri, photo.rawFileUri, photo.depthFileUri]) {
     if (!uri) continue;
@@ -1160,6 +1163,7 @@ function extractNativePhotoRefs(photo: RollPhotoItem): string[] {
       refs.push(`trouvaille-cam://media/photos/${m[1]}-rawdev.jpg`);
       refs.push(`trouvaille-cam://media/photos/${m[1]}-export-rawdev.jpg`);
       refs.push(`trouvaille-cam://media/photos/${m[1]}-depthdev.jpg`);
+      refs.push(`trouvaille-cam://media/photos/${m[1]}-subjdepth.png`);
     }
   }
   return refs;

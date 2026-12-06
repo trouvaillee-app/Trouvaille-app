@@ -100,10 +100,14 @@ describe("Phase A + Phase B Pro Optical Engine & Multi-Frame RAW Fusion", () => 
     expect(pluginSwift).toContain("AVCapturePhotoBracketSettings");
     expect(pluginSwift).toContain("didFinishCaptureFor resolvedSettings");
     expect(pluginSwift).toContain("selectFusionBracketOffsets");
+    expect(pluginSwift).toContain("pOut.isZeroShutterLagEnabled = isNatural");
+    expect(pluginSwift).toContain("pOut.isResponsiveCaptureEnabled = isNatural");
+    expect(pluginSwift).toContain("pOut.isFastCapturePrioritizationEnabled = isNatural");
+    expect(pluginSwift).toContain("pOut.isConstantColorEnabled = isNatural");
     expect(pbxproj).toContain("TrouvailleRawFusion.metal in Sources");
     expect(pbxproj).toContain("TrouvailleRawFusionPipeline.swift in Sources");
 
-    // Top HUD 1-tap quick pill toggle
+    // Top HUD 1-tap quick icon toggle
     expect(captureTsx).toContain("capture-profile-pill");
     expect(captureTsx).toContain("Fusion RAW · 4-frame optical merge");
   });

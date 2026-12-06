@@ -735,6 +735,8 @@ export default function App() {
           void TrouvailleCamera.exportPhotoNative({
             sourceFileUri: masterUri,
             maskFileUri: capturedPhoto.maskFileUri,
+            ...(capturedPhoto.depthFileUri ? { depthFileUri: capturedPhoto.depthFileUri } : {}),
+            depthCacheKey: capturedPhoto.id,
             ...(capturedPhoto.rawFileUri ? { rawFileUri: capturedPhoto.rawFileUri } : {}),
             ...(capturedPhoto.rawCaptureGeometry?.crop ? { captureCrop: capturedPhoto.rawCaptureGeometry.crop } : {}),
             ...(capturedPhoto.rawCaptureGeometry
@@ -964,6 +966,7 @@ export default function App() {
       {
         photoFileUri: payload.photoFileUri,
         masterFileUri: payload.masterFileUri,
+        depthFileUri: payload.depthFileUri,
       },
     );
     void updateState(() => res.nextState);
@@ -1327,6 +1330,7 @@ export default function App() {
                 const res = importPhotoToRoll(next, item.originalDataUrl, activeRoll.stock, undefined, undefined, undefined, {
                   photoFileUri: item.photoFileUri,
                   masterFileUri: item.masterFileUri,
+                  depthFileUri: item.depthFileUri,
                 });
                 imported.push({ id: res.photo.id, url: item.originalDataUrl });
                 return res.nextState;

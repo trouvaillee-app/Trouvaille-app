@@ -740,6 +740,7 @@ export function DevelopScreen({
           sourceFileUri: masterUri,
           maskFileUri: photo.maskFileUri,
           ...(photo.depthFileUri ? { depthFileUri: photo.depthFileUri } : {}),
+          depthCacheKey: photo.id,
           ...(photo.rawFileUri ? { rawFileUri: photo.rawFileUri } : {}),
           ...(photo.rawCaptureGeometry?.crop ? { captureCrop: photo.rawCaptureGeometry.crop } : {}),
           ...(photo.rawCaptureGeometry
@@ -888,6 +889,7 @@ export function DevelopScreen({
           sourceFileUri: masterUri,
           maskFileUri: photo.maskFileUri,
           ...(photo.depthFileUri ? { depthFileUri: photo.depthFileUri } : {}),
+          depthCacheKey: photo.id,
           ...(photo.rawFileUri ? { rawFileUri: photo.rawFileUri } : {}),
           ...(photo.rawCaptureGeometry?.crop ? { captureCrop: photo.rawCaptureGeometry.crop } : {}),
           ...(photo.rawCaptureGeometry
@@ -1041,7 +1043,9 @@ export function DevelopScreen({
   const hasActiveHslVal = hasActiveHsl(recipe.hsl);
   const hasActiveCurveVal = hasActiveCurve(recipe.curve);
   const canRawDevelop = !isVideo && Boolean(photo.rawFileUri);
-  const canDepthDevelop = !isVideo && Boolean(photo.depthFileUri);
+  const hasHardwareDepth = !isVideo && Boolean(photo.depthFileUri);
+  const canDepthDevelop =
+    !isVideo && (hasHardwareDepth || (isNativeIosCameraSupported() && Boolean(getPhotoMasterFileUri(photo))));
   const visibleToolGroups: readonly ToolGroup[] = useMemo(() => {
     const groups: ToolGroup[] = ["Light", "Color", "Effects"];
     if (canDepthDevelop) groups.push("Depth");
@@ -1075,7 +1079,7 @@ export function DevelopScreen({
 
   useEffect(() => {
     const masterUri = getPhotoMasterFileUri(photo);
-    if (!canDepthDevelop || !depthKey || !photo.depthFileUri || !masterUri) {
+    if (!canDepthDevelop || !depthKey || !masterUri) {
       setDepthPreviewSrc(undefined);
       return;
     }
@@ -1084,7 +1088,8 @@ export function DevelopScreen({
     const timer = window.setTimeout(() => {
       void renderOpticalDepthPreview({
         sourceFileUri: masterUri,
-        depthFileUri: photo.depthFileUri!,
+        ...(photo.depthFileUri ? { depthFileUri: photo.depthFileUri } : {}),
+        ...(photo.maskFileUri ? { maskFileUri: photo.maskFileUri } : {}),
         aperture: depthAperture,
         focusX: depthFocusX,
         focusY: depthFocusY,
@@ -1707,7 +1712,7 @@ export function DevelopScreen({
         return;
       }
       lastTapRef.current = { time: now, x: event.clientX, y: event.clientY };
-      if (toolGroup === "Depth" && canDepthDevelop && zoom <= 1.05) {
+      if (toolGroup === "Depth" && hasHardwareDepth && zoom <= 1.05) {
         const photoEl = event.currentTarget.querySelector(".develop-photo") ?? event.currentTarget;
         const rect = photoEl.getBoundingClientRect();
         if (rect.width > 1 && rect.height > 1) {
@@ -2306,7 +2311,7 @@ export function DevelopScreen({
                 {toolGroup === "RAW"
                   ? "RAW Develop"
                   : toolGroup === "Depth"
-                    ? "Optical Depth"
+                    ? (hasHardwareDepth ? "Optical Depth" : "Subject Bokeh")
                     : colorPanel === "curve"
                       ? "Tone Curve"
                       : colorPanel === "split"
@@ -2536,8 +2541,12 @@ export function DevelopScreen({
                   />
                 </div>
                 <div className="develop-depth-hint-row">
-                  <span>Tap anywhere on photo to shift focus plane</span>
-                  {(Math.abs(depthFocusX - 0.5) > 0.03 || Math.abs(depthFocusY - 0.5) > 0.03) && (
+                  <span>
+                    {hasHardwareDepth
+                      ? "Tap anywhere on photo to shift focus plane"
+                      : "Portrait subject bokeh · sharp foreground, soft background"}
+                  </span>
+                  {hasHardwareDepth && (Math.abs(depthFocusX - 0.5) > 0.03 || Math.abs(depthFocusY - 0.5) > 0.03) && (
                     <button
                       type="button"
                       className="develop-depth-center-btn"

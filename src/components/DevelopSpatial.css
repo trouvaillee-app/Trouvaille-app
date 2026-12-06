@@ -1183,6 +1183,8 @@
 }
 
 .develop-unified-tray .develop-group-tabs {
+  display: flex;
+  flex-wrap: nowrap;
   width: 100%;
   max-width: 100%;
   min-width: 0;
@@ -1192,9 +1194,12 @@
 }
 
 .develop-unified-tray .develop-group-tabs button {
+  flex: 1 1 0;
   min-height: 28px;
   min-width: 0;
-  font-size: 11.5px;
+  padding: 0 6px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .develop-unified-tray .develop-group-tabs button[aria-pressed="true"] {

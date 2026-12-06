@@ -142,11 +142,92 @@ describe("Phase C — Highlight-Weighted Metering & True Optical Depth Bokeh", (
     host.remove();
   });
 
+  it("renders Depth tab inside CameraSettingsDeck on native iOS and updates capture aperture", () => {
+    const onChangeCaptureDepthAperture = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    act(() => {
+      root.render(
+        <CameraSettingsDeck
+          focusRef={() => undefined}
+          live
+          stock={getFilmStock("aster-400")}
+          recipe={createDefaultRecipe("aster-400", false)}
+          wbPreset="auto"
+          onSelectWbPreset={vi.fn()}
+          onChangeTemp={vi.fn()}
+          lightOffset={0}
+          onChangeLightOffset={vi.fn()}
+          delay={0}
+          onChangeDelay={vi.fn()}
+          guide="off"
+          onChangeGuide={vi.fn()}
+          levelEnabled={false}
+          onToggleLevel={vi.fn()}
+          showFocalTag={false}
+          onToggleFocalTag={vi.fn()}
+          dualPreset={false}
+          onToggleDualPreset={vi.fn()}
+          onChangeGrain={vi.fn()}
+          onChangeFade={vi.fn()}
+          onChangeHalation={vi.fn()}
+          onChangeBloom={vi.fn()}
+          onChangeVignette={vi.fn()}
+          onChangeContrast={vi.fn()}
+          mirrorCamera={false}
+          onToggleMirror={vi.fn()}
+          doubleExposure={false}
+          doubleBlend="screen"
+          onToggleDoubleExposure={vi.fn()}
+          onCycleDoubleBlend={vi.fn()}
+          soundEnabled={true}
+          onToggleSound={vi.fn()}
+          hapticsEnabled={true}
+          onToggleHaptics={vi.fn()}
+          preserveCameraSettings={false}
+          onTogglePreserveCameraSettings={vi.fn()}
+          usingNativeIos={true}
+          captureDepthAperture={16}
+          onChangeCaptureDepthAperture={onChangeCaptureDepthAperture}
+          depthHardwareActive={true}
+          onSaveLook={vi.fn()}
+          onImportPhoto={vi.fn()}
+          onOpenTemplates={vi.fn()}
+          onTryStudio={vi.fn()}
+          onClose={vi.fn()}
+        />,
+      );
+    });
+
+    const depthTabBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Depth");
+    expect(depthTabBtn).toBeTruthy();
+    act(() => {
+      depthTabBtn!.click();
+    });
+
+    const f18Btn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "f/1.8");
+    expect(f18Btn).toBeTruthy();
+    act(() => {
+      f18Btn!.click();
+    });
+    expect(onChangeCaptureDepthAperture).toHaveBeenCalledWith(1.8);
+
+    act(() => {
+      root.unmount();
+    });
+    host.remove();
+  });
+
   it("enforces native Swift/Metal contracts for Highlight-Weighted Metering and AVDepthData Optical Bokeh", () => {
     const pluginSwift = readFileSync(resolve(process.cwd(), "ios/App/App/TrouvailleCameraPlugin.swift"), "utf8");
     const stillMetal = readFileSync(resolve(process.cwd(), "ios/App/App/TrouvailleStillV3.metal"), "utf8");
     const stillSwift = readFileSync(resolve(process.cwd(), "ios/App/App/TrouvailleStillV3Pipeline.swift"), "utf8");
+    const fusionSwift = readFileSync(resolve(process.cwd(), "ios/App/App/TrouvailleRawFusionPipeline.swift"), "utf8");
     const developTsx = readFileSync(resolve(process.cwd(), "src/components/DevelopScreen.tsx"), "utf8");
+    const captureTsx = readFileSync(resolve(process.cwd(), "src/components/CaptureScreen.tsx"), "utf8");
+    const indexCss = readFileSync(resolve(process.cwd(), "src/index.css"), "utf8");
 
     // C1: Highlight-Weighted Metering
     expect(pluginSwift).toContain('CAPPluginMethod(name: "setMeteringMode"');
@@ -154,25 +235,49 @@ describe("Phase C — Highlight-Weighted Metering & True Optical Depth Bokeh", (
     expect(pluginSwift).toContain("func setMeteringMode(");
     expect(pluginSwift).toContain("latestHighlightMetrics()");
 
-    // C2: AVDepthData capture, zoom guard, EXIF orientation, Metal bokeh & preview/export
+    // C2: AVDepthData capture, zoom guard, EXIF orientation, inverted-Y fix, Vision Subject Bokeh fallback, Metal .shaderWrite
     expect(pluginSwift).toContain('CAPPluginMethod(name: "renderDepthPreview"');
+    expect(pluginSwift).toContain('CAPPluginMethod(name: "setCaptureProfile"');
     expect(pluginSwift).toContain("pOut.isDepthDataDeliveryEnabled");
     expect(pluginSwift).toContain("isZoomSupportedForDepth(device:");
     expect(pluginSwift).toContain("supportedVideoZoomRangesForDepthDataDelivery");
+    expect(pluginSwift).toContain("range.lowerBound");
+    expect(pluginSwift).toContain("range.upperBound");
     expect(pluginSwift).toContain("applyingExifOrientation(");
     expect(pluginSwift).toContain("kCVPixelFormatType_DisparityFloat32");
+    expect(pluginSwift).toContain("let dstRow = (h - 1 - y) * w");
     expect(pluginSwift).toContain("encodeNormalizedDepthMapPng(");
+    expect(pluginSwift).toContain("VNGenerateForegroundInstanceMaskRequest");
     expect(pluginSwift).toContain("func renderDepthPreview(");
+    expect(pluginSwift).toContain("dDesc.usage = [.shaderRead, .shaderWrite, .renderTarget]");
+    expect(pluginSwift).toContain("mDesc.usage = [.shaderRead, .shaderWrite, .renderTarget]");
+    expect(pluginSwift).not.toContain("dDesc.usage = [.shaderRead, .renderTarget]");
+    expect(pluginSwift).not.toContain("mDesc.usage = [.shaderRead, .renderTarget]");
+    expect(fusionSwift).not.toContain("usage: [.shaderRead, .renderTarget]");
 
-    // Metal optical disc-of-confusion bokeh
+    // In-place profile switch (prevents blank viewfinder on mode toggle)
+    expect(pluginSwift).toContain("@objc func setCaptureProfile(");
+    expect(captureTsx).toContain("setNativeCaptureProfile");
+    expect(captureTsx).toContain("nativeSessionGen");
+
+    // Single-row Develop sub-tabs & circular 44x44 Fusion icon button
+    expect(indexCss).toMatch(/\.develop-group-tabs\s*\{\s*display:\s*flex;/);
+    expect(indexCss).not.toMatch(/\.develop-group-tabs\s*\{[^}]*repeat\(3/);
+    expect(captureTsx).toContain("<Layers size={16}");
+    expect(captureTsx).toContain("capture-depth-badge");
+
+    // Metal optical disc-of-confusion bokeh (3D + Subject Bokeh modes)
     expect(stillMetal).toContain("kernel void stillv3_optical_bokeh");
+    expect(stillMetal).toContain("isSubjectMode");
     expect(stillMetal).toContain("kGoldenAngle");
     expect(stillMetal).toContain("tapCloserThanCenter && tapInFocus");
     expect(stillMetal).toContain("specBoost");
     expect(stillSwift).toContain("func encodeOpticalBokeh(");
+    expect(stillSwift).toContain("subjectMode: Bool = false");
 
-    // Develop UI Depth tab & tap-to-refocus
+    // Develop UI Hybrid Depth tab & tap-to-refocus
     expect(developTsx).toContain("Optical Depth");
+    expect(developTsx).toContain("Subject Bokeh");
     expect(developTsx).toContain("renderOpticalDepthPreview");
     expect(developTsx).toContain("develop-depth-reticle");
   });

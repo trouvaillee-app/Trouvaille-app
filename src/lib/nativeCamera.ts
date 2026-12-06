@@ -133,6 +133,7 @@ export interface NativeRawDevelopResult {
   webPath: string;
   width: number;
   height: number;
+  mode?: "optical" | "subject";
 }
 
 export interface NativeDepthBokehValues {
@@ -143,7 +144,8 @@ export interface NativeDepthBokehValues {
 
 export interface NativeDepthPreviewOptions {
   sourceFileUri: string;
-  depthFileUri: string;
+  depthFileUri?: string;
+  maskFileUri?: string;
   aperture: number;
   focusX?: number;
   focusY?: number;
@@ -194,6 +196,7 @@ export interface NativePhotoExportOptions {
   finish?: V3FinishParams;
   maskFileUri?: string;
   depthFileUri?: string;
+  depthCacheKey?: string;
   depth?: NativeDepthBokehValues;
 }
 
@@ -221,6 +224,7 @@ export interface StoreImportedPhotoResult {
   previewWebPath: string;
   width: number;
   height: number;
+  depthFileUri?: string;
 }
 
 export interface NativeVideoRecordingOptions {
@@ -348,6 +352,11 @@ export interface TrouvailleCameraPluginInterface {
   start(options: NativeCameraStartOptions): Promise<NativeCameraStartResult>;
   switchCamera(options: {
     facing: "environment" | "user";
+    highResExport?: boolean;
+    targetMegapixels?: 12 | 24 | 48;
+  }): Promise<NativeCameraStartResult>;
+  setCaptureProfile(options: {
+    captureProfile: NativeCaptureProfile;
     highResExport?: boolean;
     targetMegapixels?: 12 | 24 | 48;
   }): Promise<NativeCameraStartResult>;
@@ -680,6 +689,14 @@ export function renderOpticalDepthPreview(options: NativeDepthPreviewOptions): P
 
 export function setNativeMeteringMode(mode: NativeMeteringMode): Promise<{ mode: NativeMeteringMode }> {
   return TrouvailleCamera.setMeteringMode({ mode });
+}
+
+export function setNativeCaptureProfile(options: {
+  captureProfile: NativeCaptureProfile;
+  highResExport?: boolean;
+  targetMegapixels?: 12 | 24 | 48;
+}): Promise<NativeCameraStartResult> {
+  return TrouvailleCamera.setCaptureProfile(options);
 }
 
 export async function readQuotaKeychain(key: string): Promise<string | null> {

@@ -126,6 +126,7 @@ export interface CameraPreservedSettings {
   photoResolution?: 24 | 48;
   flashStyle?: "film" | "true-color";
   meteringMode?: MeteringMode;
+  captureDepthAperture?: number;
 }
 
 export type FilmToneId =

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ArrowUpRight, CalendarDays, ChevronDown, ImagePlus, Images, LayoutTemplate, Mic, MicOff, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, Upload, X, Zap, ZapOff } from "lucide-react";
+import { Aperture, ArrowUpRight, CalendarDays, ChevronDown, ImagePlus, Images, Layers, LayoutTemplate, Mic, MicOff, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, Upload, X, Zap, ZapOff } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
 import type { AutoTone, CameraFramePreset, CameraPreservedSettings, CaptureAspect, CaptureProfileMode, DateStampSettings, ExportFormat, FilmMoodId, FilmRollSession, FilmStockId, FilmStockSpec, FilmToneId, FinderStyle, FinishingWashRef, FlashMode, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, VideoMediaMeta, WhiteBalancePreset } from "@/types";
 import { analyzeAutoTone, getSmartLightScale } from "@/lib/autoTone";
@@ -18,7 +18,7 @@ import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe,
 import { drawFilmOptics, hasRenderableOptics, type OpticsFrame } from "@/lib/filmOpticsRenderer";
 import { bakeNativePreviewLook, DATE_STAMP_COLORS, formatFilmDateStamp, loadSubjectMaskImage, renderFilmFrameToCanvas, type FilmSourceImage } from "@/lib/filmEngine";
 import { triggerHaptic, triggerMechanicalDetent, triggerSelectionHaptic, triggerShutterHaptic } from "@/lib/haptics";
-import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setNativeExposureManual, setNativeFocusPeaking, setNativeManualFocus, setNativeMeteringMode, setNativeScopes, setNativeTorch, setNativeVideoEffects, setNativeWhiteBalanceKelvin, startNativeVideoRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
+import { fetchNativeAsDataUrl, fetchNativeFrameBitmap, isNativeIosCameraSupported, prepareNativeVideoMode, resolveNativeFileSrc, setNativeCaptureProfile, setNativeExposureManual, setNativeFocusPeaking, setNativeManualFocus, setNativeMeteringMode, setNativeScopes, setNativeTorch, setNativeVideoEffects, setNativeWhiteBalanceKelvin, startNativeVideoRecording, stopNativeVideoRecording, TrouvailleCamera } from "@/lib/nativeCamera";
 import { queueNativeCameraOperation } from "@/lib/nativeCameraSession";
 import { playDialTick, playFilmAdvance, playShutterSound } from "@/lib/soundEffects";
 import { useTranslation } from "@/lib/i18n";
@@ -26,7 +26,7 @@ import { CAMERA_SAMPLE_IMAGE } from "@/lib/samplePhotos";
 import { getCameraFramePreset, getPosterRatio, TEMPLATE_CATEGORIES, type TemplateSlotRect } from "@/lib/framePresets";
 import { CameraFrameCards } from "./CameraFrameCards";
 import { CaptureHistogram, CaptureZebraOverlay } from "./CaptureHistogram";
-import { CameraSettingsDeck, WB_PRESETS, type FrameGuide } from "./CameraSettingsDeck";
+import { CameraSettingsDeck, WB_PRESETS, type FrameGuide, type SettingsMode } from "./CameraSettingsDeck";
 import { CaptureHorizon } from "./CaptureHorizon";
 import { DateStampSheet } from "./DateStampControls";
 import { FilmCanvas } from "./FilmCanvas";
@@ -294,7 +294,16 @@ export function CaptureScreen({
   const [firstExposure, setFirstExposure] = useState<string>();
   const [captureProfile, setCaptureProfile] = useState<CaptureProfileMode>(() => initialPrefs?.captureProfile ?? "natural");
   const [meteringMode, setMeteringMode] = useState<"matrix" | "highlight">(() => initialPrefs?.meteringMode ?? "matrix");
+  const [captureDepthAperture, setCaptureDepthAperture] = useState<number>(() => initialPrefs?.captureDepthAperture ?? 16);
+  const [settingsInitialMode, setSettingsInitialMode] = useState<SettingsMode | undefined>(undefined);
+  const [nativeSessionGen, setNativeSessionGen] = useState(0);
   const [photoResolution, setPhotoResolution] = useState<24 | 48>(() => initialPrefs?.photoResolution ?? 48);
+  const captureProfileRef = useRef<CaptureProfileMode>(captureProfile);
+  captureProfileRef.current = captureProfile;
+  const photoResolutionRef = useRef<24 | 48>(photoResolution);
+  photoResolutionRef.current = photoResolution;
+  const appliedProfileKeyRef = useRef<string>("");
+  const lastTapFocusRef = useRef<Point | null>(null);
   const [flashStyle, setFlashStyle] = useState<"film" | "true-color">(() => initialPrefs?.flashStyle ?? "film");
   const [rearMaxPhotoMp, setRearMaxPhotoMp] = useState<number>(0);
   const [constantColorSupported, setConstantColorSupported] = useState(false);
@@ -567,12 +576,13 @@ export function CaptureScreen({
       photoResolution,
       flashStyle,
       meteringMode,
+      captureDepthAperture: captureDepthAperture < 15.8 ? captureDepthAperture : undefined,
     };
     const serialized = JSON.stringify(nextPrefs);
     if (serialized === lastSavedPrefsJson.current) return;
     lastSavedPrefsJson.current = serialized;
     onChangeSavedCameraPrefs(nextPrefs);
-  }, [preserveCameraSettings, ratio, guide, levelEnabled, showFocalTag, delay, wbPreset, tempOverride, tintOverride, doubleExposure, captureProfile, autoMotion180, focusPeaking, flashMode, photoResolution, flashStyle, meteringMode, onChangeSavedCameraPrefs]);
+  }, [preserveCameraSettings, ratio, guide, levelEnabled, showFocalTag, delay, wbPreset, tempOverride, tintOverride, doubleExposure, captureProfile, autoMotion180, focusPeaking, flashMode, photoResolution, flashStyle, meteringMode, captureDepthAperture, onChangeSavedCameraPrefs]);
 
   useEffect(() => {
     if (!firstExposure) {
@@ -605,17 +615,20 @@ export function CaptureScreen({
 
     async function connectNative() {
       try {
+        const startProfile = captureProfileRef.current;
+        const startResMp = photoResolutionRef.current;
         const res = await queueNativeCameraOperation(() =>
           TrouvailleCamera.start({
             facing: facingRef.current,
-            captureProfile,
+            captureProfile: startProfile,
             highResExport: highResExportRef.current,
-            targetMegapixels: highResExportRef.current ? photoResolution : 12,
+            targetMegapixels: highResExportRef.current ? startResMp : 12,
             videoMode: videoModeRef.current,
             withAudio: micEnabledRef.current,
           }),
         );
         if (cancelled) return;
+        appliedProfileKeyRef.current = `${startProfile}|${highResExportRef.current ? startResMp : 12}`;
         setFrontCamera(res.frontCamera);
         if (!res.frontCamera) {
           setRearRawAvailable(Boolean(res.rawAvailable || res.proRawAvailable));
@@ -653,6 +666,8 @@ export function CaptureScreen({
         setManualShutterSec(null);
         setManualKelvin(null);
         setManualTint(0);
+        lastNativeLookKeyRef.current = undefined;
+        setNativeSessionGen((g) => g + 1);
         setCamera("live");
         onCameraConnected(true);
         const [interruptedHandle, shutterHandle, controlHandle, telemetryHandle, maskHandle, exposedHandle, thermalHandle] = await Promise.all([
@@ -882,7 +897,61 @@ export function CaptureScreen({
       stream?.getTracks().forEach((track) => track.stop());
       if (video) video.srcObject = null;
     };
-  }, [wantsCamera, attempt, usingNative ? "native" : facing, captureProfile, usingNative ? photoResolution : 48, onCameraConnected, usingNative]);
+  }, [wantsCamera, attempt, usingNative ? "native" : facing, onCameraConnected, usingNative]);
+
+  // Hot-reconfigure captureProfile / resolution in-place without stopping AVCaptureSession or tearing down nativePreviewView.
+  useEffect(() => {
+    if (!usingNative || !live) return;
+    const targetMp = highResExport ? photoResolution : 12;
+    const nextKey = `${captureProfile}|${targetMp}`;
+    if (appliedProfileKeyRef.current === nextKey) return;
+    let cancelled = false;
+    void queueNativeCameraOperation(() =>
+      setNativeCaptureProfile({
+        captureProfile,
+        highResExport,
+        targetMegapixels: targetMp as 12 | 24 | 48,
+      }),
+    )
+      .then((res) => {
+        if (cancelled || !res) return;
+        appliedProfileKeyRef.current = nextKey;
+        if (!res.frontCamera) {
+          if (typeof res.rawAvailable === "boolean" || typeof res.proRawAvailable === "boolean") {
+            setRearRawAvailable(Boolean(res.rawAvailable || res.proRawAvailable));
+            setRearProRawAvailable(Boolean(res.proRawAvailable));
+          }
+          if (typeof res.maxPhotoMegapixels === "number" && res.maxPhotoMegapixels > 0) {
+            setRearMaxPhotoMp(res.maxPhotoMegapixels);
+          }
+        }
+        if (typeof res.constantColorSupported === "boolean") {
+          setConstantColorSupported(Boolean(res.constantColorSupported));
+        }
+        if (typeof res.appleLogSupported === "boolean") {
+          setAppleLogSupported(Boolean(res.appleLogSupported));
+        }
+        if (res.width && res.height) setVideoRatio(res.width / res.height);
+        if (res.photoWidth && res.photoHeight) {
+          nativePhotoSizeRef.current = { width: res.photoWidth, height: res.photoHeight };
+        }
+        if (typeof res.lensFocalLength35mm === "number" && res.lensFocalLength35mm > 0) {
+          setLensFocalLength35mm(res.lensFocalLength35mm);
+        }
+        if (typeof res.ultraWideAvailable === "boolean") {
+          setUltraWideAvailable(res.ultraWideAvailable);
+        }
+        if (typeof res.maxZoom === "number" && res.maxZoom > 0) {
+          setMaxHardwareZoom(Math.max(1, res.maxZoom));
+        }
+        setAppliedLensZoom(1);
+        setZoom(1);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [usingNative, live, captureProfile, photoResolution, highResExport]);
 
   useEffect(() => {
     if (!live || !usingNative) return;
@@ -1261,7 +1330,7 @@ export function CaptureScreen({
       ro.disconnect();
       window.removeEventListener("resize", syncRect);
     };
-  }, [nativePreviewActive, mirrorPreview, residualZoom, camera, facing, ratio, preset?.id, activeSlotIndex, fullFrame, stampSheetOpen]);
+  }, [nativePreviewActive, nativeSessionGen, mirrorPreview, residualZoom, camera, facing, ratio, preset?.id, activeSlotIndex, fullFrame, stampSheetOpen]);
 
   useEffect(() => {
     if (!usingNative || !live || (!nativePreviewActive && !videoMode)) return;
@@ -1305,7 +1374,7 @@ export function CaptureScreen({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [usingNative, live, nativePreviewActive, videoMode, recipe, smartLightEnabled, lightOffset, wideColor]);
+  }, [usingNative, live, nativePreviewActive, nativeSessionGen, videoMode, recipe, smartLightEnabled, lightOffset, wideColor]);
 
   useEffect(() => {
     if (!usingNative || !live) return;
@@ -1405,7 +1474,7 @@ export function CaptureScreen({
   useEffect(() => {
     if (!usingNative || !live) return;
     void setNativeMeteringMode(meteringMode).catch(() => undefined);
-  }, [usingNative, live, meteringMode]);
+  }, [usingNative, live, nativeSessionGen, meteringMode]);
 
   useEffect(() => {
     if (!usingNative || !live || !nativePreviewActive) {
@@ -1816,8 +1885,17 @@ export function CaptureScreen({
     const usedFlash = flashFired || Boolean(doubleExposure && firstExposure && firstExposureUsedFlash.current);
     const applyFlashGrade = usedFlash && !constantColor;
     const autoToneActive = recipe.base !== "original" && smartLightEnabled && Math.abs(lightOffset) < 0.05;
+    const captureDepthPayload =
+      usingNative && !videoMode && !doubleExposure && captureDepthAperture < 15.8
+        ? {
+            aperture: captureDepthAperture,
+            focusX: lastTapFocusRef.current?.x ?? 0.5,
+            focusY: lastTapFocusRef.current?.y ?? 0.5,
+          }
+        : undefined;
     const captureRecipe: RecipeValues = {
       ...recipe,
+      ...(captureDepthPayload ? { engineVersion: 3 as const, depth: captureDepthPayload } : {}),
       ...(applyFlashGrade ? { flashFired: true } : {}),
       ...(autoTone && !doubleExposure ? { autoTone, autoToneEnabled: autoToneActive } : {}),
     };
@@ -2182,6 +2260,10 @@ export function CaptureScreen({
     const localPoint = {
       x: (point.x - slot.x) / slot.w,
       y: (point.y - slot.y) / slot.h,
+    };
+    lastTapFocusRef.current = {
+      x: Math.max(0.02, Math.min(0.98, localPoint.x)),
+      y: Math.max(0.02, Math.min(0.98, localPoint.y)),
     };
     const bitmap = nativeFrameRef.current?.bitmap;
     const sourceSize = usingNative
@@ -2624,10 +2706,30 @@ export function CaptureScreen({
         />
         <div className="capture-frame-space" data-full={fullFrame || undefined}>
           <div className="capture-frame-wrap" style={{ "--frame-ratio": captureRatio } as CSSProperties}>
-            {showFocalTag && !fullFrame && !preset && (
-              <span className="capture-focal-tag" aria-hidden="true">
-                {Math.round((lensFocalLength35mm ?? 26) * (lensFocalLength35mm ? residualZoom : effectiveZoom))}mm
-              </span>
+            {!fullFrame && !preset && (showFocalTag || (usingNative && !videoMode && captureDepthAperture < 15.8)) && (
+              <div className="capture-focal-row">
+                {showFocalTag && (
+                  <span className="capture-focal-tag" aria-hidden="true">
+                    {Math.round((lensFocalLength35mm ?? 26) * (lensFocalLength35mm ? residualZoom : effectiveZoom))}mm
+                  </span>
+                )}
+                {usingNative && !videoMode && captureDepthAperture < 15.8 && (
+                  <button
+                    type="button"
+                    className="capture-depth-badge"
+                    aria-label={`Optical depth f/${captureDepthAperture.toFixed(1)}, open depth settings`}
+                    onClick={() => {
+                      closeZoomDial();
+                      setSettingsInitialMode("depth");
+                      setPanel("settings");
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <Aperture size={10} strokeWidth={2} aria-hidden="true" />
+                    <span>f/{captureDepthAperture.toFixed(1)}</span>
+                  </button>
+                )}
+              </div>
             )}
             <div ref={frameRef} className="capture-frame" data-template={preset?.id}>
               {preset && <LiveTemplateOverlay preset={preset} stock={stock} capturedSlots={capturedSlotPhotos} frameNumber={activeRoll.frameIds.length + 1} />}
@@ -2845,6 +2947,7 @@ export function CaptureScreen({
                 onClick={() => {
                   setFpsPopoverOpen(false);
                   closeZoomDial();
+                  setSettingsInitialMode(undefined);
                   setPanel("settings");
                   void triggerSelectionHaptic();
                 }}
@@ -2866,6 +2969,15 @@ export function CaptureScreen({
                         ? "Switch to ProRAW capture"
                         : "Switch to Fusion RAW capture"
                   }
+                  title={
+                    captureProfile !== "natural"
+                      ? rearProRawAvailable
+                        ? "ProRAW active · tap for Natural"
+                        : "Fusion RAW active · tap for Natural"
+                      : rearProRawAvailable
+                        ? "Enable ProRAW"
+                        : "Enable Fusion RAW"
+                  }
                   disabled={controlsDisabled}
                   onClick={() => {
                     const rawMode: CaptureProfileMode = rearProRawAvailable ? "proraw" : "superraw";
@@ -2883,7 +2995,7 @@ export function CaptureScreen({
                     cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 1800);
                   }}
                 >
-                  {rearProRawAvailable ? "ProRAW" : "FUSION"}
+                  <Layers size={16} strokeWidth={1.85} aria-hidden="true" />
                 </button>
               )}
               <div className="capture-header-actions liquid-glass">
@@ -2931,7 +3043,7 @@ export function CaptureScreen({
                   aria-label="Camera settings"
                   aria-expanded={panel === "settings"}
                   disabled={controlsDisabled}
-                  onClick={() => { closeZoomDial(); setPanel("settings"); }}
+                  onClick={() => { closeZoomDial(); setSettingsInitialMode(undefined); setPanel("settings"); }}
                 >
                   <SlidersHorizontal size={16} strokeWidth={1.8} aria-hidden="true" />
                 </button>
@@ -3075,6 +3187,19 @@ export function CaptureScreen({
                 window.clearTimeout(cameraNoticeTimer.current);
                 cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 1800);
               }}
+              captureDepthAperture={captureDepthAperture}
+              onChangeCaptureDepthAperture={(nextF) => {
+                setCaptureDepthAperture(nextF);
+                setCameraNotice(
+                  nextF < 15.8
+                    ? `Depth · f/${nextF.toFixed(1)} bokeh active`
+                    : "Depth · Off",
+                );
+                window.clearTimeout(cameraNoticeTimer.current);
+                cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 1500);
+              }}
+              depthHardwareActive={frontCamera || (captureProfile === "natural" && effectiveZoom >= 0.98 && effectiveZoom <= 1.55)}
+              initialMode={settingsInitialMode}
               focusPeaking={focusPeaking}
               onToggleFocusPeaking={setFocusPeaking}
               manualFocus={manualFocus}
@@ -3515,6 +3640,7 @@ export function CaptureScreen({
                   onClick={() => {
                     cancelCountdown();
                     setLockedPoint(undefined);
+                    lastTapFocusRef.current = null;
                     setHasTorch(false);
                     setTorchEnabled(false);
                     setZoom(1);

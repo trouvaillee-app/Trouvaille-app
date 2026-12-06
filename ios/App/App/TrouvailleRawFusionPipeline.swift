@@ -258,118 +258,133 @@ final class TrouvailleRawFusionPipeline {
     }
 
     guard refReady,
-          let accumTex = accumTexOpt,
-          let stagingTex = stagingTexOpt,
-          let refL0 = refL0Opt,
-          let refL1 = refL1Opt,
-          let refL2 = refL2Opt else {
+          let stagingTex = stagingTexOpt else {
       return nil
     }
 
     let bounds = CGRect(x: 0, y: 0, width: outW, height: outH)
-    let tileW0 = max(1, (refL0.width + 15) / 16)
-    let tileH0 = max(1, (refL0.height + 15) / 16)
-    let tileW1 = max(1, (refL1.width + 15) / 16)
-    let tileH1 = max(1, (refL1.height + 15) / 16)
-    let tileW2 = max(1, (refL2.width + 15) / 16)
-    let tileH2 = max(1, (refL2.height + 15) / 16)
-
-    // Align and merge remaining frames sequentially inside autoreleasepool (~200 MB peak GPU RAM)
-    do {
-      guard let altL0 = makePrivateTex(width: refL0.width, height: refL0.height, format: .r16Float, usage: [.shaderRead, .shaderWrite]),
-            let altL1 = makePrivateTex(width: refL1.width, height: refL1.height, format: .r16Float, usage: [.shaderRead, .shaderWrite]),
-            let altL2 = makePrivateTex(width: refL2.width, height: refL2.height, format: .r16Float, usage: [.shaderRead, .shaderWrite]),
-            let shiftL0 = makePrivateTex(width: tileW0, height: tileH0, format: .rg16Float, usage: [.shaderRead, .shaderWrite]),
-            let shiftL1 = makePrivateTex(width: tileW1, height: tileH1, format: .rg16Float, usage: [.shaderRead, .shaderWrite]),
-            let shiftL2 = makePrivateTex(width: tileW2, height: tileH2, format: .rg16Float, usage: [.shaderRead, .shaderWrite]) else {
-        return nil
-      }
-
-      let refEv = rawFrames[refIndex].evOffset
-      // Process 0 EV denoising frames before any underexposed highlight bracket frame
-      let otherIndices = rawFrames.indices
-        .filter { $0 != refIndex }
-        .sorted { abs(rawFrames[$0].evOffset - refEv) < abs(rawFrames[$1].evOffset - refEv) }
-
-      for idx in otherIndices {
-        let frame = rawFrames[idx]
-        let relEv = frame.evOffset - refEv
-        let evScale = powf(2.0, -relEv)
-        let isHighlightBracket = relEv < -0.5
-        autoreleasepool {
-          guard let altCI = Self.decodeLinearRawFrame(data: frame.data, applyGeometry: applyGeometry),
-                Int(round(altCI.extent.width)) == outW,
-                Int(round(altCI.extent.height)) == outH,
-                let cb = commandQueue.makeCommandBuffer() else {
-            return
-          }
-
-          metalCIContext.render(altCI, to: stagingTex, commandBuffer: cb, bounds: bounds, colorSpace: linearSpace)
-          guard encodeLumaPyramid(commandBuffer: cb, rgbSource: stagingTex, l0: altL0, l1: altL1, l2: altL2, evScale: evScale),
-                let encAlign = cb.makeComputeCommandEncoder() else {
-            return
-          }
-
-          encodeAlignLevel(encoder: encAlign, refLuma: refL2, altLuma: altL2, prevShift: nil, outShift: shiftL2, searchRadius: 4.0)
-          encodeAlignLevel(encoder: encAlign, refLuma: refL1, altLuma: altL1, prevShift: shiftL2, outShift: shiftL1, searchRadius: 4.0)
-          encodeAlignLevel(encoder: encAlign, refLuma: refL0, altLuma: altL0, prevShift: shiftL1, outShift: shiftL0, searchRadius: 4.0)
-          encAlign.endEncoding()
-
-          guard let encMerge = cb.makeComputeCommandEncoder() else { return }
-          var mergeParams = RawFusionMergeParams(
-            p0: SIMD4<Float>(Float(outW), Float(outH), Float(tileW0), Float(tileH0)),
-            p1: SIMD4<Float>(evScale, 0.042, isHighlightBracket ? 0.92 : 1.0, 0.0)
-          )
-          encMerge.setTexture(stagingTex, index: 0)
-          encMerge.setTexture(shiftL0, index: 1)
-          encMerge.setTexture(accumTex, index: 2)
-          encMerge.setBytes(&mergeParams, length: MemoryLayout<RawFusionMergeParams>.stride, index: 0)
-          dispatch(
-            encoder: encMerge,
-            pso: isHighlightBracket ? highlightPSO : mergePSO,
-            width: outW,
-            height: outH
-          )
-          encMerge.endEncoding()
-
-          cb.commit()
-          cb.waitUntilCompleted()
-        }
-      }
-    }
-
-    // Finalize: reuse `stagingTex` as Display P3 SDR destination + synthesize quarter-res HDR Gain Map
     let gainW = max(16, outW / 4)
     let gainH = max(16, outH / 4)
-    guard let gainTex = makePrivateTex(width: gainW, height: gainH, format: .rgba16Float, usage: [.shaderRead, .shaderWrite]),
-          let finalCB = commandQueue.makeCommandBuffer(),
-          let encFinal = finalCB.makeComputeCommandEncoder() else {
+    guard let gainTex = makePrivateTex(width: gainW, height: gainH, format: .rgba16Float, usage: [.shaderRead, .shaderWrite]) else {
       return nil
     }
 
-    var finalParams = RawFusionFinalizeParams(
-      p0: SIMD4<Float>(Float(outW), Float(outH), Float(gainW), Float(gainH)),
-      p1: SIMD4<Float>(0.00075, 0.55, 0.74, 2.0)
-    )
-    encFinal.setTexture(accumTex, index: 0)
-    encFinal.setTexture(stagingTex, index: 1)
-    encFinal.setBytes(&finalParams, length: MemoryLayout<RawFusionFinalizeParams>.stride, index: 0)
-    dispatch(encoder: encFinal, pso: finalizePSO, width: outW, height: outH)
+    // Scope accumulation + pyramid textures so ~110 MB GPU RAM releases BEFORE CGImage materialization (safe on 4 GB iPhone 13).
+    let finalizeOk: Bool = {
+      guard let accumTex = accumTexOpt,
+            let refL0 = refL0Opt,
+            let refL1 = refL1Opt,
+            let refL2 = refL2Opt else {
+        return false
+      }
+      let tileW0 = max(1, (refL0.width + 15) / 16)
+      let tileH0 = max(1, (refL0.height + 15) / 16)
+      let tileW1 = max(1, (refL1.width + 15) / 16)
+      let tileH1 = max(1, (refL1.height + 15) / 16)
+      let tileW2 = max(1, (refL2.width + 15) / 16)
+      let tileH2 = max(1, (refL2.height + 15) / 16)
 
-    var gainParams = RawFusionFinalizeParams(
-      p0: SIMD4<Float>(Float(outW), Float(outH), Float(gainW), Float(gainH)),
-      p1: SIMD4<Float>(1.0, 0.0, 0.74, 2.0) // p1.x = 1.0 -> normalize accumTex by alpha weight
-    )
-    encFinal.setTexture(accumTex, index: 0)
-    encFinal.setTexture(stagingTex, index: 1)
-    encFinal.setTexture(gainTex, index: 2)
-    encFinal.setBytes(&gainParams, length: MemoryLayout<RawFusionFinalizeParams>.stride, index: 0)
-    dispatch(encoder: encFinal, pso: gainMapPSO, width: gainW, height: gainH)
-    encFinal.endEncoding()
+      // Align and merge remaining frames sequentially inside autoreleasepool
+      do {
+        guard let altL0 = makePrivateTex(width: refL0.width, height: refL0.height, format: .r16Float, usage: [.shaderRead, .shaderWrite]),
+              let altL1 = makePrivateTex(width: refL1.width, height: refL1.height, format: .r16Float, usage: [.shaderRead, .shaderWrite]),
+              let altL2 = makePrivateTex(width: refL2.width, height: refL2.height, format: .r16Float, usage: [.shaderRead, .shaderWrite]),
+              let shiftL0 = makePrivateTex(width: tileW0, height: tileH0, format: .rg16Float, usage: [.shaderRead, .shaderWrite]),
+              let shiftL1 = makePrivateTex(width: tileW1, height: tileH1, format: .rg16Float, usage: [.shaderRead, .shaderWrite]),
+              let shiftL2 = makePrivateTex(width: tileW2, height: tileH2, format: .rg16Float, usage: [.shaderRead, .shaderWrite]) else {
+          return false
+        }
 
-    finalCB.commit()
-    finalCB.waitUntilCompleted()
-    guard finalCB.error == nil else { return nil }
+        let refEv = rawFrames[refIndex].evOffset
+        // Process 0 EV denoising frames before any underexposed highlight bracket frame
+        let otherIndices = rawFrames.indices
+          .filter { $0 != refIndex }
+          .sorted { abs(rawFrames[$0].evOffset - refEv) < abs(rawFrames[$1].evOffset - refEv) }
+
+        for idx in otherIndices {
+          let frame = rawFrames[idx]
+          let relEv = frame.evOffset - refEv
+          let evScale = powf(2.0, -relEv)
+          let isHighlightBracket = relEv < -0.5
+          autoreleasepool {
+            guard let altCI = Self.decodeLinearRawFrame(data: frame.data, applyGeometry: applyGeometry),
+                  Int(round(altCI.extent.width)) == outW,
+                  Int(round(altCI.extent.height)) == outH,
+                  let cb = commandQueue.makeCommandBuffer() else {
+              return
+            }
+
+            metalCIContext.render(altCI, to: stagingTex, commandBuffer: cb, bounds: bounds, colorSpace: linearSpace)
+            guard encodeLumaPyramid(commandBuffer: cb, rgbSource: stagingTex, l0: altL0, l1: altL1, l2: altL2, evScale: evScale),
+                  let encAlign = cb.makeComputeCommandEncoder() else {
+              return
+            }
+
+            encodeAlignLevel(encoder: encAlign, refLuma: refL2, altLuma: altL2, prevShift: nil, outShift: shiftL2, searchRadius: 4.0)
+            encodeAlignLevel(encoder: encAlign, refLuma: refL1, altLuma: altL1, prevShift: shiftL2, outShift: shiftL1, searchRadius: 4.0)
+            encodeAlignLevel(encoder: encAlign, refLuma: refL0, altLuma: altL0, prevShift: shiftL1, outShift: shiftL0, searchRadius: 4.0)
+            encAlign.endEncoding()
+
+            guard let encMerge = cb.makeComputeCommandEncoder() else { return }
+            var mergeParams = RawFusionMergeParams(
+              p0: SIMD4<Float>(Float(outW), Float(outH), Float(tileW0), Float(tileH0)),
+              p1: SIMD4<Float>(evScale, 0.042, isHighlightBracket ? 0.92 : 1.0, 0.0)
+            )
+            encMerge.setTexture(stagingTex, index: 0)
+            encMerge.setTexture(shiftL0, index: 1)
+            encMerge.setTexture(accumTex, index: 2)
+            encMerge.setBytes(&mergeParams, length: MemoryLayout<RawFusionMergeParams>.stride, index: 0)
+            dispatch(
+              encoder: encMerge,
+              pso: isHighlightBracket ? highlightPSO : mergePSO,
+              width: outW,
+              height: outH
+            )
+            encMerge.endEncoding()
+
+            cb.commit()
+            cb.waitUntilCompleted()
+          }
+        }
+      }
+
+      // Finalize: reuse `stagingTex` as Display P3 SDR destination + synthesize quarter-res HDR Gain Map
+      guard let finalCB = commandQueue.makeCommandBuffer(),
+            let encFinal = finalCB.makeComputeCommandEncoder() else {
+        return false
+      }
+
+      var finalParams = RawFusionFinalizeParams(
+        p0: SIMD4<Float>(Float(outW), Float(outH), Float(gainW), Float(gainH)),
+        p1: SIMD4<Float>(0.00075, 0.55, 0.74, 2.0)
+      )
+      encFinal.setTexture(accumTex, index: 0)
+      encFinal.setTexture(stagingTex, index: 1)
+      encFinal.setBytes(&finalParams, length: MemoryLayout<RawFusionFinalizeParams>.stride, index: 0)
+      dispatch(encoder: encFinal, pso: finalizePSO, width: outW, height: outH)
+
+      var gainParams = RawFusionFinalizeParams(
+        p0: SIMD4<Float>(Float(outW), Float(outH), Float(gainW), Float(gainH)),
+        p1: SIMD4<Float>(1.0, 0.0, 0.74, 2.0) // p1.x = 1.0 -> normalize accumTex by alpha weight
+      )
+      encFinal.setTexture(accumTex, index: 0)
+      encFinal.setTexture(stagingTex, index: 1)
+      encFinal.setTexture(gainTex, index: 2)
+      encFinal.setBytes(&gainParams, length: MemoryLayout<RawFusionFinalizeParams>.stride, index: 0)
+      dispatch(encoder: encFinal, pso: gainMapPSO, width: gainW, height: gainH)
+      encFinal.endEncoding()
+
+      finalCB.commit()
+      finalCB.waitUntilCompleted()
+      return finalCB.error == nil
+    }()
+
+    // Drop ~110 MB GPU accumulator & pyramid textures before allocating CPU-backed CGImage
+    accumTexOpt = nil
+    refL0Opt = nil
+    refL1Opt = nil
+    refL2Opt = nil
+    guard finalizeOk else { return nil }
 
     // Materialize to backed CGImages so all private Metal textures release immediately on return
     guard let sdrMtlCI = CIImage(mtlTexture: stagingTex, options: [.colorSpace: p3Space]),
@@ -431,8 +446,8 @@ final class TrouvailleRawFusionPipeline {
       y: CGFloat(gainH) / normSdr.extent.height
     ))
 
-    guard let hdrQTex = makePrivateTex(width: gainW, height: gainH, format: .rgba16Float, usage: [.shaderRead, .renderTarget]),
-          let sdrQTex = makePrivateTex(width: gainW, height: gainH, format: .rgba16Float, usage: [.shaderRead, .renderTarget]),
+    guard let hdrQTex = makePrivateTex(width: gainW, height: gainH, format: .rgba16Float, usage: [.shaderRead, .shaderWrite, .renderTarget]),
+          let sdrQTex = makePrivateTex(width: gainW, height: gainH, format: .rgba16Float, usage: [.shaderRead, .shaderWrite, .renderTarget]),
           let gainTex = makePrivateTex(width: gainW, height: gainH, format: .rgba16Float, usage: [.shaderRead, .shaderWrite]),
           let cb = commandQueue.makeCommandBuffer() else {
       return nil

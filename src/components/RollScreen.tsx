@@ -16,6 +16,7 @@ export interface ImportedPhotoPayload {
   originalDataUrl: string;
   photoFileUri?: string;
   masterFileUri?: string;
+  depthFileUri?: string;
 }
 
 export interface ImportedVideoPayload {
@@ -71,6 +72,7 @@ async function normalizeImportedImage(file: File, maxEdge = 3200): Promise<Impor
         originalDataUrl: previewUrl,
         photoFileUri: masterUri,
         masterFileUri: masterUri,
+        ...(stored.depthFileUri ? { depthFileUri: stored.depthFileUri } : {}),
       };
     } catch {
       // Fall back to canvas normalization if native storage rejects an unsupported image format.

@@ -158,7 +158,7 @@ final class TrouvailleStillV3Pipeline {
     dispatch(encoder: encoder, pso: blurPSO, width: destination.width, height: destination.height)
   }
 
-  /// Applies true optical disc-of-confusion bokeh using a normalized disparity texture before film grading.
+  /// Applies true optical disc-of-confusion bokeh using a normalized disparity texture or subject mask before film grading.
   @discardableResult
   func encodeOpticalBokeh(
     source: MTLTexture,
@@ -167,6 +167,7 @@ final class TrouvailleStillV3Pipeline {
     focusX: Float,
     focusY: Float,
     aperture: Float,
+    subjectMode: Bool = false,
     commandBuffer: MTLCommandBuffer
   ) -> Bool {
     let dstW = destination.width
@@ -182,10 +183,10 @@ final class TrouvailleStillV3Pipeline {
       let norm = max(0.0, min(1.0, (log2(16.0) - log2(clampedF)) / (log2(16.0) - log2(1.4))))
       strength = powf(norm, 1.15)
     }
-    let maxRadiusPx = max(0.0, min(56.0, Float(min(dstW, dstH)) * 0.022 * strength))
+    let maxRadiusPx = max(0.0, min(64.0, Float(min(dstW, dstH)) * 0.026 * strength))
     var params = OpticalBokehUniforms(
       p0: SIMD4<Float>(Float(dstW), Float(dstH), max(0.0, min(1.0, focusX)), max(0.0, min(1.0, focusY))),
-      p1: SIMD4<Float>(strength, maxRadiusPx, 0.0, 0.0)
+      p1: SIMD4<Float>(strength, maxRadiusPx, subjectMode ? 1.0 : 0.0, 0.0)
     )
     enc.setTexture(source, index: 0)
     enc.setTexture(depth, index: 1)

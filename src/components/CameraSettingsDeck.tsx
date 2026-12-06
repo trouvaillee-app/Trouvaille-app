@@ -45,7 +45,7 @@ import { triggerMechanicalDetent, triggerSelectionHaptic } from "@/lib/haptics";
 import { playDialTick } from "@/lib/soundEffects";
 import { VIDEO_PRESETS, type VideoPreset } from "@/lib/videoPresets";
 
-export type SettingsMode = "video" | "wb" | "ev" | "timer" | "guides" | "tune" | "pro" | "prefs";
+export type SettingsMode = "video" | "wb" | "ev" | "depth" | "timer" | "guides" | "tune" | "pro" | "prefs";
 export type SettingsDial = "grain" | "fade" | "halation" | "bloom" | "vignette" | "contrast";
 export type FrameGuide = "off" | "grid" | "center";
 
@@ -66,6 +66,27 @@ export const WB_PRESETS: readonly WbPresetSpec[] = [
   { id: "cloudy", label: "Cloudy", title: "CLOUDY · 6500K", kelvin: "6500K", temp: 64, tint: 51 },
   { id: "shade", label: "Shade", title: "SHADE · 7500K", kelvin: "7500K", temp: 76, tint: 53 },
 ];
+
+const CAPTURE_DEPTH_PRESETS = [
+  { label: "Off", value: 16 },
+  { label: "f/5.6", value: 5.6 },
+  { label: "f/2.8", value: 2.8 },
+  { label: "f/1.8", value: 1.8 },
+  { label: "f/1.4", value: 1.4 },
+] as const;
+
+function captureDepthSliderFromAperture(aperture: number): number {
+  const clamped = Math.max(1.4, Math.min(16, aperture));
+  const norm = (Math.log2(16) - Math.log2(clamped)) / (Math.log2(16) - Math.log2(1.4));
+  return Math.round(Math.max(0, Math.min(100, norm * 100)));
+}
+
+function captureDepthApertureFromSlider(pct: number): number {
+  if (pct <= 1) return 16;
+  const clamped = Math.max(0, Math.min(100, pct)) / 100;
+  const raw = Math.pow(2, Math.log2(16) - clamped * (Math.log2(16) - Math.log2(1.4)));
+  return Math.max(1.4, Math.min(16, Math.round(raw * 10) / 10));
+}
 
 const TIMER_CHOICES = [
   { seconds: 0, label: "Off" },
@@ -159,6 +180,10 @@ interface CameraSettingsDeckProps {
   onChangeFlashStyle?: (style: "film" | "true-color") => void;
   meteringMode?: MeteringMode;
   onChangeMeteringMode?: (mode: MeteringMode) => void;
+  captureDepthAperture?: number;
+  onChangeCaptureDepthAperture?: (aperture: number) => void;
+  depthHardwareActive?: boolean;
+  initialMode?: SettingsMode;
   focusPeaking?: boolean;
   onToggleFocusPeaking?: (enabled: boolean) => void;
   manualFocus?: number | null;
@@ -311,6 +336,10 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     onChangeFlashStyle,
     meteringMode = "matrix",
     onChangeMeteringMode,
+    captureDepthAperture = 16,
+    onChangeCaptureDepthAperture,
+    depthHardwareActive = true,
+    initialMode,
     focusPeaking = false,
     onToggleFocusPeaking,
     manualFocus = null,
@@ -345,7 +374,8 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     onTryStudio,
   } = props;
 
-  const [mode, setMode] = useState<SettingsMode>(() => (videoMode ? "video" : "wb"));
+  const [mode, setMode] = useState<SettingsMode>(() => initialMode ?? (videoMode ? "video" : "wb"));
+  const captureDepthActive = captureDepthAperture < 15.8;
   const [dial, setDial] = useState<SettingsDial>("grain");
   const titleId = useId();
   const rangeId = useId();
@@ -439,6 +469,12 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     },
     wb: { kicker: "WHITE BALANCE", value: wbDisplay, modified: wbIsCustom, resetLabel: "Reset white balance to Auto" },
     ev: { kicker: "EXPOSURE", value: formatEv(lightOffset), modified: lightOffset !== 0, resetLabel: "Reset exposure to 0.0 EV" },
+    depth: {
+      kicker: depthHardwareActive ? "OPTICAL DEPTH" : "SUBJECT BOKEH",
+      value: captureDepthActive ? `f/${captureDepthAperture.toFixed(1)}` : "OFF",
+      modified: captureDepthActive,
+      resetLabel: "Turn optical depth off",
+    },
     timer: { kicker: "SELF TIMER", value: delay ? `${delay} SEC` : "OFF", modified: delay !== 0, resetLabel: "Turn timer off" },
     guides: {
       kicker: "COMPOSITION",
@@ -464,6 +500,8 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
       onSelectWbPreset("auto");
     } else if (mode === "ev") {
       onChangeLightOffset(0);
+    } else if (mode === "depth") {
+      onChangeCaptureDepthAperture?.(16);
     } else if (mode === "timer") {
       onChangeDelay(0);
     } else if (mode === "guides") {
@@ -496,6 +534,9 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
       : []),
     { id: "wb", label: "WB", Icon: Contrast, dot: wbIsCustom },
     { id: "ev", label: "EV", Icon: Sun, dot: lightOffset !== 0 },
+    ...(usingNativeIos && !videoMode && onChangeCaptureDepthAperture
+      ? [{ id: "depth" as const, label: "Depth", Icon: Aperture, dot: captureDepthActive }]
+      : []),
     { id: "timer", label: "Timer", Icon: Timer, dot: delay > 0 },
     { id: "guides", label: "Guides", Icon: Grid2x2, dot: modeMeta.guides.modified },
     { id: "tune", label: "Tune", Icon: SlidersHorizontal, dot: anyTuneCustom },
@@ -751,6 +792,67 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                   }}
                 />
               </div>
+            </div>
+          </>
+        )}
+
+        {mode === "depth" && onChangeCaptureDepthAperture && (
+          <>
+            <div className="develop-depth-presets" role="group" aria-label="Capture depth aperture presets">
+              {CAPTURE_DEPTH_PRESETS.map((preset) => {
+                const active = preset.value >= 15.8
+                  ? !captureDepthActive
+                  : Math.abs(captureDepthAperture - preset.value) < 0.15;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    className={`develop-depth-chip${active ? " is-active" : ""}`}
+                    aria-pressed={active}
+                    onClick={() => {
+                      onChangeCaptureDepthAperture(preset.value);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="settings-fine-slider">
+              <div className="settings-fine-labels" aria-hidden="true">
+                <span>Sharp</span>
+                <span>{captureDepthActive ? `f/${captureDepthAperture.toFixed(1)}` : "Native"}</span>
+                <span>Creamy</span>
+              </div>
+              <div className="develop-ticks">
+                <input
+                  className="develop-range"
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={captureDepthSliderFromAperture(captureDepthAperture)}
+                  aria-label="Capture depth aperture"
+                  aria-valuetext={captureDepthActive ? `f/${captureDepthAperture.toFixed(1)}` : "Off"}
+                  onChange={(e) => {
+                    const pct = Number(e.target.value);
+                    const prevPct = captureDepthSliderFromAperture(captureDepthAperture);
+                    if (Math.floor(pct / 4) !== Math.floor(prevPct / 4)) {
+                      playDialTick();
+                      void triggerMechanicalDetent(0.36);
+                    }
+                    onChangeCaptureDepthAperture(captureDepthApertureFromSlider(pct));
+                  }}
+                />
+              </div>
+            </div>
+            <div className="develop-depth-hint-row">
+              <span>
+                {depthHardwareActive
+                  ? "3D optical depth · editable after capture"
+                  : "Subject bokeh · editable after capture"}
+              </span>
             </div>
           </>
         )}
