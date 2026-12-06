@@ -63,6 +63,23 @@ async function asc(path, { method = "GET", body, allow404 = false } = {}) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function waitForCancellationToSettle(appId, subId, versionId) {
+  for (let attempt = 1; attempt <= 24; attempt += 1) {
+    await sleep(4_000);
+    const subRes = await asc(`/reviewSubmissions/${subId}`, { allow404: true });
+    const subState = subRes?.data?.attributes?.state;
+    const verRes = versionId ? await asc(`/appStoreVersions/${versionId}`, { allow404: true }) : null;
+    const verState = verRes?.data?.attributes?.appStoreState;
+    console.log(
+      `Cancellation poll ${attempt}/24 (app=${appId}, sub=${subId}): subState=${subState ?? "NONE"} verState=${verState ?? "N/A"}`,
+    );
+    if (subState !== "WAITING_FOR_REVIEW" && subState !== "CANCELING" && (!versionId || verState !== "WAITING_FOR_REVIEW")) {
+      return;
+    }
+  }
+  console.warn(`Timed out waiting for submission ${subId} cancellation to settle; proceeding with live checks.`);
+}
+
 async function waitForValidBuild(appId, buildNumber, versionString) {
   const deadline = Date.now() + 25 * 60 * 1000;
   while (Date.now() < deadline) {
@@ -116,16 +133,33 @@ async function main() {
   }
   const hasPublishedVersion = Boolean(versions.data?.some((v) => v.attributes?.appStoreState === "READY_FOR_SALE"));
 
-  // Cancel any queued WAITING_FOR_REVIEW submission so the new build can replace it cleanly
   const existingSubs = await asc(`/apps/${app.id}/reviewSubmissions?filter[platform]=IOS&limit=10`);
+  for (const s of existingSubs.data ?? []) {
+    console.log(`Existing submission: id=${s.id} state=${s.attributes?.state}`);
+  }
+  const existingVer = versions.data?.find((v) => v.attributes?.versionString === versionString);
+  const activeSub = existingSubs.data?.find((s) => s.attributes?.state === "WAITING_FOR_REVIEW");
+  if (existingVer?.attributes?.appStoreState === "WAITING_FOR_REVIEW" && activeSub) {
+    const attachedBuild = await asc(`/appStoreVersions/${existingVer.id}/build`, { allow404: true });
+    if (attachedBuild?.data?.id === build.id) {
+      console.log(`Build ${buildNumber} (${build.id}) is already attached and WAITING_FOR_REVIEW (submissionId=${activeSub.id}).`);
+      return;
+    }
+  }
+
+  // Cancel any queued WAITING_FOR_REVIEW submission and wait for async transition before replacing build
   for (const sub of existingSubs.data ?? []) {
-    if (sub.attributes?.state === "WAITING_FOR_REVIEW") {
+    const subState = sub.attributes?.state;
+    if (subState === "WAITING_FOR_REVIEW") {
       console.log(`Canceling previous WAITING_FOR_REVIEW submission ${sub.id} to attach build ${buildNumber}...`);
       await asc(`/reviewSubmissions/${sub.id}`, {
         method: "PATCH",
         body: { data: { type: "reviewSubmissions", id: sub.id, attributes: { canceled: true } } },
       });
-      await sleep(4_000);
+      await waitForCancellationToSettle(app.id, sub.id, existingVer?.id);
+    } else if (subState === "CANCELING") {
+      console.log(`Waiting for in-progress cancellation of submission ${sub.id}...`);
+      await waitForCancellationToSettle(app.id, sub.id, existingVer?.id);
     }
   }
 
@@ -221,13 +255,18 @@ async function main() {
     body: { data: { type: "builds", id: build.id } },
   });
 
-  if (version.attributes?.appStoreState === "WAITING_FOR_REVIEW") {
-    console.log("Version is already WAITING_FOR_REVIEW after updating build.");
+  const latestVer = await asc(`/appStoreVersions/${version.id}`);
+  const latestSubs = await asc(`/apps/${app.id}/reviewSubmissions?filter[platform]=IOS&limit=10`);
+  const postState = latestVer.data?.attributes?.appStoreState;
+  const liveActiveSub = latestSubs.data?.find((s) => s.attributes?.state === "WAITING_FOR_REVIEW");
+  console.log(`Post-attach appStoreVersion state=${postState}`);
+  if (postState === "WAITING_FOR_REVIEW" && liveActiveSub) {
+    console.log(`Version ${versionString} (${buildNumber}, build=${build.id}) is live in WAITING_FOR_REVIEW (submissionId=${liveActiveSub.id}).`);
     return;
   }
 
-  const subs = await asc(`/apps/${app.id}/reviewSubmissions?filter[platform]=IOS&limit=10`);
-  let submission = subs.data?.find((s) => s.attributes?.state === "READY_FOR_REVIEW");
+  const subs = latestSubs;
+  let submission = subs.data?.find((s) => s.attributes?.state === "READY_FOR_REVIEW" || s.attributes?.state === "UNRESOLVED_ISSUES");
   if (!submission) {
     const createdSub = await asc("/reviewSubmissions", {
       method: "POST",
@@ -243,7 +282,9 @@ async function main() {
   }
 
   const items = await asc(`/reviewSubmissions/${submission.id}/items`);
-  const alreadyIncluded = items.data?.some((item) => item.relationships?.appStoreVersion?.data?.id === version.id);
+  const alreadyIncluded = items.data?.some(
+    (item) => item.relationships?.appStoreVersion?.data?.id === version.id && item.attributes?.state !== "REMOVED",
+  );
   if (!alreadyIncluded) {
     await asc("/reviewSubmissionItems", {
       method: "POST",
@@ -263,7 +304,9 @@ async function main() {
     method: "PATCH",
     body: { data: { type: "reviewSubmissions", id: submission.id, attributes: { submitted: true } } },
   });
-  console.log(`Submitted for Apple App Review! submissionId=${submitted.data?.id} state=${submitted.data?.attributes?.state}`);
+  console.log(
+    `Submitted ${versionString} (${buildNumber}, build=${build.id}) for Apple App Review! submissionId=${submitted.data?.id} state=${submitted.data?.attributes?.state}`,
+  );
 }
 
 main().catch((err) => {

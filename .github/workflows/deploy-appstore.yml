@@ -26,6 +26,11 @@ on:
         required: false
         type: string
         default: ''
+      submit_only:
+        description: 'Skip Xcode build/upload and submit an existing App Store Connect build_number to Apple App Review'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: deploy-appstore-${{ github.ref }}
@@ -37,6 +42,7 @@ permissions:
 jobs:
   deploy-ios:
     name: Build & Upload iOS to TestFlight
+    if: ${{ github.event.inputs.submit_only != true && github.event.inputs.submit_only != 'true' }}
     runs-on: xcode-27
     timeout-minutes: 55
 
@@ -344,3 +350,33 @@ jobs:
           fi
           rm -rf ~/.appstoreconnect/private_keys || true
           rm -rf "$RUNNER_TEMP"/*.p12 "$RUNNER_TEMP"/*.mobileprovision || true
+
+  submit-only-review:
+    name: Submit Existing Build to Apple App Review
+    if: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.submit_only == true || github.event.inputs.submit_only == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Submit Existing Build to Apple App Review
+        env:
+          APPSTORE_API_KEY_BASE64: ${{ secrets.APPSTORE_API_KEY_BASE64 }}
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          BUILD_NUMBER: ${{ github.event.inputs.build_number }}
+          MARKETING_VERSION: ${{ github.event.inputs.marketing_version }}
+          WHATS_NEW: ${{ github.event.inputs.whats_new || 'Dual Cam Vlog Mode with live Metal PiP (Square, PiP, Circle, Split) and instant drag-to-reposition, native Live Photo with 1-tap HUD toggle, Pause/Resume and Instant Photo capture during Video and Dual recording, real-time 2D Tone and Warmth pad, expandable minimal HUD with Highlight-Safe Metering and Depth control, dynamic 9:16 recording framing, and Apple-style top notification pills.' }}
+        run: |
+          MKT_VER="$MARKETING_VERSION"
+          if [ -z "$MKT_VER" ]; then
+            MKT_VER=$(node -p "require('./package.json').version")
+          fi
+          export MARKETING_VERSION="$MKT_VER"
+          node scripts/submit-appstore-review.mjs
