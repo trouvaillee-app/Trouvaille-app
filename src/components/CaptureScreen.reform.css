@@ -496,10 +496,10 @@ html.native-preview-active .capture-screen .capture-frame-space {
 /* --- Active Recording Timer Pill Only (Zero Clutter When Idle!) --- */
 .capture-screen .video-hud-stack {
   position: absolute;
-  top: 12px;
+  top: calc(var(--top-inset) + 14px);
   left: 50%;
   transform: translateX(-50%);
-  z-index: 6;
+  z-index: 8;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -509,8 +509,22 @@ html.native-preview-active .capture-screen .capture-frame-space {
   animation: capture-panel-enter 160ms var(--spring) both;
 }
 
-.capture-screen .capture-frame-space[data-full] .video-hud-stack {
-  top: calc(var(--top-inset) + 56px);
+.capture-screen .capture-header,
+.capture-screen .capture-quick-controls,
+.capture-screen .capture-mode-capsule,
+.capture-screen .capture-roll,
+.capture-screen .capture-flip-button {
+  transition: opacity 180ms ease;
+}
+
+.capture-screen[data-recording] .capture-header,
+.capture-screen[data-recording] .capture-quick-controls,
+.capture-screen[data-recording] .capture-mode-capsule,
+.capture-screen[data-recording] .capture-roll,
+.capture-screen[data-recording]:not([data-dual]) .capture-flip-button {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
 }
 
 .capture-screen .video-hud-rec-pill {
@@ -1170,34 +1184,20 @@ html.native-preview-active .capture-screen .capture-frame-space {
   padding: 0;
   border: 1.5px solid transparent;
   background: transparent;
+  pointer-events: auto;
+  cursor: grab;
   touch-action: none;
+  -webkit-touch-callout: none;
   user-select: none;
   -webkit-user-select: none;
   transition: transform 160ms var(--spring), border-color 140ms ease, box-shadow 140ms ease;
 }
 
 .capture-screen .capture-dual-pip-handle.is-dragging {
+  cursor: grabbing;
   transform: scale(1.03);
   border-color: rgba(255, 248, 224, 0.92);
   box-shadow: 0 0 0 2px rgba(255, 212, 130, 0.30), 0 10px 26px rgba(0, 0, 0, 0.42);
-}
-
-.capture-screen .capture-dual-drag-pill {
-  position: absolute;
-  top: 10px;
-  left: 50%;
-  translate: -50% 0;
-  z-index: 7;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font: 600 10.5px/1 var(--font-ui);
-  letter-spacing: 0.02em;
-  color: #fffdf8;
-  background: rgba(16, 19, 25, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
-  pointer-events: none;
 }
 
 @media (max-width: 374px) {

@@ -210,6 +210,11 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
     expect(metal).toContain("kernel void multicam_compose_grade");
     expect(metal).toContain("multicamApplyTonePad");
     expect(metal).toContain("multicamAspectFillUV");
+
+    const css = readFileSync(resolve(process.cwd(), "src/components/CaptureScreen.reform.css"), "utf8");
+    const pipRuleMatch = css.match(/\.capture-screen\s+\.capture-dual-pip-handle\s*\{[^}]+\}/);
+    expect(pipRuleMatch?.[0]).toContain("pointer-events: auto;");
+    expect(pipRuleMatch?.[0]).toContain("touch-action: none;");
   });
 
   it("computes 1:1 Square default top-right geometry and clamps free drag within safe viewfinder bounds", () => {
@@ -365,19 +370,17 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
     const makePointerEvt = (type: string, clientX: number, clientY: number) => {
       const evt = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0 });
       Object.defineProperty(evt, "pointerId", { value: 1 });
+      Object.defineProperty(evt, "pointerType", { value: "touch" });
       Object.defineProperty(evt, "isPrimary", { value: true });
       return evt;
     };
 
+    // Instant WhatsApp-style drag: no hold delay required
     await act(async () => {
       pipHandle!.dispatchEvent(makePointerEvt("pointerdown", downX, downY));
     });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 260));
-    });
 
     expect(pipHandle?.className).toContain("is-dragging");
-    expect(container.textContent).toContain("Hold & Drag");
     expect(setDualCameraConfigMock).toHaveBeenCalledWith(
       expect.objectContaining({ layout: "square", dragging: true }),
     );
@@ -391,7 +394,6 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
       await new Promise((r) => setTimeout(r, 15));
     });
 
-    expect(container.textContent).not.toContain("Hold & Drag");
     const lastDragCall = setDualCameraConfigMock.mock.calls.at(-1)?.[0] as {
       layout: string;
       pipX: number;
@@ -435,6 +437,36 @@ describe("Tahap 3 Dual Cam Vlog Mode (AVCaptureMultiCamSession & Metal Composito
       await new Promise((r) => setTimeout(r, 15));
     });
     expect(startDualRecordingMock).toHaveBeenCalledWith({ withAudio: true });
+
+    // Clean recording HUD: data-recording set, REC pill outside frame, header inert, Swap & PiP drag still active
+    const screenEl = container.querySelector<HTMLElement>("main.capture-screen");
+    expect(screenEl?.hasAttribute("data-recording")).toBe(true);
+    expect(screenEl?.hasAttribute("data-dual")).toBe(true);
+    const recPill = container.querySelector(".video-hud-rec-pill");
+    expect(recPill).not.toBeNull();
+    expect(container.querySelector(".capture-frame-space .video-hud-rec-pill")).toBeNull();
+    const headerEl = container.querySelector<HTMLElement>("header.capture-header");
+    expect(headerEl?.hasAttribute("inert")).toBe(true);
+    const bottomSwapBtn = container.querySelector<HTMLButtonElement>(".capture-flip-button");
+    expect(bottomSwapBtn?.disabled).toBe(false);
+
+    // Drag PiP mid-recording
+    const livePipHandle = container.querySelector<HTMLDivElement>(".capture-dual-pip-handle")!;
+    await act(async () => {
+      livePipHandle.dispatchEvent(makePointerEvt("pointerdown", 120, 420));
+      livePipHandle.dispatchEvent(makePointerEvt("pointermove", 250, 140));
+      await new Promise((r) => setTimeout(r, 25));
+      livePipHandle.dispatchEvent(makePointerEvt("pointerup", 250, 140));
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    const recDragCall = setDualCameraConfigMock.mock.calls.at(-1)?.[0] as {
+      pipX: number;
+      pipY: number;
+      dragging: boolean;
+    };
+    expect(recDragCall.dragging).toBe(false);
+    expect(recDragCall.pipX).toBeGreaterThan(0.5);
+    expect(recDragCall.pipY).toBeLessThan(0.5);
 
     await act(async () => {
       shutterBtn?.click();

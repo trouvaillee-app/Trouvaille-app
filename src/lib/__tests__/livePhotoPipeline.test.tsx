@@ -154,7 +154,7 @@ describe("Tahap 2 — Native Apple Film Live Photo Pipeline & UI", () => {
     expect(liveSwift).toContain("trouvailleAttachDisplayP3ColorMetadata");
   });
 
-  it("keeps Live Photo inside expanded + capsule, toggles setNativeLivePhotoEnabled, and attaches livePhotoVideoUri on livePhotoMovieReady", async () => {
+  it("places Live Photo directly left of Flash outside + drawer, toggles setNativeLivePhotoEnabled in 1 tap, and attaches livePhotoVideoUri on livePhotoMovieReady", async () => {
     const { CaptureScreen } = await import("@/components/CaptureScreen");
     const onAttachCaptureMetadata = vi.fn();
 
@@ -232,6 +232,17 @@ describe("Tahap 2 — Native Apple Film Live Photo Pipeline & UI", () => {
     });
 
     const capsule = host.querySelector(".capture-hud-capsule")!;
+    const directLiveBtn = capsule.querySelector<HTMLButtonElement>(':scope > button[aria-label="Live Photo"]');
+    expect(directLiveBtn).not.toBeNull();
+    expect(directLiveBtn?.getAttribute("tabindex")).toBeNull();
+
+    // Toggles Live Photo immediately without expanding '+'
+    await act(async () => {
+      directLiveBtn!.click();
+      await Promise.resolve();
+    });
+    expect(setLivePhotoMock).toHaveBeenLastCalledWith(true);
+
     const plusBtn = capsule.querySelector<HTMLButtonElement>(".capture-hud-plus")!;
     await act(async () => {
       plusBtn.click();
@@ -239,21 +250,14 @@ describe("Tahap 2 — Native Apple Film Live Photo Pipeline & UI", () => {
 
     const buttons = Array.from(capsule.querySelectorAll("button"));
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Live Photo",
       "Highlight-Safe Metering",
       "Optical Depth Aperture",
+      "Live Photo",
       "Flash: off",
       "Date stamp",
       "Camera settings",
       "Collapse camera controls",
     ]);
-
-    const liveBtn = buttons[0]!;
-    await act(async () => {
-      liveBtn.click();
-      await Promise.resolve();
-    });
-    expect(setLivePhotoMock).toHaveBeenLastCalledWith(true);
 
     const stageEl = host.querySelector<HTMLDivElement>(".capture-stage")!;
     const frameEl = host.querySelector<HTMLDivElement>(".capture-frame")!;

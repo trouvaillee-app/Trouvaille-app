@@ -327,16 +327,12 @@ export function CaptureScreen({
   dualSwappedRef.current = dualSwapped;
   const dualModeRef = useRef(dualMode);
   dualModeRef.current = dualMode;
-  const pipHoldTimerRef = useRef<number>(undefined);
   const pipDragRafRef = useRef<number>(undefined);
   const pipPendingConfigPosRef = useRef<DualPipPosition | null>(null);
   const pipDragStateRef = useRef<{
     pointerId: number;
-    startClientX: number;
-    startClientY: number;
     offsetNormX: number;
     offsetNormY: number;
-    active: boolean;
   } | null>(null);
   const [tonePad, setTonePad] = useState<TonePadValues>(() => initialPrefs?.tonePad ?? DEFAULT_TONE_PAD);
   const [tonePadOpen, setTonePadOpen] = useState(false);
@@ -1048,14 +1044,12 @@ export function CaptureScreen({
 
   useEffect(() => {
     if (dualMode) return;
-    window.clearTimeout(pipHoldTimerRef.current);
     if (pipDragRafRef.current !== undefined) cancelAnimationFrame(pipDragRafRef.current);
     pipDragStateRef.current = null;
     setDualPipDragging(false);
   }, [dualMode]);
 
   useEffect(() => () => {
-    window.clearTimeout(pipHoldTimerRef.current);
     if (pipDragRafRef.current !== undefined) cancelAnimationFrame(pipDragRafRef.current);
   }, []);
 
@@ -2864,6 +2858,8 @@ export function CaptureScreen({
     <main
       className="screen-dark-locked capture-screen"
       data-stamp-open={stampSheetOpen || undefined}
+      data-recording={(recording || videoPhase === "finishing") || undefined}
+      data-dual={dualMode || undefined}
       aria-label="Capture"
       onKeyDown={(event) => {
         if (event.key === "Escape" && panel && !pending) {
@@ -3049,8 +3045,6 @@ export function CaptureScreen({
                 const heightPct = (pipBox.h * 100).toFixed(2);
                 const finishPipDrag = (pointerId: number, el?: HTMLDivElement) => {
                   if (pipDragStateRef.current?.pointerId !== pointerId) return;
-                  const wasDragging = pipDragStateRef.current.active;
-                  window.clearTimeout(pipHoldTimerRef.current);
                   if (pipDragRafRef.current !== undefined) {
                     cancelAnimationFrame(pipDragRafRef.current);
                     pipDragRafRef.current = undefined;
@@ -3059,110 +3053,89 @@ export function CaptureScreen({
                   if (el?.hasPointerCapture?.(pointerId)) {
                     try { el.releasePointerCapture(pointerId); } catch { /* ignore */ }
                   }
-                  if (wasDragging) {
-                    const finalPos = pipPendingConfigPosRef.current ?? dualPipPosRef.current;
-                    pipPendingConfigPosRef.current = null;
-                    setDualPipPos(finalPos);
-                    setDualPipDragging(false);
-                    void setDualCameraConfig({
-                      layout: dualLayoutRef.current,
-                      pipX: finalPos.x,
-                      pipY: finalPos.y,
-                      swapped: dualSwappedRef.current,
-                      dragging: false,
-                    }).catch(() => undefined);
-                    void triggerSelectionHaptic();
-                  }
+                  const finalPos = pipPendingConfigPosRef.current ?? dualPipPosRef.current;
+                  pipPendingConfigPosRef.current = null;
+                  setDualPipPos(finalPos);
+                  setDualPipDragging(false);
+                  void setDualCameraConfig({
+                    layout: dualLayoutRef.current,
+                    pipX: finalPos.x,
+                    pipY: finalPos.y,
+                    swapped: dualSwappedRef.current,
+                    dragging: false,
+                  }).catch(() => undefined);
                 };
                 return (
-                  <>
-                    <div
-                      role="application"
-                      aria-label="Dual camera inset frame, press and hold to reposition"
-                      className={`capture-dual-pip-handle${dualPipDragging ? " is-dragging" : ""}`}
-                      style={{
-                        left: `${leftPct}%`,
-                        top: `${topPct}%`,
-                        width: `${widthPct}%`,
-                        height: `${heightPct}%`,
-                        borderRadius: dualLayout === "circle" ? "9999px" : "20px",
-                      }}
-                      onPointerDown={(event) => {
-                        if (!event.isPrimary || event.button !== 0 || controlsDisabled) return;
-                        const frameBounds = frameRef.current?.getBoundingClientRect();
-                        if (!frameBounds || !frameBounds.width || !frameBounds.height) return;
-                        const pointerNormX = (event.clientX - frameBounds.left) / frameBounds.width;
-                        const pointerNormY = (event.clientY - frameBounds.top) / frameBounds.height;
-                        pipDragStateRef.current = {
-                          pointerId: event.pointerId,
-                          startClientX: event.clientX,
-                          startClientY: event.clientY,
-                          offsetNormX: pointerNormX - dualPipPosRef.current.x,
-                          offsetNormY: pointerNormY - dualPipPosRef.current.y,
-                          active: false,
-                        };
-                        try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* ignore */ }
-                        window.clearTimeout(pipHoldTimerRef.current);
-                        pipHoldTimerRef.current = window.setTimeout(() => {
-                          if (pipDragStateRef.current?.pointerId !== event.pointerId) return;
-                          pipDragStateRef.current.active = true;
-                          dualHasCustomPosRef.current = true;
-                          setDualPipDragging(true);
-                          void triggerMechanicalDetent(0.65);
+                  <div
+                    role="application"
+                    aria-label="Dual camera inset frame, drag to reposition"
+                    className={`capture-dual-pip-handle${dualPipDragging ? " is-dragging" : ""}`}
+                    style={{
+                      left: `${leftPct}%`,
+                      top: `${topPct}%`,
+                      width: `${widthPct}%`,
+                      height: `${heightPct}%`,
+                      borderRadius: dualLayout === "circle" ? "9999px" : "20px",
+                    }}
+                    onPointerDown={(event) => {
+                      if (!event.isPrimary) return;
+                      if (event.pointerType === "mouse" && event.button !== 0) return;
+                      if (remaining > 0 || videoPhase === "finishing") return;
+                      const frameBounds = frameRef.current?.getBoundingClientRect();
+                      if (!frameBounds || !frameBounds.width || !frameBounds.height) return;
+                      event.stopPropagation();
+                      const pointerNormX = (event.clientX - frameBounds.left) / frameBounds.width;
+                      const pointerNormY = (event.clientY - frameBounds.top) / frameBounds.height;
+                      pipDragStateRef.current = {
+                        pointerId: event.pointerId,
+                        offsetNormX: pointerNormX - dualPipPosRef.current.x,
+                        offsetNormY: pointerNormY - dualPipPosRef.current.y,
+                      };
+                      try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* ignore */ }
+                      dualHasCustomPosRef.current = true;
+                      setDualPipDragging(true);
+                      void triggerSelectionHaptic();
+                      void setDualCameraConfig({
+                        layout: dualLayoutRef.current,
+                        pipX: dualPipPosRef.current.x,
+                        pipY: dualPipPosRef.current.y,
+                        swapped: dualSwappedRef.current,
+                        dragging: true,
+                      }).catch(() => undefined);
+                    }}
+                    onPointerMove={(event) => {
+                      const drag = pipDragStateRef.current;
+                      if (!drag || drag.pointerId !== event.pointerId) return;
+                      const frameBounds = frameRef.current?.getBoundingClientRect();
+                      if (!frameBounds || !frameBounds.width || !frameBounds.height) return;
+                      event.stopPropagation();
+                      const pointerNormX = (event.clientX - frameBounds.left) / frameBounds.width;
+                      const pointerNormY = (event.clientY - frameBounds.top) / frameBounds.height;
+                      const clamped = clampDualPipPosition(dualLayoutRef.current, {
+                        x: pointerNormX - drag.offsetNormX,
+                        y: pointerNormY - drag.offsetNormY,
+                      });
+                      dualHasCustomPosRef.current = true;
+                      dualPipPosRef.current = clamped;
+                      pipPendingConfigPosRef.current = clamped;
+                      setDualPipPos(clamped);
+                      if (pipDragRafRef.current === undefined) {
+                        pipDragRafRef.current = requestAnimationFrame(() => {
+                          pipDragRafRef.current = undefined;
+                          const latestPos = pipPendingConfigPosRef.current ?? dualPipPosRef.current;
                           void setDualCameraConfig({
                             layout: dualLayoutRef.current,
-                            pipX: dualPipPosRef.current.x,
-                            pipY: dualPipPosRef.current.y,
+                            pipX: latestPos.x,
+                            pipY: latestPos.y,
                             swapped: dualSwappedRef.current,
                             dragging: true,
                           }).catch(() => undefined);
-                        }, 220);
-                      }}
-                      onPointerMove={(event) => {
-                        const drag = pipDragStateRef.current;
-                        if (!drag || drag.pointerId !== event.pointerId) return;
-                        if (!drag.active) {
-                          if (Math.hypot(event.clientX - drag.startClientX, event.clientY - drag.startClientY) > 12) {
-                            window.clearTimeout(pipHoldTimerRef.current);
-                            pipDragStateRef.current = null;
-                          }
-                          return;
-                        }
-                        const frameBounds = frameRef.current?.getBoundingClientRect();
-                        if (!frameBounds || !frameBounds.width || !frameBounds.height) return;
-                        const pointerNormX = (event.clientX - frameBounds.left) / frameBounds.width;
-                        const pointerNormY = (event.clientY - frameBounds.top) / frameBounds.height;
-                        const clamped = clampDualPipPosition(dualLayoutRef.current, {
-                          x: pointerNormX - drag.offsetNormX,
-                          y: pointerNormY - drag.offsetNormY,
                         });
-                        dualHasCustomPosRef.current = true;
-                        dualPipPosRef.current = clamped;
-                        pipPendingConfigPosRef.current = clamped;
-                        setDualPipPos(clamped);
-                        if (pipDragRafRef.current === undefined) {
-                          pipDragRafRef.current = requestAnimationFrame(() => {
-                            pipDragRafRef.current = undefined;
-                            const latestPos = pipPendingConfigPosRef.current ?? dualPipPosRef.current;
-                            void setDualCameraConfig({
-                              layout: dualLayoutRef.current,
-                              pipX: latestPos.x,
-                              pipY: latestPos.y,
-                              swapped: dualSwappedRef.current,
-                              dragging: true,
-                            }).catch(() => undefined);
-                          });
-                        }
-                      }}
-                      onPointerUp={(event) => finishPipDrag(event.pointerId, event.currentTarget)}
-                      onPointerCancel={(event) => finishPipDrag(event.pointerId, event.currentTarget)}
-                    />
-                    {dualPipDragging && (
-                      <span className="capture-dual-drag-pill" aria-hidden="true">
-                        Hold & Drag
-                      </span>
-                    )}
-                  </>
+                      }
+                    }}
+                    onPointerUp={(event) => finishPipDrag(event.pointerId, event.currentTarget)}
+                    onPointerCancel={(event) => finishPipDrag(event.pointerId, event.currentTarget)}
+                  />
                 );
               })()}
               {tonePadOpen && !videoMode && !panel && (
@@ -3178,21 +3151,11 @@ export function CaptureScreen({
                 </span>
               )}
             </div>
-            {(videoMode || dualMode) && !panel && (recording || videoPhase === "finishing") && (
-              <div className="video-hud-stack">
-                <span className="liquid-glass video-hud-rec-pill" role="timer" aria-label="Recording duration">
-                  <span className="video-hud-rec-dot" aria-hidden="true" />
-                  {videoPhase === "finishing"
-                    ? "Saving…"
-                    : `REC ${String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:${String(recordingSeconds % 60).padStart(2, "0")}`}
-                </span>
-              </div>
-            )}
           </div>
         </div>
         <div className="capture-shade" data-full={fullFrame || undefined} aria-hidden="true" />
 
-        <header className="capture-header" inert={dockOpen}>
+        <header className="capture-header" inert={dockOpen || recording || videoPhase === "finishing"}>
           <h1 className="sr-only">Trouvaille</h1>
           {dualMode ? (
             <div className="liquid-glass capture-dual-status-pill" aria-label="Dual camera resolution 1080p 30fps">
@@ -3395,34 +3358,6 @@ export function CaptureScreen({
                   className={`capture-hud-drawer capture-hud-drawer-pro${hudExpanded ? " is-open" : ""}`}
                   aria-hidden={!hudExpanded}
                 >
-                  {usingNative && livePhotoSupported && !doubleExposure && captureProfile === "natural" && (
-                    <button
-                      type="button"
-                      className={`capture-hud-btn${effectiveLivePhoto ? " is-amber" : ""}`}
-                      aria-label="Live Photo"
-                      aria-pressed={effectiveLivePhoto}
-                      title={effectiveLivePhoto ? "Live Photo: On" : "Live Photo: Off"}
-                      disabled={controlsDisabled}
-                      tabIndex={hudExpanded ? 0 : -1}
-                      onClick={() => {
-                        const next = !livePhotoEnabled;
-                        setLivePhotoEnabled(next);
-                        if (next && captureDepthAperture < 15.8) {
-                          setCaptureDepthAperture(16);
-                        }
-                        setCameraNotice(next ? "Live Photo · On" : "Live Photo · Off");
-                        window.clearTimeout(cameraNoticeTimer.current);
-                        cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 1600);
-                        void triggerSelectionHaptic();
-                      }}
-                    >
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" aria-hidden="true">
-                        <circle cx="12" cy="12" r="9" strokeDasharray="2.5 2" />
-                        <circle cx="12" cy="12" r="5.5" />
-                        <circle cx="12" cy="12" r="1.8" fill="currentColor" />
-                      </svg>
-                    </button>
-                  )}
                   {usingNative && (
                     <button
                       type="button"
@@ -3475,6 +3410,34 @@ export function CaptureScreen({
                     </button>
                   )}
                 </div>
+
+                {usingNative && livePhotoSupported && !doubleExposure && captureProfile === "natural" && (
+                  <button
+                    type="button"
+                    className={`capture-hud-btn${effectiveLivePhoto ? " is-amber" : ""}`}
+                    aria-label="Live Photo"
+                    aria-pressed={effectiveLivePhoto}
+                    title={effectiveLivePhoto ? "Live Photo: On" : "Live Photo: Off"}
+                    disabled={controlsDisabled}
+                    onClick={() => {
+                      const next = !livePhotoEnabled;
+                      setLivePhotoEnabled(next);
+                      if (next && captureDepthAperture < 15.8) {
+                        setCaptureDepthAperture(16);
+                      }
+                      setCameraNotice(next ? "Live Photo · On" : "Live Photo · Off");
+                      window.clearTimeout(cameraNoticeTimer.current);
+                      cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 1600);
+                      void triggerSelectionHaptic();
+                    }}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" aria-hidden="true">
+                      <circle cx="12" cy="12" r="9" strokeDasharray="2.5 2" />
+                      <circle cx="12" cy="12" r="5.5" />
+                      <circle cx="12" cy="12" r="1.8" fill="currentColor" />
+                    </svg>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -3553,7 +3516,7 @@ export function CaptureScreen({
                 >
                   <Plus size={16} strokeWidth={2} className="capture-hud-plus-icon" aria-hidden="true" />
                   {!hudExpanded && (
-                    (usingNative && (meteringMode === "highlight" || captureDepthAperture < 15.8 || effectiveLivePhoto)) || Boolean(recipe.dateStamp)
+                    (usingNative && (meteringMode === "highlight" || captureDepthAperture < 15.8)) || Boolean(recipe.dateStamp)
                   ) && <span className="capture-hud-active-dot" aria-hidden="true" />}
                 </button>
               </div>
@@ -3563,6 +3526,16 @@ export function CaptureScreen({
             <p className="capture-source" role="status">Opening camera…</p>
           )}
         </header>
+        {(videoMode || dualMode) && !panel && (recording || videoPhase === "finishing") && (
+          <div className="video-hud-stack">
+            <span className="liquid-glass video-hud-rec-pill" role="timer" aria-label="Recording duration">
+              <span className="video-hud-rec-dot" aria-hidden="true" />
+              {videoPhase === "finishing"
+                ? "Saving…"
+                : `REC ${String(Math.floor(recordingSeconds / 60)).padStart(2, "0")}:${String(recordingSeconds % 60).padStart(2, "0")}`}
+            </span>
+          </div>
+        )}
         {(videoNotice || cameraNotice || lookSavedNotice) && (
           <TopNotificationPill
             placement="below-header"
@@ -4209,7 +4182,7 @@ export function CaptureScreen({
                   className="liquid-glass capture-side-button capture-flip-button"
                   aria-label={dualMode ? "Swap primary and secondary cameras" : "Flip camera"}
                   title={dualMode ? "Swap front and rear views" : live ? "Flip camera" : "Camera inactive"}
-                  disabled={controlsDisabled || !live || switchingLens}
+                  disabled={(dualMode ? (camera === "starting" || remaining > 0 || videoPhase === "finishing") : controlsDisabled) || !live || switchingLens}
                   onClick={() => {
                     if (dualMode) {
                       setDualSwapped((v) => !v);
