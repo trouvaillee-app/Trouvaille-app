@@ -326,7 +326,7 @@ jobs:
           fi
 
       - name: Submit Build to Apple App Review
-        if: ${{ github.event.inputs.submit_for_review == true || github.event.inputs.submit_for_review == 'true' || startsWith(github.ref_name, 'v1.1') }}
+        if: ${{ github.event.inputs.submit_for_review == true || github.event.inputs.submit_for_review == 'true' }}
         env:
           APPSTORE_API_KEY_BASE64: ${{ secrets.APPSTORE_API_KEY_BASE64 }}
           APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
