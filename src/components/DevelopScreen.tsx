@@ -540,16 +540,23 @@ export function DevelopScreen({
               ? nativeFinished.filePath
               : `file://${nativeFinished.filePath}`;
             await Share.share({ files: [uri] });
+            onCommitExport?.(photo.id);
           } else {
-            setSavedDirectNotice(nativeFinished.savedToPhotos ? "Saved to Photos" : "Saved");
-            if (nativeFinished.savedToPhotos) void recordDeliberateSaveAndMaybePromptReview();
+            if (!nativeFinished.savedToPhotos) {
+              throw new Error("Couldn’t save video to Photos.");
+            }
+            onCommitExport?.(photo.id);
+            setSavedDirectNotice("Saved to Photos");
+            void recordDeliberateSaveAndMaybePromptReview();
             window.clearTimeout(directSaveTimer.current);
             directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2600);
           }
-          onCommitExport?.(photo.id);
           return;
         } catch (nativeErr) {
           if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+          if (nativeErr instanceof Error && nativeErr.message === "Couldn’t save video to Photos.") {
+            throw nativeErr;
+          }
           // Fall back gracefully to frame bridge when native single-pass is unavailable.
           void nativeErr;
         }
@@ -590,13 +597,17 @@ export function DevelopScreen({
         if (mode === "share") {
           const uri = finished.filePath.startsWith("file://") ? finished.filePath : `file://${finished.filePath}`;
           await Share.share({ files: [uri] });
+          onCommitExport?.(photo.id);
         } else {
-          setSavedDirectNotice(finished.savedToPhotos ? "Saved to Photos" : "Saved");
-          if (finished.savedToPhotos) void recordDeliberateSaveAndMaybePromptReview();
+          if (!finished.savedToPhotos) {
+            throw new Error("Couldn’t save video to Photos.");
+          }
+          onCommitExport?.(photo.id);
+          setSavedDirectNotice("Saved to Photos");
+          void recordDeliberateSaveAndMaybePromptReview();
           window.clearTimeout(directSaveTimer.current);
           directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2600);
         }
-        onCommitExport?.(photo.id);
         return;
       }
 
@@ -676,8 +687,11 @@ export function DevelopScreen({
         blob,
         filename: `trouvaille-video-${Date.now()}.${ext}`,
       });
+      if (!saved.saved) {
+        throw new Error("Couldn’t save video to Photos.");
+      }
       onCommitExport?.(photo.id);
-      if (saved.saved) void recordDeliberateSaveAndMaybePromptReview();
+      void recordDeliberateSaveAndMaybePromptReview();
       setSavedDirectNotice(saved.destination === "photos" ? "Saved to Photos" : "Exported video");
       window.clearTimeout(directSaveTimer.current);
       directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2600);
@@ -779,8 +793,11 @@ export function DevelopScreen({
         stockName: photo.recipe.base === "original" ? undefined : stockSpec.name,
         sourceFileUri: masterUri,
       });
+      if (!result.saved) {
+        throw new Error("Couldn’t save photo to Photos.");
+      }
       onCommitExport?.(photo.id);
-      if (result.saved) void recordDeliberateSaveAndMaybePromptReview();
+      void recordDeliberateSaveAndMaybePromptReview();
       setSavedDirectNotice(result.target === "photos" ? "Saved to Photos" : "Saved");
       window.clearTimeout(directSaveTimer.current);
       directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2400);
@@ -848,8 +865,11 @@ export function DevelopScreen({
           await Share.share({ files: [uri] });
           onCommitExport?.(photo.id);
         } else {
+          if (!result.savedToPhotos) {
+            throw new Error("Couldn’t save 3s clip to Photos.");
+          }
           onCommitExport?.(photo.id);
-          setSavedDirectNotice(result.savedToPhotos ? "Saved 3s clip to Photos" : "Saved 3s clip");
+          setSavedDirectNotice("Saved 3s clip to Photos");
           window.clearTimeout(directSaveTimer.current);
           directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2400);
         }

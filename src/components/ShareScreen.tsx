@@ -129,8 +129,11 @@ export function ShareScreen({
           videoUri: piece.videoUri,
           filename: videoFileName,
         });
+        if (!result.saved) {
+          throw new Error("Couldn’t save video to Photos.");
+        }
         onCommitExport?.(piece.id);
-        if (result.saved) void recordDeliberateSaveAndMaybePromptReview({ delightSource: "compose_print" });
+        void recordDeliberateSaveAndMaybePromptReview({ delightSource: "compose_print" });
         setSavedToPhotos(true);
         setFeedback(result.destination === "photos" ? "Saved to Photos." : "Download started.");
         return;
@@ -139,8 +142,11 @@ export function ShareScreen({
         format: exportFormat,
         stockName: getFilmStock(piece.stock).name,
       });
+      if (!result.saved) {
+        throw new Error("Couldn’t save image to Photos.");
+      }
       onCommitExport?.(piece.id);
-      if (result.saved) void recordDeliberateSaveAndMaybePromptReview({ delightSource: "compose_print" });
+      void recordDeliberateSaveAndMaybePromptReview({ delightSource: "compose_print" });
       setSavedToPhotos(true);
       setFeedback(result.target === "photos" ? "Saved to Photos." : "Download started.");
     } catch (err) {
@@ -189,11 +195,14 @@ export function ShareScreen({
             }
           }
         }
-        await saveVideoToLibrary({
+        const saved = await saveVideoToLibrary({
           filePath: piece.videoFilePath,
           videoUri: piece.videoUri,
           filename: videoFileName,
         });
+        if (!saved.saved) {
+          throw new Error("Couldn’t save video.");
+        }
         onCommitExport?.(piece.id);
         setFeedback("Download started.");
         return;
@@ -212,7 +221,10 @@ export function ShareScreen({
         }
         return;
       }
-      await saveImageToGallery(piece.renderedDataUrl, shareImageFileName);
+      const saved = await saveImageToGallery(piece.renderedDataUrl, shareImageFileName);
+      if (!saved.saved) {
+        throw new Error("Couldn’t save image.");
+      }
       onCommitExport?.(piece.id);
       setFeedback("Download started.");
     } catch (err) {

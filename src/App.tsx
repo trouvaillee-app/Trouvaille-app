@@ -25,6 +25,7 @@ import {
   deleteRollPhotos,
   deleteSavedLook,
   purgeOrphanedNativePhotoFiles,
+  sweepOrphanedNativePhotos,
   applyCameraDeepLinkStock,
   applyRecipeToPhotos,
   captureFrameToActiveRoll,
@@ -201,6 +202,7 @@ export default function App() {
   const [proOpen, setProOpen] = useState(false);
   const [proContext, setProContext] = useState<ProPaywallContext | null>(null);
   const [sessionOwnerId, setSessionOwnerId] = useState<string | null>(null);
+  const [authSessionSettled, setAuthSessionSettled] = useState<boolean>(() => !getSupabaseClient());
   const [proStatus, setProStatus] = useState<{
     ownerKey: string;
     active: boolean;
@@ -266,8 +268,29 @@ export default function App() {
   }, []);
   useEffect(() => {
     const client = getSupabaseClient();
-    const listener = client?.auth.onAuthStateChange((_event, session) => setSessionOwnerId(session?.user.id ?? null));
-    return () => listener?.data.subscription.unsubscribe();
+    if (!client) {
+      setAuthSessionSettled(true);
+      return;
+    }
+    let alive = true;
+    void client.auth.getSession()
+      .then(({ data }) => {
+        if (!alive) return;
+        setSessionOwnerId(data.session?.user.id ?? null);
+        setAuthSessionSettled(true);
+      })
+      .catch(() => {
+        if (alive) setAuthSessionSettled(true);
+      });
+    const listener = client.auth.onAuthStateChange((_event, session) => {
+      if (!alive) return;
+      setSessionOwnerId(session?.user.id ?? null);
+      setAuthSessionSettled(true);
+    });
+    return () => {
+      alive = false;
+      listener.data.subscription.unsubscribe();
+    };
   }, []);
   const pendingAuthCallbackRef = useRef<
     ((profile: CreatorProfile) => void) | null
@@ -367,8 +390,12 @@ export default function App() {
         if (!current || !revoked || profile?.id !== appleProfileId || profile.authProvider !== "apple") return;
         await signOutCreator(profile, true).catch(() => undefined);
         if (latestState.current.profile === profile) {
+          window.clearTimeout(undoTimer.current);
+          undoTimer.current = undefined;
+          const pendingUndo = undoToastRef.current;
           undoToastRef.current = undefined;
           setUndoToast(undefined);
+          if (pendingUndo) flushUndoPurge(pendingUndo);
           await updateState(clearLocalCreatorSession, true);
         }
       } catch {
@@ -389,15 +416,42 @@ export default function App() {
 
   useEffect(() => {
     const flushPending = () => {
-      if (document.visibilityState === "hidden" && saveTimer.current !== undefined) {
+      if (document.visibilityState === "hidden") {
+        if (saveTimer.current !== undefined) {
+          window.clearTimeout(saveTimer.current);
+          saveTimer.current = undefined;
+          void enqueueSave(latestState.current, true);
+        }
+        if (undoToastRef.current) {
+          window.clearTimeout(undoTimer.current);
+          undoTimer.current = undefined;
+          const pendingUndo = undoToastRef.current;
+          undoToastRef.current = undefined;
+          setUndoToast(undefined);
+          flushUndoPurge(pendingUndo);
+        }
+      }
+    };
+    const flushPageHide = () => {
+      if (saveTimer.current !== undefined) {
         window.clearTimeout(saveTimer.current);
         saveTimer.current = undefined;
         void enqueueSave(latestState.current, true);
       }
+      if (undoToastRef.current) {
+        window.clearTimeout(undoTimer.current);
+        undoTimer.current = undefined;
+        const pendingUndo = undoToastRef.current;
+        undoToastRef.current = undefined;
+        setUndoToast(undefined);
+        flushUndoPurge(pendingUndo);
+      }
     };
     document.addEventListener("visibilitychange", flushPending);
+    window.addEventListener("pagehide", flushPageHide);
     return () => {
       document.removeEventListener("visibilitychange", flushPending);
+      window.removeEventListener("pagehide", flushPageHide);
       if (saveTimer.current !== undefined) {
         window.clearTimeout(saveTimer.current);
         saveTimer.current = undefined;
@@ -405,6 +459,25 @@ export default function App() {
       }
     };
   }, [enqueueSave]);
+
+  useEffect(() => {
+    if (!libraryReady || !Capacitor.isNativePlatform()) return;
+    const timer = window.setTimeout(() => {
+      void sweepOrphanedNativePhotos(
+        latestState.current,
+        undoToastRef.current?.snapshot.photos,
+      );
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [libraryReady]);
+
+  useEffect(() => {
+    if (!libraryReady || !authSessionSettled || sessionOwnerId !== null) return;
+    const currentProfile = latestState.current.profile;
+    if (currentProfile?.isSignedIn && currentProfile.authProvider !== "local") {
+      void updateState(clearLocalCreatorSession, true);
+    }
+  }, [libraryReady, authSessionSettled, sessionOwnerId, updateState]);
 
   const handledImportUrlRef = useRef<string | undefined>(undefined);
 
@@ -557,7 +630,9 @@ export default function App() {
   const privacyUrl = import.meta.env.VITE_PRIVACY_POLICY_URL?.startsWith("https://")
     ? import.meta.env.VITE_PRIVACY_POLICY_URL : `${website}/privacy`;
   useEffect(() => {
+    if (!authSessionSettled || !libraryReady) return;
     setProStatus(undefined);
+    if (isStoreConfigured) setProStatusSettled(false);
     let live = true;
     const refresh = () => void getProStatusInfo(ownerId).then((info) => {
       if (live) {
@@ -574,7 +649,7 @@ export default function App() {
     const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
     document.addEventListener("visibilitychange", onVisible);
     return () => { live = false; document.removeEventListener("visibilitychange", onVisible); };
-  }, [ownerId, activeBillingKey]);
+  }, [authSessionSettled, libraryReady, ownerId, activeBillingKey]);
 
   useEffect(() => {
     if (!libraryReady || !quotaLedgerLoaded) return;
@@ -792,12 +867,16 @@ export default function App() {
     void updateState((prev) => addSavedLook(prev, name, recipe, customLut), true);
   };
 
-  const flushUndoPurge = (toast: { message: string; snapshot: AppStorageState }) => {
+  const flushUndoPurge = (
+    toast: { message: string; snapshot: AppStorageState },
+    protectedPhotos: readonly RollPhotoItem[] = [],
+  ) => {
     const latest = latestState.current;
-    const ids = new Set(latest.photos.map((p) => p.id));
+    const retainedPhotos = protectedPhotos.length > 0 ? [...latest.photos, ...protectedPhotos] : latest.photos;
+    const ids = new Set(retainedPhotos.map((p) => p.id));
     const removed = toast.snapshot.photos.filter((p) => !ids.has(p.id));
     if (removed.length > 0) {
-      void purgeOrphanedNativePhotoFiles(removed, latest);
+      void purgeOrphanedNativePhotoFiles(removed, { ...latest, photos: retainedPhotos });
     }
   };
 
@@ -805,7 +884,7 @@ export default function App() {
     window.clearTimeout(undoTimer.current);
     const previous = undoToastRef.current;
     if (previous) {
-      flushUndoPurge(previous);
+      flushUndoPurge(previous, snapshot.photos);
     }
     const nextToast = { message, snapshot };
     undoToastRef.current = nextToast;
@@ -864,6 +943,13 @@ export default function App() {
   );
 
   const pendingLivePhotoAutoSaveRef = useRef<Set<string>>(new Set());
+  const inFlightAutoSaveCountRef = useRef(0);
+  const hasProRef = useRef(hasPro);
+  hasProRef.current = hasPro;
+  const ownerIdRef = useRef(ownerId);
+  ownerIdRef.current = ownerId;
+  const monetizationPolicyRef = useRef(monetizationPolicy);
+  monetizationPolicyRef.current = monetizationPolicy;
   const pendingLivePhotoByCaptureIdRef = useRef<Map<string, string>>(new Map());
   const completedLivePhotoByCaptureIdRef = useRef<
     Map<string, { livePhotoVideoUri: string; livePhotoWebPath?: string; failed?: boolean }>
@@ -929,23 +1015,34 @@ export default function App() {
     capturedPhoto: RollPhotoItem,
     livePhotoVideoUriOverride?: string,
   ) => {
+    const liveHasPro = hasProRef.current;
+    const liveOwnerId = ownerIdRef.current;
+    const livePolicy = monetizationPolicyRef.current;
     const decision = evaluateExportAccess({
       ledger: exportQuotaLedgerRef.current,
-      policy: monetizationPolicy,
-      hasPro,
-      isSignedIn: Boolean(ownerId),
+      policy: livePolicy,
+      hasPro: liveHasPro,
+      isSignedIn: Boolean(liveOwnerId),
       itemId: capturedPhoto.id,
     });
-    if (!decision.allowed) {
+    const effectiveRemaining =
+      decision.remaining !== null
+        ? decision.remaining - inFlightAutoSaveCountRef.current
+        : null;
+    if (!decision.allowed || (effectiveRemaining !== null && effectiveRemaining <= 0)) {
       setNotice(
-        ownerId
+        liveOwnerId
           ? "Saved to Roll · Pro unlocks Auto-Save"
           : "Saved to Roll · Sign in for Auto-Save",
       );
       return;
     }
+    inFlightAutoSaveCountRef.current += 1;
+    const releaseReservation = () => {
+      inFlightAutoSaveCountRef.current = Math.max(0, inFlightAutoSaveCountRef.current - 1);
+    };
     const fmt = snapshot.exportFormat ?? defaultExportFormat;
-    const quality = hasPro ? (snapshot.exportQuality ?? "high") : "standard";
+    const quality = liveHasPro ? (snapshot.exportQuality ?? "high") : "standard";
     const masterUri = getPhotoMasterFileUri(capturedPhoto);
     const liveUri = livePhotoVideoUriOverride ?? capturedPhoto.livePhotoVideoUri;
     if (
@@ -983,7 +1080,8 @@ export default function App() {
         .then((exported) => {
           if (exported.saved) commitExport(capturedPhoto.id);
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(releaseReservation);
     } else {
       void renderPhotoForExport(capturedPhoto, quality, fmt)
         .then((rendered) => {
@@ -997,8 +1095,11 @@ export default function App() {
             sourceFileUri: masterUri,
           });
         })
-        .then(() => commitExport(capturedPhoto.id))
-        .catch(() => undefined);
+        .then((savedRes) => {
+          if (savedRes.saved) commitExport(capturedPhoto.id);
+        })
+        .catch(() => undefined)
+        .finally(releaseReservation);
     }
   };
 
@@ -1543,7 +1644,7 @@ export default function App() {
   };
 
   const handleAuthenticated = (profile: CreatorProfile) => {
-    void updateState((prev) => setCreatorProfile(prev, profile));
+    void updateState((prev) => setCreatorProfile(prev, profile), true);
     const cb = pendingAuthCallbackRef.current;
     pendingAuthCallbackRef.current = null;
     if (cb) cb(profile);
@@ -1930,19 +2031,23 @@ export default function App() {
           onChangeTheme={(t) => void updateState((prev) => setThemePreference(prev, t))}
           onOpenAuth={() => setAuthModalOpen(true)}
           onUpdateProfile={(p) => {
-            if (p) { void updateState((prev) => setCreatorProfile(prev, p)); return; }
+            if (p) { void updateState((prev) => setCreatorProfile(prev, p), true); return; }
             const current = latestState.current.profile;
             void signOutCreator(current).then(() => {
               setProStatus(undefined);
-              return updateState((prev) => clearLocalCreatorSession(prev));
+              return updateState((prev) => clearLocalCreatorSession(prev), true);
             }).catch(() => setNotice("Couldn’t sign out"));
           }}
           onSelectSavedLook={(look) => handleTryStudio(look.recipe)}
           onDeleteSavedLook={(id) => void updateState((prev) => deleteSavedLook(prev, id), true)}
           onAccountDeleted={() => {
             setProStatus(undefined);
+            window.clearTimeout(undoTimer.current);
+            undoTimer.current = undefined;
+            const pendingUndo = undoToastRef.current;
             undoToastRef.current = undefined;
             setUndoToast(undefined);
+            if (pendingUndo) flushUndoPurge(pendingUndo);
             void updateState(clearLocalCreatorSession, true);
           }}
         />

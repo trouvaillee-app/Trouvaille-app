@@ -39,13 +39,17 @@ export function getSupabaseClient(): SupabaseClient | null {
   return client;
 }
 
-export function sanitizeHandle(raw: string): string {
+export function normalizeEditableHandle(raw: string): string | null {
   const cleaned = raw
     .toLowerCase()
     .replace(/^@+/, "")
     .replace(/[^a-z0-9._]/g, "")
     .slice(0, 24);
-  return cleaned.length >= 2 ? cleaned : `film.${Math.floor(100 + Math.random() * 899)}`;
+  return cleaned.length >= 2 ? cleaned : null;
+}
+
+export function sanitizeHandle(raw: string): string {
+  return normalizeEditableHandle(raw) ?? `film.${Math.floor(100 + Math.random() * 899)}`;
 }
 
 export function generateDefaultHandle(nameOrEmail?: string): string {
@@ -53,7 +57,7 @@ export function generateDefaultHandle(nameOrEmail?: string): string {
     ? nameOrEmail.split("@")[0]
     : nameOrEmail ?? "creator";
   const base = sanitizeHandle(baseSource).slice(0, 14);
-  const suffix = Math.random().toString(36).slice(2, 5);
+  const suffix = Math.random().toString(36).slice(2, 7);
   return sanitizeHandle(`${base}.${suffix}`);
 }
 
@@ -117,18 +121,15 @@ export async function signInWithAppleLazy(): Promise<CreatorProfile | null> {
         .select("handle, display_name")
         .eq("id", u.id)
         .maybeSingle();
-      const handle = prof?.handle ?? generateDefaultHandle(u.email);
+      const displayName = u.user_metadata?.full_name || "Creator";
+      let handle = prof?.handle;
       if (!prof) {
-        await sb.from("profiles").insert({
-          id: u.id,
-          handle,
-          display_name: u.user_metadata?.full_name || "Creator",
-        });
+        handle = await insertProfileWithRetry(sb, u.id, displayName, u.email || displayName);
       }
       return {
         id: u.id,
-        name: prof?.display_name || u.user_metadata?.full_name || "Creator",
-        handle,
+        name: prof?.display_name || displayName,
+        handle: handle ?? generateDefaultHandle(u.email || displayName),
         isSignedIn: true,
         authProvider: "apple",
       };
@@ -152,17 +153,39 @@ async function createLoginNonce() {
   return { nonce, digest: hex(new Uint8Array(digest)) };
 }
 
+function isPgUniqueViolation(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as { code?: string; message?: string };
+  return e.code === "23505" || /duplicate key|unique constraint/i.test(e.message ?? "");
+}
+
+async function insertProfileWithRetry(
+  sb: SupabaseClient,
+  userId: string,
+  displayName: string,
+  seed?: string,
+): Promise<string> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const candidate = generateDefaultHandle(seed || displayName);
+    const { error } = await sb.from("profiles").insert({ id: userId, handle: candidate, display_name: displayName });
+    if (!error) return candidate;
+    lastError = error;
+    if (!isPgUniqueViolation(error)) throw error;
+    // Check if the profile row already exists (concurrent insert for same userId).
+    const existing = await sb.from("profiles").select("handle").eq("id", userId).maybeSingle();
+    if (existing.data?.handle) return existing.data.handle;
+  }
+  throw lastError;
+}
+
 async function loadCreatorProfile(
   sb: SupabaseClient, userId: string, provider: "apple" | "google" | "email", name?: string, email?: string,
 ): Promise<CreatorProfile> {
   const displayName = name?.trim() || "Creator";
   const existing = await sb.from("profiles").select("handle, display_name").eq("id", userId).maybeSingle();
   if (existing.error) throw existing.error;
-  const handle = existing.data?.handle ?? generateDefaultHandle(email || displayName);
-  if (!existing.data) {
-    const { error } = await sb.from("profiles").insert({ id: userId, handle, display_name: displayName });
-    if (error) throw error;
-  }
+  const handle = existing.data?.handle ?? await insertProfileWithRetry(sb, userId, displayName, email || displayName);
   return { id: userId, name: existing.data?.display_name || displayName, handle, isSignedIn: true, authProvider: provider };
 }
 
@@ -317,14 +340,22 @@ export async function updateCreatorHandle(
   profile: CreatorProfile,
   newHandleRaw: string,
 ): Promise<CreatorProfile> {
-  const handle = sanitizeHandle(newHandleRaw);
+  const handle = normalizeEditableHandle(newHandleRaw);
+  if (!handle) {
+    throw new Error("INVALID_HANDLE");
+  }
   const sb = getSupabaseClient();
   if (sb && profile.authProvider !== "local") {
     const { error } = await sb
       .from("profiles")
       .update({ handle })
       .eq("id", profile.id);
-    if (error) throw error;
+    if (error) {
+      if (isPgUniqueViolation(error)) {
+        throw new Error("HANDLE_TAKEN");
+      }
+      throw error;
+    }
   }
   return { ...profile, handle };
 }
@@ -686,28 +717,58 @@ function markOneTimeFunnelEventFired(event: FunnelEventName): void {
   }
 }
 
+const pendingOneTimeEventsMemory = new Set<FunnelEventName>();
+const MAX_FUNNEL_META_BYTES = 1800;
+
+export function clampFunnelMeta(meta?: Record<string, unknown>): Record<string, unknown> {
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return {};
+  const enc = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
+  const byteLen = (val: Record<string, unknown>) => {
+    const json = JSON.stringify(val);
+    return enc ? enc.encode(json).length : json.length;
+  };
+  try {
+    if (byteLen(meta) <= MAX_FUNNEL_META_BYTES) return meta;
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(meta)) {
+      const candidateVal = typeof value === "string" && value.length > 240 ? value.slice(0, 240) : value;
+      const next = { ...out, [key]: candidateVal };
+      if (byteLen(next) <= MAX_FUNNEL_META_BYTES - 24) {
+        out[key] = candidateVal;
+      } else {
+        out._truncated = true;
+        break;
+      }
+    }
+    return byteLen(out) <= MAX_FUNNEL_META_BYTES ? out : { _truncated: true };
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Lightweight, privacy-safe fire-and-forget funnel event logger.
- * Uses a local random device_hash (zero PII), deduplicates one-time install/activation events,
- * enforces a 3s timeout, and never throws.
+ * Uses a local random device_hash (zero PII), deduplicates one-time install/activation events
+ * only after a confirmed HTTP 2xx response, enforces a 3s timeout, and never throws.
  */
 export function trackFunnelEvent(event: FunnelEventName, meta?: Record<string, unknown>): void {
   if (!isSupabaseConfigured || !SUPABASE_URL || !SUPABASE_ANON_KEY) return;
   if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-  if (ONE_TIME_FUNNEL_EVENTS.has(event)) {
-    if (hasFiredOneTimeFunnelEvent(event)) return;
-    markOneTimeFunnelEventFired(event);
+  const isOneTime = ONE_TIME_FUNNEL_EVENTS.has(event);
+  if (isOneTime) {
+    if (hasFiredOneTimeFunnelEvent(event) || pendingOneTimeEventsMemory.has(event)) return;
+    pendingOneTimeEventsMemory.add(event);
   }
 
   const baseUrl = SUPABASE_URL.replace(/\/+$/, "");
   const anonKey = SUPABASE_ANON_KEY;
   const deviceHash = getOrCreateAnonDeviceHash();
-  const safeMeta = meta && typeof meta === "object" && !Array.isArray(meta) ? meta : {};
+  const safeMeta = clampFunnelMeta(meta);
 
   void (async () => {
     const { signal, cleanup } = createTimeoutSignal(APP_CONFIG_TIMEOUT_MS);
     try {
-      await fetch(`${baseUrl}/rest/v1/funnel_events`, {
+      const res = await fetch(`${baseUrl}/rest/v1/funnel_events`, {
         method: "POST",
         headers: {
           apikey: anonKey,
@@ -723,9 +784,13 @@ export function trackFunnelEvent(event: FunnelEventName, meta?: Record<string, u
         cache: "no-store",
         signal,
       });
+      if (isOneTime && res?.ok) {
+        markOneTimeFunnelEventFired(event);
+      }
     } catch {
       // Never block or throw on analytics failure.
     } finally {
+      if (isOneTime) pendingOneTimeEventsMemory.delete(event);
       cleanup();
     }
   })();

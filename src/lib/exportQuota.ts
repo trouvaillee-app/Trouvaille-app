@@ -2,7 +2,7 @@ import { readQuotaKeychain, writeQuotaKeychain } from "./nativeCamera";
 import type { MonetizationPolicy } from "./supabase";
 
 const EXPORT_QUOTA_KEY = "trouvaille_export_quota_v1";
-const MAX_STORED_IDS = 100;
+const MAX_STORED_IDS = 500;
 
 export interface ExportQuotaLedger {
   firstSeenAt: number;

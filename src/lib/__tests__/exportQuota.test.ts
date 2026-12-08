@@ -164,7 +164,7 @@ describe("Export quota ledger & access evaluation", () => {
     keychainMocks.writeQuotaKeychain.mockReset();
   });
 
-  it("loads malformed storage defensively and caps stored ID arrays at 100 entries on save", async () => {
+  it("loads malformed storage defensively and caps stored ID arrays at 500 entries on save", async () => {
     keychainMocks.readQuotaKeychain.mockResolvedValueOnce("{broken-json");
     const day = new Date(2026, 11, 3, 10, 0, 0);
     const loaded = await loadExportQuotaLedger(day);
@@ -172,7 +172,7 @@ describe("Export quota ledger & access evaluation", () => {
     expect(loaded.monthKey).toBe("2026-12");
     expect(loaded.isFounding).toBe(false);
 
-    const manyIds = Array.from({ length: 125 }, (_, i) => `item-${i}`);
+    const manyIds = Array.from({ length: 525 }, (_, i) => `item-${i}`);
     await saveExportQuotaLedger({
       ...loaded,
       guestDailyIds: manyIds,
@@ -183,10 +183,10 @@ describe("Export quota ledger & access evaluation", () => {
     const [key, serialized] = keychainMocks.writeQuotaKeychain.mock.calls[0];
     expect(key).toBe("trouvaille_export_quota_v1");
     const saved = JSON.parse(serialized);
-    expect(saved.guestDailyIds).toHaveLength(100);
+    expect(saved.guestDailyIds).toHaveLength(500);
     expect(saved.guestDailyIds[0]).toBe("item-25");
-    expect(saved.initialIds).toHaveLength(100);
-    expect(saved.monthlyIds).toHaveLength(100);
+    expect(saved.initialIds).toHaveLength(500);
+    expect(saved.monthlyIds).toHaveLength(500);
   });
 
   it("marks Founding eligibility stickily for <=45 builds, existing local Roll, or Stage 1 users", () => {

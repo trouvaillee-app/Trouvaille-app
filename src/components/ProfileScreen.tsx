@@ -156,9 +156,11 @@ export function ProfileScreen({
     return () => { active = false; };
   }, []);
 
+  const [handleErrorMsg, setHandleErrorMsg] = useState("");
   const saveHandle = async () => {
     if (!profile || handleStatus === "saving") return;
     setHandleStatus("saving");
+    setHandleErrorMsg("");
     try {
       const edited = await updateCreatorHandle(profile, handle);
       onUpdateProfile(edited);
@@ -166,7 +168,15 @@ export function ProfileScreen({
       setHandleStatus("saved");
       setEditingHandle(false);
       void triggerSuccessHaptic();
-    } catch {
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "";
+      if (msg === "INVALID_HANDLE") {
+        setHandleErrorMsg("Use 2–24 letters, numbers, dots, or underscores.");
+      } else if (msg === "HANDLE_TAKEN") {
+        setHandleErrorMsg("That handle is already taken.");
+      } else {
+        setHandleErrorMsg("Couldn't save the handle. Try again.");
+      }
       setHandleStatus("error");
     }
   };
@@ -357,7 +367,7 @@ export function ProfileScreen({
           )}
           {handleStatus === "error" && (
             <p className="profile-spatial-handle-error" role="alert">
-              Couldn't save the handle. Try again.
+              {handleErrorMsg || "Couldn't save the handle. Try again."}
             </p>
           )}
 

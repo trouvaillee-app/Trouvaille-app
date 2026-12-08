@@ -64,10 +64,10 @@ describe("Phase 2-D: Keep DNG, Save RAW to Photos, and orphaned file cleanup", (
     await purgeOrphanedNativePhotoFiles([first.photo], remaining);
 
     const calls = deleteFileMock.mock.calls.map((c) => c[0]);
-    expect(calls).toContainEqual({ path: "/var/mobile/Documents/photos/capA-master.heic" });
-    expect(calls).toContainEqual({ path: "/var/mobile/Documents/photos/capA-raw.dng" });
+    expect(calls).toContainEqual({ path: "photos/capA-master.heic", directory: "DOCUMENTS" });
+    expect(calls).toContainEqual({ path: "photos/capA-raw.dng", directory: "DOCUMENTS" });
     expect(calls).toContainEqual({ path: "photos/capA-preview.jpg", directory: "DOCUMENTS" });
-    expect(calls).not.toContainEqual({ path: "/var/mobile/Documents/photos/shared-mask.jpg" });
+    expect(calls).not.toContainEqual({ path: "photos/shared-mask.jpg", directory: "DOCUMENTS" });
   });
 
   it("wires -raw.dng persistence and saveRawToLibrary in TrouvailleCameraPlugin.swift", () => {

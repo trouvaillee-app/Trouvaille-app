@@ -1143,8 +1143,10 @@ export function ComposeScreen({
             videoUri: cached.piece.videoUri,
             filename: `${slug}-${draft.layout}.mp4`,
           });
+          if (!res.saved) {
+            throw new Error("Couldn’t save video to Photos.");
+          }
           onCommitExport?.(draft.id);
-          void triggerSuccessHaptic();
           setSavedNotice(res.destination === "photos" ? "Saved to Photos" : "Saved");
         } else {
           const ext = exportFormat === "png" ? "png" : exportFormat === "heic" ? "heic" : "jpg";
@@ -1152,6 +1154,9 @@ export function ComposeScreen({
             format: exportFormat,
             stockName: getFilmStock(first.recipe.stock).name,
           });
+          if (!result.saved) {
+            throw new Error("Couldn’t save image to Photos.");
+          }
           onCommitExport?.(draft.id);
           setSavedNotice(result.target === "photos" ? "Saved to Photos" : "Saved");
         }
@@ -1245,6 +1250,9 @@ export function ComposeScreen({
             videoUri: exported.videoUri,
             filename: `${slug}-${draft.layout}.mp4`,
           });
+          if (!res.saved) {
+            throw new Error("Couldn’t save video to Photos.");
+          }
           onCommitExport?.(draft.id);
           setSavedNotice(res.destination === "photos" ? "Saved to Photos" : "Saved");
         }
@@ -1316,6 +1324,9 @@ export function ComposeScreen({
         format: exportFormat,
         stockName: getFilmStock(first.recipe.stock).name,
       });
+      if (!result.saved) {
+        throw new Error("Couldn’t save image to Photos.");
+      }
       onCommitExport?.(draft.id);
       setSavedNotice(result.target === "photos" ? "Saved to Photos" : "Saved");
       window.clearTimeout(savedNoticeTimer.current);

@@ -80,6 +80,7 @@ export function RecipeCardSheet({
       if (!dataUrl) throw new Error("Empty card render");
       const slug = (title.trim() || "recipe").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 28) || "recipe";
       const res = await saveImageToGallery(dataUrl, `trouvaille-${slug}-card.jpg`, { format: "jpeg" });
+      if (!res.saved) throw new Error("Save failed");
       void triggerSuccessHaptic();
       setStatus(res.target === "photos" ? "Saved to Photos" : "Saved");
     } catch {

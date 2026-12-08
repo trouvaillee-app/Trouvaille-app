@@ -79,8 +79,9 @@ export async function saveImageToGallery(
       ...(options?.stockName ? { stockName: options.stockName } : {}),
       ...(options?.sourceFileUri ? { sourceFileUri: options.sourceFileUri } : {}),
     });
-    void triggerSuccessHaptic();
-    return { saved: true, target: "photos", format: res.format ?? options?.format };
+    const saved = Boolean(res.saved);
+    if (saved) void triggerSuccessHaptic();
+    return { saved, target: "photos", format: res.format ?? options?.format };
   }
   const actualExt = extensionForImageDataUrl(dataUrl, options?.format);
   const actualFormat: NativePhotoFormat =

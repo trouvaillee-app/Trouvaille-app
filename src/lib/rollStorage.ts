@@ -466,7 +466,12 @@ async function hydrateAssetsFromDb(database: IDBDatabase, state: AppStorageState
         originalDataUrl: getPhotoMasterFileUri(photo)
           ? withDisk.originalDataUrl
           : (resolveRef(withDisk.originalDataUrl) ?? withDisk.originalDataUrl),
-        ...(withDisk.previewDataUrl ? { previewDataUrl: resolveRef(withDisk.previewDataUrl) } : {}),
+        ...(withDisk.previewDataUrl
+          ? (() => {
+              const resolvedPreview = resolveRef(withDisk.previewDataUrl);
+              return resolvedPreview ? { previewDataUrl: resolvedPreview } : { previewDataUrl: undefined };
+            })()
+          : {}),
         ...(withDisk.subjectMaskDataUrl
           ? {
               subjectMaskDataUrl: photo.maskFileUri
@@ -531,7 +536,7 @@ export async function loadAppState(): Promise<AppStorageState> {
   }
 
   let loaded: AppStorageState | undefined;
-  try {
+  const readOnce = async (): Promise<AppStorageState> => {
     const database = await openLibrary();
     const rawState = await new Promise<AppStorageState>((resolve, reject) => {
       const transaction = database.transaction("library", "readonly");
@@ -559,10 +564,18 @@ export async function loadAppState(): Promise<AppStorageState> {
       await saveAppState(updated).catch(() => undefined);
     }
     return updated;
-  } catch {
-    const fallback = migrateCameraPrefsV2(loaded ?? migrateLegacyPhotos(loadLegacyAppState()));
-    syncPersistedVideos(fallback, false);
-    return fallback;
+  };
+  try {
+    return await readOnce();
+  } catch (firstErr) {
+    try {
+      return await readOnce();
+    } catch {
+      console.warn("[rollStorage] IDB hydration failed after retry, falling back to legacy storage", firstErr);
+      const fallback = migrateCameraPrefsV2(loaded ?? migrateLegacyPhotos(loadLegacyAppState()));
+      syncPersistedVideos(fallback, false);
+      return fallback;
+    }
   }
 }
 
@@ -1133,7 +1146,7 @@ function sanitizeNativePhotoId(raw: string): string {
   return raw.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 96);
 }
 
-function extractNativePhotoRefs(photo: RollPhotoItem): string[] {
+export function extractNativePhotoRefs(photo: RollPhotoItem): string[] {
   const refs: string[] = [];
   const push = (val?: string) => {
     if (!val) return;
@@ -1145,25 +1158,43 @@ function extractNativePhotoRefs(photo: RollPhotoItem): string[] {
   push(photo.maskFileUri);
   push(photo.rawFileUri);
   push(photo.depthFileUri);
+  push(photo.livePhotoVideoUri);
+  push(photo.livePhotoWebPath);
   if (photo.originalDataUrl?.startsWith("trouvaille-cam://media/photos/")) {
     push(photo.originalDataUrl);
+  }
+  if (photo.previewDataUrl?.startsWith("trouvaille-cam://media/photos/")) {
+    push(photo.previewDataUrl);
   }
   if (photo.subjectMaskDataUrl?.startsWith("trouvaille-cam://media/photos/")) {
     push(photo.subjectMaskDataUrl);
   }
   const safePhotoId = sanitizeNativePhotoId(photo.id);
   if (safePhotoId) {
+    refs.push(`trouvaille-cam://media/photos/${safePhotoId}-preview.jpg`);
+    refs.push(`trouvaille-cam://media/photos/${safePhotoId}-mask.jpg`);
+    refs.push(`trouvaille-cam://media/photos/${safePhotoId}-live.mov`);
     refs.push(`trouvaille-cam://media/photos/${safePhotoId}-rawdev.jpg`);
     refs.push(`trouvaille-cam://media/photos/${safePhotoId}-export-rawdev.jpg`);
     refs.push(`trouvaille-cam://media/photos/${safePhotoId}-depthdev.jpg`);
     refs.push(`trouvaille-cam://media/photos/${safePhotoId}-subjdepth.png`);
   }
-  for (const uri of [photo.masterFileUri, photo.photoFileUri, photo.rawFileUri, photo.depthFileUri]) {
+  for (const uri of [
+    photo.masterFileUri,
+    photo.photoFileUri,
+    photo.maskFileUri,
+    photo.rawFileUri,
+    photo.depthFileUri,
+    photo.livePhotoVideoUri,
+    photo.livePhotoWebPath,
+  ]) {
     if (!uri) continue;
     const clean = stripUriQuery(uri);
-    const m = clean.match(/\/photos\/([A-Za-z0-9_-]+)-(?:master\.[^/]+|raw\.dng|depth\.png)$/);
+    const m = clean.match(/\/photos\/([A-Za-z0-9_-]+)-(?:master\.[^/]+|raw\.dng|depth\.png|mask\.jpg|live\.mov|preview\.jpg)$/);
     if (m?.[1]) {
       refs.push(`trouvaille-cam://media/photos/${m[1]}-preview.jpg`);
+      refs.push(`trouvaille-cam://media/photos/${m[1]}-mask.jpg`);
+      refs.push(`trouvaille-cam://media/photos/${m[1]}-live.mov`);
       refs.push(`trouvaille-cam://media/photos/${m[1]}-rawdev.jpg`);
       refs.push(`trouvaille-cam://media/photos/${m[1]}-export-rawdev.jpg`);
       refs.push(`trouvaille-cam://media/photos/${m[1]}-depthdev.jpg`);
@@ -1173,6 +1204,28 @@ function extractNativePhotoRefs(photo: RollPhotoItem): string[] {
   return refs;
 }
 
+function extractPhotoBasename(uri: string): string | null {
+  const clean = stripUriQuery(uri.trim());
+  if (clean.startsWith("trouvaille-cam://media/photos/")) {
+    const name = clean.slice("trouvaille-cam://media/photos/".length);
+    return name && !name.includes("/") && !name.includes("..") ? name : null;
+  }
+  if (clean.startsWith("file://")) {
+    let decoded = clean.slice("file://".length);
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch {
+      // keep raw path if malformed escape
+    }
+    const idx = decoded.lastIndexOf("/photos/");
+    if (idx >= 0) {
+      const name = decoded.slice(idx + "/photos/".length);
+      return name && !name.includes("/") && !name.includes("..") ? name : null;
+    }
+  }
+  return null;
+}
+
 export async function purgeOrphanedNativePhotoFiles(
   removed: readonly RollPhotoItem[],
   remainingState: AppStorageState,
@@ -1180,46 +1233,85 @@ export async function purgeOrphanedNativePhotoFiles(
   const nonVideoRemoved = removed.filter((photo) => photo.mediaType !== "video");
   if (nonVideoRemoved.length === 0) return;
 
-  const retained = new Set<string>();
+  const retainedRefs = new Set<string>();
+  const retainedNames = new Set<string>();
   for (const photo of remainingState.photos) {
     if (photo.mediaType === "video") continue;
     for (const ref of extractNativePhotoRefs(photo)) {
-      retained.add(ref);
+      retainedRefs.add(ref);
+      const name = extractPhotoBasename(ref);
+      if (name) retainedNames.add(name);
     }
   }
 
-  const candidates = new Set<string>();
+  const candidateNames = new Set<string>();
+  const fallbackAbsPaths = new Set<string>();
   for (const photo of nonVideoRemoved) {
     for (const ref of extractNativePhotoRefs(photo)) {
-      if (!retained.has(ref)) {
-        candidates.add(ref);
-      }
-    }
-  }
-
-  for (const uri of candidates) {
-    try {
-      if (uri.startsWith("trouvaille-cam://media/photos/")) {
-        const name = uri.slice("trouvaille-cam://media/photos/".length);
-        if (name && !name.includes("/") && !name.includes("..")) {
-          await Filesystem.deleteFile({ path: `photos/${name}`, directory: Directory.Documents });
-        }
+      if (retainedRefs.has(ref)) continue;
+      const name = extractPhotoBasename(ref);
+      if (name) {
+        if (!retainedNames.has(name)) candidateNames.add(name);
         continue;
       }
-      if (uri.startsWith("file://")) {
-        let absPath = uri.slice("file://".length);
+      if (ref.startsWith("file://")) {
+        let absPath = ref.slice("file://".length);
         try {
           absPath = decodeURIComponent(absPath);
         } catch {
-          // keep raw path if malformed escape
+          // keep raw path
         }
         if (absPath.includes("/photos/") && !absPath.includes("..")) {
-          await Filesystem.deleteFile({ path: absPath });
+          fallbackAbsPaths.add(absPath);
         }
       }
+    }
+  }
+
+  for (const name of candidateNames) {
+    try {
+      await Filesystem.deleteFile({ path: `photos/${name}`, directory: Directory.Documents });
     } catch {
       // Best-effort cleanup; ignore missing files or non-native platforms.
     }
+  }
+  for (const absPath of fallbackAbsPaths) {
+    try {
+      await Filesystem.deleteFile({ path: absPath });
+    } catch {
+      // Best-effort cleanup.
+    }
+  }
+}
+
+const KNOWN_NATIVE_PHOTO_EXT = /\.(?:heic|jpe?g|png|dng|mov)$/i;
+
+export async function sweepOrphanedNativePhotos(
+  state: AppStorageState,
+  protectedPhotos: readonly RollPhotoItem[] = [],
+): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    const dir = await Filesystem.readdir({ path: "photos", directory: Directory.Documents });
+    if (!dir?.files?.length) return;
+    const retainedNames = new Set<string>();
+    for (const photo of [...state.photos, ...protectedPhotos]) {
+      for (const ref of extractNativePhotoRefs(photo)) {
+        const name = extractPhotoBasename(ref);
+        if (name) retainedNames.add(name);
+      }
+    }
+    const cutoffMs = Date.now() - 120_000;
+    for (const entry of dir.files) {
+      const name = typeof entry === "string" ? entry : entry.name;
+      if (!name || name.includes("/") || name.includes("..") || !KNOWN_NATIVE_PHOTO_EXT.test(name)) continue;
+      if (retainedNames.has(name)) continue;
+      const mtime = typeof entry === "object" && typeof entry.mtime === "number" ? entry.mtime : undefined;
+      if (mtime !== undefined && mtime > cutoffMs) continue;
+      await Filesystem.deleteFile({ path: `photos/${name}`, directory: Directory.Documents }).catch(() => undefined);
+    }
+  } catch {
+    // Best-effort startup orphan sweep.
   }
 }
 
