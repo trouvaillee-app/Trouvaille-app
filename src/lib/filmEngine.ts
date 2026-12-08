@@ -15,7 +15,7 @@ import { makePrintLightField, finishPrintPixel, PRINT_SHADER } from "./printFini
 import { agxToneMapRGB, linearToSrgbChannel, srgbToLinearChannel } from "./shaders/agxToneMap";
 import { applyOrganicFilmGrainCPU } from "./shaders/filmGrain";
 import { getCanvas2DContext, getFilmGL, type FilmGLContext } from "./shaders/glContext";
-import { encodeQuartzDateStamp, mapFlareIdToGpuMode, mapLeakIdToGpuMode, mapLensIdToGpuMode, renderV3WebGL, resolveV3EffectiveHalation, skinHueWeightCPU } from "./shaders/v3Pipeline";
+import { encodeQuartzDateStamp, mapFlareIdToGpuMode, mapLeakIdToGpuMode, mapLensIdToGpuMode, renderV3WebGL, resolveV3EffectiveHalation, shrinkV3Fbos, skinHueWeightCPU } from "./shaders/v3Pipeline";
 import { isNativeIosCameraSupported, renderRawDevelop, resolveNativeFileSrc } from "./nativeCamera";
 
 const neutralStock: FilmStockSpec = {
@@ -636,6 +636,25 @@ let maskInput: HTMLCanvasElement | undefined;
 let cpuFallbackScratch: HTMLCanvasElement | undefined;
 const glCache = new WeakMap<HTMLCanvasElement, WebGLRendererState>();
 
+const HIGH_RES_SCRATCH_PIXEL_THRESHOLD = 2_500_000;
+
+function shrinkCanvasIfOversized(c: HTMLCanvasElement | undefined, force = false): void {
+  if (!c) return;
+  if (force || c.width * c.height > HIGH_RES_SCRATCH_PIXEL_THRESHOLD) {
+    c.width = 1;
+    c.height = 1;
+  }
+}
+
+export function releaseFilmEngineScratchBuffers(): void {
+  shrinkV3Fbos(v3Scratch);
+  shrinkCanvasIfOversized(filmScratch, true);
+  shrinkCanvasIfOversized(v3Scratch, true);
+  shrinkCanvasIfOversized(printInput, true);
+  shrinkCanvasIfOversized(maskInput, true);
+  shrinkCanvasIfOversized(cpuFallbackScratch, true);
+}
+
 const MASK_CACHE_MAX = 32;
 const subjectMaskCache = new Map<string, HTMLImageElement>();
 
@@ -658,7 +677,11 @@ export async function loadSubjectMaskImage(url: string | undefined): Promise<HTM
     subjectMaskCache.set(url, img);
     if (subjectMaskCache.size > MASK_CACHE_MAX) {
       const oldest = subjectMaskCache.keys().next().value;
-      if (oldest) subjectMaskCache.delete(oldest);
+      if (oldest) {
+        const evicted = subjectMaskCache.get(oldest);
+        if (evicted) evicted.src = "";
+        subjectMaskCache.delete(oldest);
+      }
     }
     return img;
   } catch {
@@ -879,7 +902,10 @@ export function renderFilmFrameToCanvas(
   let effectiveMask: TexImageSource | undefined = options.subjectMask;
   let effSrcW = srcW;
   let effSrcH = srcH;
+  let renderPixelArea = 0;
+  const ownedPrepCanvases: HTMLCanvasElement[] = [];
 
+  try {
   if (hasRectCrop || hasAspectCrop || Math.abs(cropAngle) > 0.05 || cropRotation !== 0 || cropFlipX) {
     const rot90 = cropRotation === 90 || cropRotation === 270;
     const rotW = rot90 ? srcH : srcW;
@@ -909,6 +935,7 @@ export function renderFilmFrameToCanvas(
     const baseW = Math.max(1, Math.round(rawOutW * prepScale));
     const baseH = Math.max(1, Math.round(rawOutH * prepScale));
     const prep = canvas.ownerDocument.createElement("canvas");
+    ownedPrepCanvases.push(prep);
     prep.width = baseW;
     prep.height = baseH;
     const pctx = prep.getContext("2d");
@@ -938,6 +965,7 @@ export function renderFilmFrameToCanvas(
       effSrcH = baseH;
       if (effectiveMask && effectiveMask instanceof HTMLImageElement) {
         const mPrep = canvas.ownerDocument.createElement("canvas");
+        ownedPrepCanvases.push(mPrep);
         const mW = Math.max(32, Math.round(baseW * 0.25));
         const mH = Math.max(32, Math.round(baseH * 0.25));
         mPrep.width = mW;
@@ -962,6 +990,7 @@ export function renderFilmFrameToCanvas(
   const outputScale = Math.min(1, (options.maxEdge ?? Infinity) / Math.max(effSrcW, effSrcH));
   const w = options.targetWidth ?? Math.max(1, Math.round(effSrcW * outputScale));
   const h = options.targetHeight ?? Math.max(1, Math.round(effSrcH * outputScale));
+  renderPixelArea = w * h;
   if (canvas.width !== w) canvas.width = w;
   if (canvas.height !== h) canvas.height = h;
 
@@ -1019,7 +1048,8 @@ export function renderFilmFrameToCanvas(
     v3Scratch ??= canvas.ownerDocument.createElement("canvas");
     let textureSource: FilmSourceImage = effectiveSource;
     let maskSource: TexImageSource | undefined = effectiveMask;
-    const downsample = cropWidth > w * 1.01;
+    const isVideoSource = typeof HTMLVideoElement !== "undefined" && effectiveSource instanceof HTMLVideoElement;
+    const downsample = isVideoSource || cropWidth > w * 1.01;
     if (downsample) {
       printInput ??= canvas.ownerDocument.createElement("canvas");
       if (printInput.width !== w) printInput.width = w;
@@ -1181,7 +1211,8 @@ export function renderFilmFrameToCanvas(
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texture);
     let textureSource = effectiveSource;
-    const downsample = print && cropWidth > w * 1.01;
+    const isVideoSource = typeof HTMLVideoElement !== "undefined" && effectiveSource instanceof HTMLVideoElement;
+    const downsample = isVideoSource || (print && cropWidth > w * 1.01);
     if (downsample) {
       printInput ??= canvas.ownerDocument.createElement("canvas");
       if (printInput.width !== w) printInput.width = w;
@@ -1280,6 +1311,20 @@ export function renderFilmFrameToCanvas(
     ctx.drawImage(effectiveSource, (effSrcW - cropWidth) / 2, (effSrcH - cropHeight) / 2, cropWidth, cropHeight, 0, 0, w, h);
   }
   if (!showOriginal) finishFrame(recipe.optics);
+  } finally {
+    for (const c of ownedPrepCanvases) {
+      c.width = 0;
+      c.height = 0;
+    }
+    if (renderPixelArea > HIGH_RES_SCRATCH_PIXEL_THRESHOLD) {
+      shrinkV3Fbos(v3Scratch);
+      shrinkCanvasIfOversized(filmScratch);
+      shrinkCanvasIfOversized(v3Scratch);
+      shrinkCanvasIfOversized(printInput);
+      shrinkCanvasIfOversized(maskInput);
+      shrinkCanvasIfOversized(cpuFallbackScratch);
+    }
+  }
 }
 
 export async function renderRecipePreviewToDataUrl(

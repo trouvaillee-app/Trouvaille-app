@@ -502,25 +502,48 @@ export function ComposeScreen({
     const sliced = photos.slice(0, selectedLayout.maxPhotos);
     if (!draft.stockOverride && !draft.moodOverride && !draft.toneOverride) return sliced;
     return sliced.map((photo) => {
+      const prev = photo.recipe;
       const nextBase = draft.stockOverride
-        ? createDefaultRecipe(draft.stockOverride, Boolean(photo.recipe.dateStamp))
-        : photo.recipe;
+        ? createDefaultRecipe(draft.stockOverride, Boolean(prev.dateStamp))
+        : prev;
       return {
         ...photo,
         recipe: {
           ...nextBase,
           engineVersion: 3 as const,
-          ...(draft.moodOverride ? { mood: draft.moodOverride } : draft.stockOverride ? { mood: undefined } : {}),
-          ...(draft.toneOverride ? { tone: draft.toneOverride } : draft.stockOverride ? { tone: undefined } : {}),
-          dateStyle: photo.recipe.dateStyle,
-          dateColor: photo.recipe.dateColor,
-          datePosition: photo.recipe.datePosition,
-          crop: photo.recipe.crop,
-          flashFired: photo.recipe.flashFired,
-          autoTone: photo.autoTone ?? photo.recipe.autoTone,
-          optics: photo.recipe.optics,
-          opticsIntensity: photo.recipe.opticsIntensity,
-          opticsSeed: photo.recipe.opticsSeed,
+          ...(draft.moodOverride ? { mood: draft.moodOverride } : prev.mood ? { mood: prev.mood } : {}),
+          ...(draft.toneOverride ? { tone: draft.toneOverride } : prev.tone ? { tone: prev.tone } : {}),
+          dateStamp: prev.dateStamp,
+          dateStyle: prev.dateStyle,
+          dateColor: prev.dateColor,
+          datePosition: prev.datePosition,
+          crop: prev.crop,
+          flashFired: prev.flashFired,
+          autoTone: photo.autoTone ?? prev.autoTone,
+          ...(prev.autoToneEnabled !== undefined ? { autoToneEnabled: prev.autoToneEnabled } : {}),
+          ...(prev.raw ? { raw: prev.raw } : {}),
+          ...(prev.depth ? { depth: { ...prev.depth } } : {}),
+          ...(prev.hsl ? { hsl: prev.hsl } : {}),
+          ...(prev.splitTone ? { splitTone: prev.splitTone } : {}),
+          ...(prev.curve ? { curve: prev.curve } : {}),
+          ...(prev.tonePad ? { tonePad: { ...prev.tonePad } } : {}),
+          ...(prev.clarity !== undefined ? { clarity: prev.clarity } : {}),
+          ...(prev.sharpen !== undefined ? { sharpen: prev.sharpen } : {}),
+          ...(prev.skinFinish !== undefined ? { skinFinish: prev.skinFinish } : {}),
+          ...(prev.chromaticAberration !== undefined ? { chromaticAberration: prev.chromaticAberration } : {}),
+          ...(prev.grainSize !== undefined ? { grainSize: prev.grainSize } : {}),
+          ...(prev.temp !== undefined ? { temp: prev.temp } : {}),
+          ...(prev.tint !== undefined ? { tint: prev.tint } : {}),
+          ...(prev.contrast !== undefined ? { contrast: prev.contrast } : {}),
+          ...(prev.highlights !== undefined ? { highlights: prev.highlights } : {}),
+          ...(prev.shadows !== undefined ? { shadows: prev.shadows } : {}),
+          ...(prev.vibrance !== undefined ? { vibrance: prev.vibrance } : {}),
+          ...(prev.lookIntensity !== undefined ? { lookIntensity: prev.lookIntensity } : {}),
+          light: prev.light,
+          color: prev.color,
+          optics: prev.optics,
+          opticsIntensity: prev.opticsIntensity,
+          opticsSeed: prev.opticsSeed,
         },
       };
     });

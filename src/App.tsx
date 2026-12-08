@@ -1938,8 +1938,8 @@ export default function App() {
         />
       )}
 
-      {sharePiece && (
-        <div className="h-full" hidden={screen !== "share"}>
+      {screen === "share" && sharePiece && (
+        <div className="h-full">
           <ShareScreen
             key={`${sharePiece.id}-${sharePiece.createdAt}-${sharePiece.videoUri ?? ""}`}
             piece={sharePiece}

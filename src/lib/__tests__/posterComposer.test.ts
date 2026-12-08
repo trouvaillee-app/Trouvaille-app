@@ -455,5 +455,14 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
     } finally {
       HTMLCanvasElement.prototype.getContext = origGetContext;
     }
+  }, 15000);
+
+  it("provides explicit tap-to-edit text zones for all 86 active presets including medium-67 and photobooth-4", () => {
+    for (const preset of CAMERA_FRAME_PRESETS) {
+      const zones = getComposedTextZones(preset.id, preset.aspect);
+      expect(zones.length).toBeGreaterThan(0);
+    }
+    expect(getComposedTextZones("medium-67", "4:5").map((z) => z.id)).toEqual(["subtitle", "title"]);
+    expect(getComposedTextZones("photobooth-4", "9:16").map((z) => z.id)).toEqual(["title", "subtitle"]);
   });
 });

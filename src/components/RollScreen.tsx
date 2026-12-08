@@ -13,6 +13,59 @@ import { FilmCanvas } from "./FilmCanvas";
 import { GlassSheet } from "./GlassSheet";
 import { TopNotificationPill } from "./TopNotificationPill";
 
+function LazyRollFilmCanvas({
+  sourceUrl,
+  subjectMaskUrl,
+  recipe,
+  createdAt,
+  targetWidth,
+  targetHeight,
+  className,
+}: {
+  sourceUrl: string;
+  subjectMaskUrl?: string;
+  recipe: RecipeValues;
+  createdAt?: string;
+  targetWidth: number;
+  targetHeight: number;
+  className?: string;
+}) {
+  const hostRef = useRef<HTMLSpanElement | null>(null);
+  const [visible, setVisible] = useState(() => typeof IntersectionObserver === "undefined");
+
+  useEffect(() => {
+    if (visible || typeof IntersectionObserver === "undefined") return;
+    const node = hostRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "240px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  if (visible) {
+    return (
+      <FilmCanvas
+        sourceUrl={sourceUrl}
+        subjectMaskUrl={subjectMaskUrl}
+        recipe={recipe}
+        createdAt={createdAt}
+        targetWidth={targetWidth}
+        targetHeight={targetHeight}
+        className={className}
+      />
+    );
+  }
+  return <span ref={hostRef} className={className} style={{ display: "block" }} aria-hidden="true" />;
+}
+
 export interface ImportedPhotoPayload {
   originalDataUrl: string;
   photoFileUri?: string;
@@ -382,7 +435,7 @@ export function RollScreen({
 
       <header className="library-header" data-cover={showCover || undefined}>
         {showPhotos && coverPhoto ? (
-          <FilmCanvas
+          <LazyRollFilmCanvas
             sourceUrl={coverPhoto.originalDataUrl}
             subjectMaskUrl={coverPhoto.subjectMaskDataUrl}
             recipe={coverPhoto.recipe}
@@ -460,7 +513,7 @@ export function RollScreen({
                         setSelectedIds((ids) => isSelected ? ids.filter((id) => id !== photo.id) : [...ids, photo.id]);
                       }}
                     >
-                      <FilmCanvas sourceUrl={photo.originalDataUrl} subjectMaskUrl={photo.subjectMaskDataUrl} recipe={photo.recipe} createdAt={photo.createdAt} className="library-tile" targetWidth={250} targetHeight={344} />
+                      <LazyRollFilmCanvas sourceUrl={photo.originalDataUrl} subjectMaskUrl={photo.subjectMaskDataUrl} recipe={photo.recipe} createdAt={photo.createdAt} className="library-tile" targetWidth={250} targetHeight={344} />
                       {photo.mediaType !== "video" && (photo.livePhotoVideoUri || photo.livePhotoWebPath) && (
                         <span
                           className="pointer-events-none absolute left-1.5 bottom-1.5 inline-flex items-center gap-0.5 rounded-full bg-black/65 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-[#ffe2a4] backdrop-blur-sm"

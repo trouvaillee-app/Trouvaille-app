@@ -6938,6 +6938,70 @@ export function getComposedTextZones(
         },
       ];
     }
+    case "sprocket-135":
+    case "over-sprocket":
+    case "square-120":
+    case "slide-mount":
+    case "super-8":
+    case "film-trio":
+    case "viewfinder":
+    case "glass-mount":
+      return [{
+        id: "title",
+        label: "Frame Caption",
+        placeholder: "Add a title",
+        maxLength: 48,
+        x: 0.1,
+        y: 0.87,
+        w: 0.8,
+        h: 0.09,
+      }];
+    case "medium-67":
+      return [
+        {
+          id: "subtitle",
+          label: "Top HUD Note",
+          placeholder: "6x7 MEDIUM FORMAT",
+          maxLength: 36,
+          x: 0.1,
+          y: 0.04,
+          w: 0.8,
+          h: 0.055,
+        },
+        {
+          id: "title",
+          label: "Frame Caption",
+          placeholder: "Add a title",
+          maxLength: 48,
+          x: 0.1,
+          y: 0.875,
+          w: 0.8,
+          h: 0.085,
+        },
+      ];
+    case "photobooth-4":
+      return [
+        {
+          id: "title",
+          label: "Strip Title",
+          placeholder: "PHOTOBOOTH",
+          maxLength: 36,
+          x: 0.12,
+          y: 0.885,
+          w: 0.76,
+          h: 0.055,
+        },
+        {
+          id: "subtitle",
+          label: "Date / Location",
+          placeholder: "FOUR FRAMES",
+          maxLength: 36,
+          x: 0.12,
+          y: 0.935,
+          w: 0.76,
+          h: 0.045,
+        },
+      ];
     default:
       return [{
         id: "title",

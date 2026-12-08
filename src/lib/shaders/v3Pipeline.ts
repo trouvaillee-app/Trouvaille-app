@@ -929,6 +929,79 @@ interface FboTarget {
   halfFloat: boolean;
 }
 
+interface V3UniformLocations {
+  luma_tex: WebGLUniformLocation | null;
+  luma_crop: WebGLUniformLocation | null;
+  blur_tex: WebGLUniformLocation | null;
+  blur_dir: WebGLUniformLocation | null;
+  extract_baseTex: WebGLUniformLocation | null;
+  base_cube3d: WebGLUniformLocation | null;
+  base_cube: WebGLUniformLocation | null;
+  base_tex: WebGLUniformLocation | null;
+  base_mask: WebGLUniformLocation | null;
+  base_lumaBlurTex: WebGLUniformLocation | null;
+  base_lutSize: WebGLUniformLocation | null;
+  base_crop: WebGLUniformLocation | null;
+  base_useLut: WebGLUniformLocation | null;
+  base_agxPunch: WebGLUniformLocation | null;
+  base_whitePoint: WebGLUniformLocation | null;
+  base_exposure: WebGLUniformLocation | null;
+  base_smartEv: WebGLUniformLocation | null;
+  base_smartShadow: WebGLUniformLocation | null;
+  base_smartHighlight: WebGLUniformLocation | null;
+  base_smartLocalContrast: WebGLUniformLocation | null;
+  base_clarity: WebGLUniformLocation | null;
+  base_wideColor: WebGLUniformLocation | null;
+  base_temp: WebGLUniformLocation | null;
+  base_tint: WebGLUniformLocation | null;
+  base_contrast: WebGLUniformLocation | null;
+  base_highlights: WebGLUniformLocation | null;
+  base_shadows: WebGLUniformLocation | null;
+  base_fade: WebGLUniformLocation | null;
+  base_flashFired: WebGLUniformLocation | null;
+  base_hasMask: WebGLUniformLocation | null;
+  base_flashFalloffEV: WebGLUniformLocation | null;
+  base_saturation: WebGLUniformLocation | null;
+  base_vibrance: WebGLUniformLocation | null;
+  base_lookIntensity: WebGLUniformLocation | null;
+  base_halfFloat: WebGLUniformLocation | null;
+  base_stampEnabled: WebGLUniformLocation | null;
+  base_stampResolution: WebGLUniformLocation | null;
+  base_stampCount: WebGLUniformLocation | null;
+  base_stampGlyphs: WebGLUniformLocation | null;
+  base_stampColor: WebGLUniformLocation | null;
+  base_stampInk: WebGLUniformLocation | null;
+  base_stampPos: WebGLUniformLocation | null;
+  base_stampDotStyle: WebGLUniformLocation | null;
+  comp_baseTex: WebGLUniformLocation | null;
+  comp_halTex: WebGLUniformLocation | null;
+  comp_bloomTex: WebGLUniformLocation | null;
+  comp_skinBlurTex: WebGLUniformLocation | null;
+  comp_resolution: WebGLUniformLocation | null;
+  comp_frameRect: WebGLUniformLocation | null;
+  comp_halation: WebGLUniformLocation | null;
+  comp_bloom: WebGLUniformLocation | null;
+  comp_ca: WebGLUniformLocation | null;
+  comp_grain: WebGLUniformLocation | null;
+  comp_grainSize: WebGLUniformLocation | null;
+  comp_colorGrain: WebGLUniformLocation | null;
+  comp_vignette: WebGLUniformLocation | null;
+  comp_mono: WebGLUniformLocation | null;
+  comp_seed: WebGLUniformLocation | null;
+  comp_leakMode: WebGLUniformLocation | null;
+  comp_leakStrength: WebGLUniformLocation | null;
+  comp_flareMode: WebGLUniformLocation | null;
+  comp_flareStrength: WebGLUniformLocation | null;
+  comp_lensMode: WebGLUniformLocation | null;
+  comp_lensStrength: WebGLUniformLocation | null;
+  comp_flashFired: WebGLUniformLocation | null;
+  comp_skinFinish: WebGLUniformLocation | null;
+  comp_detail: WebGLUniformLocation | null;
+  comp_preGrainSoften: WebGLUniformLocation | null;
+  comp_cornerSoftness: WebGLUniformLocation | null;
+  comp_ccdMode: WebGLUniformLocation | null;
+}
+
 interface V3PipelineState {
   gl: FilmGLContext;
   useGL2Lut3D: boolean;
@@ -945,6 +1018,7 @@ interface V3PipelineState {
   extractProg: WebGLProgram;
   blurProg: WebGLProgram;
   compProg: WebGLProgram;
+  uniforms: V3UniformLocations;
   baseFbo: FboTarget;
   lumaA: FboTarget;
   lumaB: FboTarget;
@@ -1138,6 +1212,79 @@ function initV3(canvas: HTMLCanvasElement): V3PipelineState | null {
     gl.bindTexture(gl.TEXTURE_2D, maskTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
 
+    const uniforms: V3UniformLocations = {
+      luma_tex: gl.getUniformLocation(lumaProg, "u_tex"),
+      luma_crop: gl.getUniformLocation(lumaProg, "u_crop"),
+      blur_tex: gl.getUniformLocation(blurProg, "u_tex"),
+      blur_dir: gl.getUniformLocation(blurProg, "u_dir"),
+      extract_baseTex: gl.getUniformLocation(extractProg, "u_baseTex"),
+      base_cube3d: useGL2Lut3D ? gl.getUniformLocation(baseProg, "u_cube3d") : null,
+      base_cube: useGL2Lut3D ? null : gl.getUniformLocation(baseProg, "u_cube"),
+      base_tex: gl.getUniformLocation(baseProg, "u_tex"),
+      base_mask: gl.getUniformLocation(baseProg, "u_mask"),
+      base_lumaBlurTex: gl.getUniformLocation(baseProg, "u_lumaBlurTex"),
+      base_lutSize: gl.getUniformLocation(baseProg, "u_lutSize"),
+      base_crop: gl.getUniformLocation(baseProg, "u_crop"),
+      base_useLut: gl.getUniformLocation(baseProg, "u_useLut"),
+      base_agxPunch: gl.getUniformLocation(baseProg, "u_agxPunch"),
+      base_whitePoint: gl.getUniformLocation(baseProg, "u_whitePoint"),
+      base_exposure: gl.getUniformLocation(baseProg, "u_exposure"),
+      base_smartEv: gl.getUniformLocation(baseProg, "u_smartEv"),
+      base_smartShadow: gl.getUniformLocation(baseProg, "u_smartShadow"),
+      base_smartHighlight: gl.getUniformLocation(baseProg, "u_smartHighlight"),
+      base_smartLocalContrast: gl.getUniformLocation(baseProg, "u_smartLocalContrast"),
+      base_clarity: gl.getUniformLocation(baseProg, "u_clarity"),
+      base_wideColor: gl.getUniformLocation(baseProg, "u_wideColor"),
+      base_temp: gl.getUniformLocation(baseProg, "u_temp"),
+      base_tint: gl.getUniformLocation(baseProg, "u_tint"),
+      base_contrast: gl.getUniformLocation(baseProg, "u_contrast"),
+      base_highlights: gl.getUniformLocation(baseProg, "u_highlights"),
+      base_shadows: gl.getUniformLocation(baseProg, "u_shadows"),
+      base_fade: gl.getUniformLocation(baseProg, "u_fade"),
+      base_flashFired: gl.getUniformLocation(baseProg, "u_flashFired"),
+      base_hasMask: gl.getUniformLocation(baseProg, "u_hasMask"),
+      base_flashFalloffEV: gl.getUniformLocation(baseProg, "u_flashFalloffEV"),
+      base_saturation: gl.getUniformLocation(baseProg, "u_saturation"),
+      base_vibrance: gl.getUniformLocation(baseProg, "u_vibrance"),
+      base_lookIntensity: gl.getUniformLocation(baseProg, "u_lookIntensity"),
+      base_halfFloat: gl.getUniformLocation(baseProg, "u_halfFloat"),
+      base_stampEnabled: gl.getUniformLocation(baseProg, "u_stampEnabled"),
+      base_stampResolution: gl.getUniformLocation(baseProg, "u_stampResolution"),
+      base_stampCount: gl.getUniformLocation(baseProg, "u_stampCount"),
+      base_stampGlyphs: gl.getUniformLocation(baseProg, "u_stampGlyphs[0]"),
+      base_stampColor: gl.getUniformLocation(baseProg, "u_stampColor"),
+      base_stampInk: gl.getUniformLocation(baseProg, "u_stampInk"),
+      base_stampPos: gl.getUniformLocation(baseProg, "u_stampPos"),
+      base_stampDotStyle: gl.getUniformLocation(baseProg, "u_stampDotStyle"),
+      comp_baseTex: gl.getUniformLocation(compProg, "u_baseTex"),
+      comp_halTex: gl.getUniformLocation(compProg, "u_halTex"),
+      comp_bloomTex: gl.getUniformLocation(compProg, "u_bloomTex"),
+      comp_skinBlurTex: gl.getUniformLocation(compProg, "u_skinBlurTex"),
+      comp_resolution: gl.getUniformLocation(compProg, "u_resolution"),
+      comp_frameRect: gl.getUniformLocation(compProg, "u_frameRect"),
+      comp_halation: gl.getUniformLocation(compProg, "u_halation"),
+      comp_bloom: gl.getUniformLocation(compProg, "u_bloom"),
+      comp_ca: gl.getUniformLocation(compProg, "u_ca"),
+      comp_grain: gl.getUniformLocation(compProg, "u_grain"),
+      comp_grainSize: gl.getUniformLocation(compProg, "u_grainSize"),
+      comp_colorGrain: gl.getUniformLocation(compProg, "u_colorGrain"),
+      comp_vignette: gl.getUniformLocation(compProg, "u_vignette"),
+      comp_mono: gl.getUniformLocation(compProg, "u_mono"),
+      comp_seed: gl.getUniformLocation(compProg, "u_seed"),
+      comp_leakMode: gl.getUniformLocation(compProg, "u_leakMode"),
+      comp_leakStrength: gl.getUniformLocation(compProg, "u_leakStrength"),
+      comp_flareMode: gl.getUniformLocation(compProg, "u_flareMode"),
+      comp_flareStrength: gl.getUniformLocation(compProg, "u_flareStrength"),
+      comp_lensMode: gl.getUniformLocation(compProg, "u_lensMode"),
+      comp_lensStrength: gl.getUniformLocation(compProg, "u_lensStrength"),
+      comp_flashFired: gl.getUniformLocation(compProg, "u_flashFired"),
+      comp_skinFinish: gl.getUniformLocation(compProg, "u_skinFinish"),
+      comp_detail: gl.getUniformLocation(compProg, "u_detail"),
+      comp_preGrainSoften: gl.getUniformLocation(compProg, "u_preGrainSoften"),
+      comp_cornerSoftness: gl.getUniformLocation(compProg, "u_cornerSoftness"),
+      comp_ccdMode: gl.getUniformLocation(compProg, "u_ccdMode"),
+    };
+
     const state: V3PipelineState = {
       gl,
       useGL2Lut3D,
@@ -1153,6 +1300,7 @@ function initV3(canvas: HTMLCanvasElement): V3PipelineState | null {
       extractProg,
       blurProg,
       compProg,
+      uniforms,
       baseFbo,
       lumaA,
       lumaB,
@@ -1252,6 +1400,31 @@ function bindQuad(gl: FilmGLContext, prog: WebGLProgram, buf: WebGLBuffer) {
 }
 
 /**
+ * Shrinks retained RGBA16F offscreen FBOs back to 2x2 after high-res exports so iOS WKWebView
+ * does not hold multi-dozen-MB GPU backing stores between renders.
+ */
+export function shrinkV3Fbos(scratchCanvas: HTMLCanvasElement | undefined): void {
+  if (!scratchCanvas) return;
+  const state = v3Cache.get(scratchCanvas);
+  if (!state || state.gl.isContextLost()) return;
+  for (const target of [
+    state.baseFbo,
+    state.lumaA,
+    state.lumaB,
+    state.halA,
+    state.halB,
+    state.bloomA,
+    state.bloomB,
+    state.skinA,
+    state.skinB,
+  ]) {
+    if (target.w > 2 || target.h > 2) {
+      resizeFbo(state, target, 2, 2);
+    }
+  }
+}
+
+/**
  * Executes the 5-stage multi-pass WebGL2/WebGL1 Display P3 Half-Float pipeline on `scratchCanvas`.
  * Returns true on success; caller falls back to CPU renderer if false.
  */
@@ -1259,7 +1432,7 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   const state = initV3(scratchCanvas);
   if (!state || state.gl.isContextLost()) return false;
 
-  const { gl } = state;
+  const { gl, uniforms: u } = state;
   const { width: w, height: h } = params;
   if (Math.max(w, h) > state.maxTexSize) return false;
   if (scratchCanvas.width !== w) scratchCanvas.width = w;
@@ -1370,14 +1543,14 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
     bindQuad(gl, state.lumaProg, state.quadBuf);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, state.srcTex);
-    gl.uniform1i(gl.getUniformLocation(state.lumaProg, "u_tex"), 0);
-    gl.uniform2f(gl.getUniformLocation(state.lumaProg, "u_crop"), params.cropX, params.cropY);
+    gl.uniform1i(u.luma_tex, 0);
+    gl.uniform2f(u.luma_crop, params.cropX, params.cropY);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
     gl.useProgram(state.blurProg);
     bindQuad(gl, state.blurProg, state.quadBuf);
-    gl.uniform1i(gl.getUniformLocation(state.blurProg, "u_tex"), 0);
-    const lDirLoc = gl.getUniformLocation(state.blurProg, "u_dir");
+    gl.uniform1i(u.blur_tex, 0);
+    const lDirLoc = u.blur_dir;
     const lStep = 1.65;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, state.lumaB.fbo);
@@ -1389,6 +1562,9 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
     gl.bindTexture(gl.TEXTURE_2D, state.lumaB.tex);
     gl.uniform2f(lDirLoc, 0, lStep / lumaH);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  } else if (state.lumaA.w > 2 || state.lumaA.h > 2) {
+    resizeFbo(state, state.lumaA, 2, 2);
+    resizeFbo(state, state.lumaB, 2, 2);
   }
 
   // --- PASS 1: Base Color Pipeline (RGBA16F unclamped -> Smart Adaptive -> 3D Float LUT -> Quartz LED Burn-in) ---
@@ -1401,61 +1577,61 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.activeTexture(gl.TEXTURE1);
   if (state.useGL2Lut3D && isWebGL2Context(gl)) {
     gl.bindTexture(gl.TEXTURE_3D, state.lutTex);
-    gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_cube3d"), 1);
+    gl.uniform1i(u.base_cube3d, 1);
   } else {
     gl.bindTexture(gl.TEXTURE_2D, state.lutTex);
-    gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_cube"), 1);
+    gl.uniform1i(u.base_cube, 1);
   }
   gl.activeTexture(gl.TEXTURE2);
   gl.bindTexture(gl.TEXTURE_2D, state.maskTex);
   gl.activeTexture(gl.TEXTURE3);
   gl.bindTexture(gl.TEXTURE_2D, needsLumaPass ? state.lumaA.tex : state.maskTex);
-  gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_tex"), 0);
-  gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_mask"), 2);
-  gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_lumaBlurTex"), 3);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_lutSize"), activeLutSize);
-  gl.uniform2f(gl.getUniformLocation(state.baseProg, "u_crop"), params.cropX, params.cropY);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_useLut"), params.useLut && hasUploadedLut ? 1 : 0);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_agxPunch"), params.agxPunch);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_whitePoint"), params.whitePoint ?? 1);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_exposure"), params.exposure);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_smartEv"), smartEv);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_smartShadow"), smartShadow);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_smartHighlight"), smartHighlight);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_smartLocalContrast"), smartLocalContrast);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_clarity"), clarity);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_wideColor"), params.wideColor ? 1 : 0);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_temp"), params.temp);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_tint"), params.tint);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_contrast"), params.contrast);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_highlights"), params.highlights);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_shadows"), params.shadows);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_fade"), params.fade);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_flashFired"), params.flashFired ? 1 : 0);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_hasMask"), hasMask ? 1 : 0);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_flashFalloffEV"), params.flashFalloffEV ?? XENON_DEFAULT_FALLOFF_EV);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_saturation"), params.saturation ?? 0);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_vibrance"), params.vibrance ?? 0);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_lookIntensity"), params.lookIntensity ?? 1);
-  gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_halfFloat"), state.useHalfFloat ? 1 : 0);
+  gl.uniform1i(u.base_tex, 0);
+  gl.uniform1i(u.base_mask, 2);
+  gl.uniform1i(u.base_lumaBlurTex, 3);
+  gl.uniform1f(u.base_lutSize, activeLutSize);
+  gl.uniform2f(u.base_crop, params.cropX, params.cropY);
+  gl.uniform1f(u.base_useLut, params.useLut && hasUploadedLut ? 1 : 0);
+  gl.uniform1f(u.base_agxPunch, params.agxPunch);
+  gl.uniform1f(u.base_whitePoint, params.whitePoint ?? 1);
+  gl.uniform1f(u.base_exposure, params.exposure);
+  gl.uniform1f(u.base_smartEv, smartEv);
+  gl.uniform1f(u.base_smartShadow, smartShadow);
+  gl.uniform1f(u.base_smartHighlight, smartHighlight);
+  gl.uniform1f(u.base_smartLocalContrast, smartLocalContrast);
+  gl.uniform1f(u.base_clarity, clarity);
+  gl.uniform1f(u.base_wideColor, params.wideColor ? 1 : 0);
+  gl.uniform1f(u.base_temp, params.temp);
+  gl.uniform1f(u.base_tint, params.tint);
+  gl.uniform1f(u.base_contrast, params.contrast);
+  gl.uniform1f(u.base_highlights, params.highlights);
+  gl.uniform1f(u.base_shadows, params.shadows);
+  gl.uniform1f(u.base_fade, params.fade);
+  gl.uniform1f(u.base_flashFired, params.flashFired ? 1 : 0);
+  gl.uniform1f(u.base_hasMask, hasMask ? 1 : 0);
+  gl.uniform1f(u.base_flashFalloffEV, params.flashFalloffEV ?? XENON_DEFAULT_FALLOFF_EV);
+  gl.uniform1f(u.base_saturation, params.saturation ?? 0);
+  gl.uniform1f(u.base_vibrance, params.vibrance ?? 0);
+  gl.uniform1f(u.base_lookIntensity, params.lookIntensity ?? 1);
+  gl.uniform1f(u.base_halfFloat, state.useHalfFloat ? 1 : 0);
 
   if (quartzStamp && stampEmission) {
-    gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_stampEnabled"), 1);
-    gl.uniform2f(gl.getUniformLocation(state.baseProg, "u_stampResolution"), w, h);
-    gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_stampCount"), quartzStamp.count);
-    gl.uniform1fv(gl.getUniformLocation(state.baseProg, "u_stampGlyphs[0]"), quartzStamp.glyphs);
+    gl.uniform1f(u.base_stampEnabled, 1);
+    gl.uniform2f(u.base_stampResolution, w, h);
+    gl.uniform1i(u.base_stampCount, quartzStamp.count);
+    gl.uniform1fv(u.base_stampGlyphs, quartzStamp.glyphs);
     gl.uniform3f(
-      gl.getUniformLocation(state.baseProg, "u_stampColor"),
+      u.base_stampColor,
       stampEmission.rgb[0],
       stampEmission.rgb[1],
       stampEmission.rgb[2],
     );
-    gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_stampInk"), stampEmission.ink ? 1 : 0);
-    gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_stampPos"), mapDateStampPos(params.dateStampPosition));
-    gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_stampDotStyle"), params.dateStampStyle === "dot" ? 1 : 0);
+    gl.uniform1f(u.base_stampInk, stampEmission.ink ? 1 : 0);
+    gl.uniform1i(u.base_stampPos, mapDateStampPos(params.dateStampPosition));
+    gl.uniform1f(u.base_stampDotStyle, params.dateStampStyle === "dot" ? 1 : 0);
   } else {
-    gl.uniform1f(gl.getUniformLocation(state.baseProg, "u_stampEnabled"), 0);
-    gl.uniform1i(gl.getUniformLocation(state.baseProg, "u_stampCount"), 0);
+    gl.uniform1f(u.base_stampEnabled, 0);
+    gl.uniform1i(u.base_stampCount, 0);
   }
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
@@ -1475,14 +1651,14 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
     bindQuad(gl, state.extractProg, state.quadBuf);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, state.baseFbo.tex);
-    gl.uniform1i(gl.getUniformLocation(state.extractProg, "u_baseTex"), 0);
+    gl.uniform1i(u.extract_baseTex, 0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
     // --- PASS 3: Halation Core Separable Blur (halA -> halB -> halA) ---
     gl.useProgram(state.blurProg);
     bindQuad(gl, state.blurProg, state.quadBuf);
-    gl.uniform1i(gl.getUniformLocation(state.blurProg, "u_tex"), 0);
-    const dirLoc = gl.getUniformLocation(state.blurProg, "u_dir");
+    gl.uniform1i(u.blur_tex, 0);
+    const dirLoc = u.blur_dir;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, state.halB.fbo);
     gl.viewport(0, 0, halW, halH);
@@ -1534,8 +1710,8 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
 
     gl.useProgram(state.blurProg);
     bindQuad(gl, state.blurProg, state.quadBuf);
-    gl.uniform1i(gl.getUniformLocation(state.blurProg, "u_tex"), 0);
-    const dirLoc = gl.getUniformLocation(state.blurProg, "u_dir");
+    gl.uniform1i(u.blur_tex, 0);
+    const dirLoc = u.blur_dir;
     const skinStep = Math.max(0.5, Math.min(2.6, Math.min(skinW, skinH) / 420));
 
     gl.activeTexture(gl.TEXTURE0);
@@ -1549,6 +1725,9 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
     gl.bindTexture(gl.TEXTURE_2D, state.skinB.tex);
     gl.uniform2f(dirLoc, 0, skinStep / skinH);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  } else if (state.skinA.w > 2 || state.skinA.h > 2) {
+    resizeFbo(state, state.skinA, 2, 2);
+    resizeFbo(state, state.skinB, 2, 2);
   }
 
   // --- PASS 5: Final Composite -> Screen ---
@@ -1567,35 +1746,38 @@ export function renderV3WebGL(scratchCanvas: HTMLCanvasElement, params: V3Render
   gl.bindTexture(gl.TEXTURE_2D, skinFinish > 0.001 ? state.skinA.tex : state.baseFbo.tex);
 
   const [fx, fy, fw, fh] = params.frameRect ?? [0, 0, 1, 1];
-  gl.uniform1i(gl.getUniformLocation(state.compProg, "u_baseTex"), 0);
-  gl.uniform1i(gl.getUniformLocation(state.compProg, "u_halTex"), 1);
-  gl.uniform1i(gl.getUniformLocation(state.compProg, "u_bloomTex"), 2);
-  gl.uniform1i(gl.getUniformLocation(state.compProg, "u_skinBlurTex"), 3);
-  gl.uniform2f(gl.getUniformLocation(state.compProg, "u_resolution"), w, h);
+  gl.uniform1i(u.comp_baseTex, 0);
+  gl.uniform1i(u.comp_halTex, 1);
+  gl.uniform1i(u.comp_bloomTex, 2);
+  gl.uniform1i(u.comp_skinBlurTex, 3);
+  gl.uniform2f(u.comp_resolution, w, h);
   // The caller measures from the canvas top. The framebuffer origin is at the bottom.
-  gl.uniform4f(gl.getUniformLocation(state.compProg, "u_frameRect"), fx, 1 - fy - fh, fw, fh);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_halation"), effHalation);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_bloom"), params.bloom);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_ca"), params.ca);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_grain"), params.grain);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_grainSize"), params.grainSize);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_colorGrain"), params.colorGrain);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_vignette"), params.vignette);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_mono"), params.mono ? 1 : 0);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_seed"), params.seed);
-  gl.uniform1i(gl.getUniformLocation(state.compProg, "u_leakMode"), params.leakMode);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_leakStrength"), params.leakStrength);
-  gl.uniform1i(gl.getUniformLocation(state.compProg, "u_flareMode"), params.flareMode);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_flareStrength"), params.flareStrength);
-  gl.uniform1i(gl.getUniformLocation(state.compProg, "u_lensMode"), params.lensMode ?? 0);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_lensStrength"), params.lensStrength ?? 0);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_flashFired"), params.flashFired ? 1 : 0);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_skinFinish"), skinFinish);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_detail"), params.detail ?? 0);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_preGrainSoften"), params.preGrainSoften ?? 0);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_cornerSoftness"), params.cornerSoftness ?? 0);
-  gl.uniform1f(gl.getUniformLocation(state.compProg, "u_ccdMode"), params.ccdMode ? 1 : 0);
+  gl.uniform4f(u.comp_frameRect, fx, 1 - fy - fh, fw, fh);
+  gl.uniform1f(u.comp_halation, effHalation);
+  gl.uniform1f(u.comp_bloom, params.bloom);
+  gl.uniform1f(u.comp_ca, params.ca);
+  gl.uniform1f(u.comp_grain, params.grain);
+  gl.uniform1f(u.comp_grainSize, params.grainSize);
+  gl.uniform1f(u.comp_colorGrain, params.colorGrain);
+  gl.uniform1f(u.comp_vignette, params.vignette);
+  gl.uniform1f(u.comp_mono, params.mono ? 1 : 0);
+  gl.uniform1f(u.comp_seed, params.seed);
+  gl.uniform1i(u.comp_leakMode, params.leakMode);
+  gl.uniform1f(u.comp_leakStrength, params.leakStrength);
+  gl.uniform1i(u.comp_flareMode, params.flareMode);
+  gl.uniform1f(u.comp_flareStrength, params.flareStrength);
+  gl.uniform1i(u.comp_lensMode, params.lensMode ?? 0);
+  gl.uniform1f(u.comp_lensStrength, params.lensStrength ?? 0);
+  gl.uniform1f(u.comp_flashFired, params.flashFired ? 1 : 0);
+  gl.uniform1f(u.comp_skinFinish, skinFinish);
+  gl.uniform1f(u.comp_detail, params.detail ?? 0);
+  gl.uniform1f(u.comp_preGrainSoften, params.preGrainSoften ?? 0);
+  gl.uniform1f(u.comp_cornerSoftness, params.cornerSoftness ?? 0);
+  gl.uniform1f(u.comp_ccdMode, params.ccdMode ? 1 : 0);
 
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  if (w * h > 2_500_000) {
+    shrinkV3Fbos(scratchCanvas);
+  }
   return true;
 }

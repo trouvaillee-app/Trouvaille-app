@@ -226,6 +226,7 @@ export function gradeVideoSourceToCanvas(
     seed: (photo.recipe.opticsSeed ?? 73) + frameIndex * 17,
     dateText: formatFilmDateStamp(photo.createdAt, photo.recipe.dateStyle),
   });
+  luminanceRegionCache.delete(dest);
   return dest;
 }
 
@@ -343,11 +344,19 @@ async function renderDevelopedTile(
       pool.set(poolKey, slotCanvas);
       if (pool.size > SLOT_POOL_MAX) {
         const oldest = pool.keys().next().value;
-        if (oldest) pool.delete(oldest);
+        if (oldest) {
+          const evicted = pool.get(oldest);
+          if (evicted) {
+            evicted.width = 0;
+            evicted.height = 0;
+          }
+          pool.delete(oldest);
+        }
       }
     }
     if (slotCanvas.width !== targetW) slotCanvas.width = targetW;
     if (slotCanvas.height !== targetH) slotCanvas.height = targetH;
+    luminanceRegionCache.delete(slotCanvas);
     const sctx = getCanvas2DContext(slotCanvas, { preferP3: true });
     if (sctx) {
       const dstRatio = targetW / targetH;
@@ -1094,6 +1103,9 @@ function drawVinylBarcodeBox(
   ctx.restore();
 }
 
+let luminanceProbeCanvas: HTMLCanvasElement | undefined;
+const luminanceRegionCache = new WeakMap<HTMLCanvasElement, Map<string, number>>();
+
 /**
  * Estimates normalized [0..1] luminance in a sub-rectangle of a tile (safe fallback in jsdom).
  */
@@ -1104,12 +1116,19 @@ function sampleRegionLuminance(
   rw: number,
   rh: number,
 ): number {
+  const key = `${tile.width}x${tile.height}|${Math.round(rx * 100)},${Math.round(ry * 100)},${Math.round(rw * 100)},${Math.round(rh * 100)}`;
+  let tileMap = luminanceRegionCache.get(tile);
+  const cached = tileMap?.get(key);
+  if (cached !== undefined) return cached;
   try {
-    const probe = document.createElement("canvas");
-    probe.width = 12;
-    probe.height = 12;
-    const pctx = probe.getContext("2d");
+    if (!luminanceProbeCanvas) {
+      luminanceProbeCanvas = document.createElement("canvas");
+      luminanceProbeCanvas.width = 12;
+      luminanceProbeCanvas.height = 12;
+    }
+    const pctx = luminanceProbeCanvas.getContext("2d", { willReadFrequently: true });
     if (!pctx) return 0.5;
+    pctx.clearRect(0, 0, 12, 12);
     pctx.drawImage(
       tile,
       Math.max(0, Math.floor(tile.width * rx)),
@@ -1129,9 +1148,14 @@ function sampleRegionLuminance(
       sum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255;
       count += 1;
     }
-    probe.width = 0;
-    probe.height = 0;
-    return count > 0 ? sum / count : 0.5;
+    const lum = count > 0 ? sum / count : 0.5;
+    if (!tileMap) {
+      tileMap = new Map();
+      luminanceRegionCache.set(tile, tileMap);
+    }
+    if (tileMap.size > 16) tileMap.clear();
+    tileMap.set(key, lum);
+    return lum;
   } catch {
     return 0.5;
   }
@@ -10599,6 +10623,7 @@ export async function renderComposedPieceToCanvas(
     && (primary.captureRotation === 90 || primary.captureRotation === 270)
       ? primary.captureRotation
       : 0;
+  const ownedTempCanvases: HTMLCanvasElement[] = [];
   if (landscapeRot !== 0) {
     const inverseRot: 90 | 270 = landscapeRot === 90 ? 270 : 90;
     const [img, maskImg] = await Promise.all([
@@ -10606,12 +10631,16 @@ export async function renderComposedPieceToCanvas(
       loadSubjectMaskImage(primary.subjectMaskDataUrl),
     ]);
     if (img) {
+      const rotImg = rotateSourceToCanvasCCW(img, inverseRot);
+      ownedTempCanvases.push(rotImg);
       renderEnv.preRotatedSources = new Map(renderEnv.preRotatedSources);
-      renderEnv.preRotatedSources.set(primary.id, rotateSourceToCanvasCCW(img, inverseRot));
+      renderEnv.preRotatedSources.set(primary.id, rotImg);
     }
     if (maskImg) {
+      const rotMask = rotateSourceToCanvasCCW(maskImg, inverseRot);
+      ownedTempCanvases.push(rotMask);
       renderEnv.preRotatedMasks = new Map(renderEnv.preRotatedMasks);
-      renderEnv.preRotatedMasks.set(primary.id, rotateSourceToCanvasCCW(maskImg, inverseRot));
+      renderEnv.preRotatedMasks.set(primary.id, rotMask);
     }
   }
   const effectiveTitle = options.showTitle === false ? "" : title.trim();
@@ -10634,10 +10663,22 @@ export async function renderComposedPieceToCanvas(
   const outH = alignEvenDimension(logicalH * scale);
 
   const drawTarget = landscapeRot !== 0 ? document.createElement("canvas") : canvas;
+  if (drawTarget !== canvas) ownedTempCanvases.push(drawTarget);
+  const releaseTempCanvases = () => {
+    for (const c of ownedTempCanvases) {
+      c.width = 0;
+      c.height = 0;
+    }
+    ownedTempCanvases.length = 0;
+  };
   if (drawTarget.width !== outW) drawTarget.width = outW;
   if (drawTarget.height !== outH) drawTarget.height = outH;
   const ctx = getCanvas2DContext(drawTarget, { preferP3: true });
-  if (!ctx) return { width: 0, height: 0 };
+  if (!ctx) {
+    releaseTempCanvases();
+    return { width: 0, height: 0 };
+  }
+  try {
 
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
   ctx.globalAlpha = 1;
@@ -10829,6 +10870,7 @@ export async function renderComposedPieceToCanvas(
 
   if (landscapeRot !== 0) {
     const rotated = rotateCanvasCCW(drawTarget, landscapeRot);
+    ownedTempCanvases.push(rotated);
     const rotW = alignEvenDimension(rotated.width);
     const rotH = alignEvenDimension(rotated.height);
     if (canvas.width !== rotW) canvas.width = rotW;
@@ -10843,6 +10885,9 @@ export async function renderComposedPieceToCanvas(
   }
 
   return { width: outW, height: outH };
+  } finally {
+    releaseTempCanvases();
+  }
 }
 
 export async function renderComposedPieceToDataUrl(

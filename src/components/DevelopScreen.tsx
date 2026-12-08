@@ -449,6 +449,9 @@ export function DevelopScreen({
       const scratchCanvas = effectiveGateWeave || effectiveShutterFlicker ? document.createElement("canvas") : null;
       const dateText = formatFilmDateStamp(effectiveStampDate, photo.recipe.dateStyle);
 
+      const maskImg = photo.subjectMaskDataUrl
+        ? await loadSubjectMaskImage(photo.subjectMaskDataUrl).catch(() => undefined)
+        : undefined;
       const paintFrame = (frameIdx: number) => {
         if (!video) return;
         if (scratchCanvas && exportCtx) {
@@ -457,6 +460,7 @@ export function DevelopScreen({
             targetHeight: outH,
             seed: frameIdx + 1,
             dateText,
+            subjectMask: maskImg,
           });
           compositeVideoFrame(exportCtx, scratchCanvas, 0, 0, outW, outH, outW, outH, {
             frameIndex: frameIdx,
@@ -469,6 +473,7 @@ export function DevelopScreen({
             targetHeight: outH,
             seed: frameIdx + 1,
             dateText,
+            subjectMask: maskImg,
           });
         }
       };
@@ -499,13 +504,23 @@ export function DevelopScreen({
           ? [{ filePath: photo.videoFilePath, trimStart: start, trimEnd: end, loop: false, volume: 1 }]
           : [];
 
-      // Single-pass native GPU Metal export (10-bit HEVC Display P3) when available
+      // Single-pass native GPU Metal export (10-bit HEVC Display P3) when available & no WebGL-only spatial passes active
+      const hasWebGlOnlyVideoPasses = Boolean(
+        (photo.recipe.autoToneEnabled !== false && photo.recipe.autoTone)
+        || Math.abs(photo.recipe.clarity ?? 0) > 0.5
+        || Math.abs(photo.recipe.sharpen ?? 0) > 0.5
+        || Math.abs(photo.recipe.chromaticAberration ?? 0) > 0.5
+        || Math.abs(photo.recipe.skinFinish ?? 0) > 0.5
+        || photo.recipe.stock === "ccd-200"
+        || (typeof photo.recipe.grainSize === "number" && Math.abs(photo.recipe.grainSize - 50) > 2),
+      );
       if (
         isNativeSinglePassVideoExportAvailable() &&
         photo.videoFilePath &&
         !photo.recipe.dateStamp &&
         !hasActiveCrop &&
-        !hasActiveOptics
+        !hasActiveOptics &&
+        !hasWebGlOnlyVideoPasses
       ) {
         try {
           const baked = bakeNativePreviewLook(photo.recipe);
@@ -1428,6 +1443,16 @@ export function DevelopScreen({
     crop: recipe.crop,
     flashFired: recipe.flashFired,
     ...(recipe.raw ? { raw: recipe.raw } : {}),
+    ...(recipe.depth ? { depth: { ...recipe.depth } } : {}),
+    ...(recipe.tonePad ? { tonePad: { ...recipe.tonePad } } : {}),
+    ...(recipe.hsl ? { hsl: recipe.hsl } : {}),
+    ...(recipe.splitTone ? { splitTone: recipe.splitTone } : {}),
+    ...(recipe.curve ? { curve: recipe.curve } : {}),
+    ...(recipe.clarity !== undefined ? { clarity: recipe.clarity } : {}),
+    ...(recipe.sharpen !== undefined ? { sharpen: recipe.sharpen } : {}),
+    ...(recipe.skinFinish !== undefined ? { skinFinish: recipe.skinFinish } : {}),
+    ...(recipe.chromaticAberration !== undefined ? { chromaticAberration: recipe.chromaticAberration } : {}),
+    ...(recipe.grainSize !== undefined ? { grainSize: recipe.grainSize } : {}),
     autoTone: recipe.autoTone,
     ...(recipe.autoToneEnabled !== undefined ? { autoToneEnabled: recipe.autoToneEnabled } : {}),
     opticsSeed: recipe.opticsSeed ?? getOpticsSeed(photo.id),
