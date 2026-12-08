@@ -16,9 +16,12 @@ final class TrouvailleMetricsReporter: NSObject, MXMetricManagerSubscriber {
 
   func start() {
     lock.lock()
-    defer { lock.unlock() }
-    guard !started else { return }
+    if started {
+      lock.unlock()
+      return
+    }
     started = true
+    lock.unlock()
     MXMetricManager.shared.add(self)
   }
 

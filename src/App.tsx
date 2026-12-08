@@ -222,7 +222,7 @@ export default function App() {
     ) {
       trackFunnelEvent("pro_gate_hit", {
         source: resolved.source,
-        item: resolved.itemName,
+        ...(resolved.source !== "custom-lut" && resolved.itemName ? { item: resolved.itemName } : {}),
       });
     }
   }, []);
@@ -230,11 +230,13 @@ export default function App() {
   useEffect(() => {
     let alive = true;
     trackFunnelEvent("install");
-    void drainNativeDiagnostics().then((items) => {
-      for (const item of items) {
-        trackFunnelEvent("native_diagnostic", { ...item });
-      }
-    });
+    if (typeof navigator === "undefined" || navigator.onLine !== false) {
+      void drainNativeDiagnostics().then((items) => {
+        for (const item of items) {
+          trackFunnelEvent("native_diagnostic", { ...item });
+        }
+      });
+    }
     void syncRemoteAppConfig().then((cfg) => {
       if (alive && cfg) setMonetizationPolicy(getMonetizationPolicy(cfg));
     });
