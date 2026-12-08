@@ -1295,6 +1295,7 @@ export default function App() {
           onChangeFinishingWash={handleChangeFinishingWash}
           dualPreset={dualPreset}
           hasPro={hasPro}
+          onOpenPro={openPro}
           onToggleDualPreset={handleToggleDualPreset}
           smartLightEnabled={smartLightEnabled}
           soundEnabled={soundEnabled}
@@ -1428,6 +1429,7 @@ export default function App() {
         <TemplatesScreen
           rollPhotos={state.photos}
           dark={effectiveIsDark}
+          hasPro={hasPro}
           onUseTemplate={handleUseTemplate}
           onShootWithFrame={(preset) => {
             const count = getCameraFramePreset(preset)?.count ?? 0;
@@ -1489,6 +1491,7 @@ export default function App() {
           photos={composePhotos}
           savedPreview={composeFrom === "share" ? sharePiece?.renderedDataUrl : undefined}
           rollPhotos={state.photos}
+          hasPro={hasPro}
           highResExport={exportQuality === "high"}
           exportFormat={exportFormat}
           authorHandle={colophonEnabled ? state.profile?.handle : undefined}

@@ -12,7 +12,7 @@ import {
   purchasePro,
   restorePro,
 } from "@/lib/proBilling";
-import type { ProPaywallContext } from "@/lib/proCatalog";
+import { computeAnnualSavingsPercent, type ProPaywallContext } from "@/lib/proCatalog";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import { GlassSheet } from "./GlassSheet";
 import "./ProSheet.css";
@@ -31,7 +31,7 @@ function getHeroCopy(context?: ProPaywallContext | null): { title: string; subti
       const limit = context.limit ?? 3;
       return {
         title: `Today’s ${limit} Free Prints Used`,
-        subtitle: "Sign in free for unlimited standard exports, or unlock Trouvaille Pro for full 12–48MP resolution without signing in.",
+        subtitle: "Unlock Trouvaille Pro for unlimited full-resolution prints and all 26 film emulsions.",
       };
     }
     case "export-quota":
@@ -44,10 +44,35 @@ function getHeroCopy(context?: ProPaywallContext | null): { title: string; subti
         title: "Export Full Source Resolution",
         subtitle: "Save photos at native 12–48MP and 1920px 10-bit HEVC cinema video.",
       };
+    case "stock":
+      return {
+        title: `Unlock ${context.itemName || "Pro Film Stocks"}`,
+        subtitle: "Preview every emulsion free — upgrade to Pro to export this film stock cleanly.",
+      };
+    case "frame":
+      return {
+        title: `Unlock ${context.itemName || "Pro Editorial Templates"}`,
+        subtitle: "Preview all 70+ templates free — upgrade to Pro to save this layout.",
+      };
+    case "custom-lut":
+      return {
+        title: "Import Custom .cube LUTs",
+        subtitle: "Bring your own 3D cinema LUTs into Trouvaille’s on-device darkroom.",
+      };
+    case "pro-capture":
+      return {
+        title: `Unlock ${context.itemName || "Pro Optical Capture"}`,
+        subtitle: "Shoot native 24–48MP RAW Fusion and 10-bit Apple Log cinema reels.",
+      };
+    case "onboarding":
+      return {
+        title: "Start Your 7-Day Free Trial",
+        subtitle: "Try every film stock, editorial template, and 48MP RAW Fusion free for 7 days.",
+      };
     default:
       return {
         title: "",
-        subtitle: "12–48MP prints, 19 film stocks & 70 frames.",
+        subtitle: "12–48MP prints, 26 film emulsions & 70+ editorial templates.",
       };
   }
 }
@@ -59,7 +84,6 @@ export function ProSheet({
   appearance,
   privacyUrl,
   onClose,
-  onSignIn,
   onStatus,
   onActivated,
 }: {
@@ -159,10 +183,12 @@ export function ProSheet({
   };
 
   const hero = getHeroCopy(context);
+  const monthlyPkg = packages.find((candidate) => candidate.product.identifier === "trouvaille_pro_monthly");
+  const yearlyPkg = packages.find((candidate) => candidate.product.identifier === "trouvaille_pro_yearly");
+  const annualSavings = computeAnnualSavingsPercent(monthlyPkg?.product.price, yearlyPkg?.product.price);
   const selectedPackage = packages.find((candidate) => candidate.product.identifier === selectedPlanId);
   const selectedIntro = selectedPlanId === "trouvaille_pro_yearly" ? formatIntroOffer(selectedPackage) : null;
   const selectedPrice = selectedPackage?.product.priceString;
-  const showGuestSignInOption = context?.source === "guest-daily-quota" && !ownerId && Boolean(onSignIn);
 
   const ctaLabel = (() => {
     if (busy === "purchase") return "Connecting to App Store…";
@@ -237,11 +263,11 @@ export function ProSheet({
           </li>
           <li>
             <Aperture size={14} aria-hidden="true" />
-            <span>19 film emulsions, 14 optics &amp; custom .cube LUTs</span>
+            <span>26 film emulsions, 14 optics &amp; custom .cube LUTs</span>
           </li>
           <li>
             <Film size={14} aria-hidden="true" />
-            <span>Unlimited clean prints across 70 editorial frames</span>
+            <span>Unlimited clean prints across 70+ editorial templates</span>
           </li>
         </ul>
 
@@ -288,11 +314,23 @@ export function ProSheet({
                   ? (item?.product.priceString ?? (loading ? "…" : "Unavailable"))
                   : "iPhone";
                 const planSub = isYearly
-                  ? (monthlyEquiv ? `${monthlyEquiv} · 7d free` : "per year")
+                  ? intro
+                    ? (monthlyEquiv && annualSavings
+                        ? `${monthlyEquiv} · Save ${annualSavings}%`
+                        : monthlyEquiv
+                          ? `${monthlyEquiv} · 7d free`
+                          : annualSavings
+                            ? `Save ${annualSavings}%`
+                            : "per year")
+                    : (monthlyEquiv ?? "per year")
                   : isLifetime
                     ? "pay once"
                     : "per month";
-                const planTag = isYearly ? (intro?.badge ?? "-58%") : isLifetime ? "Once" : null;
+                const planTag = isYearly
+                  ? (intro ? intro.badge : annualSavings ? `SAVE ${annualSavings}%` : null)
+                  : isLifetime
+                    ? "Once"
+                    : null;
 
                 return (
                   <button
@@ -333,19 +371,6 @@ export function ProSheet({
                 <span>{ctaLabel}</span>
               </button>
               <p className="pro-cta-caption">{ctaCaption}</p>
-              {showGuestSignInOption && (
-                <button
-                  type="button"
-                  className="pro-signin-secondary"
-                  disabled={busy !== null}
-                  onClick={() => {
-                    void triggerSelectionHaptic();
-                    onSignIn?.();
-                  }}
-                >
-                  Sign in free — Unlimited standard exports
-                </button>
-              )}
             </div>
           </>
         )}

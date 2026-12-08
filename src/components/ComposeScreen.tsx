@@ -61,7 +61,7 @@ import {
 } from "@/lib/framePresets";
 import { createDefaultRecipe, FILM_DRAWER_TABS, getFilmStock, getStocksForTab, type FilmDrawerTab } from "@/lib/filmStocks";
 import { ACTIVE_FINISHING_WASHES } from "@/lib/filmMoods";
-import type { ProPaywallContext } from "@/lib/proCatalog";
+import { getComposeProBlock, type ProPaywallContext } from "@/lib/proCatalog";
 import type { ExportAccessDecision } from "@/lib/exportQuota";
 import {
   renderComposedPieceToCanvas,
@@ -222,6 +222,7 @@ export function ComposeScreen({
   photos,
   savedPreview,
   rollPhotos,
+  hasPro = true,
   highResExport = false,
   exportFormat = "heic",
   authorHandle,
@@ -241,6 +242,7 @@ export function ComposeScreen({
   onSavePiece,
 }: {
   draft: ComposeDraft;
+  hasPro?: boolean;
   highResExport?: boolean;
   exportFormat?: ExportFormat;
   authorHandle?: string;
@@ -1105,6 +1107,12 @@ export function ComposeScreen({
   const save = async (share: boolean) => {
     const first = usedPhotos[0];
     if (!ready || !first || saving) return;
+
+    const proBlock = getComposeProBlock(draft, hasPro);
+    if (proBlock) {
+      onOpenPro?.(proBlock);
+      return;
+    }
 
     const access = getExportAccess?.(draft.id);
     if (access && !access.allowed) {

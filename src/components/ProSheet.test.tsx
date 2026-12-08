@@ -78,7 +78,7 @@ describe("Trouvaille Pro Growth-First Paywall", () => {
     return [...host.querySelectorAll("button")].find((element) => element.textContent?.includes(label))!;
   }
 
-  it("shows BOTH live StoreKit plans AND optional free sign-in button on guest-daily-quota, and completes anonymous purchase", async () => {
+  it("shows updated copy, dynamic Save 58% with trial badge, removes free sign-in diversion on guest-daily-quota, and completes anonymous purchase", async () => {
     vi.mocked(purchasePro).mockResolvedValueOnce(true);
     const onSignIn = vi.fn();
     await act(async () =>
@@ -100,15 +100,12 @@ describe("Trouvaille Pro Growth-First Paywall", () => {
     expect(getProPackages).toHaveBeenCalledWith(null);
     expect(host.textContent).not.toContain("Sign in to see prices");
     expect(host.textContent).toContain("Today’s 3 Free Prints Used");
+    expect(host.textContent).toContain("26 film emulsions");
+    expect(host.textContent).toContain("70+ editorial templates");
     expect(host.textContent).toContain("$19.99");
-    expect(host.textContent).toContain("$1.67/mo");
+    expect(host.textContent).toContain("$1.67/mo · Save 58%");
     expect(host.textContent).toContain("7 DAYS FREE");
-
-    // Secondary optional sign-in button is present cleanly below StoreKit CTA
-    const signInSecondary = button("Sign in free — Unlimited standard exports");
-    expect(signInSecondary).toBeTruthy();
-    act(() => signInSecondary.click());
-    expect(onSignIn).toHaveBeenCalledOnce();
+    expect(host.textContent).not.toContain("Sign in free — Unlimited standard exports");
 
     // Anonymous Apple ID purchase works directly without signing in
     const cta = button("Start 7-Day Free Trial");
@@ -122,6 +119,65 @@ describe("Trouvaille Pro Growth-First Paywall", () => {
       productId: "trouvaille_pro_yearly",
     });
     expect(host.querySelector("h2")?.textContent).toBe("Welcome to Pro");
+  });
+
+  it("shows SAVE 58% tag when yearly plan has no intro offer and renders contextual headlines", async () => {
+    const noIntroYearly = {
+      product: {
+        identifier: "trouvaille_pro_yearly",
+        price: 19.99,
+        currencyCode: "USD",
+        priceString: "$19.99",
+      },
+    };
+    vi.mocked(getProPackages).mockResolvedValue([noIntroYearly, mockMonthlyPkg, mockLifetimePkg] as never);
+
+    const cases = [
+      {
+        context: { source: "stock" as const, itemName: "Flaneur 400" },
+        expectedTitle: "Unlock Flaneur 400",
+        expectedSub: "Preview every emulsion free",
+      },
+      {
+        context: { source: "frame" as const, itemName: "monograph" },
+        expectedTitle: "Unlock monograph",
+        expectedSub: "Preview all 70+ templates free",
+      },
+      {
+        context: { source: "custom-lut" as const, itemName: "Kodak2383.cube" },
+        expectedTitle: "Import Custom .cube LUTs",
+        expectedSub: "3D cinema LUTs",
+      },
+      {
+        context: { source: "pro-capture" as const, itemName: "48MP RAW Fusion" },
+        expectedTitle: "Unlock 48MP RAW Fusion",
+        expectedSub: "24–48MP RAW Fusion and 10-bit Apple Log",
+      },
+      {
+        context: { source: "onboarding" as const },
+        expectedTitle: "Start Your 7-Day Free Trial",
+        expectedSub: "free for 7 days",
+      },
+    ];
+
+    for (const c of cases) {
+      await act(async () =>
+        root.render(
+          <ProSheet
+            ownerId={null}
+            active={false}
+            context={c.context}
+            appearance="dark"
+            privacyUrl="/privacy"
+            onClose={vi.fn()}
+            onStatus={onStatus}
+          />,
+        ),
+      );
+      expect(host.textContent).toContain(c.expectedTitle);
+      expect(host.textContent).toContain(c.expectedSub);
+      expect(host.textContent).toContain("SAVE 58%");
+    }
   });
 
   it("renders contextual export-quota and highres headlines cleanly and restores guest purchases", async () => {

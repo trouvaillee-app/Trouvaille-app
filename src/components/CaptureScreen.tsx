@@ -12,6 +12,7 @@ import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, clampCameraZoom, formatZoomFactor, ge
 import { canUseCameraTorch, setCameraTorch, waitForRetinaFlashExposure, waitForTorchExposure } from "@/lib/cameraFlash";
 import { encodeLut33ToBase64, parseCubeLutFile } from "@/lib/cubeLutParser";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock, getStocksForTab } from "@/lib/filmStocks";
+import { isStockPro, type ProPaywallContext } from "@/lib/proCatalog";
 import { ACTIVE_FINISHING_WASHES } from "@/lib/filmMoods";
 import { DEFAULT_OPTICS_INTENSITY, getOpticDefaultIntensity, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
 import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe, getRecipeLookName, selectOpticLayer, updateLookLayers, type CameraLook, type CameraLookLayer } from "@/lib/cameraLooks";
@@ -94,6 +95,7 @@ interface CaptureScreenProps {
   onChangeFinishingWash?: (wash: FinishingWashRef | null) => void;
   dualPreset: boolean;
   hasPro?: boolean;
+  onOpenPro?: (ctx: ProPaywallContext) => void;
   onToggleDualPreset: (enabled: boolean) => void;
   smartLightEnabled?: boolean;
   soundEnabled: boolean;
@@ -196,7 +198,7 @@ function getViewfinderFrame(
 export function CaptureScreen({
   activeRoll, lastPhoto, resumeCamera, onCameraConnected, onCaptureFrame, onAttachCaptureMetadata, onCaptureVideo, onDevelopPhoto, onOpenVideoInCompose: _onOpenVideoInCompose, onTryStudio, onImportPhoto, onRequestSwitchStock,
   onConfirmSwitchStock, onOpenContactSheet, onOpenRoll, onOpenTemplates,
-  framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, finishingWash: controlledFinishingWash, onChangeFinishingWash, dualPreset, hasPro = false, onToggleDualPreset, smartLightEnabled = true, soundEnabled, onToggleSound, hapticsEnabled, onToggleHaptics, showFocalTag = false, onToggleShowFocalTag: _onToggleShowFocalTag, histogramEnabled = false, onToggleHistogram, zebraEnabled = false, onToggleZebra, finderStyle = "glass", onChangeFinderStyle, mirrorCamera = true, cameraDateStamp = defaultDateStamp, onChangeDateStamp, onToggleMirror, highResExport, exportFormat = "heic", onChangeExportFormat, puristRollMode = false, onTogglePuristRollMode, autoSaveToPhotos = false, onToggleAutoSaveToPhotos, hdrFilm = false, onToggleHdrFilm, wideColor = false, onToggleWideColor, preserveCameraSettings, onTogglePreserveCameraSettings, savedCameraPrefs, onChangeSavedCameraPrefs, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
+  framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, finishingWash: controlledFinishingWash, onChangeFinishingWash, dualPreset, hasPro = false, onOpenPro, onToggleDualPreset, smartLightEnabled = true, soundEnabled, onToggleSound, hapticsEnabled, onToggleHaptics, showFocalTag = false, onToggleShowFocalTag: _onToggleShowFocalTag, histogramEnabled = false, onToggleHistogram, zebraEnabled = false, onToggleZebra, finderStyle = "glass", onChangeFinderStyle, mirrorCamera = true, cameraDateStamp = defaultDateStamp, onChangeDateStamp, onToggleMirror, highResExport, exportFormat = "heic", onChangeExportFormat, puristRollMode = false, onTogglePuristRollMode, autoSaveToPhotos = false, onToggleAutoSaveToPhotos, hdrFilm = false, onToggleHdrFilm, wideColor = false, onToggleWideColor, preserveCameraSettings, onTogglePreserveCameraSettings, savedCameraPrefs, onChangeSavedCameraPrefs, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
 }: CaptureScreenProps) {
   const { t } = useTranslation();
   const usingNative = isNativeIosCameraSupported();
@@ -2907,6 +2909,7 @@ export function CaptureScreen({
               targetHeight={160}
             />
             {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
+            {!hasPro && isStockPro(film.id) && <span className="pro-badge-pill capture-pro-badge" aria-hidden="true">PRO</span>}
           </span>
           <span>{film.name}</span>
           <small>{film.iso}</small>
@@ -3739,7 +3742,13 @@ export function CaptureScreen({
               onChangeCaptureProfile={(mode) => setCaptureProfile(mode)}
               maxPhotoMegapixels={rearMaxPhotoMp}
               photoResolution={photoResolution}
-              onChangePhotoResolution={setPhotoResolution}
+              onChangePhotoResolution={(mp) => {
+                if (!hasPro && (mp as number) !== 12) {
+                  onOpenPro?.({ source: "pro-capture", itemName: `${mp}MP RAW Fusion` });
+                  return;
+                }
+                setPhotoResolution(mp);
+              }}
               constantColorSupported={constantColorSupported}
               flashStyle={flashStyle}
               onChangeFlashStyle={setFlashStyle}
@@ -3800,7 +3809,13 @@ export function CaptureScreen({
               onToggleAutoMotion180={setAutoMotion180}
               appleLogSupported={appleLogSupported}
               appleLog={appleLog}
-              onToggleAppleLog={setAppleLog}
+              onToggleAppleLog={(next) => {
+                if (!hasPro && next) {
+                  onOpenPro?.({ source: "pro-capture", itemName: "10-Bit Apple Log" });
+                  return;
+                }
+                setAppleLog(next);
+              }}
               onSaveLook={() => {
                 const label = getRecipeLookName(recipe, false);
                 onSaveLook(label, recipe);

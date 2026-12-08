@@ -16,6 +16,7 @@ import {
   type CameraFrameSpec,
 } from "@/lib/framePresets";
 import { FILM_STOCKS } from "@/lib/filmStocks";
+import { isFramePro } from "@/lib/proCatalog";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import { GlassSheet } from "./GlassSheet";
 import { RealTemplatePreview } from "./RealTemplatePreview";
@@ -35,11 +36,13 @@ export interface TemplateLaunchOptions {
 export function TemplatesScreen({
   rollPhotos,
   dark,
+  hasPro = true,
   onUseTemplate,
   onShootWithFrame,
 }: {
   rollPhotos: RollPhotoItem[];
   dark: boolean;
+  hasPro?: boolean;
   onUseTemplate: (options: TemplateLaunchOptions) => void;
   onShootWithFrame: (preset: CameraFramePreset) => void;
 }) {
@@ -170,7 +173,10 @@ export function TemplatesScreen({
                 />
               </span>
               <span className="cosmos-tile-caption">
-                <strong>{item.name}</strong>
+                <strong>
+                  {item.name}
+                  {!hasPro && isFramePro(item.id) && <span className="pro-badge-pill">PRO</span>}
+                </strong>
                 <small>{frameLabel} · {item.aspect}</small>
               </span>
             </button>

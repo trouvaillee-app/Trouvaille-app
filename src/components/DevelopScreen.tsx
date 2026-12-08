@@ -36,7 +36,7 @@ import {
 import { isNativeIosCameraSupported, renderOpticalDepthPreview, renderRawDevelop, saveRawToLibrary, TrouvailleCamera } from "@/lib/nativeCamera";
 import { exportBeforeAfterWipeVideo } from "@/lib/beforeAfterExport";
 import { getPhotoMasterFileUri } from "@/lib/rollStorage";
-import { FREE_PHOTO_MAX_EDGE, type ProPaywallContext } from "@/lib/proCatalog";
+import { FREE_PHOTO_MAX_EDGE, getRecipeProBlock, type ProPaywallContext } from "@/lib/proCatalog";
 import type { ExportAccessDecision } from "@/lib/exportQuota";
 import { extensionForImageDataUrl, saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
 import { recordDeliberateSaveAndMaybePromptReview } from "@/lib/reviewPrompt";
@@ -324,6 +324,12 @@ export function DevelopScreen({
 
   const exportAccess = getExportAccess?.(photo.id);
   const checkExportQuotaGate = (): boolean => {
+    const proBlock = getRecipeProBlock(photo.recipe, canExportFullResolution);
+    if (proBlock) {
+      setExportOpen(false);
+      onOpenPro(proBlock);
+      return true;
+    }
     const access = getExportAccess?.(photo.id);
     if (access && !access.allowed) {
       setExportOpen(false);
@@ -1447,6 +1453,10 @@ export function DevelopScreen({
   };
 
   const handleImportCube = async (file: File) => {
+    if (!canExportFullResolution) {
+      onOpenPro({ source: "custom-lut", itemName: file.name });
+      return;
+    }
     try {
       const text = await file.text();
       const parsed = parseCubeLutFile(text);
