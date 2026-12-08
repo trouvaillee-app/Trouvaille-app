@@ -173,6 +173,7 @@ export default function App() {
     }
   }, []);
   const [frameSession, setFrameSession] = useState<{ preset?: CameraFramePreset; slots: (string | null)[] }>({ slots: [] });
+  const framePresetSeqRef = useRef(0);
   const [draftSamplePhotos, setDraftSamplePhotos] = useState<RollPhotoItem[]>([]);
   const [draft, setDraft] = useState<ComposeDraft>();
   const draftSession = useRef<string>(undefined);
@@ -1195,10 +1196,15 @@ export default function App() {
       setScreen("compose");
       return;
     }
+    let framePresetsMod: typeof import("@/lib/framePresets");
+    try {
+      framePresetsMod = await import("@/lib/framePresets");
+    } catch {
+      return;
+    }
     setComposeFrom(screen);
-    const { getCameraFramePreset, getDefaultTextFields } = await import("@/lib/framePresets");
-    const preset = getCameraFramePreset(layout);
-    const defaults = getDefaultTextFields(layout);
+    const preset = framePresetsMod.getCameraFramePreset(layout);
+    const defaults = framePresetsMod.getDefaultTextFields(layout);
     const id = `piece_${crypto.randomUUID?.() ?? Date.now().toString(36)}`;
     const firstVideo = photos.find((p) => p.mediaType === "video");
     draftSession.current = id;
@@ -1241,7 +1247,13 @@ export default function App() {
   };
 
   const handleUseTemplate = async (options: TemplateLaunchOptions) => {
-    const { createFramePreviewPhotos, getCameraFramePreset, getPresetPhotoBounds } = await import("@/lib/framePresets");
+    let framePresetsMod: typeof import("@/lib/framePresets");
+    try {
+      framePresetsMod = await import("@/lib/framePresets");
+    } catch {
+      return;
+    }
+    const { createFramePreviewPhotos, getCameraFramePreset, getPresetPhotoBounds } = framePresetsMod;
     const preset = getCameraFramePreset(options.preset);
     if (!preset) return;
     const baseRecipe = state.photos[0]?.recipe ?? createDefaultRecipe(activeRoll.stock, false);
@@ -1451,20 +1463,22 @@ export default function App() {
           onSaveLook={(name, recipe) => handleSaveLook(name, recipe)}
           onDeleteSavedLook={(id) => void updateState((prev) => deleteSavedLook(prev, id))}
           onChangeFramePreset={(preset) => {
+            const seq = ++framePresetSeqRef.current;
             if (!preset) {
               setFrameSession({ preset: undefined, slots: [] });
               return;
             }
             void import("@/lib/framePresets").then(({ getCameraFramePreset }) => {
+              if (seq !== framePresetSeqRef.current) return;
               setFrameSession((current) => current.preset === preset
                 ? current
                 : { preset, slots: Array(getCameraFramePreset(preset)?.count ?? 0).fill(null) });
-            });
+            }).catch(() => undefined);
           }}
           onPreviewFramePreset={(preset, recipe) => {
             void import("@/lib/framePresets").then(({ createFramePreviewPhotos }) =>
               handleCreatePieceFromPhotos(preset, createFramePreviewPhotos(preset, recipe), true),
-            );
+            ).catch(() => undefined);
           }}
           onTryStudio={handleTryStudio}
           onImportPhoto={handleImportPhoto}
@@ -1485,7 +1499,7 @@ export default function App() {
           activeRoll={activeRoll}
           parkedRolls={parkedRolls}
           onSelectPhoto={handleOpenPhotoInDevelop}
-          onComposeSelected={handleCreatePieceFromPhotos}
+          onComposeSelected={(layout, photos) => void handleCreatePieceFromPhotos(layout, photos)}
           onImportPhotos={(items, openSingle) => {
             const payloads: ImportedPhotoPayload[] = items.map((item) =>
               typeof item === "string" ? { originalDataUrl: item } : item,
@@ -1558,11 +1572,13 @@ export default function App() {
           hasPro={hasPro}
           onUseTemplate={(options) => void handleUseTemplate(options)}
           onShootWithFrame={(preset) => {
+            const seq = ++framePresetSeqRef.current;
             void import("@/lib/framePresets").then(({ getCameraFramePreset }) => {
+              if (seq !== framePresetSeqRef.current) return;
               const count = getCameraFramePreset(preset)?.count ?? 0;
               setFrameSession({ preset, slots: Array(count).fill(null) });
               handleSelectPrimaryTab("capture");
-            });
+            }).catch(() => undefined);
           }}
         />
       )}
@@ -1591,13 +1607,15 @@ export default function App() {
             onUpdateRecipe={handleUpdateActiveRecipe}
             onUpdateVideoMeta={handleUpdateActiveVideoMeta}
             onBack={() => setScreen(developFrom)}
-            onCompose={() =>
-              developFrom === "compose" && draft
-                ? setScreen("compose")
-                : activePhoto.mediaType === "video"
-                  ? handleOpenVideoInCompose(activePhoto)
-                  : handleCreatePieceFromPhotos("sprocket-135", [activePhoto])
-            }
+            onCompose={() => {
+              if (developFrom === "compose" && draft) {
+                setScreen("compose");
+              } else if (activePhoto.mediaType === "video") {
+                handleOpenVideoInCompose(activePhoto);
+              } else {
+                void handleCreatePieceFromPhotos("sprocket-135", [activePhoto]);
+              }
+            }}
             onPrevPhoto={photoIdx > 0 ? () => setActivePhotoId(state.photos[photoIdx - 1].id) : undefined}
             onNextPhoto={photoIdx >= 0 && photoIdx < state.photos.length - 1 ? () => setActivePhotoId(state.photos[photoIdx + 1].id) : undefined}
             onDeletePhoto={photoIdx >= 0 ? () => {
@@ -1770,7 +1788,7 @@ export default function App() {
       )}
 
       {contactSheetRollId !== null && (
-        <Suspense fallback={<div className="screen-dark-locked h-full" aria-busy="true" />}>
+        <Suspense fallback={null}>
           <ContactSheetModal
             open
             dark={effectiveIsDark}
@@ -1819,7 +1837,7 @@ export default function App() {
       )}
 
       {proOpen && (
-        <Suspense fallback={<div className="screen-dark-locked h-full" aria-busy="true" />}>
+        <Suspense fallback={null}>
           <ProSheet
             key={activeBillingKey}
             ownerId={ownerId}
@@ -1844,7 +1862,7 @@ export default function App() {
         </Suspense>
       )}
       {authModalOpen && (
-        <Suspense fallback={<div className="screen-dark-locked h-full" aria-busy="true" />}>
+        <Suspense fallback={null}>
           <AuthPage
             privacyUrl={privacyUrl}
             termsUrl={website + "/terms"}

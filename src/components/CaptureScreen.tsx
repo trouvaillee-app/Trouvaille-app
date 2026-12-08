@@ -575,7 +575,7 @@ export function CaptureScreen({
     let active = true;
     void import("@/lib/framePresets").then(({ getCameraFramePreset }) => {
       if (active) setLoadedFramePreset(getCameraFramePreset(framePreset));
-    });
+    }).catch(() => undefined);
     return () => { active = false; };
   }, [framePreset]);
   const selectedPreset = framePreset && loadedFramePreset?.id === framePreset ? loadedFramePreset : undefined;
