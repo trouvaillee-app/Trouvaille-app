@@ -481,6 +481,7 @@ export interface TrouvailleCameraPluginInterface {
   requestAppReview(): Promise<{ requested: boolean }>;
   getKeychainItem(options: { key: string }): Promise<{ value: string | null }>;
   setKeychainItem(options: { key: string; value: string }): Promise<{ saved: boolean }>;
+  requestCameraPermission(): Promise<{ status: "granted" | "denied" | "restricted" }>;
   addListener(
     eventName: "cameraInterrupted",
     listenerFunc: (info: { interrupted: boolean }) => void,
@@ -842,5 +843,15 @@ export async function writeQuotaKeychain(key: string, value: string): Promise<vo
     } catch {
       // Never throw; localStorage mirror already holds the ledger.
     }
+  }
+}
+
+export async function requestNativeCameraPermission(): Promise<"granted" | "denied" | "restricted"> {
+  if (!isNativeIosCameraSupported()) return "granted";
+  try {
+    const res = await TrouvailleCamera.requestCameraPermission();
+    return res?.status ?? "denied";
+  } catch {
+    return "denied";
   }
 }

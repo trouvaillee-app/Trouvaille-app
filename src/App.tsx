@@ -73,7 +73,13 @@ import {
   type MonetizationPolicy,
 } from "@/lib/supabase";
 import { AppleCredential } from "@/lib/appleCredential";
-import { ANONYMOUS_BILLING_OWNER, getProStatusInfo } from "@/lib/proBilling";
+import { ANONYMOUS_BILLING_OWNER, getProStatusInfo, isStoreConfigured } from "@/lib/proBilling";
+import {
+  getStarterConfigForCraft,
+  markOnboardingCompleted,
+  shouldShowOnboarding,
+  type OnboardingCraft,
+} from "@/lib/onboarding";
 import { FREE_PHOTO_MAX_EDGE, getRecipeProBlock, type ProPaywallContext } from "@/lib/proCatalog";
 import {
   applyFoundingEligibility,
@@ -106,6 +112,7 @@ import { ProfileScreen } from "./components/ProfileScreen";
 import { BottomTabBar, type PrimaryTab } from "./components/BottomTabBar";
 import { ContactSheetModal } from "./components/ContactSheetModal";
 import { AuthPage } from "./components/AuthPage";
+import { OnboardingFlow } from "./components/OnboardingFlow";
 import { TopNotificationPill } from "./components/TopNotificationPill";
 
 const FINISHING_WASH_STORAGE_KEY = "trouvaille_finishing_wash_v1";
@@ -180,6 +187,10 @@ export default function App() {
   );
   const [exportQuotaLedger, setExportQuotaLedger] = useState<ExportQuotaLedger>(() => createEmptyLedger());
   const [quotaLedgerLoaded, setQuotaLedgerLoaded] = useState(false);
+  const [proStatusSettled, setProStatusSettled] = useState(!isStoreConfigured);
+  const onboardingEvaluatedRef = useRef(false);
+  const [onboardingReady, setOnboardingReady] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
   const exportQuotaLedgerRef = useRef(exportQuotaLedger);
   exportQuotaLedgerRef.current = exportQuotaLedger;
 
@@ -221,6 +232,7 @@ export default function App() {
   const libraryReadyRef = useRef(false);
   const pendingDeepLinksRef = useRef<string[]>([]);
   const coldLaunchUrlRef = useRef<string | undefined>(undefined);
+  const hadColdDeepLinkRef = useRef(false);
   const handleIncomingUrlRef = useRef<(rawUrl: string) => void>(() => undefined);
 
   useEffect(() => {
@@ -350,6 +362,9 @@ export default function App() {
   useEffect(() => {
     const handleIncomingUrl = (rawUrl: string) => {
       if (!rawUrl || !rawUrl.startsWith("trouvaille://")) return;
+      onboardingEvaluatedRef.current = true;
+      setOnboardingOpen(false);
+      setOnboardingReady(true);
       try {
         const parsed = new URL(rawUrl);
         const host = parsed.hostname.toLowerCase();
@@ -415,6 +430,7 @@ export default function App() {
 
     const dispatchIncomingUrl = (rawUrl: string, source: "launch" | "event") => {
       if (!rawUrl || !rawUrl.startsWith("trouvaille://")) return;
+      hadColdDeepLinkRef.current = true;
       if (source === "launch") {
         if (coldLaunchUrlRef.current === rawUrl) return;
         coldLaunchUrlRef.current = rawUrl;
@@ -494,7 +510,9 @@ export default function App() {
           originalApplicationVersion: info.originalApplicationVersion,
         });
       }
-    }).catch(() => undefined);
+    }).catch(() => undefined).finally(() => {
+      if (live) setProStatusSettled(true);
+    });
     refresh();
     const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
     document.addEventListener("visibilitychange", onVisible);
@@ -516,6 +534,60 @@ export default function App() {
       void saveExportQuotaLedger(nextLedger);
     }
   }, [libraryReady, quotaLedgerLoaded, proStatus?.originalApplicationVersion, monetizationPolicy]);
+
+  useEffect(() => {
+    if (onboardingEvaluatedRef.current) return;
+    if (!libraryReady || !quotaLedgerLoaded) return;
+    if (hadColdDeepLinkRef.current || Boolean(coldLaunchUrlRef.current)) {
+      onboardingEvaluatedRef.current = true;
+      setOnboardingOpen(false);
+      setOnboardingReady(true);
+      return;
+    }
+    const hasExistingLocalRoll =
+      latestState.current.photos.length > 0 || latestState.current.posters.length > 0;
+    const effectiveFounding =
+      exportQuotaLedger.isFounding ||
+      applyFoundingEligibility(exportQuotaLedgerRef.current, {
+        originalAppVersion: proStatus?.originalApplicationVersion,
+        hasExistingLocalRoll,
+        policy: monetizationPolicy,
+      }).isFounding;
+    const shouldOpen = shouldShowOnboarding({
+      hasExistingLocalRoll,
+      isFounding: effectiveFounding,
+      hasPro,
+    });
+    if (!shouldOpen) {
+      onboardingEvaluatedRef.current = true;
+      setOnboardingOpen(false);
+      setOnboardingReady(true);
+      return;
+    }
+    if (isStoreConfigured && proStatus === undefined && !proStatusSettled) {
+      return;
+    }
+    onboardingEvaluatedRef.current = true;
+    setOnboardingOpen(true);
+    setOnboardingReady(true);
+  }, [
+    libraryReady,
+    quotaLedgerLoaded,
+    exportQuotaLedger.isFounding,
+    hasPro,
+    proStatus,
+    proStatusSettled,
+    monetizationPolicy,
+  ]);
+
+  const handleCompleteOnboarding = useCallback((choice: OnboardingCraft) => {
+    markOnboardingCompleted(choice);
+    const starter = getStarterConfigForCraft(choice);
+    void updateState((prev) => confirmSwitchRollStock(prev, starter.stock), true);
+    setPreviousTab(starter.initialTab);
+    setScreen(starter.initialTab);
+    setOnboardingOpen(false);
+  }, [updateState]);
 
   const getExportAccess = useCallback(
     (itemId: string): ExportAccessDecision =>
@@ -1262,17 +1334,17 @@ export default function App() {
     if (cb) cb(profile);
   };
 
-  const showPrimaryTabBar = screen === "roll" || screen === "templates" || screen === "profile";
+  const showPrimaryTabBar = !onboardingOpen && (screen === "roll" || screen === "templates" || screen === "profile");
 
   const tabBarVariant = effectiveIsDark ? "dark" : "light";
 
-  if (!libraryReady) {
+  if (!libraryReady || !onboardingReady) {
     return <main className="app-shell screen-dark-locked grid place-content-center" aria-busy="true"><h1 className="capture-wordmark">Trouvaille</h1></main>;
   }
 
   return (
     <div className="app-shell">
-      {screen === "capture" && (
+      {!onboardingOpen && screen === "capture" && (
         <CaptureScreen
           activeRoll={activeRoll}
           lastPhoto={state.photos[0]}
@@ -1656,6 +1728,24 @@ export default function App() {
         onOpenPhotoInDevelop={handleOpenPhotoInDevelop}
         onOpenSampleInDevelop={handleOpenStudioPhoto}
       />
+
+      {onboardingOpen && (
+        <OnboardingFlow
+          ownerId={ownerId}
+          privacyUrl={privacyUrl}
+          onComplete={handleCompleteOnboarding}
+          onProActivated={(ownerKey, info) => {
+            if (ownerKey === activeBillingKey) {
+              setProStatus((prev) => ({
+                ownerKey,
+                active: true,
+                originalApplicationVersion: prev?.originalApplicationVersion ?? null,
+              }));
+            }
+            trackFunnelEvent(info.kind, { productId: info.productId });
+          }}
+        />
+      )}
 
       {proOpen && (
         <ProSheet

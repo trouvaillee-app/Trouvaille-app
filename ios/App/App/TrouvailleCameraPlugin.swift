@@ -1697,6 +1697,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "requestAppReview", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "getKeychainItem", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setKeychainItem", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "requestCameraPermission", returnType: CAPPluginReturnPromise),
   ]
 
   // Concurrency queues
@@ -2573,6 +2574,23 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         SKStoreReviewController.requestReview(in: windowScene)
       }
       call.resolve(["requested": true])
+    }
+  }
+
+  @objc func requestCameraPermission(_ call: CAPPluginCall) {
+    switch AVCaptureDevice.authorizationStatus(for: .video) {
+    case .authorized:
+      call.resolve(["status": "granted"])
+    case .denied:
+      call.resolve(["status": "denied"])
+    case .restricted:
+      call.resolve(["status": "restricted"])
+    case .notDetermined:
+      AVCaptureDevice.requestAccess(for: .video) { granted in
+        call.resolve(["status": granted ? "granted" : "denied"])
+      }
+    @unknown default:
+      call.resolve(["status": "denied"])
     }
   }
 
