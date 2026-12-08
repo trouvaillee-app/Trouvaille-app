@@ -99,7 +99,7 @@ describe("Trouvaille Pro Growth-First Paywall", () => {
     expect(host.textContent).not.toContain("Sign in to see prices");
     expect(host.textContent).toContain("Today’s 3 Free Prints Used");
     expect(host.textContent).toContain("26 film emulsions");
-    expect(host.textContent).toContain("110+ editorial templates");
+    expect(host.textContent).toContain("85+ editorial templates");
     expect(host.textContent).toContain("$19.99");
     expect(host.textContent).toContain("$1.67/mo · Save 58%");
     expect(host.textContent).toContain("7 DAYS FREE");
@@ -134,7 +134,7 @@ describe("Trouvaille Pro Growth-First Paywall", () => {
       {
         context: { source: "compose-quota" as const, remaining: 0, limit: 2 },
         expectedTitle: "Free Editorial Prints Used",
-        expectedSub: "all 110+ editorial templates",
+        expectedSub: "all 85+ editorial templates",
       },
       {
         context: { source: "custom-lut-quota" as const, remaining: 0, limit: 1 },

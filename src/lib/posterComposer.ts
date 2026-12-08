@@ -38,6 +38,7 @@ import {
   parseCalendarRecapMonth,
 } from "./framePresets";
 import { extractPhotoPalette, extractPhotoSwatches, type PhotoPalette } from "./colorExtract";
+import { renderViralTemplate, type ViralTemplateHelpers } from "./posterComposerViral";
 
 function loadImage(src: string, cache?: Map<string, HTMLImageElement>): Promise<HTMLImageElement> {
   const cached = cache?.get(src);
@@ -1687,6 +1688,33 @@ async function drawPoetryStrip(
   drawCreditMark(ctx, W / 2, H - 76, creditsText, muted);
 }
 
+const VIRAL_TEMPLATE_HELPERS: ViralTemplateHelpers = {
+  canvasSize,
+  renderDevelopedTile,
+  drawSoftBackdrop,
+  paintPaperMicroTexture,
+  drawPaperFoldCreases,
+  drawInstantCardSurface,
+  drawInstantEmulsionWindow,
+  drawWashiTape,
+  drawRecessedPhoto,
+  drawVintagePostageStamp,
+  drawCompactBarcode,
+  drawCreditMark,
+  drawWrappedText,
+  drawTrackedText,
+  getFieldText,
+  getTitleFontCss,
+  getPaperColor,
+  getInstantCardColor,
+  isDarkPaper,
+  getCachedPhotoPalette,
+  getCachedPhotoSwatches,
+  sampleRegionLuminance,
+  getComposedSlotRects,
+  parseCalendarRecapMonth,
+};
+
 async function drawFramePreset(
   ctx: CanvasRenderingContext2D,
   preset: NonNullable<ReturnType<typeof getCameraFramePreset>>,
@@ -1728,6 +1756,10 @@ async function drawFramePreset(
     ctx.fillRect(0, 0, W, H);
   }
   paintPaperMicroTexture(ctx, W, H, darkPaper, pureBlack);
+
+  if (await renderViralTemplate(ctx, preset, options, creditsText, env, VIRAL_TEMPLATE_HELPERS)) {
+    return;
+  }
 
   if (preset.id === "sprocket-135") {
     // Authentic 35mm continuous film strip: translucent metallic acetate rebate, high-contrast KS-1870 sprockets,

@@ -48,7 +48,7 @@ function getHeroCopy(context?: ProPaywallContext | null): { title: string; subti
     case "compose-quota":
       return {
         title: hasRemaining ? "Unlimited Editorial Prints" : "Free Editorial Prints Used",
-        subtitle: "Unlock Trouvaille Pro for unlimited prints across all 110+ editorial templates.",
+        subtitle: "Unlock Trouvaille Pro for unlimited prints across all 85+ editorial templates.",
       };
     case "custom-lut-quota":
       return {
@@ -68,7 +68,7 @@ function getHeroCopy(context?: ProPaywallContext | null): { title: string; subti
     default:
       return {
         title: "",
-        subtitle: "12–48MP prints, 26 film emulsions & 110+ editorial templates.",
+        subtitle: "12–48MP prints, 26 film emulsions & 85+ editorial templates.",
       };
   }
 }
@@ -262,7 +262,7 @@ export function ProSheet({
           </li>
           <li>
             <Film size={14} aria-hidden="true" />
-            <span>Unlimited clean prints across 110+ editorial templates</span>
+            <span>Unlimited clean prints across 85+ editorial templates</span>
           </li>
         </ul>
 

@@ -14,7 +14,7 @@ function decodeBase64Bytes(b64: string): Uint8Array {
 }
 
 describe("Editorial Picks Gallery curation", () => {
-  it("exposes all 13 curated Editorial Picks in exact order via picks category", () => {
+  it("exposes all 17 curated Editorial Picks in exact order via picks category", () => {
     const picks = getEditorialPickPresets();
     expect(picks.map((p) => p.id)).toEqual([
       "sprocket-135",
@@ -30,8 +30,12 @@ describe("Editorial Picks Gallery curation", () => {
       "cinema-triptych",
       "grid-15",
       "calendar-recap",
+      "edition-grid",
+      "monthly-calendar",
+      "boarding-pass",
+      "story-chapter",
     ]);
-    expect(EDITORIAL_PICK_PRESET_IDS).toHaveLength(13);
+    expect(EDITORIAL_PICK_PRESET_IDS).toHaveLength(17);
     expect(getTemplatesForCategory("picks").map((p) => p.id)).toEqual(picks.map((p) => p.id));
   });
 });

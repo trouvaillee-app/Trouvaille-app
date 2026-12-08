@@ -18,7 +18,7 @@ export default defineConfig({
           groups: [
             {
               name: "chunk-compose",
-              test: /[\\/]src[\\/]lib[\\/](posterComposer|framePresets|composeVideoEngine)\.ts/,
+              test: /[\\/]src[\\/]lib[\\/](posterComposer|posterComposerViral|framePresets|composeVideoEngine)\.ts/,
             },
             {
               name: "chunk-print-tables",

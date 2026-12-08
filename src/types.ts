@@ -493,7 +493,23 @@ export type CameraFramePreset =
   | "circle-dump"
   | "archive-365"
   | "taped-polaroid"
-  | "vinyl-sleeve";
+  | "vinyl-sleeve"
+  | "atelier-spine"
+  | "bracket-study"
+  | "lookbook-inset"
+  | "studio-plate"
+  | "edition-grid"
+  | "atelier-broadsheet"
+  | "monthly-calendar"
+  | "year-in-film"
+  | "boarding-pass"
+  | "receipt-diary"
+  | "now-playing"
+  | "weekend-zine"
+  | "gallery-exif"
+  | "film-proof-split"
+  | "airmail-postcard"
+  | "story-chapter";
 
 export type TemplateCategory = "all" | "picks" | "film" | "cinema" | "editorial" | "strip" | "archive";
 

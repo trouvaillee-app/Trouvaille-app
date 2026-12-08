@@ -324,7 +324,7 @@ describe("Trouvaille Engine v3", () => {
     for (const id of heroFrames) {
       expect(CAMERA_FRAME_PRESETS.some((p) => p.id === id)).toBe(true);
     }
-    expect(CAMERA_FRAME_PRESETS).toHaveLength(70);
+    expect(CAMERA_FRAME_PRESETS).toHaveLength(86);
     for (const preset of CAMERA_FRAME_PRESETS) {
       expect(preset.slots).toHaveLength(preset.count);
       for (const slot of preset.slots) {

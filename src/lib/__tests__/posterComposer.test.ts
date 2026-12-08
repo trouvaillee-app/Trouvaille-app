@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CAMERA_FRAME_PRESETS,
+  EDITORIAL_PICK_PRESET_IDS,
   LEGACY_CAMERA_FRAME_PRESETS,
   PAPER_SWATCHES,
   getAllowedAspects,
@@ -14,11 +15,13 @@ import {
   getPresetPhotoBounds,
   isDarkPaper,
 } from "../framePresets";
+import { renderComposedPieceToCanvas } from "../posterComposer";
+import { createDefaultRecipe } from "../filmStocks";
 import { VIDEO_CADENCES, VIDEO_PRESETS, createVideoPresetRecipe } from "../videoPresets";
 
 describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text zones", () => {
-  it("exposes 70 unified frame presets across Film, Cinema, Editorial, Strip, and Archive", () => {
-    expect(CAMERA_FRAME_PRESETS).toHaveLength(70);
+  it("exposes 86 unified frame presets across Film, Cinema, Editorial, Strip, and Archive", () => {
+    expect(CAMERA_FRAME_PRESETS).toHaveLength(86);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "film").map((p) => p.id)).toEqual([
       "sprocket-135",
       "over-sprocket",
@@ -40,6 +43,8 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       "amber-120",
       "twin-instant",
       "taped-polaroid",
+      "gallery-exif",
+      "film-proof-split",
     ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "cinema").map((p) => p.id)).toEqual([
       "cinema",
@@ -52,6 +57,8 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       "cinema-reel",
       "cinema-triptych",
       "vinyl-sleeve",
+      "edition-grid",
+      "now-playing",
     ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "editorial").map((p) => p.id)).toEqual([
       "chroniques",
@@ -73,6 +80,13 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       "knockout-poster",
       "folded-litho",
       "horizon-triptych",
+      "atelier-spine",
+      "bracket-study",
+      "lookbook-inset",
+      "studio-plate",
+      "atelier-broadsheet",
+      "airmail-postcard",
+      "story-chapter",
     ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "strip").map((p) => p.id)).toEqual([
       "photobooth-4",
@@ -85,6 +99,9 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       "trip-overlay",
       "weekly-reel",
       "scrapbook-dump",
+      "boarding-pass",
+      "receipt-diary",
+      "weekend-zine",
     ]);
     expect(CAMERA_FRAME_PRESETS.filter((p) => p.category === "archive").map((p) => p.id)).toEqual([
       "monolith",
@@ -98,6 +115,8 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       "sonder-collage",
       "circle-dump",
       "archive-365",
+      "monthly-calendar",
+      "year-in-film",
     ]);
 
     // Zero hardcoded placeholder titles on preset metadata & zero banned third-party brands in starter copy
@@ -285,6 +304,156 @@ describe("framePresets v1.6 unified catalog, multi-format geometry & tap-on-text
       expect(spec!.count).toBe(expectedSlots);
       expect(getComposedSlotRects(id, spec!.aspect)).toHaveLength(expectedSlots);
       expect(getComposedTextZones(id, spec!.aspect)).toHaveLength(expectedZones);
+    }
+  });
+
+  it("registers all 16 tactile viral templates and renders every one cleanly via renderComposedPieceToCanvas", async () => {
+    const viralSpecs = [
+      ["atelier-spine", "4:5", 1, "editorial", "ivory"],
+      ["bracket-study", "4:5", 2, "editorial", "ivory"],
+      ["lookbook-inset", "9:16", 2, "editorial", "ivory"],
+      ["studio-plate", "1:1", 1, "editorial", "ivory"],
+      ["edition-grid", "4:5", 1, "cinema", "black"],
+      ["atelier-broadsheet", "4:5", 1, "editorial", "ivory"],
+      ["monthly-calendar", "4:5", 7, "archive", "ivory"],
+      ["year-in-film", "4:5", 12, "archive", "ivory"],
+      ["boarding-pass", "9:16", 2, "strip", "ivory"],
+      ["receipt-diary", "9:16", 3, "strip", "ivory"],
+      ["now-playing", "9:16", 1, "cinema", "black"],
+      ["weekend-zine", "4:5", 5, "strip", "ivory"],
+      ["gallery-exif", "4:5", 1, "film", "white"],
+      ["film-proof-split", "4:5", 1, "film", "black"],
+      ["airmail-postcard", "4:5", 1, "editorial", "ivory"],
+      ["story-chapter", "9:16", 3, "editorial", "black"],
+    ] as const;
+
+    for (const pick of ["edition-grid", "monthly-calendar", "boarding-pass", "story-chapter"] as const) {
+      expect(EDITORIAL_PICK_PRESET_IDS).toContain(pick);
+    }
+    expect(getPresetPhotoBounds("film-proof-split")).toEqual({ min: 1, max: 2, defaultCount: 1 });
+    const splitTwoSlots = getComposedSlotRects("film-proof-split", "4:5", 2);
+    expect(splitTwoSlots).toHaveLength(2);
+    expect(splitTwoSlots[0].w).toBeCloseTo(splitTwoSlots[1].w, 4);
+    expect(splitTwoSlots[1].x).toBeCloseTo(splitTwoSlots[0].x + splitTwoSlots[0].w, 4);
+
+    // Minimal jsdom Canvas 2D mock to exercise full renderComposedPieceToCanvas -> renderViralTemplate execution
+    const makeMockCtx = (canvas: HTMLCanvasElement) => {
+      const grad = { addColorStop: vi.fn() };
+      return {
+        canvas,
+        save: vi.fn(),
+        restore: vi.fn(),
+        beginPath: vi.fn(),
+        closePath: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        quadraticCurveTo: vi.fn(),
+        arc: vi.fn(),
+        rect: vi.fn(),
+        roundRect: vi.fn(),
+        clip: vi.fn(),
+        fill: vi.fn(),
+        stroke: vi.fn(),
+        fillRect: vi.fn(),
+        strokeRect: vi.fn(),
+        clearRect: vi.fn(),
+        drawImage: vi.fn(),
+        fillText: vi.fn(),
+        translate: vi.fn(),
+        rotate: vi.fn(),
+        scale: vi.fn(),
+        setTransform: vi.fn(),
+        setLineDash: vi.fn(),
+        measureText: (txt: string) => ({ width: txt.length * 10 }),
+        createLinearGradient: () => grad,
+        createRadialGradient: () => grad,
+        createPattern: () => ({}),
+        getImageData: (_x: number, _y: number, w: number, h: number) => ({
+          data: new Uint8ClampedArray(Math.max(1, w * h) * 4).fill(128),
+        }),
+        putImageData: vi.fn(),
+        globalAlpha: 1,
+        globalCompositeOperation: "source-over",
+        filter: "none",
+        fillStyle: "#000000",
+        strokeStyle: "#000000",
+        lineWidth: 1,
+        lineCap: "butt",
+        lineJoin: "miter",
+        font: "",
+        textAlign: "left",
+        textBaseline: "alphabetic",
+        shadowColor: "transparent",
+        shadowBlur: 0,
+        shadowOffsetX: 0,
+        shadowOffsetY: 0,
+        imageSmoothingEnabled: true,
+        imageSmoothingQuality: "high",
+      } as unknown as CanvasRenderingContext2D;
+    };
+
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function mockGetContext(
+      this: HTMLCanvasElement,
+      type: string,
+    ) {
+      if (type === "2d") return makeMockCtx(this);
+      return null;
+    } as typeof origGetContext;
+
+    try {
+      const sourceCanvas = document.createElement("canvas");
+      sourceCanvas.width = 64;
+      sourceCanvas.height = 64;
+      const baseRecipe = createDefaultRecipe("aster-400", false);
+      const photo = {
+        id: "viral-test-photo",
+        originalDataUrl: "data:image/png;base64,AA==",
+        createdAt: "2026-10-12T10:00:00.000Z",
+        source: "import" as const,
+        recipe: { ...baseRecipe, depth: { aperture: 2.0 } },
+      };
+      const preRotatedSources = new Map<string, HTMLCanvasElement>([
+        [photo.id, sourceCanvas],
+      ]);
+
+      for (const [id, aspect, count, category, defaultTone] of viralSpecs) {
+        const spec = getCameraFramePreset(id);
+        expect(spec).toBeDefined();
+        expect(spec!.aspect).toBe(aspect);
+        expect(spec!.count).toBe(count);
+        expect(spec!.category).toBe(category);
+        expect(spec!.defaultTone).toBe(defaultTone);
+
+        const slots = getComposedSlotRects(id, aspect);
+        expect(slots).toHaveLength(count);
+        const defaults = getDefaultTextFields(id);
+        expect(
+          defaults.title.length + defaults.subtitle.length + Object.keys(defaults.textFields).length,
+        ).toBeGreaterThan(0);
+
+        const canvas = document.createElement("canvas");
+        const { width, height } = await renderComposedPieceToCanvas(
+          canvas,
+          {
+            layout: id,
+            aspect,
+            title: defaults.title,
+            subtitle: defaults.subtitle,
+            textFields: defaults.textFields,
+            showTitle: true,
+            titleFont: "instrument-italic",
+            paperTone: defaultTone,
+            showCredits: true,
+            photos: [photo],
+          },
+          { scale: 0.25, preRotatedSources },
+        );
+        expect(width).toBeGreaterThan(0);
+        expect(height).toBeGreaterThan(0);
+      }
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetContext;
     }
   });
 });

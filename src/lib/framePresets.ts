@@ -84,6 +84,10 @@ export const EDITORIAL_PICK_PRESET_IDS: readonly CameraFramePreset[] = [
   "cinema-triptych",
   "grid-15",
   "calendar-recap",
+  "edition-grid",
+  "monthly-calendar",
+  "boarding-pass",
+  "story-chapter",
 ];
 
 let editorialPickCache: readonly CameraFrameSpec[] | null = null;
@@ -1569,6 +1573,332 @@ export const CAMERA_FRAME_PRESETS: readonly CameraFrameSpec[] = [
       { x: 0.125, y: 0.436, w: 0.75, h: 0.439 },
     ],
   },
+  {
+    id: "atelier-spine",
+    name: "Atelier Spine",
+    title: "",
+    subtitle: "",
+    description: "Adaptive matte gallery surround framing a textured folio card with a tall plate, vertical masthead spine, and colophon.",
+    category: "editorial",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "9:16", "1:1"],
+    photoRatio: 0.68,
+    defaultTone: "ivory",
+    previewBg: "#3d1b14",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.155, y: 0.145, w: 0.495, h: 0.71 }],
+  },
+  {
+    id: "bracket-study",
+    name: "Bracket Study",
+    title: "",
+    subtitle: "",
+    description: "Heavy cotton art paper pairing an upper architectural plate with monumental parenthetical typography framing a detail study.",
+    category: "editorial",
+    count: 2,
+    minPhotos: 1,
+    maxPhotos: 2,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "9:16"],
+    photoRatio: 2.3,
+    defaultTone: "ivory",
+    previewBg: "#e6e5e0",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0, y: 0, w: 1, h: 0.285 },
+      { x: 0.31, y: 0.485, w: 0.38, h: 0.092 },
+    ],
+  },
+  {
+    id: "lookbook-inset",
+    name: "Lookbook Inset",
+    title: "",
+    subtitle: "",
+    description: "Full-bleed 9:16 editorial portrait anchored by a floating museum lookbook card with detail inset, hairline rule, and notes.",
+    category: "editorial",
+    count: 2,
+    minPhotos: 1,
+    maxPhotos: 2,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 0.92,
+    defaultTone: "ivory",
+    previewBg: "#1d1815",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0, y: 0, w: 1, h: 1 },
+      { x: 0.14, y: 0.245, w: 0.72, h: 0.3 },
+    ],
+  },
+  {
+    id: "studio-plate",
+    name: "Studio Plate",
+    title: "",
+    subtitle: "",
+    description: "Square exhibition plate floating on an adaptive matte mount with a beveled print, rotated studio mark, and vertical colophon.",
+    category: "editorial",
+    count: 1,
+    aspect: "1:1",
+    allowedAspects: ["1:1", "4:5", "3:4", "9:16"],
+    photoRatio: 0.72,
+    defaultTone: "ivory",
+    previewBg: "#422112",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.225, y: 0.185, w: 0.415, h: 0.63 }],
+  },
+  {
+    id: "edition-grid",
+    name: "Edition Grid",
+    title: "",
+    subtitle: "",
+    description: "Atmospheric full-bleed still veiled in tactile ribbed glass refraction and architectural hairlines framing a crisp specimen aperture.",
+    category: "cinema",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "9:16", "3:4", "1:1"],
+    photoRatio: 1.85,
+    defaultTone: "black",
+    previewBg: "#252922",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [{ x: 0.135, y: 0.455, w: 0.73, h: 0.285 }],
+  },
+  {
+    id: "atelier-broadsheet",
+    name: "Sunday Broadsheet",
+    title: "",
+    subtitle: "",
+    description: "Vintage folded newsprint cotton sheet framing an inset studio card with classic masthead, vertical plate, and two-column commentary.",
+    category: "editorial",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "9:16"],
+    photoRatio: 0.78,
+    defaultTone: "ivory",
+    previewBg: "#edeae2",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.235, y: 0.248, w: 0.53, h: 0.495 }],
+  },
+  {
+    id: "monthly-calendar",
+    name: "Calendar Grid",
+    title: "",
+    subtitle: "",
+    description: "Tactile cotton archival wall calendar with brass punch holes, serif month header, and seven dated photographic memory tiles.",
+    category: "archive",
+    count: 7,
+    minPhotos: 1,
+    maxPhotos: 7,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "9:16"],
+    photoRatio: 1,
+    defaultTone: "ivory",
+    previewBg: "#efeae0",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.21, y: 0.305, w: 0.115, h: 0.092 },
+      { x: 0.585, y: 0.305, w: 0.115, h: 0.092 },
+      { x: 0.085, y: 0.415, w: 0.115, h: 0.092 },
+      { x: 0.46, y: 0.415, w: 0.115, h: 0.092 },
+      { x: 0.71, y: 0.525, w: 0.115, h: 0.092 },
+      { x: 0.335, y: 0.635, w: 0.115, h: 0.092 },
+      { x: 0.835, y: 0.745, w: 0.115, h: 0.092 },
+    ],
+  },
+  {
+    id: "year-in-film",
+    name: "12 Months",
+    title: "",
+    subtitle: "",
+    description: "Cream archival index sheet arranging twelve recessed monthly plates (JAN–DEC) with monospace indices and archive barcode.",
+    category: "archive",
+    count: 12,
+    minPhotos: 1,
+    maxPhotos: 12,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "9:16"],
+    photoRatio: 1.15,
+    defaultTone: "ivory",
+    previewBg: "#efeae0",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: Array.from({ length: 12 }, (_, idx) => ({
+      x: 0.08 + (idx % 3) * 0.292,
+      y: 0.16 + Math.floor(idx / 3) * 0.184,
+      w: 0.256,
+      h: 0.145,
+    })),
+  },
+  {
+    id: "boarding-pass",
+    name: "Flight Stub",
+    title: "",
+    subtitle: "",
+    description: "Tactile cardstock boarding pass over an atmospheric backdrop with die-cut tear notches, route codes, detachable photo stub, and barcode.",
+    category: "strip",
+    count: 2,
+    minPhotos: 1,
+    maxPhotos: 2,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 1.55,
+    defaultTone: "ivory",
+    previewBg: "#1b1c1f",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.14, y: 0.27, w: 0.72, h: 0.245, radius: 0.008 },
+      { x: 0.14, y: 0.645, w: 0.35, h: 0.15, radius: 0.006 },
+    ],
+  },
+  {
+    id: "receipt-diary",
+    name: "Thermal Receipt",
+    title: "",
+    subtitle: "",
+    description: "Serrated-edge thermal darkroom receipt floating over a blurred backdrop with pocket fold creases, three photo strips, and barcode.",
+    category: "strip",
+    count: 3,
+    minPhotos: 1,
+    maxPhotos: 3,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 1.68,
+    defaultTone: "ivory",
+    previewBg: "#1a1917",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.19, y: 0.245, w: 0.62, h: 0.155 },
+      { x: 0.19, y: 0.435, w: 0.62, h: 0.155 },
+      { x: 0.19, y: 0.625, w: 0.62, h: 0.155 },
+    ],
+  },
+  {
+    id: "now-playing",
+    name: "Soundtrack Frame",
+    title: "",
+    subtitle: "",
+    description: "Darkroom album listening card with atmospheric backdrop blur, square cover sleeve, playback scrubber, transport glyphs, and palette dots.",
+    category: "cinema",
+    count: 1,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 1,
+    defaultTone: "black",
+    previewBg: "#141316",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [{ x: 0.125, y: 0.175, w: 0.75, h: 0.422, radius: 0.016 }],
+  },
+  {
+    id: "weekend-zine",
+    name: "Sunday Dump",
+    title: "",
+    subtitle: "",
+    description: "Warm cotton scrapbook zine spread mixing taped instant prints, recessed zine cuts, italic serif title, and handwritten margin notes.",
+    category: "strip",
+    count: 5,
+    minPhotos: 1,
+    maxPhotos: 5,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "9:16"],
+    photoRatio: 1,
+    defaultTone: "ivory",
+    previewBg: "#efeae0",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [
+      { x: 0.08, y: 0.195, w: 0.42, h: 0.28 },
+      { x: 0.54, y: 0.185, w: 0.38, h: 0.245 },
+      { x: 0.08, y: 0.515, w: 0.32, h: 0.275 },
+      { x: 0.435, y: 0.47, w: 0.485, h: 0.255 },
+      { x: 0.44, y: 0.75, w: 0.46, h: 0.165 },
+    ],
+  },
+  {
+    id: "gallery-exif",
+    name: "Gallery EXIF",
+    title: "",
+    subtitle: "",
+    description: "Crisp museum gallery print with generous beveled mat margins and a clean camera, lens, aperture, and film stock colophon bar.",
+    category: "film",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "9:16", "1:1", "3:2"],
+    photoRatio: 0.92,
+    defaultTone: "white",
+    previewBg: "#ffffff",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.085, y: 0.082, w: 0.83, h: 0.725 }],
+  },
+  {
+    id: "film-proof-split",
+    name: "Raw vs Film",
+    title: "",
+    subtitle: "",
+    description: "Darkroom optical lab proof comparing ungraded raw light against your developed film grade with calibration ticks and 5-color swatch strip.",
+    category: "film",
+    count: 1,
+    minPhotos: 1,
+    maxPhotos: 2,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "9:16", "1:1"],
+    photoRatio: 0.96,
+    defaultTone: "black",
+    previewBg: "#0d0d0e",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.075, y: 0.135, w: 0.85, h: 0.675 }],
+  },
+  {
+    id: "airmail-postcard",
+    name: "Air Mail",
+    title: "",
+    subtitle: "",
+    description: "Vintage cotton par-avion postcard with diagonal red-and-blue airmail stripes, recessed scenic print, rubber postmark, and cursive note.",
+    category: "editorial",
+    count: 1,
+    aspect: "4:5",
+    allowedAspects: ["4:5", "3:4", "1:1", "3:2"],
+    photoRatio: 0.82,
+    defaultTone: "ivory",
+    previewBg: "#dcd4c6",
+    supportsPaper: true,
+    fixedAspect: false,
+    slots: [{ x: 0.115, y: 0.255, w: 0.395, h: 0.49 }],
+  },
+  {
+    id: "story-chapter",
+    name: "Chapter Card",
+    title: "",
+    subtitle: "",
+    description: "Atmospheric darkroom story card pairing editorial serif chapter typography with three staggered washi-taped instant prints and cursive notes.",
+    category: "editorial",
+    count: 3,
+    minPhotos: 1,
+    maxPhotos: 3,
+    aspect: "9:16",
+    allowedAspects: ["9:16", "4:5", "3:4"],
+    photoRatio: 1,
+    defaultTone: "black",
+    previewBg: "#151210",
+    supportsPaper: false,
+    fixedAspect: false,
+    slots: [
+      { x: 0.115, y: 0.265, w: 0.42, h: 0.24 },
+      { x: 0.475, y: 0.41, w: 0.42, h: 0.24 },
+      { x: 0.18, y: 0.615, w: 0.42, h: 0.24 },
+    ],
+  },
 ] as const;
 
 /**
@@ -2412,6 +2742,205 @@ export function getVinylSleeveCard(aspect: PosterAspect): TemplateSlotRect & { s
   };
 }
 
+export function getAtelierSpineRects(aspect: PosterAspect) {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(0.76, 0.78, 0.76, ratio);
+  const card: TemplateSlotRect = { x: (1 - w) / 2, y: (1 - h) / 2, w, h, radius: 0.004 };
+  const padX = card.w * 0.044;
+  const padY = card.h * 0.036;
+  const spineW = card.w * 0.27;
+  const photo: TemplateSlotRect = {
+    x: card.x + padX,
+    y: card.y + padY,
+    w: card.w - padX * 2 - spineW,
+    h: card.h - padY * 2,
+  };
+  const spine: TemplateSlotRect = {
+    x: photo.x + photo.w,
+    y: card.y,
+    w: card.x + card.w - (photo.x + photo.w),
+    h: card.h,
+  };
+  return { card, photo, spine };
+}
+
+export function getStudioPlateRects(aspect: PosterAspect) {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(0.68, 0.76, 0.78, ratio);
+  const card: TemplateSlotRect = { x: (1 - w) / 2, y: (1 - h) / 2, w, h, radius: 0.004 };
+  const padX = card.w * 0.046;
+  const padY = card.h * 0.038;
+  const spineW = card.w * 0.245;
+  const photo: TemplateSlotRect = {
+    x: card.x + padX,
+    y: card.y + padY,
+    w: card.w - padX * 2 - spineW,
+    h: card.h - padY * 2,
+  };
+  const spine: TemplateSlotRect = {
+    x: photo.x + photo.w,
+    y: card.y,
+    w: card.x + card.w - (photo.x + photo.w),
+    h: card.h,
+  };
+  return { card, photo, spine };
+}
+
+export function getLookbookInsetRects(aspect: PosterAspect) {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(ratio <= 0.62 ? 0.72 : 0.66, ratio <= 0.62 ? 0.56 : 0.64, 0.7, ratio);
+  const card: TemplateSlotRect = {
+    x: (1 - w) / 2,
+    y: Math.min(0.92 - h, Math.max(0.18, (1 - h) / 2 + 0.04)),
+    w,
+    h,
+    radius: 0.004,
+  };
+  const insetPhoto: TemplateSlotRect = {
+    x: card.x,
+    y: card.y,
+    w: card.w,
+    h: card.h * 0.54,
+  };
+  return { card, insetPhoto };
+}
+
+export function getAtelierBroadsheetRects(aspect: PosterAspect) {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(0.64, 0.74, 0.72, ratio);
+  const card: TemplateSlotRect = { x: (1 - w) / 2, y: (1 - h) / 2, w, h, radius: 0.003 };
+  const padX = card.w * 0.065;
+  const photo: TemplateSlotRect = {
+    x: card.x + padX,
+    y: card.y + card.h * 0.125,
+    w: card.w - padX * 2,
+    h: card.h * 0.695,
+  };
+  return { card, photo };
+}
+
+export const MONTHLY_CALENDAR_CURATED_DAYS: readonly number[] = [3, 7, 11, 15, 19, 24, 28];
+
+export function getMonthlyCalendarGrid(aspect: PosterAspect) {
+  const ratio = getPosterRatio(aspect);
+  const marginX = 0.075;
+  const gridW = 1 - marginX * 2;
+  const gapX = 0.012;
+  const cellW = (gridW - gapX * 6) / 7;
+  const maxGridH = ratio <= 0.62 ? 0.5 : 0.56;
+  const gapY = 0.014;
+  const cellH = Math.min((maxGridH - gapY * 5) / 6, cellW * ratio * 1.06);
+  const startY = ratio <= 0.62 ? 0.285 : 0.27;
+  return { marginX, gridW, startY, cellW, cellH, gapX, gapY };
+}
+
+export function getBoardingPassRects(aspect: PosterAspect) {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(ratio <= 0.62 ? 0.84 : 0.76, 0.86, 0.56, ratio);
+  const card: TemplateSlotRect = { x: (1 - w) / 2, y: (1 - h) / 2, w, h, radius: 0.022 };
+  const tearY = card.y + card.h * 0.665;
+  const padX = card.w * 0.075;
+  const heroPhoto: TemplateSlotRect = {
+    x: card.x + padX,
+    y: card.y + card.h * 0.295,
+    w: card.w - padX * 2,
+    h: card.h * 0.265,
+    radius: 0.008,
+  };
+  const stubPhoto: TemplateSlotRect = {
+    x: card.x + padX,
+    y: tearY + card.h * 0.042,
+    w: card.w * 0.42,
+    h: card.h * 0.17,
+    radius: 0.006,
+  };
+  return { card, tearY, padX, heroPhoto, stubPhoto };
+}
+
+export function getReceiptDiaryRects(aspect: PosterAspect) {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(ratio <= 0.62 ? 0.76 : 0.68, 0.88, 0.49, ratio);
+  const card: TemplateSlotRect = { x: (1 - w) / 2, y: (1 - h) / 2, w, h };
+  const padX = card.w * 0.085;
+  const slotW = card.w - padX * 2;
+  const slotH = card.h * 0.172;
+  const gapY = card.h * 0.044;
+  const startY = card.y + card.h * 0.19;
+  const photos: TemplateSlotRect[] = [0, 1, 2].map((i) => ({
+    x: card.x + padX,
+    y: startY + i * (slotH + gapY),
+    w: slotW,
+    h: slotH,
+  }));
+  return { card, padX, photos };
+}
+
+export function getNowPlayingRects(aspect: PosterAspect) {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(ratio <= 0.62 ? 0.76 : 0.64, ratio <= 0.62 ? 0.46 : 0.5, 1, ratio);
+  const cover: TemplateSlotRect = {
+    x: (1 - w) / 2,
+    y: ratio <= 0.62 ? 0.165 : 0.135,
+    w,
+    h,
+    radius: 0.016,
+  };
+  return { cover };
+}
+
+export function getAirmailPostcardRects(aspect: PosterAspect) {
+  const ratio = getPosterRatio(aspect);
+  const { w, h } = fitNormBox(0.88, 0.8, 1.44, ratio);
+  const card: TemplateSlotRect = { x: (1 - w) / 2, y: (1 - h) / 2, w, h, radius: 0.005 };
+  const stripeW = Math.max(0.016, card.w * 0.022);
+  const stripeH = stripeW * ratio;
+  const innerX = card.x + stripeW + card.w * 0.026;
+  const innerY = card.y + stripeH + card.h * 0.045;
+  const innerW = card.w - (stripeW + card.w * 0.026) * 2;
+  const innerH = card.h - (stripeH + card.h * 0.045) * 2;
+  const dividerX = card.x + card.w * 0.525;
+  const photo: TemplateSlotRect = {
+    x: innerX,
+    y: innerY,
+    w: dividerX - innerX - card.w * 0.028,
+    h: innerH,
+  };
+  return { card, stripeW, stripeH, innerX, innerY, innerW, innerH, dividerX, photo };
+}
+
+export function getStoryChapterCards(aspect: PosterAspect): {
+  card: TemplateSlotRect;
+  photo: TemplateSlotRect;
+  angle: number;
+  captionField: string;
+}[] {
+  const ratio = getPosterRatio(aspect);
+  const isTall = ratio <= 0.62;
+  const { w, h } = fitNormBox(isTall ? 0.48 : 0.36, isTall ? 0.3 : 0.275, 88 / 107, ratio);
+  const defs = [
+    { cx: 0.31, cy: isTall ? 0.365 : 0.37, angle: -0.073, captionField: "note1" }, // -4.2 deg
+    { cx: 0.69, cy: isTall ? 0.545 : 0.535, angle: 0.054, captionField: "note2" }, // +3.1 deg
+    { cx: 0.34, cy: isTall ? 0.74 : 0.705, angle: -0.031, captionField: "note3" }, // -1.8 deg
+  ];
+  const maxBot = isTall ? 0.895 : 0.855;
+  return defs.map((d) => {
+    const x = Math.max(0.04, Math.min(0.96 - w, d.cx - w / 2));
+    const y = Math.max(0.2, Math.min(maxBot - h, d.cy - h / 2));
+    return {
+      card: { x, y, w, h, radius: 0.005 },
+      photo: {
+        x: x + w * 0.064,
+        y: y + h * 0.054,
+        w: w * 0.872,
+        h: h * 0.718,
+        radius: 0.002,
+      },
+      angle: d.angle,
+      captionField: d.captionField,
+    };
+  });
+}
+
 export const CALENDAR_RECAP_CURATED_CELLS: readonly [number, number][] = [
   [0, 3],
   [1, 0],
@@ -3232,6 +3761,107 @@ export function getComposedSlotRects(
         { x: sleeve.x, y: sleeve.y + topH, w: sleeve.w, h: sleeve.h - topH },
       ];
     }
+    case "atelier-spine":
+      return [getAtelierSpineRects(aspect).photo];
+    case "bracket-study": {
+      const topH = ratio <= 0.62 ? 0.275 : 0.295;
+      const midW = ratio <= 0.62 ? 0.36 : 0.38;
+      const midH = Math.min(0.11, (midW * ratio) / 2.75);
+      return [
+        { x: 0, y: 0, w: 1, h: topH },
+        { x: (1 - midW) / 2, y: 0.51 - midH / 2, w: midW, h: midH },
+      ];
+    }
+    case "lookbook-inset": {
+      const { insetPhoto } = getLookbookInsetRects(aspect);
+      return [{ x: 0, y: 0, w: 1, h: 1 }, insetPhoto];
+    }
+    case "studio-plate":
+      return [getStudioPlateRects(aspect).photo];
+    case "edition-grid": {
+      const { w, h } = fitNormBox(0.74, ratio <= 0.62 ? 0.32 : 0.34, 1.85, ratio);
+      return [{ x: (1 - w) / 2, y: ratio <= 0.62 ? 0.44 : 0.45, w, h }];
+    }
+    case "atelier-broadsheet":
+      return [getAtelierBroadsheetRects(aspect).photo];
+    case "monthly-calendar": {
+      const { marginX, startY, cellW, cellH, gapX, gapY } = getMonthlyCalendarGrid(aspect);
+      const parsed = parseCalendarRecapMonth(title || "October 2026");
+      return MONTHLY_CALENDAR_CURATED_DAYS.map((day) => {
+        const clampedDay = Math.min(day, parsed.daysInMonth);
+        const offset = parsed.startCol + (clampedDay - 1);
+        const col = offset % 7;
+        const row = Math.min(5, Math.floor(offset / 7));
+        return {
+          x: marginX + col * (cellW + gapX),
+          y: startY + row * (cellH + gapY),
+          w: cellW,
+          h: cellH,
+          radius: 0.004,
+        };
+      });
+    }
+    case "year-in-film": {
+      const marginX = 0.075;
+      const gapX = 0.032;
+      const cellW = (1 - marginX * 2 - gapX * 2) / 3;
+      const startY = ratio <= 0.62 ? 0.165 : 0.155;
+      const availH = ratio <= 0.62 ? 0.69 : 0.715;
+      const rowStep = availH / 4;
+      const cellH = Math.min(rowStep * 0.78, (cellW * ratio) / 1.15);
+      return Array.from({ length: 12 }, (_, idx) => ({
+        x: marginX + (idx % 3) * (cellW + gapX),
+        y: startY + Math.floor(idx / 3) * rowStep,
+        w: cellW,
+        h: cellH,
+      }));
+    }
+    case "boarding-pass": {
+      const { heroPhoto, stubPhoto } = getBoardingPassRects(aspect);
+      return [heroPhoto, stubPhoto];
+    }
+    case "receipt-diary":
+      return getReceiptDiaryRects(aspect).photos;
+    case "now-playing":
+      return [getNowPlayingRects(aspect).cover];
+    case "weekend-zine": {
+      const isTall = ratio <= 0.62;
+      const yTop = isTall ? 0.19 : 0.175;
+      const scaleY = isTall ? 0.94 : 1;
+      const mapY = (y: number, h: number) => ({ y: yTop + (y - 0.175) * scaleY, h: h * scaleY });
+      return [
+        { x: 0.082, ...mapY(0.195, 0.275), w: 0.41 },
+        { x: 0.545, ...mapY(0.185, 0.24), w: 0.375 },
+        { x: 0.082, ...mapY(0.498, 0.255), w: 0.32 },
+        { x: 0.44, ...mapY(0.47, 0.25), w: 0.48 },
+        { x: 0.445, ...mapY(0.75, 0.165), w: 0.455 },
+      ];
+    }
+    case "gallery-exif": {
+      const marginX = ratio >= 1.2 ? 0.12 : 0.085;
+      const topY = ratio >= 1.2 ? 0.08 : 0.078;
+      const w = 1 - marginX * 2;
+      const h = ratio <= 0.62 ? 0.68 : ratio >= 1.2 ? 0.68 : 0.725;
+      return [{ x: marginX, y: topY, w, h }];
+    }
+    case "film-proof-split": {
+      const marginX = 0.075;
+      const topY = ratio <= 0.62 ? 0.14 : 0.135;
+      const w = 1 - marginX * 2;
+      const h = ratio <= 0.62 ? 0.63 : 0.66;
+      if ((photoCount ?? 1) >= 2) {
+        const halfW = w / 2;
+        return [
+          { x: marginX, y: topY, w: halfW, h },
+          { x: marginX + halfW, y: topY, w: halfW, h },
+        ];
+      }
+      return [{ x: marginX, y: topY, w, h }];
+    }
+    case "airmail-postcard":
+      return [getAirmailPostcardRects(aspect).photo];
+    case "story-chapter":
+      return getStoryChapterCards(aspect).map((c) => c.photo);
     case "poster":
       return [{ x: 0.035, y: 0.028, w: 0.93, h: 0.78 }];
     case "diptych":
@@ -5486,6 +6116,828 @@ export function getComposedTextZones(
         },
       ];
     }
+    case "atelier-spine": {
+      const { photo, spine } = getAtelierSpineRects(aspect);
+      return [
+        {
+          id: "subtitle",
+          label: "Series Label",
+          placeholder: "The Warm Clay Series",
+          defaultText: "The Warm Clay Series",
+          maxLength: 36,
+          x: photo.x + photo.w * 0.04,
+          y: photo.y + photo.h * 0.03,
+          w: photo.w * 0.86,
+          h: photo.h * 0.09,
+        },
+        {
+          id: "title",
+          label: "Vertical Masthead",
+          placeholder: "Atelier",
+          defaultText: "Atelier",
+          maxLength: 18,
+          x: spine.x + spine.w * 0.06,
+          y: spine.y + spine.h * 0.04,
+          w: spine.w * 0.88,
+          h: spine.h * 0.56,
+        },
+        {
+          id: "colophon",
+          label: "Spine Colophon",
+          placeholder: "EDITION NO. 04\n35MM ANALOG STUDY\nTROUVAILLE.APP",
+          defaultText: "EDITION NO. 04\n35MM ANALOG STUDY\nTROUVAILLE.APP\nKYOTO, JAPAN",
+          multiline: true,
+          maxLength: 110,
+          x: spine.x + spine.w * 0.06,
+          y: spine.y + spine.h * 0.64,
+          w: spine.w * 0.88,
+          h: spine.h * 0.32,
+        },
+      ];
+    }
+    case "bracket-study":
+      return [
+        {
+          id: "topLeft",
+          label: "Top Left Tag",
+          placeholder: "trouvaille.app",
+          defaultText: "trouvaille.app",
+          maxLength: 28,
+          x: 0.04,
+          y: 0.305,
+          w: 0.42,
+          h: 0.05,
+        },
+        {
+          id: "topRight",
+          label: "Top Right Series",
+          placeholder: "Autumn Collection",
+          defaultText: "Autumn Collection",
+          maxLength: 32,
+          x: 0.52,
+          y: 0.305,
+          w: 0.44,
+          h: 0.05,
+        },
+        {
+          id: "leftWord",
+          label: "Left Bracket Word",
+          placeholder: "Quiet",
+          defaultText: "Quiet",
+          maxLength: 14,
+          x: 0.04,
+          y: 0.455,
+          w: 0.27,
+          h: 0.11,
+        },
+        {
+          id: "rightWord",
+          label: "Right Bracket Word",
+          placeholder: "Tone",
+          defaultText: "Tone",
+          maxLength: 14,
+          x: 0.69,
+          y: 0.455,
+          w: 0.27,
+          h: 0.11,
+        },
+        {
+          id: "title",
+          label: "Center Statement",
+          placeholder: "THE LIGHT IS MEASURED AND ORDERLY...",
+          defaultText: "THE COLORS ARE\nHARMONIOUS\nAND ORDERLY,\nGIVING AN OVERALL\nSENSE OF STILLNESS.",
+          multiline: true,
+          maxLength: 140,
+          x: 0.14,
+          y: 0.61,
+          w: 0.72,
+          h: 0.2,
+        },
+        {
+          id: "subtitle",
+          label: "Footer Note",
+          placeholder: "STILL LIGHT IS THE QUIET LANGUAGE OF FILM.",
+          defaultText: "QUIET TONE IS THE IMPLICIT\nAND RESTRAINED LANGUAGE\nIN THE WORLD OF LIGHT.",
+          multiline: true,
+          maxLength: 110,
+          x: 0.04,
+          y: 0.87,
+          w: 0.92,
+          h: 0.095,
+        },
+      ];
+    case "lookbook-inset": {
+      const { card, insetPhoto } = getLookbookInsetRects(aspect);
+      const bodyTop = insetPhoto.y + insetPhoto.h;
+      const bodyH = card.y + card.h - bodyTop;
+      return [
+        {
+          id: "topLeft",
+          label: "Card Left Mark",
+          placeholder: "ATELIER[04]",
+          defaultText: "ATELIER[04]",
+          maxLength: 24,
+          x: card.x + card.w * 0.05,
+          y: bodyTop + bodyH * 0.04,
+          w: card.w * 0.44,
+          h: bodyH * 0.14,
+        },
+        {
+          id: "topRight",
+          label: "Card Right Tag",
+          placeholder: "DEEP INTO\nTHE QUIET FORM",
+          defaultText: "DEEP INTO\nTHE QUIET FORM",
+          multiline: true,
+          maxLength: 36,
+          x: card.x + card.w * 0.52,
+          y: bodyTop + bodyH * 0.04,
+          w: card.w * 0.43,
+          h: bodyH * 0.16,
+        },
+        {
+          id: "title",
+          label: "Lookbook Headline",
+          placeholder: "“AUTUMN STUDY”\nRAW LINEN\nARCHIVE FRAME",
+          defaultText: "“AUTUMN STUDY”\nRAW LINEN\nARCHIVE FRAME",
+          multiline: true,
+          maxLength: 64,
+          x: card.x + card.w * 0.05,
+          y: bodyTop + bodyH * 0.22,
+          w: card.w * 0.82,
+          h: bodyH * 0.42,
+        },
+        {
+          id: "body",
+          label: "Editorial Note",
+          placeholder: "Keep your frame unhurried across the whole week...",
+          defaultText: "Compose every frame with quiet patience across the week. Let simple daylight guide your eye and open room for new stories.",
+          multiline: true,
+          maxLength: 160,
+          x: card.x + card.w * 0.05,
+          y: bodyTop + bodyH * 0.72,
+          w: card.w * 0.9,
+          h: bodyH * 0.24,
+        },
+        {
+          id: "subtitle",
+          label: "Bottom Colophon",
+          placeholder: "trouvaille.app",
+          defaultText: "trouvaille.app",
+          maxLength: 36,
+          x: 0.2,
+          y: Math.min(0.92, card.y + card.h + 0.04),
+          w: 0.6,
+          h: 0.05,
+        },
+      ];
+    }
+    case "studio-plate": {
+      const { photo, spine } = getStudioPlateRects(aspect);
+      return [
+        {
+          id: "title",
+          label: "Studio Mark",
+          placeholder: "Studio",
+          defaultText: "Studio",
+          maxLength: 16,
+          x: spine.x + spine.w * 0.06,
+          y: spine.y + spine.h * 0.04,
+          w: spine.w * 0.88,
+          h: spine.h * 0.34,
+        },
+        {
+          id: "subtitle",
+          label: "Edition Subtitle",
+          placeholder: "Stillness",
+          defaultText: "Stillness",
+          maxLength: 22,
+          x: spine.x + spine.w * 0.06,
+          y: spine.y + spine.h * 0.39,
+          w: spine.w * 0.88,
+          h: spine.h * 0.2,
+        },
+        {
+          id: "body",
+          label: "Vertical Colophon",
+          placeholder: "Light is where the quiet lives...",
+          defaultText: "Light is where the quiet lives: keep every frame honest with warm analog grain.",
+          multiline: true,
+          maxLength: 120,
+          x: spine.x + spine.w * 0.06,
+          y: spine.y + spine.h * 0.6,
+          w: spine.w * 0.88,
+          h: spine.h * 0.36,
+        },
+        {
+          id: "handle",
+          label: "Corner Stamp",
+          placeholder: "Atelier.App",
+          defaultText: "Atelier.App",
+          maxLength: 28,
+          x: photo.x + photo.w * 0.04,
+          y: photo.y + photo.h * 0.89,
+          w: photo.w * 0.65,
+          h: photo.h * 0.08,
+        },
+      ];
+    }
+    case "edition-grid": {
+      const [slot] = getComposedSlotRects("edition-grid", aspect);
+      const footerY = Math.min(0.84, slot.y + slot.h + 0.028);
+      return [
+        {
+          id: "title",
+          label: "Masthead",
+          placeholder: "EDITION 09",
+          defaultText: "EDITION 09",
+          maxLength: 24,
+          x: 0.02,
+          y: 0.022,
+          w: 0.96,
+          h: 0.11,
+        },
+        {
+          id: "lead",
+          label: "Top Note",
+          placeholder: "CURATED FOR: ARTISTS / PHOTOGRAPHERS / MAKERS...",
+          defaultText: "CURATED FOR: ARTISTS / PHOTOGRAPHERS / MAKERS\nSEEKING QUIET ANALOG STUDIES OF LIGHT",
+          multiline: true,
+          maxLength: 110,
+          x: 0.025,
+          y: 0.145,
+          w: 0.84,
+          h: 0.08,
+        },
+        {
+          id: "midNote",
+          label: "Mid Grid Caption",
+          placeholder: "EACH EDITION FEATURES ONE QUIET ROLL...",
+          defaultText: "EACH EDITION FEATURES ONE QUIET ROLL\nDEVELOPED IN NATURAL DAYLIGHT\nSERIES OF 06–08 PLATES",
+          multiline: true,
+          maxLength: 120,
+          x: 0.14,
+          y: 0.28,
+          w: 0.56,
+          h: 0.095,
+        },
+        {
+          id: "subtitle",
+          label: "Aperture Label",
+          placeholder: "ARCHIVE SPECIMEN · OPEN SUBMISSION",
+          defaultText: "ARCHIVE SPECIMEN · NATURAL LIGHT STUDY",
+          maxLength: 52,
+          x: 0.24,
+          y: 0.395,
+          w: 0.66,
+          h: 0.045,
+        },
+        {
+          id: "footerNote",
+          label: "Lower Note",
+          placeholder: "**LIMITED PRINT RUN FOR AUTUMN EDITION",
+          defaultText: "**LIMITED PRINT RUN FOR\nTHE UPCOMING EDITION",
+          multiline: true,
+          maxLength: 72,
+          x: 0.5,
+          y: footerY,
+          w: 0.42,
+          h: Math.min(0.075, 0.96 - footerY),
+        },
+        {
+          id: "credit",
+          label: "Maker Signature",
+          placeholder: "ATELIER",
+          defaultText: "ATELIER",
+          maxLength: 22,
+          x: 0.64,
+          y: 0.9,
+          w: 0.32,
+          h: 0.07,
+        },
+      ];
+    }
+    case "atelier-broadsheet": {
+      const { card, photo } = getAtelierBroadsheetRects(aspect);
+      const footerY = photo.y + photo.h + card.h * 0.025;
+      const footerH = Math.max(0.06, card.y + card.h - footerY - card.h * 0.02);
+      return [
+        {
+          id: "kicker",
+          label: "Masthead Left",
+          placeholder: "SUNDAY,\nARCHIVE",
+          defaultText: "SUNDAY,\nARCHIVE",
+          multiline: true,
+          maxLength: 26,
+          x: photo.x,
+          y: card.y + card.h * 0.025,
+          w: photo.w * 0.32,
+          h: card.h * 0.09,
+        },
+        {
+          id: "title",
+          label: "Masthead Title",
+          placeholder: "NOTES FROM THE ATELIER",
+          defaultText: "NOTES FROM THE ATELIER",
+          maxLength: 36,
+          x: photo.x + photo.w * 0.32,
+          y: card.y + card.h * 0.025,
+          w: photo.w * 0.68,
+          h: card.h * 0.09,
+        },
+        {
+          id: "subtitle",
+          label: "Left Kicker",
+          placeholder: "THE ART OF QUIET ANALOG CRAFT IS BACK",
+          defaultText: "THE ART\nOF UNFORGETTABLE\nANALOG CRAFT\nIS BACK",
+          multiline: true,
+          maxLength: 72,
+          x: photo.x,
+          y: footerY,
+          w: photo.w * 0.42,
+          h: footerH,
+        },
+        {
+          id: "body",
+          label: "Editorial Column",
+          placeholder: "We are living through an era of rushed feeds...",
+          defaultText: "We are living through an era of rushed feeds and disposable snaps. Slow down, meter the light, and let a single frame hold its quiet weight.",
+          multiline: true,
+          maxLength: 190,
+          x: photo.x + photo.w * 0.44,
+          y: footerY,
+          w: photo.w * 0.56,
+          h: footerH,
+        },
+      ];
+    }
+    case "monthly-calendar":
+      return [
+        {
+          id: "title",
+          label: "Month & Year",
+          placeholder: "October 2026",
+          defaultText: "October 2026",
+          maxLength: 28,
+          x: 0.08,
+          y: 0.095,
+          w: 0.64,
+          h: 0.095,
+        },
+        {
+          id: "subtitle",
+          label: "Archive Note",
+          placeholder: "ROLL 09 · AUTUMN LIGHT",
+          defaultText: "ROLL 09 · AUTUMN LIGHT",
+          maxLength: 42,
+          x: 0.08,
+          y: 0.195,
+          w: 0.62,
+          h: 0.04,
+        },
+        {
+          id: "footer",
+          label: "Bottom Reflection",
+          placeholder: "Seven quiet days kept on silver halide.",
+          defaultText: "Seven quiet days kept on silver halide.",
+          maxLength: 68,
+          x: 0.08,
+          y: 0.895,
+          w: 0.84,
+          h: 0.048,
+        },
+      ];
+    case "year-in-film":
+      return [
+        {
+          id: "title",
+          label: "Sheet Masthead",
+          placeholder: "YEAR IN FILM · 2026",
+          defaultText: "YEAR IN FILM · 2026",
+          maxLength: 32,
+          x: 0.075,
+          y: 0.048,
+          w: 0.68,
+          h: 0.065,
+        },
+        {
+          id: "subtitle",
+          label: "Archive Code",
+          placeholder: "12 ROLLS · 35MM INDEX",
+          defaultText: "12 ROLLS · 35MM INDEX",
+          maxLength: 36,
+          x: 0.075,
+          y: 0.112,
+          w: 0.58,
+          h: 0.032,
+        },
+        {
+          id: "footer",
+          label: "Bottom Note",
+          placeholder: "TWELVE MONTHS OF QUIET LIGHT",
+          defaultText: "TWELVE MONTHS OF QUIET LIGHT",
+          maxLength: 48,
+          x: 0.075,
+          y: 0.905,
+          w: 0.56,
+          h: 0.045,
+        },
+      ];
+    case "boarding-pass": {
+      const { card, tearY } = getBoardingPassRects(aspect);
+      return [
+        {
+          id: "airline",
+          label: "Carrier Header",
+          placeholder: "ATELIER AIRWAYS · BOARDING PASS",
+          defaultText: "ATELIER AIRWAYS · BOARDING PASS",
+          maxLength: 40,
+          x: card.x + card.w * 0.06,
+          y: card.y + card.h * 0.035,
+          w: card.w * 0.88,
+          h: card.h * 0.045,
+        },
+        {
+          id: "origin",
+          label: "Departure Code",
+          placeholder: "TYO",
+          defaultText: "TYO",
+          maxLength: 6,
+          x: card.x + card.w * 0.06,
+          y: card.y + card.h * 0.095,
+          w: card.w * 0.34,
+          h: card.h * 0.1,
+        },
+        {
+          id: "destination",
+          label: "Arrival Code",
+          placeholder: "PAR",
+          defaultText: "PAR",
+          maxLength: 6,
+          x: card.x + card.w * 0.6,
+          y: card.y + card.h * 0.095,
+          w: card.w * 0.34,
+          h: card.h * 0.1,
+        },
+        {
+          id: "title",
+          label: "Journey Title",
+          placeholder: "TOKYO TO PARIS",
+          defaultText: "TOKYO TO PARIS",
+          maxLength: 34,
+          x: card.x + card.w * 0.06,
+          y: card.y + card.h * 0.215,
+          w: card.w * 0.88,
+          h: card.h * 0.055,
+        },
+        {
+          id: "subtitle",
+          label: "Flight Metadata",
+          placeholder: "GATE 14B · SEAT 07A · OCT 26",
+          defaultText: "GATE 14B · SEAT 07A · OCT 26",
+          maxLength: 44,
+          x: card.x + card.w * 0.06,
+          y: card.y + card.h * 0.58,
+          w: card.w * 0.88,
+          h: card.h * 0.055,
+        },
+        {
+          id: "note",
+          label: "Stub Note",
+          placeholder: "WINDOW SEAT\nROLL NO. 14",
+          defaultText: "WINDOW SEAT\nROLL NO. 14\n35MM CARRY-ON",
+          multiline: true,
+          maxLength: 64,
+          x: card.x + card.w * 0.54,
+          y: tearY + card.h * 0.045,
+          w: card.w * 0.4,
+          h: card.h * 0.16,
+        },
+      ];
+    }
+    case "receipt-diary": {
+      const { card } = getReceiptDiaryRects(aspect);
+      return [
+        {
+          id: "title",
+          label: "Shop Header",
+          placeholder: "TROUVAILLE DARKROOM",
+          defaultText: "TROUVAILLE DARKROOM",
+          maxLength: 32,
+          x: card.x + card.w * 0.06,
+          y: card.y + card.h * 0.04,
+          w: card.w * 0.88,
+          h: card.h * 0.065,
+        },
+        {
+          id: "subtitle",
+          label: "Order & Date",
+          placeholder: "ORDER #0264 · 14:32 · SUNDAY",
+          defaultText: "ORDER #0264 · 14:32 · SUNDAY",
+          maxLength: 42,
+          x: card.x + card.w * 0.06,
+          y: card.y + card.h * 0.105,
+          w: card.w * 0.88,
+          h: card.h * 0.05,
+        },
+        {
+          id: "items",
+          label: "3 Frame Captions (| separated)",
+          placeholder: "01 MORNING ESPRESSO | 02 RAINY STREET | 03 LAST LIGHT",
+          defaultText: "01 MORNING ESPRESSO | 02 RAINY STREET | 03 LAST LIGHT",
+          maxLength: 96,
+          x: card.x + card.w * 0.06,
+          y: card.y + card.h * 0.78,
+          w: card.w * 0.88,
+          h: card.h * 0.065,
+        },
+        {
+          id: "footer",
+          label: "Thank You Line",
+          placeholder: "THANK YOU FOR SLOWING DOWN",
+          defaultText: "THANK YOU FOR SLOWING DOWN",
+          maxLength: 42,
+          x: card.x + card.w * 0.06,
+          y: card.y + card.h * 0.85,
+          w: card.w * 0.88,
+          h: card.h * 0.05,
+        },
+      ];
+    }
+    case "now-playing": {
+      const { cover } = getNowPlayingRects(aspect);
+      const afterCover = cover.y + cover.h;
+      return [
+        {
+          id: "kicker",
+          label: "Header Label",
+          placeholder: "NOW PLAYING · SIDE A",
+          defaultText: "NOW PLAYING · SIDE A",
+          maxLength: 32,
+          x: 0.16,
+          y: Math.max(0.04, cover.y - 0.08),
+          w: 0.68,
+          h: 0.045,
+        },
+        {
+          id: "title",
+          label: "Track Title",
+          placeholder: "Late Afternoon Rain",
+          defaultText: "Late Afternoon Rain",
+          maxLength: 36,
+          x: 0.1,
+          y: afterCover + 0.035,
+          w: 0.8,
+          h: 0.068,
+        },
+        {
+          id: "subtitle",
+          label: "Artist / Album",
+          placeholder: "ATELIER SESSIONS · VOL. IV",
+          defaultText: "ATELIER SESSIONS · VOL. IV",
+          maxLength: 42,
+          x: 0.1,
+          y: afterCover + 0.105,
+          w: 0.8,
+          h: 0.042,
+        },
+        {
+          id: "timecode",
+          label: "Elapsed / Total (| separated)",
+          placeholder: "01:42 | 03:58",
+          defaultText: "01:42 | 03:58",
+          maxLength: 20,
+          x: 0.1,
+          y: Math.min(0.84, afterCover + 0.185),
+          w: 0.8,
+          h: 0.04,
+        },
+      ];
+    }
+    case "weekend-zine":
+      return [
+        {
+          id: "title",
+          label: "Zine Title",
+          placeholder: "Sunday Dump",
+          defaultText: "Sunday Dump",
+          maxLength: 28,
+          x: 0.08,
+          y: 0.045,
+          w: 0.6,
+          h: 0.085,
+        },
+        {
+          id: "subtitle",
+          label: "Issue & Date",
+          placeholder: "ISSUE 07 · OCT WEEKEND",
+          defaultText: "ISSUE 07 · OCT WEEKEND",
+          maxLength: 36,
+          x: 0.08,
+          y: 0.128,
+          w: 0.54,
+          h: 0.038,
+        },
+        {
+          id: "marginNote",
+          label: "Handwritten Note",
+          placeholder: "slow coffee, soft clouds, warm film",
+          defaultText: "slow coffee, soft clouds,\nwarm film all weekend",
+          multiline: true,
+          maxLength: 72,
+          x: 0.08,
+          y: 0.845,
+          w: 0.34,
+          h: 0.095,
+        },
+      ];
+    case "gallery-exif": {
+      const [slot] = getComposedSlotRects("gallery-exif", aspect);
+      const barY = Math.min(0.84, slot.y + slot.h + 0.032);
+      const subY = Math.min(0.935, barY + 0.052);
+      return [
+        {
+          id: "title",
+          label: "Camera / Title",
+          placeholder: "ATELIER M · 35MM",
+          defaultText: "ATELIER M · 35MM",
+          maxLength: 34,
+          x: slot.x,
+          y: barY,
+          w: slot.w * 0.48,
+          h: 0.052,
+        },
+        {
+          id: "subtitle",
+          label: "Location / Date",
+          placeholder: "KYOTO · AUTUMN 2026",
+          defaultText: "KYOTO · AUTUMN 2026",
+          maxLength: 36,
+          x: slot.x,
+          y: subY,
+          w: slot.w * 0.48,
+          h: Math.min(0.044, 0.99 - subY),
+        },
+        {
+          id: "meta",
+          label: "Lens & Exposure",
+          placeholder: "50MM · F/2.0 · 1/250S",
+          defaultText: "50MM · F/2.0 · 1/250S",
+          maxLength: 42,
+          x: slot.x + slot.w * 0.52,
+          y: barY,
+          w: slot.w * 0.48,
+          h: Math.min(0.09, 0.99 - barY),
+        },
+      ];
+    }
+    case "film-proof-split":
+      return [
+        {
+          id: "title",
+          label: "Lab Header",
+          placeholder: "OPTICAL LAB PROOF",
+          defaultText: "OPTICAL LAB PROOF",
+          maxLength: 34,
+          x: 0.075,
+          y: 0.045,
+          w: 0.58,
+          h: 0.06,
+        },
+        {
+          id: "subtitle",
+          label: "Comparison Note",
+          placeholder: "RAW LIGHT  /  DEVELOPED GRADE",
+          defaultText: "RAW LIGHT  /  DEVELOPED GRADE",
+          maxLength: 44,
+          x: 0.075,
+          y: 0.825,
+          w: 0.85,
+          h: 0.045,
+        },
+      ];
+    case "airmail-postcard": {
+      const { card, dividerX, innerY, innerH } = getAirmailPostcardRects(aspect);
+      const rightX = dividerX + card.w * 0.03;
+      const rightW = card.x + card.w - rightX - card.w * 0.055;
+      return [
+        {
+          id: "stamp",
+          label: "Airmail Header",
+          placeholder: "PAR AVION · AIR MAIL",
+          defaultText: "PAR AVION · AIR MAIL",
+          maxLength: 28,
+          x: rightX,
+          y: innerY,
+          w: rightW * 0.64,
+          h: innerH * 0.14,
+        },
+        {
+          id: "title",
+          label: "Postcard Greeting",
+          placeholder: "Wish you were here in this light.",
+          defaultText: "Wish you were here in this golden afternoon light — keeping every quiet corner on 35mm.",
+          multiline: true,
+          maxLength: 140,
+          x: rightX,
+          y: innerY + innerH * 0.36,
+          w: rightW,
+          h: innerH * 0.36,
+        },
+        {
+          id: "subtitle",
+          label: "Signature & City",
+          placeholder: "WITH LOVE FROM KYOTO",
+          defaultText: "WITH LOVE FROM KYOTO",
+          maxLength: 36,
+          x: rightX,
+          y: innerY + innerH * 0.76,
+          w: rightW,
+          h: innerH * 0.16,
+        },
+      ];
+    }
+    case "story-chapter": {
+      const cards = getStoryChapterCards(aspect);
+      return [
+        {
+          id: "kicker",
+          label: "Chapter Eyebrow",
+          placeholder: "CHAPTER 09  ·  2026",
+          defaultText: "CHAPTER 09  ·  2026",
+          maxLength: 32,
+          x: 0.14,
+          y: 0.048,
+          w: 0.72,
+          h: 0.038,
+        },
+        {
+          id: "title",
+          label: "Chapter Title",
+          placeholder: "Autumn in Kyoto",
+          defaultText: "Autumn in Kyoto",
+          maxLength: 34,
+          x: 0.08,
+          y: 0.09,
+          w: 0.84,
+          h: 0.072,
+        },
+        {
+          id: "subtitle",
+          label: "Location & Date",
+          placeholder: "HIGASHIYAMA · LATE OCTOBER",
+          defaultText: "HIGASHIYAMA · LATE OCTOBER",
+          maxLength: 44,
+          x: 0.14,
+          y: 0.17,
+          w: 0.72,
+          h: 0.036,
+        },
+        {
+          id: "note1",
+          label: "Print 1 Caption",
+          placeholder: "morning mist",
+          defaultText: "morning mist",
+          maxLength: 28,
+          x: cards[0].card.x + cards[0].card.w * 0.06,
+          y: cards[0].card.y + cards[0].card.h * 0.79,
+          w: cards[0].card.w * 0.88,
+          h: cards[0].card.h * 0.17,
+        },
+        {
+          id: "note2",
+          label: "Print 2 Caption",
+          placeholder: "warm cedar light",
+          defaultText: "warm cedar light",
+          maxLength: 28,
+          x: cards[1].card.x + cards[1].card.w * 0.06,
+          y: cards[1].card.y + cards[1].card.h * 0.79,
+          w: cards[1].card.w * 0.88,
+          h: cards[1].card.h * 0.17,
+        },
+        {
+          id: "note3",
+          label: "Print 3 Caption",
+          placeholder: "last train home",
+          defaultText: "last train home",
+          maxLength: 28,
+          x: cards[2].card.x + cards[2].card.w * 0.06,
+          y: cards[2].card.y + cards[2].card.h * 0.79,
+          w: cards[2].card.w * 0.88,
+          h: cards[2].card.h * 0.17,
+        },
+        {
+          id: "footer",
+          label: "Closing Note",
+          placeholder: "Three frames from a quiet autumn afternoon.",
+          defaultText: "Three frames from a quiet autumn afternoon.",
+          maxLength: 64,
+          x: 0.12,
+          y: 0.905,
+          w: 0.76,
+          h: 0.04,
+        },
+      ];
+    }
     default:
       return [{
         id: "title",
@@ -5714,6 +7166,49 @@ const presetSamples: Partial<Record<CameraFramePreset, readonly (typeof STUDIO_R
   ],
   "taped-polaroid": [STUDIO_ROLL_PHOTOS[8], STUDIO_ROLL_PHOTOS[6]],
   "vinyl-sleeve": [STUDIO_ROLL_PHOTOS[8], STUDIO_ROLL_PHOTOS[9]],
+  "atelier-spine": [STUDIO_ROLL_PHOTOS[1]],
+  "bracket-study": [STUDIO_ROLL_PHOTOS[3], STUDIO_ROLL_PHOTOS[5]],
+  "lookbook-inset": [STUDIO_ROLL_PHOTOS[8], STUDIO_ROLL_PHOTOS[6]],
+  "studio-plate": [STUDIO_ROLL_PHOTOS[6]],
+  "edition-grid": [STUDIO_ROLL_PHOTOS[9]],
+  "atelier-broadsheet": [STUDIO_ROLL_PHOTOS[5]],
+  "monthly-calendar": [
+    STUDIO_ROLL_PHOTOS[0],
+    STUDIO_ROLL_PHOTOS[2],
+    STUDIO_ROLL_PHOTOS[6],
+    STUDIO_ROLL_PHOTOS[8],
+    STUDIO_ROLL_PHOTOS[9],
+    STUDIO_ROLL_PHOTOS[10],
+    STUDIO_ROLL_PHOTOS[11],
+  ],
+  "year-in-film": [
+    STUDIO_ROLL_PHOTOS[0],
+    STUDIO_ROLL_PHOTOS[1],
+    STUDIO_ROLL_PHOTOS[2],
+    STUDIO_ROLL_PHOTOS[3],
+    STUDIO_ROLL_PHOTOS[4],
+    STUDIO_ROLL_PHOTOS[5],
+    STUDIO_ROLL_PHOTOS[6],
+    STUDIO_ROLL_PHOTOS[7],
+    STUDIO_ROLL_PHOTOS[8],
+    STUDIO_ROLL_PHOTOS[9],
+    STUDIO_ROLL_PHOTOS[10],
+    STUDIO_ROLL_PHOTOS[11],
+  ],
+  "boarding-pass": [STUDIO_ROLL_PHOTOS[10], STUDIO_ROLL_PHOTOS[11]],
+  "receipt-diary": [STUDIO_ROLL_PHOTOS[5], STUDIO_ROLL_PHOTOS[7], STUDIO_ROLL_PHOTOS[1]],
+  "now-playing": [STUDIO_ROLL_PHOTOS[4]],
+  "weekend-zine": [
+    STUDIO_ROLL_PHOTOS[6],
+    STUDIO_ROLL_PHOTOS[11],
+    STUDIO_ROLL_PHOTOS[7],
+    STUDIO_ROLL_PHOTOS[0],
+    STUDIO_ROLL_PHOTOS[8],
+  ],
+  "gallery-exif": [STUDIO_ROLL_PHOTOS[11]],
+  "film-proof-split": [STUDIO_ROLL_PHOTOS[2]],
+  "airmail-postcard": [STUDIO_ROLL_PHOTOS[0]],
+  "story-chapter": [STUDIO_ROLL_PHOTOS[1], STUDIO_ROLL_PHOTOS[5], STUDIO_ROLL_PHOTOS[10]],
 };
 const samplePath = (file: string) => `/studio-roll/${file}.jpg`;
 
