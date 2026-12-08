@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Aperture, ArrowLeftRight, ArrowUpRight, CalendarDays, ChevronDown, ImagePlus, Images, LayoutTemplate, Mic, MicOff, Pause, Play, Plus, RotateCcw, Scan, SlidersHorizontal, Star, SwitchCamera, Trash2, Upload, X, Zap, ZapOff } from "lucide-react";
 import { Capacitor } from "@capacitor/core";
-import type { AutoTone, CameraFramePreset, CameraPreservedSettings, CaptureAspect, CaptureProfileMode, DateStampSettings, DualCameraLayout, DualPipPosition, ExportFormat, FilmMoodId, FilmRollSession, FilmStockId, FilmStockSpec, FilmToneId, FinderStyle, FinishingWashRef, FlashMode, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, TonePadValues, VideoMediaMeta, WhiteBalancePreset } from "@/types";
+import type { AutoTone, CameraFramePreset, CameraPreservedSettings, CaptureAspect, CaptureProfileMode, DateStampSettings, DualCameraLayout, DualPipPosition, ExportFormat, FilmMoodId, FilmRollSession, FilmStockId, FilmStockSpec, FilmToneId, FinderStyle, FinishingWashRef, FlashMode, PosterAspect, RecipeValues, RollPhotoItem, SavedLookPreset, TemplateCategory, TonePadValues, VideoMediaMeta, WhiteBalancePreset } from "@/types";
 import { analyzeAutoTone, getSmartLightScale } from "@/lib/autoTone";
 import { enableContinuousAutofocus, getFocusModes, type FocusMode } from "@/lib/cameraAutofocus";
 import { recipeForBakedNativeClip, recordCameraClip } from "@/lib/cameraRecording";
@@ -25,20 +25,42 @@ import { playDialTick, playFilmAdvance, playShutterSound } from "@/lib/soundEffe
 import { useTranslation } from "@/lib/i18n";
 import { CAMERA_SAMPLE_IMAGE } from "@/lib/samplePhotos";
 import { clampDualPipPosition, getDefaultDualPipPosition, getDualPipNormalizedBox } from "@/lib/dualCamGeometry";
-import { getCameraFramePreset, getPosterRatio, TEMPLATE_CATEGORIES, type TemplateSlotRect } from "@/lib/framePresets";
-import { CameraFrameCards } from "./CameraFrameCards";
+import type { CameraFrameSpec, TemplateSlotRect } from "@/lib/framePresets";
 import { CaptureHistogram, CaptureZebraOverlay } from "./CaptureHistogram";
-import { CameraSettingsDeck, WB_PRESETS, type FrameGuide, type SettingsMode } from "./CameraSettingsDeck";
+import type { FrameGuide, SettingsMode } from "./CameraSettingsDeck";
 import { CaptureHorizon } from "./CaptureHorizon";
-import { DateStampSheet } from "./DateStampControls";
 import { FilmCanvas } from "./FilmCanvas";
 import { OpticPresetPicker } from "./OpticPresetPicker";
 import { GlassSheet } from "./GlassSheet";
 import { TonePadPopover } from "./TonePadPopover";
 import { TopNotificationPill } from "./TopNotificationPill";
 import { ViewfinderLight } from "./ViewfinderLight";
-import { LiveTemplateOverlay } from "./LiveTemplateOverlay";
 import "./CaptureScreen.reform.css";
+
+const CameraFrameCards = lazy(() => import("./CameraFrameCards").then((m) => ({ default: m.CameraFrameCards })));
+const LiveTemplateOverlay = lazy(() => import("./LiveTemplateOverlay").then((m) => ({ default: m.LiveTemplateOverlay })));
+const CameraSettingsDeck = lazy(() => import("./CameraSettingsDeck").then((m) => ({ default: m.CameraSettingsDeck })));
+const DateStampSheet = lazy(() => import("./DateStampControls").then((m) => ({ default: m.DateStampSheet })));
+
+const WB_PRESET_TUNING: Record<WhiteBalancePreset, { temp?: number; tint?: number }> = {
+  auto: {},
+  tungsten: { temp: 28, tint: 52 },
+  fluorescent: { temp: 38, tint: 58 },
+  daylight: { temp: 50, tint: 50 },
+  cloudy: { temp: 64, tint: 51 },
+  shade: { temp: 76, tint: 53 },
+};
+
+function getPosterRatio(aspect: PosterAspect): number {
+  switch (aspect) {
+    case "1:1": return 1;
+    case "3:4": return 3 / 4;
+    case "3:2": return 1.5;
+    case "2.39:1": return 2.39;
+    case "9:16": return 9 / 16;
+    default: return 4 / 5;
+  }
+}
 
 interface CaptureScreenProps {
   activeRoll: FilmRollSession;
@@ -153,7 +175,15 @@ type CameraStatus = "studio" | "starting" | "live" | "denied" | "unavailable";
 type CapturePanel = "film" | "frame" | "settings";
 const presetCategories = [{ id: "film", label: "Film" }, { id: "cinema", label: "Cinema" }, { id: "bw", label: "B&W" }, { id: "leak", label: "Leaks" }, { id: "flare", label: "Flare" }, { id: "lens", label: "Lens" }, { id: "saved", label: "Saved" }] as const;
 const defaultDateStamp: DateStampSettings = { dateStamp: true };
-const frameCategories = TEMPLATE_CATEGORIES;
+const frameCategories: readonly { id: TemplateCategory; label: string }[] = [
+  { id: "picks", label: "Editorial Picks" },
+  { id: "all", label: "All" },
+  { id: "film", label: "Film" },
+  { id: "cinema", label: "Cinema" },
+  { id: "editorial", label: "Editorial" },
+  { id: "strip", label: "Strip" },
+  { id: "archive", label: "Archive" },
+];
 const frameRatios: Record<Exclude<CaptureAspect, "full">, number> = VIDEO_ASPECT_RATIOS;
 const PHOTO_ASPECTS: readonly CaptureAspect[] = PHOTO_ASPECT_CHOICES;
 type FrameRatio = CaptureAspect;
@@ -536,7 +566,19 @@ export function CaptureScreen({
   };
   const full = activeRoll.frameIds.length >= activeRoll.frameLimit;
   const rollLocked = Boolean(puristRollMode) && full;
-  const selectedPreset = framePreset && getCameraFramePreset(framePreset);
+  const [loadedFramePreset, setLoadedFramePreset] = useState<CameraFrameSpec | undefined>(undefined);
+  useEffect(() => {
+    if (!framePreset) {
+      setLoadedFramePreset(undefined);
+      return;
+    }
+    let active = true;
+    void import("@/lib/framePresets").then(({ getCameraFramePreset }) => {
+      if (active) setLoadedFramePreset(getCameraFramePreset(framePreset));
+    });
+    return () => { active = false; };
+  }, [framePreset]);
+  const selectedPreset = framePreset && loadedFramePreset?.id === framePreset ? loadedFramePreset : undefined;
   const preset = videoMode || dualMode ? undefined : selectedPreset;
   const firstEmptySlot = capturedSlotPhotos.findIndex((item) => !item);
   const activeSlotIndex = selectedPreset
@@ -1917,7 +1959,7 @@ export function CaptureScreen({
 
   const selectWbPreset = (presetId: WhiteBalancePreset) => {
     setWbPreset(presetId);
-    const spec = WB_PRESETS.find((p) => p.id === presetId);
+    const spec = WB_PRESET_TUNING[presetId];
     setTempOverride(spec?.temp);
     setTintOverride(spec?.tint);
   };
@@ -3039,7 +3081,11 @@ export function CaptureScreen({
               </div>
             )}
             <div ref={frameRef} className="capture-frame" data-template={preset?.id}>
-              {preset && <LiveTemplateOverlay preset={preset} stock={stock} capturedSlots={capturedSlotPhotos} frameNumber={activeRoll.frameIds.length + 1} />}
+              {preset && (
+                <Suspense fallback={null}>
+                  <LiveTemplateOverlay preset={preset} stock={stock} capturedSlots={capturedSlotPhotos} frameNumber={activeRoll.frameIds.length + 1} />
+                </Suspense>
+              )}
               <div
                 className="capture-slot-stage"
                 style={preset && activeSlot ? {
@@ -3665,7 +3711,8 @@ export function CaptureScreen({
           {importError && <p className="capture-error" role="alert">Couldn’t open this photo.</p>}
 
           {panel === "settings" ? (
-            <CameraSettingsDeck
+            <Suspense fallback={null}>
+              <CameraSettingsDeck
               focusRef={focusPanel}
               onClose={closePanel}
               stock={stock}
@@ -3827,6 +3874,7 @@ export function CaptureScreen({
               onOpenTemplates={() => { closePanel(); onOpenTemplates(); }}
               onTryStudio={() => onTryStudio(recipe)}
             />
+            </Suspense>
           ) : panel === "frame" ? (
             <section ref={focusPanel} tabIndex={-1} className="capture-dock-panel capture-framing-panel liquid-glass" aria-labelledby="capture-framing-title">
               <div className="capture-panel-heading capture-panel-heading-compact">
@@ -3893,11 +3941,13 @@ export function CaptureScreen({
                       </div>
                     </div>
                   )}
-                  <CameraFrameCards selected={framePreset} category={frameCategory} onSelect={(selection) => {
-                    onChangeFramePreset(selection === framePreset ? undefined : selection);
-                    closePanel();
-                    void triggerSelectionHaptic();
-                  }} />
+                  <Suspense fallback={null}>
+                    <CameraFrameCards selected={framePreset} category={frameCategory} onSelect={(selection) => {
+                      onChangeFramePreset(selection === framePreset ? undefined : selection);
+                      closePanel();
+                      void triggerSelectionHaptic();
+                    }} />
+                  </Suspense>
                   <div className="camera-frame-footer">
                     {preset && (
                       <button type="button" className="camera-frame-preview" onClick={() => onPreviewFramePreset(preset.id, recipe)}>
@@ -4404,7 +4454,8 @@ export function CaptureScreen({
       {flash && <div className="animate-shutter-flash capture-flash" aria-hidden="true" />}
 
       {stampSheetOpen && (
-        <DateStampSheet
+        <Suspense fallback={null}>
+          <DateStampSheet
           settings={recipe.base === "original" ? { ...cameraDateStamp, dateStamp: originalDateStampEnabled } : cameraDateStamp}
           date={stampDate}
           customDateActive={Boolean(customStampDate)}
@@ -4420,6 +4471,7 @@ export function CaptureScreen({
           onDateChange={setCustomStampDate}
           onClose={() => setStampSheetOpen(false)}
         />
+        </Suspense>
       )}
 
       {pending && (

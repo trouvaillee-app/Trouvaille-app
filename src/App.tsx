@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { drainNativeDiagnostics, isNativeIosCameraSupported, TrouvailleCamera } from "@/lib/nativeCamera";
@@ -91,11 +91,8 @@ import {
   type ExportAccessDecision,
   type ExportQuotaLedger,
 } from "@/lib/exportQuota";
-import { ProSheet } from "./components/ProSheet";
 import { RECIPE_SAMPLE_IMAGE, STUDIO_FRAME_TITLE } from "@/lib/samplePhotos";
-import { createFramePreviewPhotos, getCameraFramePreset, getDefaultTextFields, getPresetPhotoBounds } from "@/lib/framePresets";
 import { createDefaultRecipe, getFilmStock } from "@/lib/filmStocks";
-import { decodeRecipeCode } from "@/lib/recipeCard";
 import { analyzeAutoTone } from "@/lib/autoTone";
 import { bakeNativeExportPayload, canUseNativePhotoExport, loadSubjectMaskImage, renderPhotoForExport, setWideColorGamutEnabled } from "@/lib/filmEngine";
 import { extensionForImageDataUrl, saveImageToGallery } from "@/lib/saveToGallery";
@@ -103,17 +100,21 @@ import { trimLookLayersToSingle, type CameraLookLayer } from "@/lib/cameraLooks"
 import { playFilmAdvance, setCameraSoundEnabled } from "@/lib/soundEffects";
 import { setHapticsEnabled, triggerShutterHaptic } from "@/lib/haptics";
 import { CaptureScreen } from "./components/CaptureScreen";
-import { RollScreen, type ImportedPhotoPayload, type ImportedVideoPayload } from "./components/RollScreen";
-import { TemplatesScreen, type TemplateLaunchOptions } from "./components/TemplatesScreen";
-import { DevelopScreen } from "./components/DevelopScreen";
-import { ComposeScreen } from "./components/ComposeScreen";
-import { ShareScreen } from "./components/ShareScreen";
-import { ProfileScreen } from "./components/ProfileScreen";
+import type { ImportedPhotoPayload, ImportedVideoPayload } from "./components/RollScreen";
+import type { TemplateLaunchOptions } from "./components/TemplatesScreen";
 import { BottomTabBar, type PrimaryTab } from "./components/BottomTabBar";
-import { ContactSheetModal } from "./components/ContactSheetModal";
-import { AuthPage } from "./components/AuthPage";
-import { OnboardingFlow } from "./components/OnboardingFlow";
 import { TopNotificationPill } from "./components/TopNotificationPill";
+
+const RollScreen = lazy(() => import("./components/RollScreen").then((m) => ({ default: m.RollScreen })));
+const TemplatesScreen = lazy(() => import("./components/TemplatesScreen").then((m) => ({ default: m.TemplatesScreen })));
+const DevelopScreen = lazy(() => import("./components/DevelopScreen").then((m) => ({ default: m.DevelopScreen })));
+const ComposeScreen = lazy(() => import("./components/ComposeScreen").then((m) => ({ default: m.ComposeScreen })));
+const ShareScreen = lazy(() => import("./components/ShareScreen").then((m) => ({ default: m.ShareScreen })));
+const ProfileScreen = lazy(() => import("./components/ProfileScreen").then((m) => ({ default: m.ProfileScreen })));
+const ProSheet = lazy(() => import("./components/ProSheet").then((m) => ({ default: m.ProSheet })));
+const ContactSheetModal = lazy(() => import("./components/ContactSheetModal").then((m) => ({ default: m.ContactSheetModal })));
+const AuthPage = lazy(() => import("./components/AuthPage").then((m) => ({ default: m.AuthPage })));
+const OnboardingFlow = lazy(() => import("./components/OnboardingFlow").then((m) => ({ default: m.OnboardingFlow })));
 
 const FINISHING_WASH_STORAGE_KEY = "trouvaille_finishing_wash_v1";
 
@@ -430,18 +431,20 @@ export default function App() {
           return;
         }
         if (isHttpsRecipe || host === "recipe") {
-          const decoded = decodeRecipeCode(rawUrl);
-          if (!decoded) return;
-          void updateState((prev) => addSavedLook(prev, decoded.name, decoded.recipe), true);
-          handleOpenStudioPhoto({
-            id: `studio-frame-${Date.now()}`,
-            originalDataUrl: RECIPE_SAMPLE_IMAGE,
-            caption: decoded.name,
-            source: "import",
-            createdAt: new Date().toISOString(),
-            recipe: decoded.recipe,
-          });
-          setNotice(`Loaded recipe: ${decoded.name}`);
+          void import("@/lib/recipeCard").then(({ decodeRecipeCode }) => {
+            const decoded = decodeRecipeCode(rawUrl);
+            if (!decoded) return;
+            void updateState((prev) => addSavedLook(prev, decoded.name, decoded.recipe), true);
+            handleOpenStudioPhoto({
+              id: `studio-frame-${Date.now()}`,
+              originalDataUrl: RECIPE_SAMPLE_IMAGE,
+              caption: decoded.name,
+              source: "import",
+              createdAt: new Date().toISOString(),
+              recipe: decoded.recipe,
+            });
+            setNotice(`Loaded recipe: ${decoded.name}`);
+          }).catch(() => undefined);
           return;
         }
         if (!isHttpsRecipe && host === "camera") {
@@ -901,10 +904,11 @@ export default function App() {
       }
     }
 
-    const preset = frameSession.preset && getCameraFramePreset(frameSession.preset);
-    if (preset) {
+    const activeFramePreset = frameSession.preset;
+    const slotCount = frameSession.slots.length;
+    if (activeFramePreset && slotCount > 0) {
       const available = new Map(res.nextState.photos.map((photo) => [photo.id, photo]));
-      const nextSlots = Array.from({ length: preset.count }, (_, idx) => {
+      const nextSlots = Array.from({ length: slotCount }, (_, idx) => {
         const existing = frameSession.slots[idx];
         return existing && available.has(existing) ? existing : null;
       });
@@ -912,10 +916,10 @@ export default function App() {
       if (targetIndex >= 0) nextSlots[targetIndex] = res.photo.id;
       if (nextSlots.every((id) => id && available.has(id))) {
         const frames = nextSlots.map((id) => available.get(id!)!);
-        setFrameSession({ preset: preset.id, slots: Array(preset.count).fill(null) });
-        return () => handleCreatePieceFromPhotos(preset.id, frames);
+        setFrameSession({ preset: activeFramePreset, slots: Array(slotCount).fill(null) });
+        return () => void handleCreatePieceFromPhotos(activeFramePreset, frames);
       }
-      setFrameSession({ preset: preset.id, slots: nextSlots });
+      setFrameSession({ preset: activeFramePreset, slots: nextSlots });
     }
     if (res.rollCompleted) {
       playFilmAdvance();
@@ -1179,7 +1183,7 @@ export default function App() {
     void updateState((prev) => updatePhotoVideoMeta(prev, activePhoto.id, patch));
   };
 
-  const handleCreatePieceFromPhotos = (
+  const handleCreatePieceFromPhotos = async (
     layout: ComposeLayout,
     photos: RollPhotoItem[],
     sample = false,
@@ -1192,6 +1196,7 @@ export default function App() {
       return;
     }
     setComposeFrom(screen);
+    const { getCameraFramePreset, getDefaultTextFields } = await import("@/lib/framePresets");
     const preset = getCameraFramePreset(layout);
     const defaults = getDefaultTextFields(layout);
     const id = `piece_${crypto.randomUUID?.() ?? Date.now().toString(36)}`;
@@ -1232,10 +1237,11 @@ export default function App() {
       : (videoPhoto.videoMeta?.width ?? 0) > (videoPhoto.videoMeta?.height ?? 0)
         ? "cinema"
         : "sprocket-135";
-    handleCreatePieceFromPhotos(layout, [videoPhoto]);
+    void handleCreatePieceFromPhotos(layout, [videoPhoto]);
   };
 
-  const handleUseTemplate = (options: TemplateLaunchOptions) => {
+  const handleUseTemplate = async (options: TemplateLaunchOptions) => {
+    const { createFramePreviewPhotos, getCameraFramePreset, getPresetPhotoBounds } = await import("@/lib/framePresets");
     const preset = getCameraFramePreset(options.preset);
     if (!preset) return;
     const baseRecipe = state.photos[0]?.recipe ?? createDefaultRecipe(activeRoll.stock, false);
@@ -1244,7 +1250,7 @@ export default function App() {
       : options.photoIds
         ? options.photoIds.map((id) => composeSources.get(id)).filter((photo): photo is RollPhotoItem => Boolean(photo))
         : state.photos.slice(0, getPresetPhotoBounds(preset.id).max);
-    handleCreatePieceFromPhotos(options.preset, chosen, options.useSamples, {
+    await handleCreatePieceFromPhotos(options.preset, chosen, options.useSamples, {
       title: options.title,
       subtitle: options.subtitle,
       paperTone: options.paperTone,
@@ -1444,10 +1450,22 @@ export default function App() {
           onTogglePinStock={(id) => void updateState((prev) => togglePinnedStock(prev, id))}
           onSaveLook={(name, recipe) => handleSaveLook(name, recipe)}
           onDeleteSavedLook={(id) => void updateState((prev) => deleteSavedLook(prev, id))}
-          onChangeFramePreset={(preset) => setFrameSession((current) => current.preset === preset
-            ? current
-            : { preset, slots: preset ? Array(getCameraFramePreset(preset)?.count ?? 0).fill(null) : [] })}
-          onPreviewFramePreset={(preset, recipe) => handleCreatePieceFromPhotos(preset, createFramePreviewPhotos(preset, recipe), true)}
+          onChangeFramePreset={(preset) => {
+            if (!preset) {
+              setFrameSession({ preset: undefined, slots: [] });
+              return;
+            }
+            void import("@/lib/framePresets").then(({ getCameraFramePreset }) => {
+              setFrameSession((current) => current.preset === preset
+                ? current
+                : { preset, slots: Array(getCameraFramePreset(preset)?.count ?? 0).fill(null) });
+            });
+          }}
+          onPreviewFramePreset={(preset, recipe) => {
+            void import("@/lib/framePresets").then(({ createFramePreviewPhotos }) =>
+              handleCreatePieceFromPhotos(preset, createFramePreviewPhotos(preset, recipe), true),
+            );
+          }}
           onTryStudio={handleTryStudio}
           onImportPhoto={handleImportPhoto}
           onRequestSwitchStock={handleRequestSwitchStock}
@@ -1458,6 +1476,7 @@ export default function App() {
         />
       )}
 
+      <Suspense fallback={<div className="screen-dark-locked h-full" aria-busy="true" />}>
       {screen === "roll" && (
         <RollScreen
           photos={state.photos}
@@ -1537,11 +1556,13 @@ export default function App() {
           rollPhotos={state.photos}
           dark={effectiveIsDark}
           hasPro={hasPro}
-          onUseTemplate={handleUseTemplate}
+          onUseTemplate={(options) => void handleUseTemplate(options)}
           onShootWithFrame={(preset) => {
-            const count = getCameraFramePreset(preset)?.count ?? 0;
-            setFrameSession({ preset, slots: Array(count).fill(null) });
-            handleSelectPrimaryTab("capture");
+            void import("@/lib/framePresets").then(({ getCameraFramePreset }) => {
+              const count = getCameraFramePreset(preset)?.count ?? 0;
+              setFrameSession({ preset, slots: Array(count).fill(null) });
+              handleSelectPrimaryTab("capture");
+            });
           }}
         />
       )}
@@ -1738,6 +1759,7 @@ export default function App() {
           }}
         />
       )}
+      </Suspense>
 
       {showPrimaryTabBar && (
         <BottomTabBar
@@ -1747,83 +1769,93 @@ export default function App() {
         />
       )}
 
-      <ContactSheetModal
-        open={contactSheetRollId !== null}
-        dark={effectiveIsDark}
-        placement={screen === "capture" ? "top" : "bottom"}
-        roll={contactSheetRoll}
-        frames={contactSheetFrames}
-        onClose={() => setContactSheetRollId(null)}
-        onCreatePiece={handleCreatePieceFromPhotos}
-        onStartFreshRoll={() => {
-          void updateState((prev) => closeRollEarly(prev, contactSheetRoll.id));
-          setContactSheetRollId(null);
-        }}
-        onOpenPhotoInDevelop={handleOpenPhotoInDevelop}
-        onOpenSampleInDevelop={handleOpenStudioPhoto}
-      />
+      {contactSheetRollId !== null && (
+        <Suspense fallback={<div className="screen-dark-locked h-full" aria-busy="true" />}>
+          <ContactSheetModal
+            open
+            dark={effectiveIsDark}
+            placement={screen === "capture" ? "top" : "bottom"}
+            roll={contactSheetRoll}
+            frames={contactSheetFrames}
+            onClose={() => setContactSheetRollId(null)}
+            onCreatePiece={(layout, photos) => void handleCreatePieceFromPhotos(layout, photos)}
+            onStartFreshRoll={() => {
+              void updateState((prev) => closeRollEarly(prev, contactSheetRoll.id));
+              setContactSheetRollId(null);
+            }}
+            onOpenPhotoInDevelop={handleOpenPhotoInDevelop}
+            onOpenSampleInDevelop={handleOpenStudioPhoto}
+          />
+        </Suspense>
+      )}
 
       {onboardingOpen && (
-        <OnboardingFlow
-          ownerId={ownerId}
-          privacyUrl={privacyUrl}
-          onComplete={handleCompleteOnboarding}
-          onProActivated={(ownerKey, info) => {
-            if (ownerKey === activeBillingKey) {
-              setProStatus((prev) => ({
-                ownerKey,
-                active: true,
-                originalApplicationVersion: prev?.originalApplicationVersion ?? null,
-              }));
-            }
-            trackFunnelEvent(info.kind, { productId: info.productId });
-          }}
-          onProRestored={(ownerKey) => {
-            if (ownerKey === activeBillingKey) {
-              setProStatus((prev) => ({
-                ownerKey,
-                active: true,
-                originalApplicationVersion: prev?.originalApplicationVersion ?? null,
-              }));
-            }
-          }}
-        />
+        <Suspense fallback={<div className="screen-dark-locked h-full" aria-busy="true" />}>
+          <OnboardingFlow
+            ownerId={ownerId}
+            privacyUrl={privacyUrl}
+            onComplete={handleCompleteOnboarding}
+            onProActivated={(ownerKey, info) => {
+              if (ownerKey === activeBillingKey) {
+                setProStatus((prev) => ({
+                  ownerKey,
+                  active: true,
+                  originalApplicationVersion: prev?.originalApplicationVersion ?? null,
+                }));
+              }
+              trackFunnelEvent(info.kind, { productId: info.productId });
+            }}
+            onProRestored={(ownerKey) => {
+              if (ownerKey === activeBillingKey) {
+                setProStatus((prev) => ({
+                  ownerKey,
+                  active: true,
+                  originalApplicationVersion: prev?.originalApplicationVersion ?? null,
+                }));
+              }
+            }}
+          />
+        </Suspense>
       )}
 
       {proOpen && (
-        <ProSheet
-          key={activeBillingKey}
-          ownerId={ownerId}
-          active={hasPro}
-          context={proContext}
-          appearance={effectiveIsDark ? "dark" : "light"}
-          privacyUrl={privacyUrl}
-          onClose={() => setProOpen(false)}
-          onStatus={(ownerKey, active) => {
-            if (ownerKey === activeBillingKey) {
-              setProStatus((prev) => ({
-                ownerKey,
-                active,
-                originalApplicationVersion: prev?.originalApplicationVersion ?? null,
-              }));
-            }
-          }}
-          onActivated={(info) => {
-            trackFunnelEvent(info.kind, { productId: info.productId });
-          }}
-        />
+        <Suspense fallback={<div className="screen-dark-locked h-full" aria-busy="true" />}>
+          <ProSheet
+            key={activeBillingKey}
+            ownerId={ownerId}
+            active={hasPro}
+            context={proContext}
+            appearance={effectiveIsDark ? "dark" : "light"}
+            privacyUrl={privacyUrl}
+            onClose={() => setProOpen(false)}
+            onStatus={(ownerKey, active) => {
+              if (ownerKey === activeBillingKey) {
+                setProStatus((prev) => ({
+                  ownerKey,
+                  active,
+                  originalApplicationVersion: prev?.originalApplicationVersion ?? null,
+                }));
+              }
+            }}
+            onActivated={(info) => {
+              trackFunnelEvent(info.kind, { productId: info.productId });
+            }}
+          />
+        </Suspense>
       )}
       {authModalOpen && (
-        <AuthPage
-          privacyUrl={privacyUrl}
-          termsUrl={website + "/terms"}
-          supportUrl={website + "/support"}
-          onClose={() => {
-            pendingAuthCallbackRef.current = null;
-            setAuthModalOpen(false);
-          }}
-          onAuthenticated={handleAuthenticated}
-        />
+        <Suspense fallback={<div className="screen-dark-locked h-full" aria-busy="true" />}>
+          <AuthPage
+            privacyUrl={privacyUrl}
+            termsUrl={website + "/terms"}
+            supportUrl={website + "/support"}
+            onClose={() => {
+              pendingAuthCallbackRef.current = null;
+              setAuthModalOpen(false);
+            }}
+            onAuthenticated={handleAuthenticated}
+          />
+        </Suspense>
       )}
       {undoToast ? (
         <TopNotificationPill

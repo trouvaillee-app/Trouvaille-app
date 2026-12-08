@@ -10,6 +10,37 @@ export default defineConfig({
     },
   },
   plugins: [react(), tailwindcss()],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [
+            {
+              name: "chunk-compose",
+              test: /[\\/]src[\\/]lib[\\/](posterComposer|framePresets|composeVideoEngine)\.ts/,
+            },
+            {
+              name: "chunk-print-tables",
+              test: /[\\/]src[\\/]assets[\\/]print-tables\.b64/,
+            },
+            {
+              name: "chunk-vendor-react",
+              test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+            },
+            {
+              name: "chunk-vendor-supabase",
+              test: /[\\/]node_modules[\\/]@supabase[\\/]/,
+            },
+            {
+              name: "chunk-vendor-rc",
+              test: /[\\/]node_modules[\\/]@revenuecat[\\/]/,
+            },
+          ],
+        },
+      },
+    },
+  },
   test: {
     environment: "jsdom",
     globals: true,
