@@ -36,8 +36,8 @@ import {
 import { isNativeIosCameraSupported, renderOpticalDepthPreview, renderRawDevelop, saveRawToLibrary, TrouvailleCamera } from "@/lib/nativeCamera";
 import { exportBeforeAfterWipeVideo } from "@/lib/beforeAfterExport";
 import { getPhotoMasterFileUri } from "@/lib/rollStorage";
-import { FREE_PHOTO_MAX_EDGE, getRecipeProBlock, type ProPaywallContext } from "@/lib/proCatalog";
-import type { ExportAccessDecision } from "@/lib/exportQuota";
+import { FREE_PHOTO_MAX_EDGE, type ProPaywallContext } from "@/lib/proCatalog";
+import type { ExportAccessDecision, FeatureQuotaDecision } from "@/lib/exportQuota";
 import { extensionForImageDataUrl, saveImageToGallery, saveVideoToLibrary } from "@/lib/saveToGallery";
 import { recordDeliberateSaveAndMaybePromptReview } from "@/lib/reviewPrompt";
 import { captureAudioStreamFromVideo, getSupportedVideoMimeTypes, recommendedVideoBitrate, VIDEO_RECORDING_BITRATE_BPS } from "@/lib/cameraRecording";
@@ -131,6 +131,8 @@ export function DevelopScreen({
   onOpenPro,
   getExportAccess,
   onCommitExport,
+  getCustomLutAccess,
+  onCommitCustomLut,
   copiedRecipe,
   onCopyRecipe,
   authorHandle,
@@ -152,6 +154,8 @@ export function DevelopScreen({
   onOpenPro: (context?: ProPaywallContext) => void;
   getExportAccess?: (itemId: string) => ExportAccessDecision;
   onCommitExport?: (itemId: string) => void;
+  getCustomLutAccess?: () => FeatureQuotaDecision;
+  onCommitCustomLut?: () => void;
   copiedRecipe?: RecipeValues;
   onCopyRecipe?: (recipe: RecipeValues) => void;
   authorHandle?: string;
@@ -324,17 +328,6 @@ export function DevelopScreen({
 
   const exportAccess = getExportAccess?.(photo.id);
   const checkExportQuotaGate = (): boolean => {
-    const isBakedVideo =
-      photo.mediaType === "video"
-      && photo.source === "capture"
-      && !photo.videoMeta?.appleLog
-      && photo.recipe.base === "original";
-    const proBlock = getRecipeProBlock(photo.recipe, canExportFullResolution, { isBakedVideo });
-    if (proBlock) {
-      setExportOpen(false);
-      onOpenPro(proBlock);
-      return true;
-    }
     const access = getExportAccess?.(photo.id);
     if (access && !access.allowed) {
       setExportOpen(false);
@@ -1462,8 +1455,9 @@ export function DevelopScreen({
   };
 
   const handleImportCube = async (file: File) => {
-    if (!canExportFullResolution) {
-      onOpenPro({ source: "custom-lut", itemName: file.name });
+    const lutAccess = getCustomLutAccess?.();
+    if (lutAccess && !lutAccess.allowed) {
+      onOpenPro({ source: "custom-lut-quota", remaining: 0, limit: lutAccess.limit ?? undefined });
       return;
     }
     try {
@@ -1480,6 +1474,7 @@ export function DevelopScreen({
       setOriginal(false);
       commitRecipe(nextRecipe);
       onSaveLook?.(customLutName, nextRecipe);
+      onCommitCustomLut?.();
       void triggerSelectionHaptic();
     } catch {
       setExportError("Couldn't read that .cube LUT file.");
@@ -3282,8 +3277,9 @@ export function DevelopScreen({
               <button
                 type="button"
                 onClick={() => {
-                  if (!canExportFullResolution) {
-                    onOpenPro({ source: "custom-lut", itemName: "Custom .cube LUT" });
+                  const lutAccess = getCustomLutAccess?.();
+                  if (lutAccess && !lutAccess.allowed) {
+                    onOpenPro({ source: "custom-lut-quota", remaining: 0, limit: lutAccess.limit ?? undefined });
                     return;
                   }
                   cubeInputRef.current?.click();
@@ -3397,7 +3393,7 @@ export function DevelopScreen({
                 >
                   <span>Share Full Resolution</span>
                   <span className="sheet-hairline-meta">
-                    {canExportFullResolution ? "Native" : "Pro"}
+                    Native
                     <ChevronRight size={14} aria-hidden="true" />
                   </span>
                 </button>

@@ -10,12 +10,11 @@ import { extensionForImageDataUrl, saveImageToGallery, saveVideoToLibrary } from
 import { recordDeliberateSaveAndMaybePromptReview } from "@/lib/reviewPrompt";
 import { getWebVideoBlob, resolveVideoPlaybackUrl } from "@/lib/videoStorage";
 import type { ExportAccessDecision } from "@/lib/exportQuota";
-import { getComposeProBlock, type ProPaywallContext } from "@/lib/proCatalog";
+import type { ProPaywallContext } from "@/lib/proCatalog";
 
 export function ShareScreen({
   piece,
   exportFormat = "heic",
-  hasPro = true,
   onBack,
   onEditInCompose,
   getExportAccess,
@@ -24,7 +23,6 @@ export function ShareScreen({
 }: {
   piece: ComposedPosterItem;
   exportFormat?: ExportFormat;
-  hasPro?: boolean;
   onBack: () => void;
   onEditInCompose?: () => void;
   getExportAccess?: (itemId: string) => ExportAccessDecision;
@@ -51,20 +49,10 @@ export function ShareScreen({
   const artStyle = { "--art-ratio": getPosterRatio(piece.aspect) } as CSSProperties;
   const exportAccess = getExportAccess?.(piece.id);
   const checkExportQuotaGate = (): boolean => {
-    const proBlock = getComposeProBlock(
-      { layout: piece.layout, stockOverride: piece.stockOverride },
-      hasPro,
-      undefined,
-      piece.recipe ? [piece.recipe] : undefined,
-    );
-    if (proBlock) {
-      onOpenPro?.(proBlock);
-      return true;
-    }
     const access = getExportAccess?.(piece.id);
     if (access && !access.allowed) {
       onOpenPro?.({
-        source: access.paywallSource ?? "export-quota",
+        source: access.paywallSource ?? "compose-quota",
         remaining: 0,
         limit: access.limit ?? undefined,
       });
@@ -274,9 +262,7 @@ export function ShareScreen({
               className={`export-quota-pill${exportAccess.isLastFree || exportAccess.remaining === 0 ? " is-warn" : ""}`}
               onClick={() =>
                 onOpenPro?.({
-                  source:
-                    exportAccess.paywallSource ??
-                    (exportAccess.cycle === "guest-daily" ? "guest-daily-quota" : "export-quota"),
+                  source: exportAccess.paywallSource ?? "compose-quota",
                   remaining: exportAccess.remaining ?? undefined,
                   limit: exportAccess.limit ?? undefined,
                 })

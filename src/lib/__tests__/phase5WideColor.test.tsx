@@ -87,7 +87,6 @@ describe("Phase 5 Opt-In Wide Color P3 LUT Gamut Mapping (P5-E)", () => {
           stock={stock}
           recipe={recipe}
           live
-          hasPro
           wbPreset="auto"
           onSelectWbPreset={vi.fn()}
           onChangeTemp={vi.fn()}

@@ -3,8 +3,14 @@ import { DEFAULT_MONETIZATION_POLICY, getMonetizationPolicy, type MonetizationPo
 import {
   applyFoundingEligibility,
   createEmptyLedger,
+  evaluateComposeAccess,
+  evaluateCustomLutAccess,
   evaluateExportAccess,
+  evaluateProCaptureAccess,
   loadExportQuotaLedger,
+  recordComposeExport,
+  recordCustomLutImport,
+  recordProCapture,
   recordUniqueExport,
   saveExportQuotaLedger,
 } from "../exportQuota";
@@ -19,7 +25,11 @@ vi.mock("../nativeCamera", () => ({
   writeQuotaKeychain: keychainMocks.writeQuotaKeychain,
 }));
 
-const OPEN_POLICY: MonetizationPolicy = { ...DEFAULT_MONETIZATION_POLICY };
+const OPEN_POLICY: MonetizationPolicy = {
+  ...DEFAULT_MONETIZATION_POLICY,
+  mode: "open",
+  exportQuotaEnabled: false,
+};
 const METERED_POLICY: MonetizationPolicy = {
   ...DEFAULT_MONETIZATION_POLICY,
   mode: "metered",
@@ -37,13 +47,26 @@ describe("Monetization policy & anonymous funnel telemetry", () => {
     localStorage.clear();
   });
 
-  it("parses remote monetization_policy defensively with sane clamping and single-flag flip", () => {
+  it("defaults to metered zero-badge policy and parses remote overrides with clamping", () => {
+    expect(DEFAULT_MONETIZATION_POLICY).toEqual({
+      mode: "metered",
+      exportQuotaEnabled: true,
+      guestDailyFreeExports: 3,
+      initialFreeExports: 8,
+      monthlyFreeExports: 5,
+      foundingFreeExports: 20,
+      foundingMaxBuild: 45,
+      composeInitialFree: 3,
+      composeMonthlyFree: 2,
+      customLutFreeLimit: 1,
+      proCaptureFreeLimit: 3,
+    });
     expect(getMonetizationPolicy(null)).toEqual(DEFAULT_MONETIZATION_POLICY);
     expect(getMonetizationPolicy({
       monetization_policy: { key: "monetization_policy", value: "invalid", updatedAt: "2026-12-03T00:00:00Z" },
     })).toEqual(DEFAULT_MONETIZATION_POLICY);
 
-    // Flipping only export_quota_enabled: true activates metered mode cleanly.
+    // snake_case remote overrides with clamping
     expect(getMonetizationPolicy({
       monetization_policy: {
         key: "monetization_policy",
@@ -55,6 +78,10 @@ describe("Monetization policy & anonymous funnel telemetry", () => {
           monthly_free_exports: 3,
           founding_free_exports: 9999,
           founding_max_build: 45,
+          compose_initial_free: 150,
+          compose_monthly_free: -2,
+          custom_lut_free_limit: 99,
+          pro_capture_free_limit: 12,
         },
         updatedAt: "2026-12-03T00:00:00Z",
       },
@@ -66,6 +93,32 @@ describe("Monetization policy & anonymous funnel telemetry", () => {
       monthlyFreeExports: 3,
       foundingFreeExports: 500,
       foundingMaxBuild: 45,
+      composeInitialFree: 100,
+      composeMonthlyFree: 0,
+      customLutFreeLimit: 50,
+      proCaptureFreeLimit: 12,
+    });
+
+    // camelCase overrides
+    expect(getMonetizationPolicy({
+      monetization_policy: {
+        key: "monetization_policy",
+        value: {
+          exportQuotaEnabled: false,
+          composeInitialFree: 4,
+          composeMonthlyFree: 3,
+          customLutFreeLimit: 2,
+          proCaptureFreeLimit: 5,
+        },
+        updatedAt: "2026-12-03T00:00:00Z",
+      },
+    })).toMatchObject({
+      mode: "open",
+      exportQuotaEnabled: false,
+      composeInitialFree: 4,
+      composeMonthlyFree: 3,
+      customLutFreeLimit: 2,
+      proCaptureFreeLimit: 5,
     });
   });
 
@@ -258,41 +311,43 @@ describe("Export quota ledger & access evaluation", () => {
     });
   });
 
-  it("enforces Stage 2 Model 4 (5 initial -> 2/month) with 0-cost re-exports, monthly reset, and Pro bypass", () => {
+  it("enforces Stage 2 Model 4 (8 initial -> 5/month) with 0-cost re-exports, monthly reset, and Pro bypass", () => {
     const dec = new Date(2026, 11, 3, 12, 0, 0);
     const jan = new Date(2027, 0, 2, 12, 0, 0);
     let ledger = createEmptyLedger(dec);
 
-    // Exhaust 5 initial prints
-    for (let i = 1; i <= 4; i++) {
+    // Exhaust 8 initial prints
+    for (let i = 1; i <= 7; i++) {
       ledger = recordUniqueExport({ ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: `init-${i}`, now: dec });
     }
     expect(evaluateExportAccess({
-      ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: "init-5", now: dec,
+      ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: "init-8", now: dec,
     })).toMatchObject({
-      allowed: true, remaining: 1, limit: 5, isLastFree: true, cycle: "initial", pillText: "1 free print left",
+      allowed: true, remaining: 1, limit: 8, isLastFree: true, cycle: "initial", pillText: "1 free print left",
     });
-    ledger = recordUniqueExport({ ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: "init-5", now: dec });
+    ledger = recordUniqueExport({ ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: "init-8", now: dec });
 
-    // Enters monthly cycle (2/month)
+    // Enters monthly cycle (5/month)
     expect(evaluateExportAccess({
       ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: "m1", now: dec,
     })).toMatchObject({
-      allowed: true, remaining: 2, limit: 2, cycle: "monthly", pillText: "2 of 2 prints this month",
+      allowed: true, remaining: 5, limit: 5, cycle: "monthly", pillText: "5 of 5 prints this month",
     });
-    ledger = recordUniqueExport({ ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: "m1", now: dec });
+    for (let i = 1; i <= 4; i++) {
+      ledger = recordUniqueExport({ ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: `m${i}`, now: dec });
+    }
     expect(evaluateExportAccess({
-      ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: "m2", now: dec,
+      ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: "m5", now: dec,
     })).toMatchObject({
-      allowed: true, remaining: 1, limit: 2, isLastFree: true, cycle: "monthly", pillText: "1 free print left this month",
+      allowed: true, remaining: 1, limit: 5, isLastFree: true, cycle: "monthly", pillText: "1 free print left this month",
     });
-    ledger = recordUniqueExport({ ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: "m2", now: dec });
+    ledger = recordUniqueExport({ ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: "m5", now: dec });
 
-    // 3rd unique monthly print blocked -> export-quota paywall
+    // 6th unique monthly print blocked -> export-quota paywall
     expect(evaluateExportAccess({
-      ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: "m3", now: dec,
+      ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: "m6", now: dec,
     })).toMatchObject({
-      allowed: false, remaining: 0, limit: 2, cycle: "monthly", paywallSource: "export-quota", pillText: "0 prints left this month",
+      allowed: false, remaining: 0, limit: 5, cycle: "monthly", paywallSource: "export-quota", pillText: "0 prints left this month",
     });
 
     // Re-exporting prior initial or monthly item stays allowed at 0 cost
@@ -303,22 +358,169 @@ describe("Export quota ledger & access evaluation", () => {
       ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: "m1", now: dec,
     })).toMatchObject({ allowed: true, alreadyExported: true, paywallSource: null });
 
-    // Next month resets monthly cycle to 2/2 while keeping initial exhausted
+    // Next month resets monthly cycle to 5/5 while keeping initial exhausted
     expect(evaluateExportAccess({
-      ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: "m3", now: jan,
+      ledger, policy: METERED_POLICY, hasPro: false, isSignedIn: true, itemId: "m6", now: jan,
     })).toMatchObject({
-      allowed: true, remaining: 2, limit: 2, cycle: "monthly", pillText: "2 of 2 prints this month",
+      allowed: true, remaining: 5, limit: 5, cycle: "monthly", pillText: "5 of 5 prints this month",
     });
 
     // Pro bypasses everything cleanly with no pill and no ledger mutation
     expect(evaluateExportAccess({
-      ledger, policy: METERED_POLICY, hasPro: true, isSignedIn: false, itemId: "m3", now: dec,
+      ledger, policy: METERED_POLICY, hasPro: true, isSignedIn: false, itemId: "m6", now: dec,
     })).toEqual({
       allowed: true, alreadyExported: false, showPill: false, remaining: null, limit: null,
       isLastFree: false, cycle: "pro", paywallSource: null, pillText: null,
     });
     expect(recordUniqueExport({
-      ledger, policy: METERED_POLICY, hasPro: true, isSignedIn: false, itemId: "m3", now: dec,
+      ledger, policy: METERED_POLICY, hasPro: true, isSignedIn: false, itemId: "m6", now: dec,
     })).toBe(ledger);
+  });
+
+  it("migrates legacy Keychain ledger JSON cleanly with default compose/LUT/pro-capture fields", async () => {
+    const legacy = {
+      firstSeenAt: 1700000000000,
+      isFounding: true,
+      guestDayKey: "2026-12-03",
+      guestDailyIds: ["g1"],
+      initialIds: ["i1", "i2"],
+      monthKey: "2026-12",
+      monthlyIds: [],
+    };
+    keychainMocks.readQuotaKeychain.mockResolvedValueOnce(JSON.stringify(legacy));
+    const day = new Date(2026, 11, 3, 10, 0, 0);
+    const loaded = await loadExportQuotaLedger(day);
+    expect(loaded).toEqual({
+      ...legacy,
+      composeInitialIds: [],
+      composeMonthKey: "2026-12",
+      composeMonthlyIds: [],
+      customLutCount: 0,
+      proCaptureCount: 0,
+    });
+
+    // Negative / invalid counts clamp to 0
+    keychainMocks.readQuotaKeychain.mockResolvedValueOnce(JSON.stringify({
+      ...legacy,
+      customLutCount: -4,
+      proCaptureCount: "NaN",
+    }));
+    const clamped = await loadExportQuotaLedger(day);
+    expect(clamped.customLutCount).toBe(0);
+    expect(clamped.proCaptureCount).toBe(0);
+  });
+
+  it("enforces Compose editorial print quotas (3 starter + 2/month) with 0-cost re-export, monthly reset, and Pro/open bypass", () => {
+    const dec = new Date(2026, 11, 3, 12, 0, 0);
+    const jan = new Date(2027, 0, 5, 12, 0, 0);
+    let ledger = createEmptyLedger(dec);
+
+    expect(evaluateComposeAccess({
+      ledger, policy: METERED_POLICY, hasPro: false, itemId: "c1", now: dec,
+    })).toMatchObject({
+      allowed: true, remaining: 3, limit: 3, cycle: "initial", paywallSource: null,
+      pillText: "3 of 3 free editorial prints",
+    });
+
+    ledger = recordComposeExport({ ledger, policy: METERED_POLICY, hasPro: false, itemId: "c1", now: dec });
+    ledger = recordComposeExport({ ledger, policy: METERED_POLICY, hasPro: false, itemId: "c1", now: dec }); // dedupe
+    ledger = recordComposeExport({ ledger, policy: METERED_POLICY, hasPro: false, itemId: "c2", now: dec });
+    expect(ledger.composeInitialIds).toEqual(["c1", "c2"]);
+
+    expect(evaluateComposeAccess({
+      ledger, policy: METERED_POLICY, hasPro: false, itemId: "c3", now: dec,
+    })).toMatchObject({
+      allowed: true, remaining: 1, limit: 3, isLastFree: true, cycle: "initial",
+      pillText: "1 free editorial print left",
+    });
+    ledger = recordComposeExport({ ledger, policy: METERED_POLICY, hasPro: false, itemId: "c3", now: dec });
+
+    // Monthly phase (2/month)
+    expect(evaluateComposeAccess({
+      ledger, policy: METERED_POLICY, hasPro: false, itemId: "cm1", now: dec,
+    })).toMatchObject({
+      allowed: true, remaining: 2, limit: 2, cycle: "monthly",
+      pillText: "2 of 2 editorial prints this month",
+    });
+    ledger = recordComposeExport({ ledger, policy: METERED_POLICY, hasPro: false, itemId: "cm1", now: dec });
+    ledger = recordComposeExport({ ledger, policy: METERED_POLICY, hasPro: false, itemId: "cm2", now: dec });
+
+    // Depleted -> compose-quota
+    expect(evaluateComposeAccess({
+      ledger, policy: METERED_POLICY, hasPro: false, itemId: "cm3", now: dec,
+    })).toMatchObject({
+      allowed: false, remaining: 0, limit: 2, cycle: "monthly",
+      paywallSource: "compose-quota", pillText: "0 editorial prints left this month",
+    });
+
+    // Re-exporting prior initial or monthly item stays free
+    expect(evaluateComposeAccess({
+      ledger, policy: METERED_POLICY, hasPro: false, itemId: "c1", now: dec,
+    })).toMatchObject({ allowed: true, alreadyExported: true, paywallSource: null });
+    expect(evaluateComposeAccess({
+      ledger, policy: METERED_POLICY, hasPro: false, itemId: "cm1", now: dec,
+    })).toMatchObject({ allowed: true, alreadyExported: true, paywallSource: null });
+
+    // Next month resets monthly allowance
+    expect(evaluateComposeAccess({
+      ledger, policy: METERED_POLICY, hasPro: false, itemId: "cm3", now: jan,
+    })).toMatchObject({
+      allowed: true, remaining: 2, limit: 2, cycle: "monthly",
+      pillText: "2 of 2 editorial prints this month",
+    });
+
+    // Pro & open bypass
+    expect(evaluateComposeAccess({
+      ledger, policy: METERED_POLICY, hasPro: true, itemId: "cm3", now: dec,
+    })).toMatchObject({ allowed: true, showPill: false, cycle: "pro", paywallSource: null });
+    expect(evaluateComposeAccess({
+      ledger, policy: OPEN_POLICY, hasPro: false, itemId: "cm3", now: dec,
+    })).toMatchObject({ allowed: true, showPill: false, cycle: "open", paywallSource: null });
+    expect(recordComposeExport({
+      ledger, policy: METERED_POLICY, hasPro: true, itemId: "cm3", now: dec,
+    })).toBe(ledger);
+  });
+
+  it("enforces Custom LUT (1 free) and Pro Capture (3 free) feature quotas with Pro/open bypass", () => {
+    let ledger = createEmptyLedger(new Date(2026, 11, 3));
+
+    // Custom LUT: 1 free then custom-lut-quota
+    expect(evaluateCustomLutAccess({ ledger, policy: METERED_POLICY, hasPro: false })).toEqual({
+      allowed: true, remaining: 1, limit: 1, paywallSource: null,
+    });
+    ledger = recordCustomLutImport({ ledger, policy: METERED_POLICY, hasPro: false });
+    expect(ledger.customLutCount).toBe(1);
+    expect(evaluateCustomLutAccess({ ledger, policy: METERED_POLICY, hasPro: false })).toEqual({
+      allowed: false, remaining: 0, limit: 1, paywallSource: "custom-lut-quota",
+    });
+    expect(evaluateCustomLutAccess({ ledger, policy: METERED_POLICY, hasPro: true })).toEqual({
+      allowed: true, remaining: null, limit: null, paywallSource: null,
+    });
+    expect(evaluateCustomLutAccess({ ledger, policy: OPEN_POLICY, hasPro: false })).toEqual({
+      allowed: true, remaining: null, limit: null, paywallSource: null,
+    });
+    expect(recordCustomLutImport({ ledger, policy: METERED_POLICY, hasPro: true })).toBe(ledger);
+
+    // Pro Capture: 3 free then pro-capture-quota
+    expect(evaluateProCaptureAccess({ ledger, policy: METERED_POLICY, hasPro: false })).toEqual({
+      allowed: true, remaining: 3, limit: 3, paywallSource: null,
+    });
+    ledger = recordProCapture({ ledger, policy: METERED_POLICY, hasPro: false });
+    ledger = recordProCapture({ ledger, policy: METERED_POLICY, hasPro: false });
+    expect(evaluateProCaptureAccess({ ledger, policy: METERED_POLICY, hasPro: false })).toEqual({
+      allowed: true, remaining: 1, limit: 3, paywallSource: null,
+    });
+    ledger = recordProCapture({ ledger, policy: METERED_POLICY, hasPro: false });
+    expect(ledger.proCaptureCount).toBe(3);
+    expect(evaluateProCaptureAccess({ ledger, policy: METERED_POLICY, hasPro: false })).toEqual({
+      allowed: false, remaining: 0, limit: 3, paywallSource: "pro-capture-quota",
+    });
+    expect(evaluateProCaptureAccess({ ledger, policy: METERED_POLICY, hasPro: true })).toEqual({
+      allowed: true, remaining: null, limit: null, paywallSource: null,
+    });
+    expect(evaluateProCaptureAccess({ ledger, policy: OPEN_POLICY, hasPro: false })).toEqual({
+      allowed: true, remaining: null, limit: null, paywallSource: null,
+    });
+    expect(recordProCapture({ ledger, policy: METERED_POLICY, hasPro: true })).toBe(ledger);
   });
 });

@@ -12,6 +12,11 @@ export interface ExportQuotaLedger {
   initialIds: string[];
   monthKey: string;
   monthlyIds: string[];
+  composeInitialIds: string[];
+  composeMonthKey: string;
+  composeMonthlyIds: string[];
+  customLutCount: number;
+  proCaptureCount: number;
 }
 
 export interface ExportAccessDecision {
@@ -22,8 +27,15 @@ export interface ExportAccessDecision {
   limit: number | null;
   isLastFree: boolean;
   cycle: "pro" | "open" | "guest-daily" | "initial" | "monthly";
-  paywallSource: "guest-daily-quota" | "export-quota" | null;
+  paywallSource: "guest-daily-quota" | "export-quota" | "compose-quota" | null;
   pillText: string | null;
+}
+
+export interface FeatureQuotaDecision {
+  allowed: boolean;
+  remaining: number | null;
+  limit: number | null;
+  paywallSource: "custom-lut-quota" | "pro-capture-quota" | null;
 }
 
 function pad2(n: number): string {
@@ -52,15 +64,26 @@ function sanitizeIdList(value: unknown): string[] {
   return out.length > MAX_STORED_IDS ? out.slice(-MAX_STORED_IDS) : out;
 }
 
+function sanitizeCount(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
+  return Math.max(0, Math.floor(value));
+}
+
 export function createEmptyLedger(now = new Date()): ExportQuotaLedger {
+  const monthKey = formatLocalMonthKey(now);
   return {
     firstSeenAt: now.getTime(),
     isFounding: false,
     guestDayKey: formatLocalDayKey(now),
     guestDailyIds: [],
     initialIds: [],
-    monthKey: formatLocalMonthKey(now),
+    monthKey,
     monthlyIds: [],
+    composeInitialIds: [],
+    composeMonthKey: monthKey,
+    composeMonthlyIds: [],
+    customLutCount: 0,
+    proCaptureCount: 0,
   };
 }
 
@@ -85,6 +108,13 @@ export async function loadExportQuotaLedger(now = new Date()): Promise<ExportQuo
         ? parsed.monthKey
         : fallback.monthKey,
       monthlyIds: sanitizeIdList(parsed.monthlyIds),
+      composeInitialIds: sanitizeIdList(parsed.composeInitialIds),
+      composeMonthKey: typeof parsed.composeMonthKey === "string" && /^\d{4}-\d{2}$/.test(parsed.composeMonthKey)
+        ? parsed.composeMonthKey
+        : fallback.composeMonthKey,
+      composeMonthlyIds: sanitizeIdList(parsed.composeMonthlyIds),
+      customLutCount: sanitizeCount(parsed.customLutCount),
+      proCaptureCount: sanitizeCount(parsed.proCaptureCount),
     };
   } catch {
     return fallback;
@@ -100,6 +130,11 @@ export async function saveExportQuotaLedger(ledger: ExportQuotaLedger): Promise<
     initialIds: sanitizeIdList(ledger.initialIds),
     monthKey: ledger.monthKey,
     monthlyIds: sanitizeIdList(ledger.monthlyIds),
+    composeInitialIds: sanitizeIdList(ledger.composeInitialIds),
+    composeMonthKey: ledger.composeMonthKey,
+    composeMonthlyIds: sanitizeIdList(ledger.composeMonthlyIds),
+    customLutCount: sanitizeCount(ledger.customLutCount),
+    proCaptureCount: sanitizeCount(ledger.proCaptureCount),
   };
   try {
     await writeQuotaKeychain(EXPORT_QUOTA_KEY, JSON.stringify(compact));
@@ -356,4 +391,221 @@ export function recordUniqueExport(params: {
     monthKey,
     monthlyIds: [...activeMonthlyIds, normalizedId].slice(-MAX_STORED_IDS),
   };
+}
+
+export function evaluateComposeAccess(params: {
+  ledger: ExportQuotaLedger;
+  policy: MonetizationPolicy;
+  hasPro: boolean;
+  itemId: string;
+  now?: Date;
+}): ExportAccessDecision {
+  const { ledger, policy, hasPro, itemId, now = new Date() } = params;
+
+  if (hasPro) {
+    return {
+      allowed: true,
+      alreadyExported: false,
+      showPill: false,
+      remaining: null,
+      limit: null,
+      isLastFree: false,
+      cycle: "pro",
+      paywallSource: null,
+      pillText: null,
+    };
+  }
+
+  if (!policy.exportQuotaEnabled) {
+    return {
+      allowed: true,
+      alreadyExported: false,
+      showPill: false,
+      remaining: null,
+      limit: null,
+      isLastFree: false,
+      cycle: "open",
+      paywallSource: null,
+      pillText: null,
+    };
+  }
+
+  const monthKey = formatLocalMonthKey(now);
+  const initialLimit = Math.max(0, policy.composeInitialFree);
+  const monthlyLimit = Math.max(0, policy.composeMonthlyFree);
+  const activeMonthlyIds = ledger.composeMonthKey === monthKey ? ledger.composeMonthlyIds : [];
+  const normalizedId = itemId.trim();
+  const inInitial = Boolean(normalizedId) && ledger.composeInitialIds.includes(normalizedId);
+  const inMonthly = Boolean(normalizedId) && activeMonthlyIds.includes(normalizedId);
+  const inInitialPhase = ledger.composeInitialIds.length < initialLimit;
+
+  if (inInitial || inMonthly) {
+    if (inInitialPhase) {
+      const remaining = Math.max(0, initialLimit - ledger.composeInitialIds.length);
+      return {
+        allowed: true,
+        alreadyExported: true,
+        showPill: true,
+        remaining,
+        limit: initialLimit,
+        isLastFree: remaining === 1,
+        cycle: "initial",
+        paywallSource: null,
+        pillText: remaining === 1
+          ? "1 free editorial print left"
+          : `${remaining} of ${initialLimit} free editorial prints`,
+      };
+    }
+    const remaining = Math.max(0, monthlyLimit - activeMonthlyIds.length);
+    return {
+      allowed: true,
+      alreadyExported: true,
+      showPill: true,
+      remaining,
+      limit: monthlyLimit,
+      isLastFree: remaining === 1,
+      cycle: "monthly",
+      paywallSource: null,
+      pillText: remaining > 0
+        ? (remaining === 1
+            ? "1 free editorial print left"
+            : `${remaining} of ${monthlyLimit} editorial prints this month`)
+        : "0 editorial prints left this month",
+    };
+  }
+
+  if (inInitialPhase) {
+    const remaining = Math.max(0, initialLimit - ledger.composeInitialIds.length);
+    return {
+      allowed: true,
+      alreadyExported: false,
+      showPill: true,
+      remaining,
+      limit: initialLimit,
+      isLastFree: remaining === 1,
+      cycle: "initial",
+      paywallSource: null,
+      pillText: remaining === 1
+        ? "1 free editorial print left"
+        : `${remaining} of ${initialLimit} free editorial prints`,
+    };
+  }
+
+  const remaining = Math.max(0, monthlyLimit - activeMonthlyIds.length);
+  if (remaining > 0) {
+    return {
+      allowed: true,
+      alreadyExported: false,
+      showPill: true,
+      remaining,
+      limit: monthlyLimit,
+      isLastFree: remaining === 1,
+      cycle: "monthly",
+      paywallSource: null,
+      pillText: remaining === 1
+        ? "1 free editorial print left"
+        : `${remaining} of ${monthlyLimit} editorial prints this month`,
+    };
+  }
+
+  return {
+    allowed: false,
+    alreadyExported: false,
+    showPill: true,
+    remaining: 0,
+    limit: monthlyLimit,
+    isLastFree: false,
+    cycle: "monthly",
+    paywallSource: "compose-quota",
+    pillText: "0 editorial prints left this month",
+  };
+}
+
+export function recordComposeExport(params: {
+  ledger: ExportQuotaLedger;
+  policy: MonetizationPolicy;
+  hasPro: boolean;
+  itemId: string;
+  now?: Date;
+}): ExportQuotaLedger {
+  const { ledger, policy, hasPro, itemId, now = new Date() } = params;
+  const normalizedId = itemId.trim();
+  if (hasPro || !policy.exportQuotaEnabled || !normalizedId) return ledger;
+
+  const monthKey = formatLocalMonthKey(now);
+  const initialLimit = Math.max(0, policy.composeInitialFree);
+  const activeMonthlyIds = ledger.composeMonthKey === monthKey ? ledger.composeMonthlyIds : [];
+
+  if (ledger.composeInitialIds.includes(normalizedId) || activeMonthlyIds.includes(normalizedId)) {
+    return ledger.composeMonthKey === monthKey
+      ? ledger
+      : { ...ledger, composeMonthKey: monthKey, composeMonthlyIds: activeMonthlyIds };
+  }
+
+  if (ledger.composeInitialIds.length < initialLimit) {
+    return {
+      ...ledger,
+      composeInitialIds: [...ledger.composeInitialIds, normalizedId].slice(-MAX_STORED_IDS),
+    };
+  }
+
+  return {
+    ...ledger,
+    composeMonthKey: monthKey,
+    composeMonthlyIds: [...activeMonthlyIds, normalizedId].slice(-MAX_STORED_IDS),
+  };
+}
+
+export function evaluateCustomLutAccess(params: {
+  ledger: ExportQuotaLedger;
+  policy: MonetizationPolicy;
+  hasPro: boolean;
+}): FeatureQuotaDecision {
+  const { ledger, policy, hasPro } = params;
+  if (hasPro || !policy.exportQuotaEnabled) {
+    return { allowed: true, remaining: null, limit: null, paywallSource: null };
+  }
+  const limit = Math.max(0, policy.customLutFreeLimit);
+  const used = sanitizeCount(ledger.customLutCount);
+  if (used < limit) {
+    return { allowed: true, remaining: limit - used, limit, paywallSource: null };
+  }
+  return { allowed: false, remaining: 0, limit, paywallSource: "custom-lut-quota" };
+}
+
+export function recordCustomLutImport(params: {
+  ledger: ExportQuotaLedger;
+  policy: MonetizationPolicy;
+  hasPro: boolean;
+}): ExportQuotaLedger {
+  const { ledger, policy, hasPro } = params;
+  if (hasPro || !policy.exportQuotaEnabled) return ledger;
+  return { ...ledger, customLutCount: sanitizeCount(ledger.customLutCount) + 1 };
+}
+
+export function evaluateProCaptureAccess(params: {
+  ledger: ExportQuotaLedger;
+  policy: MonetizationPolicy;
+  hasPro: boolean;
+}): FeatureQuotaDecision {
+  const { ledger, policy, hasPro } = params;
+  if (hasPro || !policy.exportQuotaEnabled) {
+    return { allowed: true, remaining: null, limit: null, paywallSource: null };
+  }
+  const limit = Math.max(0, policy.proCaptureFreeLimit);
+  const used = sanitizeCount(ledger.proCaptureCount);
+  if (used < limit) {
+    return { allowed: true, remaining: limit - used, limit, paywallSource: null };
+  }
+  return { allowed: false, remaining: 0, limit, paywallSource: "pro-capture-quota" };
+}
+
+export function recordProCapture(params: {
+  ledger: ExportQuotaLedger;
+  policy: MonetizationPolicy;
+  hasPro: boolean;
+}): ExportQuotaLedger {
+  const { ledger, policy, hasPro } = params;
+  if (hasPro || !policy.exportQuotaEnabled) return ledger;
+  return { ...ledger, proCaptureCount: sanitizeCount(ledger.proCaptureCount) + 1 };
 }

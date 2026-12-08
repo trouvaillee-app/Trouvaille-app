@@ -88,32 +88,69 @@ function openPrefs(host: HTMLElement) {
 }
 
 describe("Phase 2-C: 24/48MP resolution & iOS 18 Constant Color flash", () => {
-  it("shows Resolution 24MP/48MP only for Pro native iOS on 48MP sensors", () => {
+  it("shows Resolution 24MP/48MP for all native iOS users on 48MP sensors and hides it on 12MP sensors", () => {
     const onChangePhotoResolution = vi.fn();
-    const { host: freeHost } = renderDeck({
+    const { host: twelveMpHost } = renderDeck({
       usingNativeIos: true,
-      hasPro: false,
-      maxPhotoMegapixels: 48,
+      maxPhotoMegapixels: 12,
       photoResolution: 48,
       onChangePhotoResolution,
     });
-    openPrefs(freeHost);
-    expect(freeHost.querySelector('button[aria-label="Resolution 24MP"]')).toBeNull();
+    openPrefs(twelveMpHost);
+    expect(twelveMpHost.querySelector('button[aria-label="Resolution 24MP"]')).toBeNull();
 
-    const { host: proHost } = renderDeck({
+    const { host: fortyEightMpHost } = renderDeck({
       usingNativeIos: true,
-      hasPro: true,
       maxPhotoMegapixels: 48,
       photoResolution: 48,
       onChangePhotoResolution,
     });
-    openPrefs(proHost);
-    const btn24 = proHost.querySelector<HTMLButtonElement>('button[aria-label="Resolution 24MP"]');
+    openPrefs(fortyEightMpHost);
+    const btn24 = fortyEightMpHost.querySelector<HTMLButtonElement>('button[aria-label="Resolution 24MP"]');
     expect(btn24).toBeTruthy();
     act(() => {
       btn24!.click();
     });
     expect(onChangePhotoResolution).toHaveBeenCalledWith(24);
+  });
+
+  it("exposes 12MP/24MP/48MP for non-Pro users and allows arming 48MP directly from 12MP Standard", () => {
+    const onChangePhotoResolution = vi.fn();
+    const onSelectStandardResolution = vi.fn();
+    const { host: stdHost } = renderDeck({
+      usingNativeIos: true,
+      maxPhotoMegapixels: 48,
+      photoResolution: 48,
+      activePhotoResolution: 12,
+      onChangePhotoResolution,
+      onSelectStandardResolution,
+    });
+    openPrefs(stdHost);
+    expect(stdHost.textContent).toContain("12MP · Standard");
+    const btn12 = stdHost.querySelector<HTMLButtonElement>('button[aria-label="Resolution 12MP"]');
+    const btn48 = stdHost.querySelector<HTMLButtonElement>('button[aria-label="Resolution 48MP"]');
+    expect(btn12?.getAttribute("aria-pressed")).toBe("true");
+    expect(btn48?.getAttribute("aria-pressed")).toBe("false");
+    act(() => {
+      btn48!.click();
+    });
+    expect(onChangePhotoResolution).toHaveBeenCalledWith(48);
+
+    const { host: armedHost } = renderDeck({
+      usingNativeIos: true,
+      maxPhotoMegapixels: 48,
+      photoResolution: 48,
+      activePhotoResolution: 48,
+      onChangePhotoResolution,
+      onSelectStandardResolution,
+    });
+    openPrefs(armedHost);
+    const armedBtn12 = armedHost.querySelector<HTMLButtonElement>('button[aria-label="Resolution 12MP"]');
+    expect(armedBtn12?.getAttribute("aria-pressed")).toBe("false");
+    act(() => {
+      armedBtn12!.click();
+    });
+    expect(onSelectStandardResolution).toHaveBeenCalledTimes(1);
   });
 
   it("shows Flash color Film/True Color only when iOS 18 Constant Color is supported", () => {

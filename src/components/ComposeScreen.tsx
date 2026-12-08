@@ -61,7 +61,7 @@ import {
 } from "@/lib/framePresets";
 import { createDefaultRecipe, FILM_DRAWER_TABS, getFilmStock, getStocksForTab, type FilmDrawerTab } from "@/lib/filmStocks";
 import { ACTIVE_FINISHING_WASHES } from "@/lib/filmMoods";
-import { getComposeProBlock, type ProPaywallContext } from "@/lib/proCatalog";
+import type { ProPaywallContext } from "@/lib/proCatalog";
 import type { ExportAccessDecision } from "@/lib/exportQuota";
 import {
   renderComposedPieceToCanvas,
@@ -222,7 +222,6 @@ export function ComposeScreen({
   photos,
   savedPreview,
   rollPhotos,
-  hasPro = true,
   highResExport = false,
   exportFormat = "heic",
   authorHandle,
@@ -242,7 +241,6 @@ export function ComposeScreen({
   onSavePiece,
 }: {
   draft: ComposeDraft;
-  hasPro?: boolean;
   highResExport?: boolean;
   exportFormat?: ExportFormat;
   authorHandle?: string;
@@ -1108,21 +1106,10 @@ export function ComposeScreen({
     const first = usedPhotos[0];
     if (!ready || !first || saving) return;
 
-    const proBlock = getComposeProBlock(
-      draft,
-      hasPro,
-      selectedLayout.name,
-      usedPhotos.map((p) => p.recipe),
-    );
-    if (proBlock) {
-      onOpenPro?.(proBlock);
-      return;
-    }
-
     const access = getExportAccess?.(draft.id);
     if (access && !access.allowed) {
       onOpenPro?.({
-        source: access.paywallSource ?? "export-quota",
+        source: access.paywallSource ?? "compose-quota",
         remaining: 0,
         limit: access.limit ?? undefined,
       });
@@ -2077,9 +2064,7 @@ export function ComposeScreen({
                 className={`export-quota-pill${exportAccess.isLastFree || exportAccess.remaining === 0 ? " is-warn" : ""}`}
                 onClick={() => {
                   onOpenPro?.({
-                    source:
-                      exportAccess.paywallSource ??
-                      (exportAccess.cycle === "guest-daily" ? "guest-daily-quota" : "export-quota"),
+                    source: exportAccess.paywallSource ?? "compose-quota",
                     remaining: exportAccess.remaining ?? undefined,
                     limit: exportAccess.limit ?? undefined,
                   });

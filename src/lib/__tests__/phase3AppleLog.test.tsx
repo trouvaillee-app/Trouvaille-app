@@ -34,7 +34,6 @@ function renderVideoDeck(overrides: Partial<Parameters<typeof CameraSettingsDeck
         stock={stock}
         recipe={recipe}
         live
-        hasPro
         videoMode
         wbPreset="auto"
         onSelectWbPreset={vi.fn()}

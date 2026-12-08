@@ -85,6 +85,7 @@ it("renders the Spatial Glass 3-row group and exposes Appearance, Instrument, Le
       pieceCount={2}
       hasPro={false}
       onOpenPro={onOpenPro}
+      getCustomLutAccess={() => ({ allowed: false, remaining: 0, limit: 1, paywallSource: "custom-lut-quota" })}
       onOpenRoll={ignore}
       onOpenGallery={ignore}
       onOpenContactSheet={onOpenContactSheet}
@@ -117,7 +118,7 @@ it("renders the Spatial Glass 3-row group and exposes Appearance, Instrument, Le
     act(() => (rowButtons[0] as HTMLButtonElement).click());
     expect(onOpenContactSheet).toHaveBeenCalledOnce();
 
-    // Row 2 opens Saved Looks & LUTs sheet; Import .cube gates non-Pro users to the custom-lut paywall
+    // Row 2 opens Saved Looks & LUTs sheet; Import .cube gates when custom LUT quota is depleted
     act(() => (rowButtons[1] as HTMLButtonElement).click());
     expect(host.querySelector("dialog h2")?.textContent).toBe("Saved Looks & LUTs");
     expect(host.querySelector("dialog")?.textContent).toContain("Import .cube");
@@ -127,7 +128,7 @@ it("renders the Spatial Glass 3-row group and exposes Appearance, Instrument, Le
     )!;
     expect(importCubeBtn.textContent).not.toContain("PRO");
     act(() => importCubeBtn.click());
-    expect(onOpenPro).toHaveBeenCalledWith({ source: "custom-lut", itemName: "Custom .cube LUT" });
+    expect(onOpenPro).toHaveBeenCalledWith({ source: "custom-lut-quota", remaining: 0, limit: 1 });
     act(() => host.querySelector<HTMLButtonElement>("dialog button[aria-label='Close']")!.click());
     expect(host.querySelector("dialog")).toBeNull();
 

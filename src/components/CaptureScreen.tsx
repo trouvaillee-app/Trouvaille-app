@@ -12,7 +12,8 @@ import { MAX_CAMERA_ZOOM, MIN_CAMERA_ZOOM, clampCameraZoom, formatZoomFactor, ge
 import { canUseCameraTorch, setCameraTorch, waitForRetinaFlashExposure, waitForTorchExposure } from "@/lib/cameraFlash";
 import { encodeLut33ToBase64, parseCubeLutFile } from "@/lib/cubeLutParser";
 import { createDefaultRecipe, FILM_STOCKS, getFilmStock, getStocksForTab } from "@/lib/filmStocks";
-import { isStockPro, type ProPaywallContext } from "@/lib/proCatalog";
+import type { ProPaywallContext } from "@/lib/proCatalog";
+import type { FeatureQuotaDecision } from "@/lib/exportQuota";
 import { ACTIVE_FINISHING_WASHES } from "@/lib/filmMoods";
 import { DEFAULT_OPTICS_INTENSITY, getOpticDefaultIntensity, type ActiveFilmOpticCategory, type FilmOpticId } from "@/lib/filmOptics";
 import { createLayeredLookRecipe, createLookRecipe, extractLookLayersFromRecipe, getRecipeLookName, selectOpticLayer, updateLookLayers, type CameraLook, type CameraLookLayer } from "@/lib/cameraLooks";
@@ -118,6 +119,10 @@ interface CaptureScreenProps {
   dualPreset: boolean;
   hasPro?: boolean;
   onOpenPro?: (ctx: ProPaywallContext) => void;
+  getCustomLutAccess?: () => FeatureQuotaDecision;
+  onCommitCustomLut?: () => void;
+  getProCaptureAccess?: () => FeatureQuotaDecision;
+  onCommitProCapture?: () => void;
   onToggleDualPreset: (enabled: boolean) => void;
   smartLightEnabled?: boolean;
   soundEnabled: boolean;
@@ -228,7 +233,7 @@ function getViewfinderFrame(
 export function CaptureScreen({
   activeRoll, lastPhoto, resumeCamera, onCameraConnected, onCaptureFrame, onAttachCaptureMetadata, onCaptureVideo, onDevelopPhoto, onOpenVideoInCompose: _onOpenVideoInCompose, onTryStudio, onImportPhoto, onRequestSwitchStock,
   onConfirmSwitchStock, onOpenContactSheet, onOpenRoll, onOpenTemplates,
-  framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, finishingWash: controlledFinishingWash, onChangeFinishingWash, dualPreset, hasPro = false, onOpenPro, onToggleDualPreset, smartLightEnabled = true, soundEnabled, onToggleSound, hapticsEnabled, onToggleHaptics, showFocalTag = false, onToggleShowFocalTag: _onToggleShowFocalTag, histogramEnabled = false, onToggleHistogram, zebraEnabled = false, onToggleZebra, finderStyle = "glass", onChangeFinderStyle, mirrorCamera = true, cameraDateStamp = defaultDateStamp, onChangeDateStamp, onToggleMirror, highResExport, exportFormat = "heic", onChangeExportFormat, puristRollMode = false, onTogglePuristRollMode, autoSaveToPhotos = false, onToggleAutoSaveToPhotos, hdrFilm = false, onToggleHdrFilm, wideColor = false, onToggleWideColor, preserveCameraSettings, onTogglePreserveCameraSettings, savedCameraPrefs, onChangeSavedCameraPrefs, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
+  framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, finishingWash: controlledFinishingWash, onChangeFinishingWash, dualPreset, hasPro = false, onOpenPro, getCustomLutAccess, onCommitCustomLut, getProCaptureAccess, onCommitProCapture, onToggleDualPreset, smartLightEnabled = true, soundEnabled, onToggleSound, hapticsEnabled, onToggleHaptics, showFocalTag = false, onToggleShowFocalTag: _onToggleShowFocalTag, histogramEnabled = false, onToggleHistogram, zebraEnabled = false, onToggleZebra, finderStyle = "glass", onChangeFinderStyle, mirrorCamera = true, cameraDateStamp = defaultDateStamp, onChangeDateStamp, onToggleMirror, highResExport, exportFormat = "heic", onChangeExportFormat, puristRollMode = false, onTogglePuristRollMode, autoSaveToPhotos = false, onToggleAutoSaveToPhotos, hdrFilm = false, onToggleHdrFilm, wideColor = false, onToggleWideColor, preserveCameraSettings, onTogglePreserveCameraSettings, savedCameraPrefs, onChangeSavedCameraPrefs, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
 }: CaptureScreenProps) {
   const { t } = useTranslation();
   const usingNative = isNativeIosCameraSupported();
@@ -255,6 +260,7 @@ export function CaptureScreen({
   const flashTimer = useRef<number>(undefined);
   const torchExposure = useRef<AbortController>(undefined);
   const inFlightCapturesRef = useRef(0);
+  const inFlightProCapturesRef = useRef(0);
   const pendingMaskPhotoIdsRef = useRef<Map<string, string>>(new Map());
   const pendingLivePhotoIdsRef = useRef<Map<string, string>>(new Map());
   const completedLivePhotoByCaptureIdRef = useRef<Map<string, { livePhotoVideoUri: string; livePhotoWebPath?: string; failed?: boolean }>>(new Map());
@@ -280,6 +286,8 @@ export function CaptureScreen({
   const facingRef = useRef(facing);
   facingRef.current = facing;
   const [frontCamera, setFrontCamera] = useState(false);
+  const frontCameraRef = useRef(frontCamera);
+  frontCameraRef.current = frontCamera;
   const [ratio, setRatio] = useState<FrameRatio>(() => initialPrefs?.ratio ?? "3:4");
   const [videoRatio, setVideoRatio] = useState(3 / 4);
   const [sampleRatio, setSampleRatio] = useState(9 / 16);
@@ -373,10 +381,22 @@ export function CaptureScreen({
   const [settingsInitialMode, setSettingsInitialMode] = useState<SettingsMode | undefined>(undefined);
   const [nativeSessionGen, setNativeSessionGen] = useState(0);
   const [photoResolution, setPhotoResolution] = useState<24 | 48>(() => initialPrefs?.photoResolution ?? 48);
-  const captureProfileRef = useRef<CaptureProfileMode>(captureProfile);
-  captureProfileRef.current = captureProfile;
+  const [proHighResArmed, setProHighResArmed] = useState(false);
+  const proHighResArmedRef = useRef(proHighResArmed);
+  proHighResArmedRef.current = proHighResArmed;
   const photoResolutionRef = useRef<24 | 48>(photoResolution);
   photoResolutionRef.current = photoResolution;
+  const proCaptureAccess = getProCaptureAccess?.();
+  const canUseProCapture = hasPro || (proCaptureAccess?.allowed ?? true);
+  const effectiveCaptureProfile: CaptureProfileMode = canUseProCapture ? captureProfile : "natural";
+  const effectiveCaptureProfileRef = useRef<CaptureProfileMode>(effectiveCaptureProfile);
+  effectiveCaptureProfileRef.current = effectiveCaptureProfile;
+  const isProPhotoCapture = !frontCamera && (effectiveCaptureProfile !== "natural" || (!hasPro && proHighResArmed));
+  const effectiveTargetMp: 12 | 24 | 48 = !frontCamera && (hasPro || (isProPhotoCapture && canUseProCapture))
+    ? photoResolution
+    : 12;
+  const effectiveTargetMpRef = useRef<12 | 24 | 48>(effectiveTargetMp);
+  effectiveTargetMpRef.current = effectiveTargetMp;
   const appliedProfileKeyRef = useRef<string>("");
   const lastTapFocusRef = useRef<Point | null>(null);
   const [flashStyle, setFlashStyle] = useState<"film" | "true-color">(() => initialPrefs?.flashStyle ?? "film");
@@ -385,6 +405,7 @@ export function CaptureScreen({
   const [appleLogSupported, setAppleLogSupported] = useState(false);
   const [appleLog, setAppleLog] = useState<boolean>(() => Boolean(preserveCameraSettings && savedCameraPrefs?.appleLog));
   const recordingAppleLogRef = useRef(false);
+  const resetAppleLogAfterStopRef = useRef(false);
   const [rearRawAvailable, setRearRawAvailable] = useState(false);
   const [rearProRawAvailable, setRearProRawAvailable] = useState(false);
   const [focusPeaking, setFocusPeaking] = useState(() => Boolean(initialPrefs?.focusPeaking));
@@ -493,7 +514,7 @@ export function CaptureScreen({
     !videoMode &&
     !dualMode &&
     !doubleExposure &&
-    captureProfile === "natural" &&
+    effectiveCaptureProfile === "natural" &&
     captureDepthAperture >= 15.8;
   const studio = camera === "studio" || camera === "unavailable" || camera === "denied";
   const mirrorPreview = live && frontCamera;
@@ -761,20 +782,21 @@ export function CaptureScreen({
           setCamera("live");
           onCameraConnected(true);
         } else {
-          const startProfile = captureProfileRef.current;
-          const startResMp = photoResolutionRef.current;
+          const isFrontStart = facingRef.current === "user";
+          const startProfile: CaptureProfileMode = isFrontStart ? "natural" : effectiveCaptureProfileRef.current;
+          const startTargetMp: 12 | 24 | 48 = isFrontStart ? 12 : effectiveTargetMpRef.current;
           const res = await queueNativeCameraOperation(() =>
             TrouvailleCamera.start({
               facing: facingRef.current,
               captureProfile: startProfile,
-              highResExport: highResExportRef.current,
-              targetMegapixels: highResExportRef.current ? startResMp : 12,
+              highResExport: !isFrontStart && Boolean(highResExportRef.current || startTargetMp > 12),
+              targetMegapixels: startTargetMp,
               videoMode: videoModeRef.current,
               withAudio: micEnabledRef.current,
             }),
           );
           if (cancelled) return;
-          appliedProfileKeyRef.current = `${startProfile}|${highResExportRef.current ? startResMp : 12}`;
+          appliedProfileKeyRef.current = `${startProfile}|${startTargetMp}`;
           setFrontCamera(res.frontCamera);
           if (!res.frontCamera) {
             setRearRawAvailable(Boolean(res.rawAvailable || res.proRawAvailable));
@@ -1106,15 +1128,16 @@ export function CaptureScreen({
   // Hot-reconfigure captureProfile / resolution in-place without stopping AVCaptureSession or tearing down nativePreviewView.
   useEffect(() => {
     if (!usingNative || !live || dualMode) return;
-    const targetMp = highResExport ? photoResolution : 12;
-    const nextKey = `${captureProfile}|${targetMp}`;
+    const profileToApply: CaptureProfileMode = frontCamera ? "natural" : effectiveCaptureProfile;
+    const targetMp: 12 | 24 | 48 = frontCamera ? 12 : effectiveTargetMp;
+    const nextKey = `${profileToApply}|${targetMp}`;
     if (appliedProfileKeyRef.current === nextKey) return;
     let cancelled = false;
     void queueNativeCameraOperation(() =>
       setNativeCaptureProfile({
-        captureProfile,
-        highResExport,
-        targetMegapixels: targetMp as 12 | 24 | 48,
+        captureProfile: profileToApply,
+        highResExport: !frontCamera && Boolean(highResExport || targetMp > 12),
+        targetMegapixels: targetMp,
       }),
     )
       .then((res) => {
@@ -1152,7 +1175,7 @@ export function CaptureScreen({
     return () => {
       cancelled = true;
     };
-  }, [usingNative, live, dualMode, captureProfile, photoResolution, highResExport]);
+  }, [usingNative, live, dualMode, frontCamera, effectiveCaptureProfile, effectiveTargetMp, highResExport]);
 
   useEffect(() => {
     if (!live || !usingNative || dualMode) return;
@@ -1656,7 +1679,7 @@ export function CaptureScreen({
     fullFrame,
   ]);
 
-  const effectiveAppleLog = usingNative && videoMode && appleLogSupported && appleLog && hasPro;
+  const effectiveAppleLog = usingNative && videoMode && appleLogSupported && appleLog && (canUseProCapture || recordingAppleLogRef.current);
 
   useEffect(() => {
     if (!usingNative || !live || dualMode) return;
@@ -2238,9 +2261,41 @@ export function CaptureScreen({
 
   const fireShutter = async () => {
     if (inFlightCapturesRef.current >= 4 || torchExposure.current || switchingLens || !live || rollLocked) return;
+    const isFirstDouble = Boolean(doubleExposure && !firstExposure);
+    const isFrontCapture = frontCameraRef.current;
+    const activeProfile = effectiveCaptureProfileRef.current;
+    const wasProCapture = usingNative && live && !isFrontCapture && (
+      activeProfile !== "natural" || (!hasPro && proHighResArmedRef.current)
+    );
+    let proCaptureRemainingBefore: number | null = null;
+    let reservedProCapture = false;
+    if (wasProCapture) {
+      const access = getProCaptureAccess?.();
+      const effectiveRemaining = access?.remaining != null
+        ? access.remaining - inFlightProCapturesRef.current
+        : null;
+      if (access && (!access.allowed || (effectiveRemaining !== null && effectiveRemaining <= 0))) {
+        onOpenPro?.({
+          source: "pro-capture-quota",
+          itemName: activeProfile === "proraw"
+            ? "ProRAW"
+            : activeProfile !== "natural"
+              ? "RAW Fusion"
+              : `${photoResolutionRef.current}MP RAW Fusion`,
+          remaining: 0,
+          limit: access.limit ?? undefined,
+        });
+        return;
+      }
+      proCaptureRemainingBefore = effectiveRemaining;
+      if (!isFirstDouble) {
+        inFlightProCapturesRef.current += 1;
+        reservedProCapture = true;
+      }
+    }
+    const captureTargetMp: 12 | 24 | 48 = isFrontCapture ? 12 : effectiveTargetMpRef.current;
     inFlightCapturesRef.current += 1;
 
-    const isFirstDouble = Boolean(doubleExposure && !firstExposure);
     const captureId = `cap_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
     const deferShutterFeedback = usingNative && live && flashArmed;
 
@@ -2289,8 +2344,8 @@ export function CaptureScreen({
             quality: highResExport ? 0.89 : 0.86,
             crop: normalizedCrop,
             mirror: mirrorCapture,
-            highResExport,
-            targetMegapixels: highResExport ? photoResolution : 12,
+            highResExport: !isFrontCapture && Boolean(highResExport || captureTargetMp > 12),
+            targetMegapixels: captureTargetMp,
             flashStyle,
             stockName: capturedRecipe.base === "original" ? undefined : stock.name,
             format: "heic",
@@ -2298,6 +2353,17 @@ export function CaptureScreen({
             captureId,
             livePhoto: effectiveLivePhoto,
           });
+          if (wasProCapture && !isFirstDouble) {
+            onCommitProCapture?.();
+            if (reservedProCapture) {
+              inFlightProCapturesRef.current = Math.max(0, inFlightProCapturesRef.current - 1);
+              reservedProCapture = false;
+            }
+            if (!hasPro && proCaptureRemainingBefore !== null && proCaptureRemainingBefore <= 1) {
+              setCaptureProfile("natural");
+              setProHighResArmed(false);
+            }
+          }
           if (deferredShutterMapRef.current.has(captureId)) {
             deferredShutterMapRef.current.delete(captureId);
             if (deferredShutterMapRef.current.size === 0) setMeteringFlash(false);
@@ -2492,6 +2558,9 @@ export function CaptureScreen({
         }
       }
     } finally {
+      if (reservedProCapture) {
+        inFlightProCapturesRef.current = Math.max(0, inFlightProCapturesRef.current - 1);
+      }
       inFlightCapturesRef.current = Math.max(0, inFlightCapturesRef.current - 1);
     }
   };
@@ -2650,10 +2719,25 @@ export function CaptureScreen({
     setVideoNotice("");
 
     if (usingNative) {
+      let appleLogRemainingBefore: number | null = null;
+      if (!dualMode && effectiveAppleLog) {
+        const access = getProCaptureAccess?.();
+        if (access && !access.allowed) {
+          onOpenPro?.({
+            source: "pro-capture-quota",
+            itemName: "10-Bit Apple Log",
+            remaining: 0,
+            limit: access.limit ?? undefined,
+          });
+          return;
+        }
+        appleLogRemainingBefore = access?.remaining ?? null;
+      }
       setVideoPhase("starting");
       try {
         if (dualMode) {
           recordingAppleLogRef.current = false;
+          resetAppleLogAfterStopRef.current = false;
           const res = await startDualRecording({ withAudio: micEnabled });
           if (!res.started) throw new Error("Could not start dual recording.");
           nativeRecordingRef.current = true;
@@ -2678,6 +2762,10 @@ export function CaptureScreen({
           appleLog: effectiveAppleLog,
         });
         if (!res.started) throw new Error("Could not start video recording.");
+        if (effectiveAppleLog) {
+          onCommitProCapture?.();
+          resetAppleLogAfterStopRef.current = !hasPro && appleLogRemainingBefore !== null && appleLogRemainingBefore <= 1;
+        }
         nativeRecordingRef.current = true;
         recordingElapsedMsRef.current = 0;
         setRecordingPaused(false);
@@ -2685,6 +2773,8 @@ export function CaptureScreen({
         setRecordingSeconds(0);
         void triggerHaptic("light");
       } catch (error) {
+        recordingAppleLogRef.current = false;
+        resetAppleLogAfterStopRef.current = false;
         nativeRecordingRef.current = false;
         setVideoPhase("idle");
         setVideoNotice(error instanceof Error ? error.message : "Could not start video recording.");
@@ -2860,6 +2950,10 @@ export function CaptureScreen({
       } catch (error) {
         setVideoNotice(error instanceof Error ? error.message : "Could not finish video recording.");
       } finally {
+        if (resetAppleLogAfterStopRef.current) {
+          resetAppleLogAfterStopRef.current = false;
+          setAppleLog(false);
+        }
         setVideoPhase("idle");
       }
       return;
@@ -2952,7 +3046,6 @@ export function CaptureScreen({
               targetHeight={160}
             />
             {badge ? <em className="capture-layer-badge" aria-hidden="true">{badge}</em> : null}
-            {!hasPro && isStockPro(film.id) && <span className="pro-badge-pill capture-pro-badge" aria-hidden="true">PRO</span>}
           </span>
           <span>{film.name}</span>
           <small>{film.iso}</small>
@@ -3537,7 +3630,7 @@ export function CaptureScreen({
                   )}
                 </div>
 
-                {usingNative && livePhotoSupported && !doubleExposure && captureProfile === "natural" && (
+                {usingNative && livePhotoSupported && !doubleExposure && effectiveCaptureProfile === "natural" && (
                   <button
                     type="button"
                     className={`capture-hud-btn${effectiveLivePhoto ? " is-amber" : ""}`}
@@ -3719,7 +3812,6 @@ export function CaptureScreen({
               stock={stock}
               recipe={recipe}
               live={live}
-              hasPro={hasPro}
               wbPreset={wbPreset}
               tempOverride={tempOverride}
               tintOverride={tintOverride}
@@ -3783,20 +3875,47 @@ export function CaptureScreen({
               preserveCameraSettings={preserveCameraSettings}
               onTogglePreserveCameraSettings={onTogglePreserveCameraSettings}
               usingNativeIos={usingNative}
-              captureProfile={captureProfile}
+              captureProfile={effectiveCaptureProfile}
               rawCaptureSupported={rearRawAvailable}
               proRawSupported={rearProRawAvailable}
               isFrontCamera={frontCamera}
-              onChangeCaptureProfile={(mode) => setCaptureProfile(mode)}
+              onChangeCaptureProfile={(mode) => {
+                if (mode !== "natural" && !canUseProCapture) {
+                  onOpenPro?.({
+                    source: "pro-capture-quota",
+                    itemName: mode === "proraw" ? "ProRAW" : "RAW Fusion",
+                    remaining: 0,
+                    limit: proCaptureAccess?.limit ?? undefined,
+                  });
+                  return;
+                }
+                setCaptureProfile(mode);
+                if (mode === "natural") setProHighResArmed(false);
+              }}
               maxPhotoMegapixels={rearMaxPhotoMp}
               photoResolution={photoResolution}
+              activePhotoResolution={effectiveTargetMp}
               onChangePhotoResolution={(mp) => {
-                if (!hasPro) {
-                  onOpenPro?.({ source: "pro-capture", itemName: `${mp}MP RAW Fusion` });
+                if (!hasPro && !canUseProCapture) {
+                  onOpenPro?.({
+                    source: "pro-capture-quota",
+                    itemName: `${mp}MP RAW Fusion`,
+                    remaining: 0,
+                    limit: proCaptureAccess?.limit ?? undefined,
+                  });
                   return;
                 }
                 setPhotoResolution(mp);
+                if (!hasPro) setProHighResArmed(true);
               }}
+              onSelectStandardResolution={
+                !hasPro
+                  ? () => {
+                      setProHighResArmed(false);
+                      if (captureProfile !== "natural") setCaptureProfile("natural");
+                    }
+                  : undefined
+              }
               constantColorSupported={constantColorSupported}
               flashStyle={flashStyle}
               onChangeFlashStyle={setFlashStyle}
@@ -3822,7 +3941,7 @@ export function CaptureScreen({
                 window.clearTimeout(cameraNoticeTimer.current);
                 cameraNoticeTimer.current = window.setTimeout(() => setCameraNotice(""), 1500);
               }}
-              depthHardwareActive={frontCamera || (captureProfile === "natural" && effectiveZoom >= 0.98 && effectiveZoom <= 1.55)}
+              depthHardwareActive={frontCamera || (effectiveCaptureProfile === "natural" && effectiveZoom >= 0.98 && effectiveZoom <= 1.55)}
               initialMode={settingsInitialMode}
               focusPeaking={focusPeaking}
               onToggleFocusPeaking={setFocusPeaking}
@@ -3858,8 +3977,13 @@ export function CaptureScreen({
               appleLogSupported={appleLogSupported}
               appleLog={effectiveAppleLog}
               onToggleAppleLog={(next) => {
-                if (!hasPro && next) {
-                  onOpenPro?.({ source: "pro-capture", itemName: "10-Bit Apple Log" });
+                if (next && !canUseProCapture) {
+                  onOpenPro?.({
+                    source: "pro-capture-quota",
+                    itemName: "10-Bit Apple Log",
+                    remaining: 0,
+                    limit: proCaptureAccess?.limit ?? undefined,
+                  });
                   return;
                 }
                 setAppleLog(next);
@@ -4089,8 +4213,9 @@ export function CaptureScreen({
                       const file = event.target.files?.[0];
                       event.target.value = "";
                       if (!file) return;
-                      if (!hasPro) {
-                        onOpenPro?.({ source: "custom-lut", itemName: file.name });
+                      const lutAccess = getCustomLutAccess?.();
+                      if (lutAccess && !lutAccess.allowed) {
+                        onOpenPro?.({ source: "custom-lut-quota", remaining: 0, limit: lutAccess.limit ?? undefined });
                         return;
                       }
                       try {
@@ -4100,6 +4225,7 @@ export function CaptureScreen({
                         setCustomLut({ data: encoded, name: lutName });
                         const customRecipe: RecipeValues = { ...buildRecipe(looks, opticsIntensity), engineVersion: 3, customLutData: encoded, customLutName: lutName };
                         onSaveLook(lutName, customRecipe);
+                        onCommitCustomLut?.();
                         void triggerSelectionHaptic();
                       } catch {
                         setImportError(true);
@@ -4109,8 +4235,9 @@ export function CaptureScreen({
                   <button
                     type="button"
                     onClick={() => {
-                      if (!hasPro) {
-                        onOpenPro?.({ source: "custom-lut", itemName: "Custom .cube LUT" });
+                      const lutAccess = getCustomLutAccess?.();
+                      if (lutAccess && !lutAccess.allowed) {
+                        onOpenPro?.({ source: "custom-lut-quota", remaining: 0, limit: lutAccess.limit ?? undefined });
                         return;
                       }
                       cubeInputRef.current?.click();
@@ -4388,11 +4515,17 @@ export function CaptureScreen({
                     void triggerSelectionHaptic();
                     if (usingNative && live) {
                       setFlippingCamera(true);
+                      const isFrontNext = nextFacing === "user";
+                      const rearUsesHighRes = hasPro || (
+                        (effectiveCaptureProfileRef.current !== "natural" || proHighResArmedRef.current)
+                        && canUseProCapture
+                      );
+                      const switchTargetMp: 12 | 24 | 48 = isFrontNext ? 12 : (rearUsesHighRes ? photoResolutionRef.current : 12);
                       void queueNativeCameraOperation(() =>
                         TrouvailleCamera.switchCamera({
                           facing: nextFacing,
-                          highResExport: highResExportRef.current,
-                          targetMegapixels: highResExportRef.current ? photoResolution : 12,
+                          highResExport: !isFrontNext && Boolean(highResExportRef.current || switchTargetMp > 12),
+                          targetMegapixels: switchTargetMp,
                         }),
                       )
                         .then((res) => {

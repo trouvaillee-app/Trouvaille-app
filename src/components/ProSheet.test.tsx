@@ -99,7 +99,7 @@ describe("Trouvaille Pro Growth-First Paywall", () => {
     expect(host.textContent).not.toContain("Sign in to see prices");
     expect(host.textContent).toContain("Today’s 3 Free Prints Used");
     expect(host.textContent).toContain("26 film emulsions");
-    expect(host.textContent).toContain("70+ editorial templates");
+    expect(host.textContent).toContain("110+ editorial templates");
     expect(host.textContent).toContain("$19.99");
     expect(host.textContent).toContain("$1.67/mo · Save 58%");
     expect(host.textContent).toContain("7 DAYS FREE");
@@ -132,23 +132,23 @@ describe("Trouvaille Pro Growth-First Paywall", () => {
 
     const cases = [
       {
-        context: { source: "stock" as const, itemName: "Flaneur 400" },
-        expectedTitle: "Unlock Flaneur 400",
-        expectedSub: "Preview every emulsion free",
+        context: { source: "compose-quota" as const, remaining: 0, limit: 2 },
+        expectedTitle: "Free Editorial Prints Used",
+        expectedSub: "all 110+ editorial templates",
       },
       {
-        context: { source: "frame" as const, itemName: "monograph" },
-        expectedTitle: "Unlock monograph",
-        expectedSub: "Preview all 70+ templates free",
+        context: { source: "custom-lut-quota" as const, remaining: 0, limit: 1 },
+        expectedTitle: "Free Custom LUT Used",
+        expectedSub: "3D .cube cinema LUTs",
       },
       {
-        context: { source: "custom-lut" as const, itemName: "Kodak2383.cube" },
-        expectedTitle: "Import Custom .cube LUTs",
-        expectedSub: "3D cinema LUTs",
+        context: { source: "pro-capture-quota" as const, itemName: "48MP RAW Fusion", remaining: 0, limit: 3 },
+        expectedTitle: "48MP RAW Fusion Free Trial Complete",
+        expectedSub: "24–48MP RAW Fusion and 10-bit Apple Log",
       },
       {
-        context: { source: "pro-capture" as const, itemName: "48MP RAW Fusion" },
-        expectedTitle: "Unlock 48MP RAW Fusion",
+        context: { source: "pro-capture-quota" as const, remaining: 0, limit: 3 },
+        expectedTitle: "Free Pro Captures Used",
         expectedSub: "24–48MP RAW Fusion and 10-bit Apple Log",
       },
       {
@@ -201,6 +201,30 @@ describe("Trouvaille Pro Growth-First Paywall", () => {
 
     expect(host.textContent).toContain("Your Free Film Roll is Complete");
     expect(host.textContent).not.toContain("Sign in free — Unlimited standard exports");
+
+    // Informational quota pills with remaining > 0 show positive non-depleted titles
+    const positiveCases = [
+      { context: { source: "compose-quota" as const, remaining: 2, limit: 3 }, expectedTitle: "Unlimited Editorial Prints" },
+      { context: { source: "export-quota" as const, remaining: 4, limit: 8 }, expectedTitle: "Unlock Unlimited Prints" },
+      { context: { source: "guest-daily-quota" as const, remaining: 2, limit: 3 }, expectedTitle: "Unlock Unlimited Prints" },
+    ];
+    for (const c of positiveCases) {
+      await act(async () =>
+        root.render(
+          <ProSheet
+            ownerId="signed-in-user"
+            active={false}
+            context={c.context}
+            appearance="dark"
+            privacyUrl="/privacy"
+            onClose={vi.fn()}
+            onStatus={onStatus}
+          />,
+        ),
+      );
+      expect(host.textContent).toContain(c.expectedTitle);
+      expect(host.textContent).not.toContain("Used");
+    }
 
     // Re-render for highres context
     await act(async () =>

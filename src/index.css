@@ -3144,34 +3144,6 @@ html.native-preview-active .capture-preview {
 .cosmos-tile-caption strong { font: 400 20px/1 var(--font-editorial); }
 .cosmos-tile[data-featured] .cosmos-tile-caption strong { font-size: 26px; }
 .cosmos-tile-caption small { font-size: 11px; color: var(--mu); }
-.pro-badge-pill {
-  display: inline-flex;
-  align-items: center;
-  margin-left: 6px;
-  padding: 2px 5px;
-  border-radius: 999px;
-  font: 650 9px/1 ui-monospace, "SF Mono", Menlo, monospace;
-  letter-spacing: 0.04em;
-  vertical-align: middle;
-  color: rgba(246, 245, 242, 0.86);
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-}
-[data-appearance="light"] .pro-badge-pill {
-  color: rgba(20, 22, 28, 0.82);
-  background: rgba(20, 22, 28, 0.08);
-  border-color: rgba(20, 22, 28, 0.14);
-}
-.capture-pro-badge {
-  position: absolute;
-  right: 4px;
-  bottom: 4px;
-  margin-left: 0;
-  background: rgba(12, 13, 16, 0.72);
-  border-color: rgba(255, 255, 255, 0.24);
-  color: rgba(255, 255, 255, 0.92);
-  pointer-events: none;
-}
 
 .template-detail-sheet:not(.glass-sheet-light) { --glass-base: rgba(16, 18, 24, 0.86); }
 .template-detail-sheet .glass-sheet-footer { border-top: 0; padding-top: 4px; }

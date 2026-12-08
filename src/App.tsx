@@ -80,16 +80,23 @@ import {
   shouldShowOnboarding,
   type OnboardingCraft,
 } from "@/lib/onboarding";
-import { FREE_PHOTO_MAX_EDGE, getRecipeProBlock, type ProPaywallContext } from "@/lib/proCatalog";
+import { FREE_PHOTO_MAX_EDGE, type ProPaywallContext } from "@/lib/proCatalog";
 import {
   applyFoundingEligibility,
   createEmptyLedger,
+  evaluateComposeAccess,
+  evaluateCustomLutAccess,
   evaluateExportAccess,
+  evaluateProCaptureAccess,
   loadExportQuotaLedger,
+  recordComposeExport,
+  recordCustomLutImport,
+  recordProCapture,
   recordUniqueExport,
   saveExportQuotaLedger,
   type ExportAccessDecision,
   type ExportQuotaLedger,
+  type FeatureQuotaDecision,
 } from "@/lib/exportQuota";
 import { RECIPE_SAMPLE_IMAGE, STUDIO_FRAME_TITLE } from "@/lib/samplePhotos";
 import { createDefaultRecipe, getFilmStock } from "@/lib/filmStocks";
@@ -217,15 +224,21 @@ export default function App() {
     setProContext(resolved);
     setProOpen(true);
     trackFunnelEvent("paywall_view", { source: resolved.source });
+    const isDepletedGate = resolved.remaining === undefined || resolved.remaining <= 0;
     if (
-      resolved.source === "stock"
-      || resolved.source === "frame"
-      || resolved.source === "custom-lut"
-      || resolved.source === "pro-capture"
+      isDepletedGate
+      && (
+        resolved.source === "compose-quota"
+        || resolved.source === "custom-lut-quota"
+        || resolved.source === "pro-capture-quota"
+        || resolved.source === "highres"
+        || resolved.source === "export-quota"
+        || resolved.source === "guest-daily-quota"
+      )
     ) {
       trackFunnelEvent("pro_gate_hit", {
         source: resolved.source,
-        ...(resolved.source !== "custom-lut" && resolved.itemName ? { item: resolved.itemName } : {}),
+        ...(resolved.source !== "custom-lut-quota" && resolved.itemName ? { item: resolved.itemName } : {}),
       });
     }
   }, []);
@@ -665,6 +678,81 @@ export default function App() {
     [monetizationPolicy, hasPro, ownerId],
   );
 
+  const getComposeAccess = useCallback(
+    (itemId: string): ExportAccessDecision =>
+      evaluateComposeAccess({
+        ledger: exportQuotaLedger,
+        policy: monetizationPolicy,
+        hasPro,
+        itemId,
+      }),
+    [exportQuotaLedger, monetizationPolicy, hasPro],
+  );
+
+  const commitComposeExport = useCallback(
+    (itemId: string) => {
+      trackFunnelEvent("first_export");
+      const nextLedger = recordComposeExport({
+        ledger: exportQuotaLedgerRef.current,
+        policy: monetizationPolicy,
+        hasPro,
+        itemId,
+      });
+      if (nextLedger !== exportQuotaLedgerRef.current) {
+        exportQuotaLedgerRef.current = nextLedger;
+        setExportQuotaLedger(nextLedger);
+        void saveExportQuotaLedger(nextLedger);
+      }
+    },
+    [monetizationPolicy, hasPro],
+  );
+
+  const getCustomLutAccess = useCallback(
+    (): FeatureQuotaDecision =>
+      evaluateCustomLutAccess({
+        ledger: exportQuotaLedgerRef.current,
+        policy: monetizationPolicy,
+        hasPro,
+      }),
+    [exportQuotaLedger, monetizationPolicy, hasPro],
+  );
+
+  const commitCustomLut = useCallback(() => {
+    const nextLedger = recordCustomLutImport({
+      ledger: exportQuotaLedgerRef.current,
+      policy: monetizationPolicy,
+      hasPro,
+    });
+    if (nextLedger !== exportQuotaLedgerRef.current) {
+      exportQuotaLedgerRef.current = nextLedger;
+      setExportQuotaLedger(nextLedger);
+      void saveExportQuotaLedger(nextLedger);
+    }
+  }, [monetizationPolicy, hasPro]);
+
+  const getProCaptureAccess = useCallback(
+    (): FeatureQuotaDecision =>
+      evaluateProCaptureAccess({
+        ledger: exportQuotaLedgerRef.current,
+        policy: monetizationPolicy,
+        hasPro,
+      }),
+    [exportQuotaLedger, monetizationPolicy, hasPro],
+  );
+
+  const commitProCapture = useCallback(() => {
+    const nextLedger = recordProCapture({
+      ledger: exportQuotaLedgerRef.current,
+      policy: monetizationPolicy,
+      hasPro,
+    });
+    if (nextLedger !== exportQuotaLedgerRef.current) {
+      exportQuotaLedgerRef.current = nextLedger;
+      setExportQuotaLedger(nextLedger);
+      void saveExportQuotaLedger(nextLedger);
+    }
+  }, [monetizationPolicy, hasPro]);
+
   useEffect(() => {
     if (!dualPreset) setCaptureLooks((current) => current.length > 1 ? trimLookLayersToSingle(current) : current);
   }, [dualPreset]);
@@ -782,7 +870,6 @@ export default function App() {
     capturedPhoto: RollPhotoItem,
     livePhotoVideoUriOverride?: string,
   ) => {
-    if (getRecipeProBlock(capturedPhoto.recipe, hasPro)) return;
     const decision = evaluateExportAccess({
       ledger: exportQuotaLedgerRef.current,
       policy: monetizationPolicy,
@@ -1428,6 +1515,10 @@ export default function App() {
           dualPreset={dualPreset}
           hasPro={hasPro}
           onOpenPro={openPro}
+          getCustomLutAccess={getCustomLutAccess}
+          onCommitCustomLut={commitCustomLut}
+          getProCaptureAccess={getProCaptureAccess}
+          onCommitProCapture={commitProCapture}
           onToggleDualPreset={handleToggleDualPreset}
           smartLightEnabled={smartLightEnabled}
           soundEnabled={soundEnabled}
@@ -1576,7 +1667,6 @@ export default function App() {
         <TemplatesScreen
           rollPhotos={state.photos}
           dark={effectiveIsDark}
-          hasPro={hasPro}
           onUseTemplate={(options) => void handleUseTemplate(options)}
           onShootWithFrame={(preset) => {
             const seq = ++framePresetSeqRef.current;
@@ -1605,6 +1695,8 @@ export default function App() {
             onOpenPro={openPro}
             getExportAccess={getExportAccess}
             onCommitExport={commitExport}
+            getCustomLutAccess={getCustomLutAccess}
+            onCommitCustomLut={commitCustomLut}
             copiedRecipe={copiedRecipe}
             authorHandle={state.profile?.handle}
             onCopyRecipe={(rec) => {
@@ -1644,13 +1736,12 @@ export default function App() {
           photos={composePhotos}
           savedPreview={composeFrom === "share" ? sharePiece?.renderedDataUrl : undefined}
           rollPhotos={state.photos}
-          hasPro={hasPro}
           highResExport={exportQuality === "high"}
           exportFormat={exportFormat}
           authorHandle={colophonEnabled ? state.profile?.handle : undefined}
           onOpenPro={openPro}
-          getExportAccess={getExportAccess}
-          onCommitExport={commitExport}
+          getExportAccess={getComposeAccess}
+          onCommitExport={commitComposeExport}
           onDraftChange={(changes) => setDraft((current) => current && { ...current, ...changes })}
           onAddPhoto={addDraftPhoto}
           onReplacePhoto={replaceDraftPhoto}
@@ -1682,9 +1773,8 @@ export default function App() {
             key={`${sharePiece.id}-${sharePiece.createdAt}-${sharePiece.videoUri ?? ""}`}
             piece={sharePiece}
             exportFormat={exportFormat}
-            hasPro={hasPro}
-            getExportAccess={getExportAccess}
-            onCommitExport={commitExport}
+            getExportAccess={getComposeAccess}
+            onCommitExport={commitComposeExport}
             onOpenPro={openPro}
             onBack={() => setScreen(draft && composeFrom !== "share" ? "compose" : "roll")}
             onEditInCompose={() => {
@@ -1764,6 +1854,8 @@ export default function App() {
           onOpenGallery={() => handleSelectPrimaryTab("templates")}
           hasPro={hasPro}
           onOpenPro={openPro}
+          getCustomLutAccess={getCustomLutAccess}
+          onCommitCustomLut={commitCustomLut}
           theme={state.theme}
           onChangeTheme={(t) => void updateState((prev) => setThemePreference(prev, t))}
           onOpenAuth={() => setAuthModalOpen(true)}

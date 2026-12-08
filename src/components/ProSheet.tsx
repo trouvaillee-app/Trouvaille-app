@@ -26,17 +26,18 @@ const PLAN_ORDER: readonly PlanId[] = [
 ];
 
 function getHeroCopy(context?: ProPaywallContext | null): { title: string; subtitle: string } {
+  const hasRemaining = typeof context?.remaining === "number" && context.remaining > 0;
   switch (context?.source) {
     case "guest-daily-quota": {
       const limit = context.limit ?? 3;
       return {
-        title: `Today’s ${limit} Free Prints Used`,
+        title: hasRemaining ? "Unlock Unlimited Prints" : `Today’s ${limit} Free Prints Used`,
         subtitle: "Unlock Trouvaille Pro for unlimited full-resolution prints and all 26 film emulsions.",
       };
     }
     case "export-quota":
       return {
-        title: "Your Free Film Roll is Complete",
+        title: hasRemaining ? "Unlock Unlimited Prints" : "Your Free Film Roll is Complete",
         subtitle: "Unlock unlimited clean exports, full source resolution, and zero watermarks.",
       };
     case "highres":
@@ -44,25 +45,20 @@ function getHeroCopy(context?: ProPaywallContext | null): { title: string; subti
         title: "Export Full Source Resolution",
         subtitle: "Save photos at native 12–48MP and 1920px 10-bit HEVC cinema video.",
       };
-    case "stock":
+    case "compose-quota":
       return {
-        title: `Unlock ${context.itemName || "Pro Film Stocks"}`,
-        subtitle: "Preview every emulsion free — upgrade to Pro to export this film stock cleanly.",
+        title: hasRemaining ? "Unlimited Editorial Prints" : "Free Editorial Prints Used",
+        subtitle: "Unlock Trouvaille Pro for unlimited prints across all 110+ editorial templates.",
       };
-    case "frame":
+    case "custom-lut-quota":
       return {
-        title: `Unlock ${context.itemName || "Pro Editorial Templates"}`,
-        subtitle: "Preview all 70+ templates free — upgrade to Pro to save this layout.",
+        title: "Free Custom LUT Used",
+        subtitle: "Import unlimited 3D .cube cinema LUTs into your on-device darkroom with Pro.",
       };
-    case "custom-lut":
+    case "pro-capture-quota":
       return {
-        title: "Import Custom .cube LUTs",
-        subtitle: "Bring your own 3D cinema LUTs into Trouvaille’s on-device darkroom.",
-      };
-    case "pro-capture":
-      return {
-        title: `Unlock ${context.itemName || "Pro Optical Capture"}`,
-        subtitle: "Shoot native 24–48MP RAW Fusion and 10-bit Apple Log cinema reels.",
+        title: context.itemName ? `${context.itemName} Free Trial Complete` : "Free Pro Captures Used",
+        subtitle: "Unlock unlimited 24–48MP RAW Fusion and 10-bit Apple Log cinema capture.",
       };
     case "onboarding":
       return {
@@ -72,7 +68,7 @@ function getHeroCopy(context?: ProPaywallContext | null): { title: string; subti
     default:
       return {
         title: "",
-        subtitle: "12–48MP prints, 26 film emulsions & 70+ editorial templates.",
+        subtitle: "12–48MP prints, 26 film emulsions & 110+ editorial templates.",
       };
   }
 }
@@ -266,7 +262,7 @@ export function ProSheet({
           </li>
           <li>
             <Film size={14} aria-hidden="true" />
-            <span>Unlimited clean prints across 70+ editorial templates</span>
+            <span>Unlimited clean prints across 110+ editorial templates</span>
           </li>
         </ul>
 

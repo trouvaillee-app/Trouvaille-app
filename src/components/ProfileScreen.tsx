@@ -32,6 +32,7 @@ import { getRecipeLookName } from "@/lib/cameraLooks";
 import { parseCubeLutFile, encodeLut33ToBase64 } from "@/lib/cubeLutParser";
 import { getFilmStock } from "@/lib/filmStocks";
 import { MANAGE_APP_STORE_SUBSCRIPTIONS_URL } from "@/lib/proBilling";
+import type { FeatureQuotaDecision } from "@/lib/exportQuota";
 import type { ProPaywallContext } from "@/lib/proCatalog";
 import { decodeRecipeCode, encodeRecipeCode } from "@/lib/recipeCard";
 import { deleteUserAccount, updateCreatorHandle } from "@/lib/supabase";
@@ -72,6 +73,8 @@ interface ProfileScreenProps {
   onOpenGallery: () => void;
   hasPro: boolean;
   onOpenPro: (context?: ProPaywallContext) => void;
+  getCustomLutAccess?: () => FeatureQuotaDecision;
+  onCommitCustomLut?: () => void;
   theme: ThemePreference;
   dark: boolean;
   supportUrl: string;
@@ -103,6 +106,8 @@ export function ProfileScreen({
   onOpenRoll,
   hasPro,
   onOpenPro,
+  getCustomLutAccess,
+  onCommitCustomLut,
   theme,
   dark,
   supportUrl,
@@ -185,8 +190,9 @@ export function ProfileScreen({
   };
 
   const handleCubeImport = async (file: File) => {
-    if (!hasPro) {
-      onOpenPro({ source: "custom-lut", itemName: "Custom .cube LUT" });
+    const lutAccess = getCustomLutAccess?.();
+    if (lutAccess && !lutAccess.allowed) {
+      onOpenPro({ source: "custom-lut-quota", remaining: 0, limit: lutAccess.limit ?? undefined });
       return;
     }
     if (!onImportLook) return;
@@ -208,6 +214,7 @@ export function ProfileScreen({
       };
       setRecipeCodeError("");
       onImportLook(name, recipe, { data: customLutData, name });
+      onCommitCustomLut?.();
       void triggerSuccessHaptic();
     } catch {
       setRecipeCodeError("Couldn't read that .cube LUT file.");
@@ -480,8 +487,9 @@ export function ProfileScreen({
                     type="button"
                     className="profile-looks-import-btn"
                     onClick={() => {
-                      if (!hasPro) {
-                        onOpenPro({ source: "custom-lut", itemName: "Custom .cube LUT" });
+                      const lutAccess = getCustomLutAccess?.();
+                      if (lutAccess && !lutAccess.allowed) {
+                        onOpenPro({ source: "custom-lut-quota", remaining: 0, limit: lutAccess.limit ?? undefined });
                         return;
                       }
                       setRecipeCodeError("");

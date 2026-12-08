@@ -489,16 +489,24 @@ export interface MonetizationPolicy {
   monthlyFreeExports: number;
   foundingFreeExports: number;
   foundingMaxBuild: number;
+  composeInitialFree: number;
+  composeMonthlyFree: number;
+  customLutFreeLimit: number;
+  proCaptureFreeLimit: number;
 }
 
 export const DEFAULT_MONETIZATION_POLICY: MonetizationPolicy = {
-  mode: "open",
-  exportQuotaEnabled: false,
+  mode: "metered",
+  exportQuotaEnabled: true,
   guestDailyFreeExports: 3,
-  initialFreeExports: 5,
-  monthlyFreeExports: 2,
+  initialFreeExports: 8,
+  monthlyFreeExports: 5,
   foundingFreeExports: 20,
   foundingMaxBuild: 45,
+  composeInitialFree: 3,
+  composeMonthlyFree: 2,
+  customLutFreeLimit: 1,
+  proCaptureFreeLimit: 3,
 };
 
 export type FunnelEventName =
@@ -588,6 +596,30 @@ export function getMonetizationPolicy(config?: RemoteAppConfig | null): Monetiza
       DEFAULT_MONETIZATION_POLICY.foundingMaxBuild,
       0,
       100000,
+    ),
+    composeInitialFree: clampPolicyInt(
+      record.compose_initial_free ?? record.composeInitialFree,
+      DEFAULT_MONETIZATION_POLICY.composeInitialFree,
+      0,
+      100,
+    ),
+    composeMonthlyFree: clampPolicyInt(
+      record.compose_monthly_free ?? record.composeMonthlyFree,
+      DEFAULT_MONETIZATION_POLICY.composeMonthlyFree,
+      0,
+      100,
+    ),
+    customLutFreeLimit: clampPolicyInt(
+      record.custom_lut_free_limit ?? record.customLutFreeLimit,
+      DEFAULT_MONETIZATION_POLICY.customLutFreeLimit,
+      0,
+      50,
+    ),
+    proCaptureFreeLimit: clampPolicyInt(
+      record.pro_capture_free_limit ?? record.proCaptureFreeLimit,
+      DEFAULT_MONETIZATION_POLICY.proCaptureFreeLimit,
+      0,
+      100,
     ),
   };
 }

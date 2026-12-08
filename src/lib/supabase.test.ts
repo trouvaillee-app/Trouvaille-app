@@ -85,8 +85,8 @@ describe("Supabase funnel telemetry", () => {
     });
 
     const sb = await import("./supabase");
-    sb.trackFunnelEvent("pro_gate_hit", { source: "stock", item: "Cine 800T" });
-    sb.trackFunnelEvent("pro_gate_hit", { source: "frame", item: "Gallery" });
+    sb.trackFunnelEvent("pro_gate_hit", { source: "compose-quota", item: "Gallery" });
+    sb.trackFunnelEvent("pro_gate_hit", { source: "pro-capture-quota", item: "48MP RAW Fusion" });
     sb.trackFunnelEvent("native_diagnostic", { crashCount: 1, hangCount: 0, diskWriteCount: 0, cpuExceptionCount: 0 });
     sb.trackFunnelEvent("native_diagnostic", { crashCount: 0, hangCount: 2, diskWriteCount: 0, cpuExceptionCount: 0 });
     sb.trackFunnelEvent("onboarding_start");
@@ -104,7 +104,7 @@ describe("Supabase funnel telemetry", () => {
       "native_diagnostic",
       "onboarding_start",
     ]);
-    expect(posted[0].body.meta).toEqual({ source: "stock", item: "Cine 800T" });
+    expect(posted[0].body.meta).toEqual({ source: "compose-quota", item: "Gallery" });
     expect(posted[2].body.meta).toEqual({ crashCount: 1, hangCount: 0, diskWriteCount: 0, cpuExceptionCount: 0 });
   });
 });

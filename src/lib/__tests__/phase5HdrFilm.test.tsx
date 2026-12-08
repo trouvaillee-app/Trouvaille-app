@@ -36,7 +36,6 @@ function renderDeck(overrides: Partial<Parameters<typeof CameraSettingsDeck>[0]>
         stock={stock}
         recipe={recipe}
         live
-        hasPro
         wbPreset="auto"
         onSelectWbPreset={vi.fn()}
         onChangeTemp={vi.fn()}

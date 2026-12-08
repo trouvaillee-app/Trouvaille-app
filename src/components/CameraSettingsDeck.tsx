@@ -107,7 +107,6 @@ interface CameraSettingsDeckProps {
   stock: FilmStockSpec;
   recipe: RecipeValues;
   live: boolean;
-  hasPro?: boolean;
   wbPreset: WhiteBalancePreset;
   tempOverride?: number;
   tintOverride?: number;
@@ -174,7 +173,9 @@ interface CameraSettingsDeckProps {
   onChangeCaptureProfile?: (profile: CaptureProfileMode) => void;
   maxPhotoMegapixels?: number;
   photoResolution?: 24 | 48;
+  activePhotoResolution?: 12 | 24 | 48;
   onChangePhotoResolution?: (mp: 24 | 48) => void;
+  onSelectStandardResolution?: () => void;
   constantColorSupported?: boolean;
   flashStyle?: "film" | "true-color";
   onChangeFlashStyle?: (style: "film" | "true-color") => void;
@@ -263,7 +264,6 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     stock,
     recipe,
     live,
-    hasPro = false,
     wbPreset,
     tempOverride,
     tintOverride,
@@ -330,7 +330,9 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
     onChangeCaptureProfile,
     maxPhotoMegapixels = 0,
     photoResolution = 48,
+    activePhotoResolution,
     onChangePhotoResolution,
+    onSelectStandardResolution,
     constantColorSupported = false,
     flashStyle = "film",
     onChangeFlashStyle,
@@ -1443,37 +1445,49 @@ export function CameraSettingsDeck(props: CameraSettingsDeckProps) {
                   </div>
                 )}
 
-                {hasPro && usingNativeIos && maxPhotoMegapixels >= 40 && onChangePhotoResolution && (
-                  <div className="settings-pref-row">
-                    <span className="settings-pref-left">
-                      <span className="settings-pref-icon"><Scan size={14} strokeWidth={1.75} aria-hidden="true" /></span>
-                      <span className="settings-pref-copy">
-                        <span className="settings-pref-title">Resolution</span>
-                        <span className="settings-pref-sub">
-                          {photoResolution === 24 ? "24MP · Faster, smaller files" : "48MP · Maximum detail"}
+                {usingNativeIos && maxPhotoMegapixels >= 40 && onChangePhotoResolution && (() => {
+                  const displayedResolution: 12 | 24 | 48 = activePhotoResolution ?? photoResolution;
+                  const resolutionChoices: readonly (12 | 24 | 48)[] = onSelectStandardResolution ? [12, 24, 48] : [24, 48];
+                  return (
+                    <div className="settings-pref-row">
+                      <span className="settings-pref-left">
+                        <span className="settings-pref-icon"><Scan size={14} strokeWidth={1.75} aria-hidden="true" /></span>
+                        <span className="settings-pref-copy">
+                          <span className="settings-pref-title">Resolution</span>
+                          <span className="settings-pref-sub">
+                            {displayedResolution === 12
+                              ? "12MP · Standard"
+                              : displayedResolution === 24
+                                ? "24MP · Faster, smaller files"
+                                : "48MP · Maximum detail"}
+                          </span>
                         </span>
                       </span>
-                    </span>
-                    <div className="settings-pref-segment" role="group" aria-label="Resolution">
-                      {([24, 48] as const).map((mp) => (
-                        <button
-                          key={mp}
-                          type="button"
-                          aria-pressed={photoResolution === mp}
-                          aria-label={`Resolution ${mp}MP`}
-                          onClick={() => {
-                            if (photoResolution !== mp) {
-                              onChangePhotoResolution(mp);
-                              void triggerSelectionHaptic();
-                            }
-                          }}
-                        >
-                          {mp}MP
-                        </button>
-                      ))}
+                      <div className="settings-pref-segment" role="group" aria-label="Resolution">
+                        {resolutionChoices.map((mp) => (
+                          <button
+                            key={mp}
+                            type="button"
+                            aria-pressed={displayedResolution === mp}
+                            aria-label={`Resolution ${mp}MP`}
+                            onClick={() => {
+                              if (displayedResolution !== mp) {
+                                if (mp === 12) {
+                                  onSelectStandardResolution?.();
+                                } else {
+                                  onChangePhotoResolution(mp);
+                                }
+                                void triggerSelectionHaptic();
+                              }
+                            }}
+                          >
+                            {mp}MP
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {usingNativeIos && constantColorSupported && onChangeFlashStyle && (
                   <div className="settings-pref-row">
