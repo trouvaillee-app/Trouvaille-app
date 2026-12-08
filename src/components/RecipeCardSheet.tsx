@@ -5,7 +5,13 @@ import { Share } from "@capacitor/share";
 import { Check, Copy, Download, Share2 } from "lucide-react";
 import type { RecipeValues } from "@/types";
 import { getRecipeLookName } from "@/lib/cameraLooks";
-import { encodeRecipeCode, renderRecipeCardToDataUrl, type RecipeCardTheme } from "@/lib/recipeCard";
+import {
+  buildRecipeWebShareUrl,
+  encodeRecipeCode,
+  renderRecipeCardToDataUrl,
+  type RecipeCardTheme,
+} from "@/lib/recipeCard";
+import { trackFunnelEvent } from "@/lib/supabase";
 import { saveImageToGallery } from "@/lib/saveToGallery";
 import { triggerSelectionHaptic, triggerSuccessHaptic } from "@/lib/haptics";
 import { GlassSheet } from "./GlassSheet";
@@ -90,6 +96,7 @@ export function RecipeCardSheet({
     try {
       const dataUrl = await ensureCard();
       if (!dataUrl) throw new Error("Empty card render");
+      const shareUrl = buildRecipeWebShareUrl(title.trim() || defaultTitle, recipe);
       if (Capacitor.isNativePlatform()) {
         const path = `trouvaille-cards/${crypto.randomUUID()}.jpg`;
         const { uri } = await Filesystem.writeFile({
@@ -99,7 +106,7 @@ export function RecipeCardSheet({
           recursive: true,
         });
         try {
-          await Share.share({ files: [uri] });
+          await Share.share({ files: [uri], url: shareUrl });
         } finally {
           await Filesystem.deleteFile({ path, directory: Directory.Cache }).catch(() => undefined);
         }
@@ -109,6 +116,7 @@ export function RecipeCardSheet({
         link.download = "trouvaille-recipe-card.jpg";
         link.click();
       }
+      trackFunnelEvent("recipe_shared", { method: "share_sheet" });
       void triggerSuccessHaptic();
     } catch (err) {
       if (!/cancel|abort/i.test(String(err))) setStatus("Could not share card.");
@@ -120,6 +128,7 @@ export function RecipeCardSheet({
   function handleCopyCode() {
     const code = encodeRecipeCode(title.trim() || defaultTitle, recipe);
     void navigator.clipboard?.writeText(code).catch(() => undefined);
+    trackFunnelEvent("recipe_shared", { method: "copy_code" });
     setCopied(true);
     void triggerSelectionHaptic();
     window.setTimeout(() => setCopied(false), 1600);

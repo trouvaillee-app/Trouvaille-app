@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
-import { isNativeIosCameraSupported, TrouvailleCamera } from "@/lib/nativeCamera";
+import { drainNativeDiagnostics, isNativeIosCameraSupported, TrouvailleCamera } from "@/lib/nativeCamera";
 import type {
   AppStorageState,
   CameraFramePreset,
@@ -130,6 +130,21 @@ function loadStoredFinishingWash(): FinishingWashRef | null {
   }
 }
 
+export function isSupportedIncomingAppUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  if (rawUrl.startsWith("trouvaille://")) return true;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    const path = parsed.pathname;
+    if (path !== "/r" && !path.startsWith("/r/")) return false;
+    const code = (parsed.searchParams.get("c") ?? parsed.searchParams.get("code") ?? "").trim();
+    return code.startsWith("TRV1:");
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const [state, setState] = useState<AppStorageState>(createInitialAppState);
   const [libraryReady, setLibraryReady] = useState(false);
@@ -199,11 +214,27 @@ export default function App() {
     setProContext(resolved);
     setProOpen(true);
     trackFunnelEvent("paywall_view", { source: resolved.source });
+    if (
+      resolved.source === "stock"
+      || resolved.source === "frame"
+      || resolved.source === "custom-lut"
+      || resolved.source === "pro-capture"
+    ) {
+      trackFunnelEvent("pro_gate_hit", {
+        source: resolved.source,
+        item: resolved.itemName,
+      });
+    }
   }, []);
 
   useEffect(() => {
     let alive = true;
     trackFunnelEvent("install");
+    void drainNativeDiagnostics().then((items) => {
+      for (const item of items) {
+        trackFunnelEvent("native_diagnostic", { ...item });
+      }
+    });
     void syncRemoteAppConfig().then((cfg) => {
       if (alive && cfg) setMonetizationPolicy(getMonetizationPolicy(cfg));
     });
@@ -361,14 +392,15 @@ export default function App() {
 
   useEffect(() => {
     const handleIncomingUrl = (rawUrl: string) => {
-      if (!rawUrl || !rawUrl.startsWith("trouvaille://")) return;
+      if (!isSupportedIncomingAppUrl(rawUrl)) return;
       onboardingEvaluatedRef.current = true;
       setOnboardingOpen(false);
       setOnboardingReady(true);
       try {
         const parsed = new URL(rawUrl);
+        const isHttpsRecipe = parsed.protocol === "https:";
         const host = parsed.hostname.toLowerCase();
-        if (host === "import-file") {
+        if (!isHttpsRecipe && host === "import-file") {
           if (handledImportUrlRef.current === rawUrl) return;
           handledImportUrlRef.current = rawUrl;
           const masterUri = parsed.searchParams.get("master")?.trim();
@@ -395,7 +427,7 @@ export default function App() {
           setNotice("Opened in Develop");
           return;
         }
-        if (host === "recipe") {
+        if (isHttpsRecipe || host === "recipe") {
           const decoded = decodeRecipeCode(rawUrl);
           if (!decoded) return;
           void updateState((prev) => addSavedLook(prev, decoded.name, decoded.recipe), true);
@@ -410,7 +442,7 @@ export default function App() {
           setNotice(`Loaded recipe: ${decoded.name}`);
           return;
         }
-        if (host === "camera") {
+        if (!isHttpsRecipe && host === "camera") {
           const requestedStock = parseCameraDeepLinkStock(rawUrl);
           if (requestedStock) {
             void updateState((prev) => confirmSwitchRollStock(prev, requestedStock), true);
@@ -429,7 +461,7 @@ export default function App() {
     handleIncomingUrlRef.current = handleIncomingUrl;
 
     const dispatchIncomingUrl = (rawUrl: string, source: "launch" | "event") => {
-      if (!rawUrl || !rawUrl.startsWith("trouvaille://")) return;
+      if (!isSupportedIncomingAppUrl(rawUrl)) return;
       hadColdDeepLinkRef.current = true;
       if (source === "launch") {
         if (coldLaunchUrlRef.current === rawUrl) return;
@@ -1743,6 +1775,15 @@ export default function App() {
               }));
             }
             trackFunnelEvent(info.kind, { productId: info.productId });
+          }}
+          onProRestored={(ownerKey) => {
+            if (ownerKey === activeBillingKey) {
+              setProStatus((prev) => ({
+                ownerKey,
+                active: true,
+                originalApplicationVersion: prev?.originalApplicationVersion ?? null,
+              }));
+            }
           }}
         />
       )}

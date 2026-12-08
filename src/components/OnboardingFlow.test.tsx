@@ -1,8 +1,9 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ANONYMOUS_BILLING_OWNER, getProPackages, purchasePro } from "@/lib/proBilling";
+import { ANONYMOUS_BILLING_OWNER, getProPackages, purchasePro, restorePro } from "@/lib/proBilling";
 import { requestNativeCameraPermission } from "@/lib/nativeCamera";
+import { trackFunnelEvent } from "@/lib/supabase";
 import {
   ONBOARDING_STORAGE_KEY,
   getStarterConfigForCraft,
@@ -39,6 +40,11 @@ vi.mock("@/lib/proBilling", () => ({
     item?.product?.identifier === "trouvaille_pro_yearly" ? "$1.67/mo" : null,
   getProPackages: vi.fn(),
   purchasePro: vi.fn(),
+  restorePro: vi.fn(),
+}));
+
+vi.mock("@/lib/supabase", () => ({
+  trackFunnelEvent: vi.fn(),
 }));
 
 vi.mock("@/lib/nativeCamera", () => ({
@@ -137,6 +143,7 @@ describe("OnboardingFlow 3-step editorial flow", () => {
     vi.mocked(getProPackages).mockResolvedValue([mockYearlyPkg, mockMonthlyPkg] as never);
     vi.mocked(requestNativeCameraPermission).mockResolvedValue("granted");
     vi.mocked(purchasePro).mockResolvedValue(true);
+    vi.mocked(restorePro).mockResolvedValue(false);
     host = document.createElement("div");
     root = createRoot(host);
   });
@@ -239,5 +246,34 @@ describe("OnboardingFlow 3-step editorial flow", () => {
       productId: "trouvaille_pro_yearly",
     });
     expect(onComplete).toHaveBeenCalledWith("dual-vlog");
+    expect(trackFunnelEvent).toHaveBeenCalledWith("onboarding_start");
+    expect(trackFunnelEvent).toHaveBeenCalledWith("onboarding_skip", { step: 2 });
+    expect(trackFunnelEvent).toHaveBeenCalledWith("onboarding_complete", { craft: "dual-vlog" });
+  });
+
+  it("restores Pro purchases from Step 3 legal row and completes onboarding", async () => {
+    vi.mocked(restorePro).mockResolvedValueOnce(true);
+    const onProRestored = vi.fn();
+
+    await act(async () =>
+      root.render(
+        <OnboardingFlow
+          ownerId={null}
+          privacyUrl="https://example.com/privacy"
+          onComplete={onComplete}
+          onProRestored={onProRestored}
+        />,
+      ),
+    );
+
+    act(() => button("Continue").click());
+    act(() => button("Not now").click());
+    await act(async () => {
+      button("Restore Purchases").click();
+    });
+
+    expect(restorePro).toHaveBeenCalledWith(null);
+    expect(onProRestored).toHaveBeenCalledWith(ANONYMOUS_BILLING_OWNER);
+    expect(onComplete).toHaveBeenCalledWith("film-35mm");
   });
 });

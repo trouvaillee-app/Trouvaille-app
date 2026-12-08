@@ -8,9 +8,11 @@ import {
   getProPackages,
   isStoreConfigured,
   purchasePro,
+  restorePro,
 } from "@/lib/proBilling";
 import { computeAnnualSavingsPercent } from "@/lib/proCatalog";
 import { requestNativeCameraPermission } from "@/lib/nativeCamera";
+import { trackFunnelEvent } from "@/lib/supabase";
 import { triggerSelectionHaptic } from "@/lib/haptics";
 import type { OnboardingCraft } from "@/lib/onboarding";
 import "./OnboardingFlow.css";
@@ -20,6 +22,7 @@ export interface OnboardingFlowProps {
   privacyUrl: string;
   onComplete: (choice: OnboardingCraft) => void;
   onProActivated?: (ownerKey: string, info: { kind: "trial_start" | "paid"; productId: string }) => void;
+  onProRestored?: (ownerKey: string) => void;
 }
 
 const CRAFT_CARDS: readonly {
@@ -55,6 +58,7 @@ export function OnboardingFlow({
   privacyUrl,
   onComplete,
   onProActivated,
+  onProRestored,
 }: OnboardingFlowProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [choice, setChoice] = useState<OnboardingCraft>("film-35mm");
@@ -62,9 +66,14 @@ export function OnboardingFlow({
   const [packages, setPackages] = useState<PurchasesPackage[]>([]);
   const [loadingPrices, setLoadingPrices] = useState(Boolean(isStoreConfigured));
   const [purchasing, setPurchasing] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [feedback, setFeedback] = useState("");
   const permissionPendingRef = useRef(false);
   const purchasePendingRef = useRef(false);
+
+  useEffect(() => {
+    trackFunnelEvent("onboarding_start");
+  }, []);
 
   useEffect(() => {
     if (!isStoreConfigured) {
@@ -125,13 +134,20 @@ export function OnboardingFlow({
     return loadingPrices ? "Loading App Store prices…" : "Cancel anytime in Apple ID settings.";
   })();
 
+  const finishOnboarding = () => {
+    trackFunnelEvent("onboarding_complete", { craft: choice });
+    onComplete(choice);
+  };
+
   const handleEnableCamera = async () => {
     if (permissionPendingRef.current) return;
     permissionPendingRef.current = true;
     setPermissionBusy(true);
+    let status: "granted" | "denied" | "restricted" = "denied";
     try {
-      await requestNativeCameraPermission();
+      status = await requestNativeCameraPermission();
     } finally {
+      trackFunnelEvent("permission_camera", { status });
       permissionPendingRef.current = false;
       setPermissionBusy(false);
       setStep(3);
@@ -151,7 +167,7 @@ export function OnboardingFlow({
           kind: intro ? "trial_start" : "paid",
           productId: yearlyPkg.product.identifier,
         });
-        onComplete(choice);
+        finishOnboarding();
       } else {
         setFeedback("The App Store hasn’t confirmed access yet. You can continue free and restore later.");
       }
@@ -164,6 +180,27 @@ export function OnboardingFlow({
     } finally {
       purchasePendingRef.current = false;
       setPurchasing(false);
+    }
+  };
+
+  const handleRestore = async () => {
+    if (purchasePendingRef.current || !isStoreConfigured) return;
+    purchasePendingRef.current = true;
+    setRestoring(true);
+    setFeedback("");
+    try {
+      const restored = await restorePro(ownerId);
+      if (restored) {
+        onProRestored?.(ownerId ?? ANONYMOUS_BILLING_OWNER);
+        finishOnboarding();
+      } else {
+        setFeedback("No active Trouvaille Pro purchase was found.");
+      }
+    } catch {
+      setFeedback("Couldn’t restore purchases right now. Try again.");
+    } finally {
+      purchasePendingRef.current = false;
+      setRestoring(false);
     }
   };
 
@@ -269,6 +306,7 @@ export function OnboardingFlow({
               disabled={permissionBusy}
               onClick={() => {
                 void triggerSelectionHaptic();
+                trackFunnelEvent("onboarding_skip", { step: 2 });
                 setStep(3);
               }}
             >
@@ -327,7 +365,7 @@ export function OnboardingFlow({
             <button
               type="button"
               className="onboarding-primary-btn"
-              disabled={loadingPrices || purchasing || !isStoreConfigured || !yearlyPkg}
+              disabled={loadingPrices || purchasing || restoring || !isStoreConfigured || !yearlyPkg}
               onClick={() => void handleStartTrial()}
             >
               {purchasing && <LoaderCircle className="onboarding-spinner" size={16} aria-hidden="true" />}
@@ -337,10 +375,10 @@ export function OnboardingFlow({
             <button
               type="button"
               className="onboarding-secondary-btn"
-              disabled={purchasing}
+              disabled={purchasing || restoring}
               onClick={() => {
                 void triggerSelectionHaptic();
-                onComplete(choice);
+                finishOnboarding();
               }}
             >
               Continue Free
@@ -350,6 +388,14 @@ export function OnboardingFlow({
                 Subscription renews automatically unless canceled at least 24 hours before the end of the trial or billing period in your Apple Account settings.
               </p>
               <div className="onboarding-legal-links">
+                <button
+                  type="button"
+                  className="onboarding-legal-btn"
+                  disabled={purchasing || restoring || !isStoreConfigured}
+                  onClick={() => void handleRestore()}
+                >
+                  {restoring ? "Restoring…" : "Restore Purchases"}
+                </button>
                 <a href={TERMS_URL} target="_blank" rel="noreferrer">
                   Terms of Use
                 </a>

@@ -130,7 +130,7 @@ export function ShareScreen({
           filename: videoFileName,
         });
         onCommitExport?.(piece.id);
-        if (result.saved) void recordDeliberateSaveAndMaybePromptReview();
+        if (result.saved) void recordDeliberateSaveAndMaybePromptReview({ delightSource: "compose_print" });
         setSavedToPhotos(true);
         setFeedback(result.destination === "photos" ? "Saved to Photos." : "Download started.");
         return;
@@ -140,7 +140,7 @@ export function ShareScreen({
         stockName: getFilmStock(piece.stock).name,
       });
       onCommitExport?.(piece.id);
-      if (result.saved) void recordDeliberateSaveAndMaybePromptReview();
+      if (result.saved) void recordDeliberateSaveAndMaybePromptReview({ delightSource: "compose_print" });
       setSavedToPhotos(true);
       setFeedback(result.target === "photos" ? "Saved to Photos." : "Download started.");
     } catch (err) {

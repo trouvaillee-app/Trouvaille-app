@@ -55,8 +55,18 @@ export function encodeRecipeCode(name: string, recipe: RecipeValues): string {
   return `${PREFIX}${toBase64Url(new TextEncoder().encode(payload))}`;
 }
 
+export const DEFAULT_RECIPE_WEB_BASE = "https://trouvaille-web.trouvaillee-app.workers.dev";
+
 export function buildRecipeDeepLink(name: string, recipe: RecipeValues): string {
   return `trouvaille://recipe?c=${encodeURIComponent(encodeRecipeCode(name, recipe))}`;
+}
+
+export function buildRecipeWebShareUrl(
+  name: string,
+  recipe: RecipeValues,
+  baseUrl = DEFAULT_RECIPE_WEB_BASE,
+): string {
+  return `${baseUrl.replace(/\/+$/, "")}/r/?c=${encodeURIComponent(encodeRecipeCode(name, recipe))}`;
 }
 
 export function encodeRecipeQrMatrix(name: string, recipe: RecipeValues): { size: number; data: boolean[][] } {
@@ -65,14 +75,18 @@ export function encodeRecipeQrMatrix(name: string, recipe: RecipeValues): { size
 }
 
 /**
- * Decodes either a raw `TRV1:` string or a `trouvaille://recipe?c=TRV1:...` deep link.
+ * Decodes a raw `TRV1:` string, a `trouvaille://recipe?c=TRV1:...` deep link,
+ * or an `https://.../r/?c=TRV1:...` web recipe share URL.
  */
 export function decodeRecipeCode(input: string): { name: string; recipe: RecipeValues } | null {
   let trimmed = input.trim();
-  if (!trimmed) return null;
+  if (!trimmed || trimmed.length > 8192) return null;
   if (!trimmed.startsWith(PREFIX)) {
     try {
       const url = new URL(trimmed);
+      if (url.protocol !== "trouvaille:" && url.protocol !== "https:" && url.protocol !== "http:") {
+        return null;
+      }
       const param = url.searchParams.get("c") ?? url.searchParams.get("code") ?? "";
       trimmed = param.trim();
     } catch {
@@ -84,7 +98,15 @@ export function decodeRecipeCode(input: string): { name: string; recipe: RecipeV
   try {
     const json = new TextDecoder().decode(fromBase64Url(trimmed.slice(PREFIX.length)));
     const parsed = JSON.parse(json) as { v?: number; n?: unknown; r?: Partial<RecipeValues> };
-    if (parsed.v !== 1 || !parsed.r || typeof parsed.r.stock !== "string") return null;
+    if (
+      parsed.v !== 1
+      || !parsed.r
+      || typeof parsed.r !== "object"
+      || Array.isArray(parsed.r)
+      || typeof parsed.r.stock !== "string"
+    ) {
+      return null;
+    }
     const base = createDefaultRecipe(parsed.r.stock, Boolean(parsed.r.dateStamp));
     const grade = cloneColorGrade(parsed.r);
     const recipe: RecipeValues = {
@@ -95,10 +117,11 @@ export function decodeRecipeCode(input: string): { name: string; recipe: RecipeV
       hsl: grade.hsl,
       engineVersion: 3,
     };
-    const name =
-      typeof parsed.n === "string" && parsed.n.trim()
-        ? parsed.n.trim().slice(0, 40)
-        : getRecipeLookName(recipe, false);
+    const cleanedName =
+      typeof parsed.n === "string"
+        ? parsed.n.replace(/[\u0000-\u001F\u007F<>]/g, "").trim().slice(0, 40)
+        : "";
+    const name = cleanedName || getRecipeLookName(recipe, false);
     return { name, recipe };
   } catch {
     return null;

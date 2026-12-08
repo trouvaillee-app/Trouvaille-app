@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { createDefaultRecipe } from "../filmStocks";
-import { buildRecipeDeepLink, decodeRecipeCode, encodeRecipeCode, encodeRecipeQrMatrix } from "../recipeCard";
+import {
+  buildRecipeDeepLink,
+  buildRecipeWebShareUrl,
+  decodeRecipeCode,
+  DEFAULT_RECIPE_WEB_BASE,
+  encodeRecipeCode,
+  encodeRecipeQrMatrix,
+} from "../recipeCard";
 
 describe("recipeCard TRV1 code, deep link & QR roundtrip", () => {
   it("encodes and decodes a v3 film recipe preserving stock, optics, splitTone, and HSL", () => {
@@ -37,15 +44,39 @@ describe("recipeCard TRV1 code, deep link & QR roundtrip", () => {
     expect(decodeRecipeCode(link)?.name).toBe("Kyoto Rain");
     expect(decodeRecipeCode(link)?.recipe.splitTone).toEqual(recipe.splitTone);
 
+    // Web recipe share URL roundtrip
+    const webUrl = buildRecipeWebShareUrl("Kyoto Rain", recipe);
+    expect(webUrl.startsWith(`${DEFAULT_RECIPE_WEB_BASE}/r/?c=TRV1`)).toBe(true);
+    const decodedWeb = decodeRecipeCode(webUrl);
+    expect(decodedWeb?.name).toBe("Kyoto Rain");
+    expect(decodedWeb?.recipe.stock).toBe("fxn-400");
+    expect(decodedWeb?.recipe.splitTone).toEqual(recipe.splitTone);
+    expect(decodedWeb?.recipe.hsl).toEqual(recipe.hsl);
+
+    const customWebUrl = buildRecipeWebShareUrl("Kyoto Rain", recipe, "https://recipes.example.com///");
+    expect(customWebUrl.startsWith("https://recipes.example.com/r/?c=TRV1")).toBe(true);
+    expect(decodeRecipeCode(customWebUrl)?.name).toBe("Kyoto Rain");
+
     const qr = encodeRecipeQrMatrix("Kyoto Rain", recipe);
     expect(qr.size).toBeGreaterThanOrEqual(25);
     expect(qr.data.length).toBe(qr.size);
     expect(qr.data[2][2]).toBe(true); // Top-left finder pattern corner inside 2-module quiet zone
   });
 
-  it("returns null for malformed or unsupported codes", () => {
+  it("returns null for malformed, unsupported, or unsafe XSS inputs and strips tags from names", () => {
     expect(decodeRecipeCode("INVALID:abc")).toBeNull();
     expect(decodeRecipeCode("TRV1:not-valid-json")).toBeNull();
     expect(decodeRecipeCode("trouvaille://recipe?c=BAD")).toBeNull();
+    expect(decodeRecipeCode("https://trouvaille-web.trouvaillee-app.workers.dev/r/?c=<script>alert(1)</script>")).toBeNull();
+
+    const validCode = encodeRecipeCode("Safe", createDefaultRecipe("portra-atelier", false));
+    expect(decodeRecipeCode(`javascript:alert(1)?c=${encodeURIComponent(validCode)}`)).toBeNull();
+    expect(decodeRecipeCode(`data:text/html,<script>alert(1)</script>?c=${encodeURIComponent(validCode)}`)).toBeNull();
+
+    const xssCode = encodeRecipeCode("<script>alert(1)</script>", createDefaultRecipe("portra-atelier", false));
+    const decodedXss = decodeRecipeCode(xssCode);
+    expect(decodedXss).not.toBeNull();
+    expect(decodedXss?.name).not.toContain("<");
+    expect(decodedXss?.name).not.toContain(">");
   });
 });

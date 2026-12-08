@@ -58,3 +58,53 @@ describe("Supabase email recovery", () => {
     expect(fetch).toHaveBeenCalledOnce();
   });
 });
+
+describe("Supabase funnel telemetry", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    vi.stubEnv("VITE_SUPABASE_URL", "https://trouvaille.example.test");
+    vi.stubEnv("VITE_SUPABASE_ANON_KEY", "test-publishable-key");
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it("posts repeatable events like pro_gate_hit and native_diagnostic to /rest/v1/funnel_events and deduplicates onboarding_start", async () => {
+    const posted: Array<{ path: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal("fetch", async (input: string, options?: RequestInit) => {
+      const url = new URL(input);
+      posted.push({
+        path: url.pathname,
+        body: options?.body ? JSON.parse(String(options.body)) : {},
+      });
+      return new Response(null, { status: 201 });
+    });
+
+    const sb = await import("./supabase");
+    sb.trackFunnelEvent("pro_gate_hit", { source: "stock", item: "Cine 800T" });
+    sb.trackFunnelEvent("pro_gate_hit", { source: "frame", item: "Gallery" });
+    sb.trackFunnelEvent("native_diagnostic", { crashCount: 1, hangCount: 0, diskWriteCount: 0, cpuExceptionCount: 0 });
+    sb.trackFunnelEvent("native_diagnostic", { crashCount: 0, hangCount: 2, diskWriteCount: 0, cpuExceptionCount: 0 });
+    sb.trackFunnelEvent("onboarding_start");
+    sb.trackFunnelEvent("onboarding_start");
+
+    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(posted).toHaveLength(5);
+    expect(posted.every((p) => p.path === "/rest/v1/funnel_events")).toBe(true);
+    expect(posted.map((p) => p.body.event_name)).toEqual([
+      "pro_gate_hit",
+      "pro_gate_hit",
+      "native_diagnostic",
+      "native_diagnostic",
+      "onboarding_start",
+    ]);
+    expect(posted[0].body.meta).toEqual({ source: "stock", item: "Cine 800T" });
+    expect(posted[2].body.meta).toEqual({ crashCount: 1, hangCount: 0, diskWriteCount: 0, cpuExceptionCount: 0 });
+  });
+});

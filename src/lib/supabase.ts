@@ -507,12 +507,24 @@ export type FunnelEventName =
   | "first_export"
   | "paywall_view"
   | "trial_start"
-  | "paid";
+  | "paid"
+  | "onboarding_start"
+  | "onboarding_complete"
+  | "onboarding_skip"
+  | "permission_camera"
+  | "mode_used"
+  | "pro_gate_hit"
+  | "recipe_shared"
+  | "review_prompt_shown"
+  | "export_error"
+  | "native_diagnostic";
 
 const ONE_TIME_FUNNEL_EVENTS = new Set<FunnelEventName>([
   "install",
   "first_capture",
   "first_export",
+  "onboarding_start",
+  "onboarding_complete",
 ]);
 const firedOneTimeEventsMemory = new Set<FunnelEventName>();
 

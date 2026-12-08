@@ -1698,6 +1698,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     CAPPluginMethod(name: "getKeychainItem", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "setKeychainItem", returnType: CAPPluginReturnPromise),
     CAPPluginMethod(name: "requestCameraPermission", returnType: CAPPluginReturnPromise),
+    CAPPluginMethod(name: "drainPendingDiagnostics", returnType: CAPPluginReturnPromise),
   ]
 
   // Concurrency queues
@@ -2591,6 +2592,14 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       }
     @unknown default:
       call.resolve(["status": "denied"])
+    }
+  }
+
+  @objc func drainPendingDiagnostics(_ call: CAPPluginCall) {
+    if #available(iOS 14.0, *) {
+      call.resolve(["items": TrouvailleMetricsReporter.shared.drainPendingDiagnostics()])
+    } else {
+      call.resolve(["items": []])
     }
   }
 

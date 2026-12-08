@@ -364,6 +364,16 @@ export interface NativeCameraThermalEvent {
   state: "nominal" | "fair" | "serious" | "critical";
 }
 
+export interface NativeDiagnosticSummary {
+  crashCount: number;
+  hangCount: number;
+  diskWriteCount: number;
+  cpuExceptionCount: number;
+  appVersion?: string;
+  osVersion?: string;
+  receivedAt?: string;
+}
+
 export interface TrouvailleCameraPluginInterface {
   start(options: NativeCameraStartOptions): Promise<NativeCameraStartResult>;
   switchCamera(options: {
@@ -482,6 +492,7 @@ export interface TrouvailleCameraPluginInterface {
   getKeychainItem(options: { key: string }): Promise<{ value: string | null }>;
   setKeychainItem(options: { key: string; value: string }): Promise<{ saved: boolean }>;
   requestCameraPermission(): Promise<{ status: "granted" | "denied" | "restricted" }>;
+  drainPendingDiagnostics(): Promise<{ items: NativeDiagnosticSummary[] }>;
   addListener(
     eventName: "cameraInterrupted",
     listenerFunc: (info: { interrupted: boolean }) => void,
@@ -853,5 +864,15 @@ export async function requestNativeCameraPermission(): Promise<"granted" | "deni
     return res?.status ?? "denied";
   } catch {
     return "denied";
+  }
+}
+
+export async function drainNativeDiagnostics(): Promise<NativeDiagnosticSummary[]> {
+  if (!isNativeIosCameraSupported()) return [];
+  try {
+    const res = await TrouvailleCamera.drainPendingDiagnostics();
+    return Array.isArray(res?.items) ? res.items : [];
+  } catch {
+    return [];
   }
 }
