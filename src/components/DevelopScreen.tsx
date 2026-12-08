@@ -824,6 +824,7 @@ export function DevelopScreen({
   };
   const exportBeforeAfterClip = async (mode: "save" | "share") => {
     if (isVideo || exporting || savingDirect) return;
+    if (checkExportQuotaGate()) return;
     setExportOpen(false);
     setExporting(true);
     setExportError("");
@@ -3270,7 +3271,16 @@ export function DevelopScreen({
                   if (file) void handleImportCube(file);
                 }}
               />
-              <button type="button" onClick={() => cubeInputRef.current?.click()}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!canExportFullResolution) {
+                    onOpenPro({ source: "custom-lut", itemName: "Custom .cube LUT" });
+                    return;
+                  }
+                  cubeInputRef.current?.click();
+                }}
+              >
                 <span className="capture-film-thumbnail grid place-content-center">
                   <Upload size={18} aria-hidden="true" />
                 </span>

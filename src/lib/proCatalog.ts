@@ -63,7 +63,7 @@ export function getRecipeProBlock(recipe: RecipeValues, hasPro: boolean): ProPay
   if (recipe.customLutData) {
     return { source: "custom-lut", itemName: recipe.customLutName || "Custom .cube LUT" };
   }
-  if (isStockPro(recipe.stock)) {
+  if (recipe.base !== "original" && isStockPro(recipe.stock)) {
     return { source: "stock", itemName: getFilmStock(recipe.stock).name };
   }
   return null;
@@ -72,10 +72,11 @@ export function getRecipeProBlock(recipe: RecipeValues, hasPro: boolean): ProPay
 export function getComposeProBlock(
   draft: Pick<ComposeDraft, "layout" | "stockOverride">,
   hasPro: boolean,
+  frameName?: string,
 ): ProPaywallContext | null {
   if (hasPro) return null;
   if (isFramePro(draft.layout)) {
-    return { source: "frame", itemName: draft.layout };
+    return { source: "frame", itemName: frameName || draft.layout };
   }
   if (draft.stockOverride && isStockPro(draft.stockOverride)) {
     return { source: "stock", itemName: getFilmStock(draft.stockOverride).name };

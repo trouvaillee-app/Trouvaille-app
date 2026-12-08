@@ -74,7 +74,7 @@ import {
 } from "@/lib/supabase";
 import { AppleCredential } from "@/lib/appleCredential";
 import { ANONYMOUS_BILLING_OWNER, getProStatusInfo } from "@/lib/proBilling";
-import { FREE_PHOTO_MAX_EDGE, type ProPaywallContext } from "@/lib/proCatalog";
+import { FREE_PHOTO_MAX_EDGE, getRecipeProBlock, type ProPaywallContext } from "@/lib/proCatalog";
 import {
   applyFoundingEligibility,
   createEmptyLedger,
@@ -665,6 +665,7 @@ export default function App() {
     capturedPhoto: RollPhotoItem,
     livePhotoVideoUriOverride?: string,
   ) => {
+    if (getRecipeProBlock(capturedPhoto.recipe, hasPro)) return;
     const decision = evaluateExportAccess({
       ledger: exportQuotaLedgerRef.current,
       policy: monetizationPolicy,
@@ -1665,10 +1666,6 @@ export default function App() {
           appearance={effectiveIsDark ? "dark" : "light"}
           privacyUrl={privacyUrl}
           onClose={() => setProOpen(false)}
-          onSignIn={() => {
-            setProOpen(false);
-            setAuthModalOpen(true);
-          }}
           onStatus={(ownerKey, active) => {
             if (ownerKey === activeBillingKey) {
               setProStatus((prev) => ({

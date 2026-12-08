@@ -80,7 +80,6 @@ describe("Trouvaille Pro Growth-First Paywall", () => {
 
   it("shows updated copy, dynamic Save 58% with trial badge, removes free sign-in diversion on guest-daily-quota, and completes anonymous purchase", async () => {
     vi.mocked(purchasePro).mockResolvedValueOnce(true);
-    const onSignIn = vi.fn();
     await act(async () =>
       root.render(
         <ProSheet
@@ -90,7 +89,6 @@ describe("Trouvaille Pro Growth-First Paywall", () => {
           appearance="dark"
           privacyUrl="/privacy"
           onClose={vi.fn()}
-          onSignIn={onSignIn}
           onStatus={onStatus}
           onActivated={onActivated}
         />,
@@ -196,7 +194,6 @@ describe("Trouvaille Pro Growth-First Paywall", () => {
           appearance="dark"
           privacyUrl="/privacy"
           onClose={vi.fn()}
-          onSignIn={vi.fn()}
           onStatus={onStatus}
         />,
       ),

@@ -1614,7 +1614,7 @@ export function CaptureScreen({
     fullFrame,
   ]);
 
-  const effectiveAppleLog = usingNative && videoMode && appleLogSupported && appleLog;
+  const effectiveAppleLog = usingNative && videoMode && appleLogSupported && appleLog && hasPro;
 
   useEffect(() => {
     if (!usingNative || !live || dualMode) return;
@@ -3743,7 +3743,7 @@ export function CaptureScreen({
               maxPhotoMegapixels={rearMaxPhotoMp}
               photoResolution={photoResolution}
               onChangePhotoResolution={(mp) => {
-                if (!hasPro && (mp as number) !== 12) {
+                if (!hasPro) {
                   onOpenPro?.({ source: "pro-capture", itemName: `${mp}MP RAW Fusion` });
                   return;
                 }
@@ -4038,6 +4038,10 @@ export function CaptureScreen({
                       const file = event.target.files?.[0];
                       event.target.value = "";
                       if (!file) return;
+                      if (!hasPro) {
+                        onOpenPro?.({ source: "custom-lut", itemName: file.name });
+                        return;
+                      }
                       try {
                         const parsed = parseCubeLutFile(await file.text());
                         const encoded = encodeLut33ToBase64(parsed.lut33);
@@ -4051,7 +4055,16 @@ export function CaptureScreen({
                       }
                     }}
                   />
-                  <button type="button" onClick={() => cubeInputRef.current?.click()}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!hasPro) {
+                        onOpenPro?.({ source: "custom-lut", itemName: "Custom .cube LUT" });
+                        return;
+                      }
+                      cubeInputRef.current?.click();
+                    }}
+                  >
                     <span className="capture-film-thumbnail grid place-content-center">
                       <Upload size={18} aria-hidden="true" />
                     </span>

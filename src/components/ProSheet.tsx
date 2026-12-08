@@ -93,7 +93,6 @@ export function ProSheet({
   appearance: "dark" | "light";
   privacyUrl: string;
   onClose: () => void;
-  onSignIn?: () => void;
   onStatus: (ownerKey: string, active: boolean) => void;
   onActivated?: (info: { kind: "trial_start" | "paid"; productId: string }) => void;
 }) {

@@ -64,6 +64,7 @@ describe("Trouvaille Pro try-before-you-buy catalog", () => {
       source: "stock",
       itemName: getFilmStock("tokyo-neg").name,
     });
+    expect(getRecipeProBlock({ ...proStockRecipe, base: "original" }, false)).toBeNull();
 
     const lutRecipe = {
       ...freeRecipe,
@@ -88,6 +89,10 @@ describe("Trouvaille Pro try-before-you-buy catalog", () => {
     expect(getComposeProBlock({ layout: "monograph" }, false)).toEqual({
       source: "frame",
       itemName: "monograph",
+    });
+    expect(getComposeProBlock({ layout: "monograph" }, false, "Monograph")).toEqual({
+      source: "frame",
+      itemName: "Monograph",
     });
     expect(getComposeProBlock({ layout: "monograph" }, true)).toBeNull();
 
