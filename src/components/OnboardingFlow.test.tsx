@@ -214,7 +214,7 @@ describe("OnboardingFlow 3-step editorial flow", () => {
     });
 
     expect(requestNativeCameraPermission).toHaveBeenCalledTimes(1);
-    expect(host.textContent).toContain("26 film emulsions & 70+ editorial templates");
+    expect(host.textContent).toContain("26 film emulsions & 85+ editorial templates");
     expect(button("Continue Free")).toBeTruthy();
   });
 
@@ -275,5 +275,35 @@ describe("OnboardingFlow 3-step editorial flow", () => {
     expect(restorePro).toHaveBeenCalledWith(null);
     expect(onProRestored).toHaveBeenCalledWith(ANONYMOUS_BILLING_OWNER);
     expect(onComplete).toHaveBeenCalledWith("film-35mm");
+  });
+
+  it("shows Refresh prices when offerings fail to load and retries on click", async () => {
+    vi.mocked(getProPackages)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce([mockYearlyPkg, mockMonthlyPkg] as never);
+
+    await act(async () =>
+      root.render(
+        <OnboardingFlow
+          ownerId={null}
+          privacyUrl="https://example.com/privacy"
+          onComplete={onComplete}
+        />,
+      ),
+    );
+
+    act(() => button("Continue").click());
+    act(() => button("Not now").click());
+
+    expect(host.textContent).toContain("Unavailable");
+    const retryBtn = button("Refresh prices");
+    expect(retryBtn).toBeTruthy();
+
+    await act(async () => {
+      retryBtn.click();
+    });
+
+    expect(getProPackages).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("$19.99/year");
   });
 });

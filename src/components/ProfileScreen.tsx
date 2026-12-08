@@ -657,6 +657,7 @@ export function ProfileScreen({
           recipe={cardLook.recipe}
           initialName={cardLook.name}
           authorHandle={profile?.handle}
+          appearance={appearance}
           onClose={() => setCardLook(null)}
         />
       )}

@@ -70,7 +70,7 @@ export function buildRecipeWebShareUrl(
 }
 
 export function encodeRecipeQrMatrix(name: string, recipe: RecipeValues): { size: number; data: boolean[][] } {
-  const res = encodeQr(buildRecipeDeepLink(name, recipe), { ecc: "M", border: 2 });
+  const res = encodeQr(buildRecipeWebShareUrl(name, recipe), { ecc: "M", border: 2 });
   return { size: res.size, data: res.data };
 }
 

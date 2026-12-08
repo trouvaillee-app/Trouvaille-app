@@ -6,7 +6,6 @@ import type {
   ComposedPosterItem,
   CreatorProfile,
   ExportFormat,
-  ExportQuality,
   FilmRollSession,
   FilmStockId,
   FinderStyle,
@@ -294,23 +293,6 @@ function syncPersistedVideos(state: AppStorageState, schedulePurge: boolean): vo
   persistedVideos.clear();
   for (const [key, ref] of active) {
     persistedVideos.set(key, ref);
-  }
-}
-
-export function purgeStoredVideos(
-  items: readonly { videoUri?: string; videoFilePath?: string }[],
-): void {
-  for (const item of items) {
-    const key = videoRefKey(item);
-    if (!key) continue;
-    const timer = pendingVideoPurges.get(key);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      pendingVideoPurges.delete(key);
-    }
-    if (!persistedVideos.has(key)) {
-      void deleteStoredVideo(item.videoUri, item.videoFilePath);
-    }
   }
 }
 
@@ -1046,31 +1028,6 @@ export function addComposedPoster(
   };
 }
 
-export function addSharedRecipe(
-  state: AppStorageState,
-  recipe: SharedRecipeRecord,
-): AppStorageState {
-  const existingIdx = state.sharedRecipes.findIndex((r) => r.slug === recipe.slug);
-  const next =
-    existingIdx >= 0
-      ? state.sharedRecipes.map((r, i) => (i === existingIdx ? recipe : r))
-      : [recipe, ...state.sharedRecipes];
-
-  // Increment remix counter on parent recipe locally if present
-  const incremented = recipe.parentRecipe
-    ? next.map((r) =>
-        r.id === recipe.parentRecipe?.recipeId
-          ? { ...r, remixCount: r.remixCount + 1 }
-          : r,
-      )
-    : next;
-
-  return {
-    ...state,
-    sharedRecipes: incremented,
-  };
-}
-
 export function setThemePreference(
   state: AppStorageState,
   theme: ThemePreference,
@@ -1371,13 +1328,6 @@ export function applyRecipeToPhotos(
         : photo,
     ),
   };
-}
-
-export function setExportQualityPreference(
-  state: AppStorageState,
-  exportQuality: ExportQuality,
-): AppStorageState {
-  return { ...state, exportQuality };
 }
 
 export function setSoundPreference(

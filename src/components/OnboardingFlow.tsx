@@ -46,7 +46,7 @@ const CRAFT_CARDS: readonly {
   {
     id: "editorial-prints",
     title: "Editorial Prints",
-    subtitle: "70+ magazine frames & shareable recipe cards",
+    subtitle: "85+ magazine frames & shareable recipe cards",
     Icon: LayoutTemplate,
   },
 ];
@@ -65,6 +65,7 @@ export function OnboardingFlow({
   const [permissionBusy, setPermissionBusy] = useState(false);
   const [packages, setPackages] = useState<PurchasesPackage[]>([]);
   const [loadingPrices, setLoadingPrices] = useState(Boolean(isStoreConfigured));
+  const [priceRetryKey, setPriceRetryKey] = useState(0);
   const [purchasing, setPurchasing] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -82,6 +83,7 @@ export function OnboardingFlow({
     }
     let alive = true;
     setLoadingPrices(true);
+    if (priceRetryKey > 0) setFeedback("");
     void getProPackages(ownerId)
       .then((items) => {
         if (alive) setPackages(items);
@@ -95,7 +97,7 @@ export function OnboardingFlow({
     return () => {
       alive = false;
     };
-  }, [ownerId]);
+  }, [ownerId, priceRetryKey]);
 
   const yearlyPkg = packages.find((pkg) => pkg.product.identifier === "trouvaille_pro_yearly");
   const monthlyPkg = packages.find((pkg) => pkg.product.identifier === "trouvaille_pro_monthly");
@@ -324,7 +326,7 @@ export function OnboardingFlow({
             <ul className="onboarding-benefits" aria-label="Trouvaille Pro benefits">
               <li>
                 <Film size={16} aria-hidden="true" />
-                <span>26 film emulsions &amp; 70+ editorial templates</span>
+                <span>26 film emulsions &amp; 85+ editorial templates</span>
               </li>
               <li>
                 <Aperture size={16} aria-hidden="true" />
@@ -351,6 +353,19 @@ export function OnboardingFlow({
               </div>
               {offerMetaParts.length > 0 && (
                 <span className="onboarding-offer-sub">{offerMetaParts.join(" · ")}</span>
+              )}
+              {!loadingPrices && isStoreConfigured && !yearlyPkg && (
+                <button
+                  type="button"
+                  className="onboarding-retry-btn"
+                  disabled={purchasing || restoring}
+                  onClick={() => {
+                    void triggerSelectionHaptic();
+                    setPriceRetryKey((prev) => prev + 1);
+                  }}
+                >
+                  Refresh prices
+                </button>
               )}
             </div>
 

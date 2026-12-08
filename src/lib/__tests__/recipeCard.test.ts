@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { encode as encodeQr } from "uqr";
 import { createDefaultRecipe } from "../filmStocks";
 import {
   buildRecipeDeepLink,
@@ -58,8 +59,10 @@ describe("recipeCard TRV1 code, deep link & QR roundtrip", () => {
     expect(decodeRecipeCode(customWebUrl)?.name).toBe("Kyoto Rain");
 
     const qr = encodeRecipeQrMatrix("Kyoto Rain", recipe);
+    const expectedWebQr = encodeQr(webUrl, { ecc: "M", border: 2 });
     expect(qr.size).toBeGreaterThanOrEqual(25);
     expect(qr.data.length).toBe(qr.size);
+    expect(qr.data).toEqual(expectedWebQr.data);
     expect(qr.data[2][2]).toBe(true); // Top-left finder pattern corner inside 2-module quiet zone
   });
 

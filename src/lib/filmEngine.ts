@@ -1327,31 +1327,6 @@ export function renderFilmFrameToCanvas(
   }
 }
 
-export async function renderRecipePreviewToDataUrl(
-  sourceDataUrl: string,
-  recipe: RecipeValues,
-  options: RenderFilmOptions = {},
-): Promise<string> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
-      const canvas = document.createElement("canvas");
-      const maxW = options.targetWidth ?? Math.min(960, img.naturalWidth || 720);
-      const ratio = (img.naturalHeight || 960) / (img.naturalWidth || 720);
-      const maxH = options.targetHeight ?? Math.round(maxW * ratio);
-      renderFilmFrameToCanvas(canvas, img, recipe, {
-        ...options,
-        targetWidth: maxW,
-        targetHeight: maxH,
-      });
-      resolve(canvas.toDataURL("image/jpeg", 0.92));
-    };
-    img.onerror = () => resolve(sourceDataUrl);
-    img.src = sourceDataUrl;
-  });
-}
-
 export const STANDARD_PHOTO_EXPORT_EDGE = 4032;
 export const FALLBACK_EXPORT_MAX_PIXELS = 12_600_000;
 

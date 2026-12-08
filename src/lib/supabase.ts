@@ -1,14 +1,7 @@
 import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
 import { Capacitor } from "@capacitor/core";
 import { SocialLogin } from "@capgo/capacitor-social-login";
-import type {
-  CreatorProfile,
-  LineageRef,
-  RecipeValues,
-  SharedRecipeRecord,
-} from "@/types";
-import { getFilmTone } from "./filmTones";
-import { parseFilmOptics } from "./filmOptics";
+import type { CreatorProfile } from "@/types";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as
@@ -18,9 +11,6 @@ const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as
 export const isSupabaseConfigured = Boolean(
   SUPABASE_URL && SUPABASE_ANON_KEY,
 );
-
-const recipeBaseUrl = (import.meta.env.VITE_RECIPE_BASE_URL as string | undefined)?.replace(/\/+$/, "");
-export const isRecipePublishingConfigured = isSupabaseConfigured && Boolean(recipeBaseUrl?.startsWith("https://"));
 
 let client: SupabaseClient | null = null;
 
@@ -59,21 +49,6 @@ export function generateDefaultHandle(nameOrEmail?: string): string {
   const base = sanitizeHandle(baseSource).slice(0, 14);
   const suffix = Math.random().toString(36).slice(2, 7);
   return sanitizeHandle(`${base}.${suffix}`);
-}
-
-export function buildRecipeSlug(title: string): string {
-  const base = title
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "")
-    .slice(0, 28);
-  const tail = Math.random().toString(36).slice(2, 6);
-  return `${base || "recipe"}-${tail}`;
-}
-
-export function buildRecipeShareUrl(slug: string): string {
-  return `${recipeBaseUrl}/r/${encodeURIComponent(slug)}`;
 }
 
 /**
@@ -358,131 +333,6 @@ export async function updateCreatorHandle(
     }
   }
   return { ...profile, handle };
-}
-
-export async function publishSharedRecipe(input: {
-  title: string;
-  values: RecipeValues;
-  allowRemix: boolean;
-  author: CreatorProfile;
-  parentRecipe?: LineageRef;
-}): Promise<SharedRecipeRecord> {
-  const sb = getSupabaseClient();
-  if (!isRecipePublishingConfigured || !sb || !input.author.isSignedIn || input.author.authProvider === "local") {
-    throw new Error("Recipe publishing is unavailable for this session.");
-  }
-  const slug = buildRecipeSlug(input.title);
-  const title = input.title.trim() || "Untitled Recipe";
-
-  const { data, error } = await sb
-      .from("recipes")
-      .insert({
-        slug,
-        title,
-        author_id: input.author.id,
-        parent_recipe_id: input.parentRecipe?.recipeId ?? null,
-        allow_remix: input.allowRemix,
-        stock: input.values.stock,
-        light: Math.round(input.values.light),
-        color: Math.round(input.values.color),
-        grain: Math.round(input.values.grain),
-        fade: Math.round(input.values.fade),
-        date_stamp: input.values.dateStamp,
-        engine_version: input.values.engineVersion,
-        ...(input.values.tone ? { tone: input.values.tone } : {}),
-        ...(input.values.optics ? { optics: input.values.optics } : {}),
-        ...(typeof input.values.opticsIntensity === "number" ? { optics_intensity: Math.round(input.values.opticsIntensity) } : {}),
-        ...(typeof input.values.halation === "number" ? { halation: Math.round(input.values.halation) } : {}),
-        ...(input.values.base ? { base: input.values.base } : {}),
-      })
-      .select("id, created_at")
-      .single();
-  if ((input.values.tone || input.values.optics || input.values.base || typeof input.values.opticsIntensity === "number" || typeof input.values.halation === "number") && error?.code === "PGRST204") {
-    throw new Error("Publishing this look needs an app service update.", { cause: error });
-  }
-  if (error || !data) throw new Error("Couldn’t publish the recipe. Try again.", { cause: error });
-
-  return {
-    id: data.id,
-    slug,
-    title,
-    authorId: input.author.id,
-    authorName: input.author.name,
-    authorHandle: input.author.handle,
-    parentRecipe: input.parentRecipe,
-    values: { ...input.values },
-    allowRemix: input.allowRemix,
-    remixCount: 0,
-    createdAt: data.created_at,
-  };
-}
-
-export async function fetchSharedRecipeBySlug(
-  slug: string,
-  localRecipes: SharedRecipeRecord[],
-): Promise<SharedRecipeRecord | null> {
-  const localHit = localRecipes.find((r) => r.slug === slug);
-  if (localHit) return localHit;
-
-  const sb = getSupabaseClient();
-  if (!sb) return null;
-
-  const { data, error } = await sb
-    .from("recipes")
-    .select("*, author:profiles!author_id ( handle, display_name )")
-    .eq("slug", slug)
-    .maybeSingle();
-
-  if (error || !data) return null;
-
-  let parentRef: LineageRef | undefined;
-  if (data.parent_recipe_id) {
-    const { data: parentData } = await sb
-      .from("recipes")
-      .select("id, slug, title, stock, author:profiles!author_id ( handle )")
-      .eq("id", data.parent_recipe_id)
-      .maybeSingle();
-    if (parentData) {
-      const pAuth = Array.isArray(parentData.author)
-        ? parentData.author[0]
-        : parentData.author;
-      parentRef = {
-        recipeId: parentData.id,
-        slug: parentData.slug,
-        title: parentData.title,
-        authorHandle: pAuth?.handle ?? "creator",
-        stock: parentData.stock,
-      };
-    }
-  }
-
-  const authorObj = Array.isArray(data.author) ? data.author[0] : data.author;
-  return {
-    id: data.id,
-    slug: data.slug,
-    title: data.title,
-    authorId: data.author_id,
-    authorName: authorObj?.display_name || "Creator",
-    authorHandle: authorObj?.handle || "creator",
-    parentRecipe: parentRef,
-    values: {
-      stock: data.stock,
-      base: data.base === "original" ? "original" : undefined,
-      tone: getFilmTone(data.tone)?.id,
-      optics: parseFilmOptics(data.optics),
-      ...(typeof data.optics_intensity === "number" ? { opticsIntensity: Math.max(0, Math.min(100, data.optics_intensity)) } : {}),
-      ...(typeof data.halation === "number" ? { halation: Math.max(0, Math.min(100, data.halation)) } : {}),
-      light: data.light,
-      color: data.color,
-      grain: data.grain,
-      fade: data.fade,
-      dateStamp: Boolean(data.date_stamp),
-      engineVersion: data.engine_version === 3 ? 3 : data.engine_version === 2 ? 2 : 1,
-    },
-    allowRemix: Boolean(data.allow_remix),
-    remixCount: Number(data.remix_count ?? 0),
-    createdAt: data.created_at,
-  };
 }
 
 export async function deleteUserAccount(profile: CreatorProfile): Promise<boolean> {

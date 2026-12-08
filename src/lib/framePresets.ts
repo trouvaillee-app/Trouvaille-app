@@ -7276,11 +7276,6 @@ const presetSamples: Partial<Record<CameraFramePreset, readonly (typeof STUDIO_R
 };
 const samplePath = (file: string) => `/studio-roll/${file}.jpg`;
 
-export function getFramePreviewImages(preset: CameraFramePreset, count: number) {
-  const pool = presetSamples[preset] ?? defaultSamples;
-  return Array.from({ length: count }, (_, idx) => samplePath(pool[idx % pool.length].file));
-}
-
 export function createFramePreviewPhotos(
   preset: CameraFramePreset,
   recipe: RecipeValues,

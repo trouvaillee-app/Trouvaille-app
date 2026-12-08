@@ -22,6 +22,7 @@ export function RecipeCardSheet({
   initialName,
   authorHandle,
   capturedAt,
+  appearance = "dark",
   onClose,
 }: {
   photoUrl: string;
@@ -29,8 +30,10 @@ export function RecipeCardSheet({
   initialName?: string;
   authorHandle?: string;
   capturedAt?: string;
+  appearance?: "dark" | "light";
   onClose: () => void;
 }) {
+  const isLight = appearance === "light";
   const defaultTitle = initialName?.trim() || getRecipeLookName(recipe, false);
   const [title, setTitle] = useState(defaultTitle);
   const [theme, setTheme] = useState<RecipeCardTheme>("dark");
@@ -136,7 +139,7 @@ export function RecipeCardSheet({
   }
 
   return (
-    <GlassSheet title="Recipe Card" onClose={onClose}>
+    <GlassSheet title="Recipe Card" appearance={appearance} onClose={onClose}>
       <div className="grid gap-3 pt-1">
         <div
           style={{
@@ -145,7 +148,7 @@ export function RecipeCardSheet({
             aspectRatio: "9 / 16",
             margin: "0 auto",
             background: theme === "dark" ? "#09090b" : "#f4f4f6",
-            border: "1px solid rgba(255,255,255,0.14)",
+            border: isLight ? "1px solid rgba(15,23,42,0.14)" : "1px solid rgba(255,255,255,0.14)",
             overflow: "hidden",
           }}
         >
@@ -166,19 +169,25 @@ export function RecipeCardSheet({
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Recipe title"
             aria-label="Recipe title"
-            className="flex-1 min-w-0 rounded-xl px-3 py-2 text-sm bg-white/10 border border-white/15 text-current outline-none"
+            className={`flex-1 min-w-0 rounded-xl px-3 py-2 text-sm text-current outline-none ${isLight ? "bg-black/5 border border-black/15" : "bg-white/10 border border-white/15"}`}
           />
-          <div className="inline-flex rounded-xl p-0.5 bg-white/10 border border-white/15 text-xs shrink-0" role="group" aria-label="Card theme">
+          <div
+            className={`inline-flex rounded-xl p-0.5 text-xs shrink-0 ${isLight ? "bg-black/5 border border-black/15" : "bg-white/10 border border-white/15"}`}
+            role="group"
+            aria-label="Card theme"
+          >
             <button
               type="button"
-              className={`px-2.5 py-1.5 rounded-lg font-medium ${theme === "dark" ? "bg-white text-black" : "opacity-75"}`}
+              aria-pressed={theme === "dark"}
+              className={`px-2.5 py-1.5 rounded-lg font-medium ${theme === "dark" ? (isLight ? "bg-black text-white" : "bg-white text-black") : "opacity-75"}`}
               onClick={() => { setTheme("dark"); void triggerSelectionHaptic(); }}
             >
               Dark
             </button>
             <button
               type="button"
-              className={`px-2.5 py-1.5 rounded-lg font-medium ${theme === "light" ? "bg-white text-black" : "opacity-75"}`}
+              aria-pressed={theme === "light"}
+              className={`px-2.5 py-1.5 rounded-lg font-medium ${theme === "light" ? (isLight ? "bg-black text-white" : "bg-white text-black") : "opacity-75"}`}
               onClick={() => { setTheme("light"); void triggerSelectionHaptic(); }}
             >
               Light
@@ -198,7 +207,7 @@ export function RecipeCardSheet({
           {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
           {copied ? "Copied TRV1 Recipe Code" : "Copy TRV1 Recipe Code"}
         </button>
-        {status && <p className="editor-note text-center m-0">{status}</p>}
+        {status && <p role="status" aria-live="polite" className="editor-note text-center m-0">{status}</p>}
       </div>
     </GlassSheet>
   );

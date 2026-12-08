@@ -573,7 +573,7 @@
   gap: 8px;
   font-size: 11.5px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.46);
+  color: rgba(255, 255, 255, 0.72);
 }
 
 .profile-quiet-legal a {
@@ -585,11 +585,18 @@
 
 .profile-quiet-legal a:hover,
 .profile-quiet-legal a:active {
-  color: rgba(255, 255, 255, 0.86);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.profile-quiet-legal a:focus-visible,
+.profile-sheet-legal-inline a:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .profile-screen.profile-spatial[data-appearance="light"] .profile-quiet-legal {
-  color: rgba(18, 20, 25, 0.52);
+  color: rgba(18, 20, 25, 0.68);
 }
 
 .profile-screen.profile-spatial[data-appearance="light"] .profile-quiet-legal a:hover,
@@ -634,12 +641,12 @@
   flex-wrap: wrap;
   gap: 8px;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.52);
+  color: rgba(255, 255, 255, 0.72);
 }
 
 .profile-sheet-legal-inline a {
   padding: 4px 3px;
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.86);
   transition: color 140ms ease;
 }
 
@@ -648,11 +655,11 @@
 }
 
 .profile-sheet.glass-sheet-light .profile-sheet-legal-inline {
-  color: rgba(18, 20, 25, 0.46);
+  color: rgba(18, 20, 25, 0.68);
 }
 
 .profile-sheet.glass-sheet-light .profile-sheet-legal-inline a {
-  color: rgba(18, 20, 25, 0.72);
+  color: rgba(18, 20, 25, 0.84);
 }
 
 .profile-sheet-quiet-foot {
@@ -668,29 +675,29 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.35;
-  color: rgba(255, 255, 255, 0.48);
+  color: rgba(255, 255, 255, 0.72);
 }
 
 .profile-sheet-quiet-foot svg {
   flex: none;
-  opacity: 0.72;
+  opacity: 0.78;
 }
 
 .profile-sheet-ver {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 10.5px;
-  color: rgba(255, 255, 255, 0.36);
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.72);
   font-variant-numeric: tabular-nums;
 }
 
 .profile-sheet.glass-sheet-light .profile-sheet-quiet-foot p {
-  color: rgba(18, 20, 25, 0.54);
+  color: rgba(18, 20, 25, 0.68);
 }
 
 .profile-sheet.glass-sheet-light .profile-sheet-ver {
-  color: rgba(18, 20, 25, 0.40);
+  color: rgba(18, 20, 25, 0.68);
 }
 
 .profile-sheet-row-label {
