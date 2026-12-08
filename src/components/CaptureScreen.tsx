@@ -82,6 +82,7 @@ interface CaptureScreenProps {
       livePhotoVideoUri?: string;
       livePhotoWebPath?: string;
       awaitingLivePhoto?: boolean;
+      captureId?: string;
       rawCaptureGeometry?: RollPhotoItem["rawCaptureGeometry"];
       onPhotoCreated?: (photoId: string) => void;
     },
@@ -174,6 +175,7 @@ interface CaptureScreenProps {
   onOpenContactSheet: () => void;
   onOpenRoll: () => void;
   onOpenTemplates: () => void;
+  appHandlesLivePhotoReady?: boolean;
 }
 
 type CameraStatus = "studio" | "starting" | "live" | "denied" | "unavailable";
@@ -232,7 +234,7 @@ function getViewfinderFrame(
 
 export function CaptureScreen({
   activeRoll, lastPhoto, resumeCamera, onCameraConnected, onCaptureFrame, onAttachCaptureMetadata, onCaptureVideo, onDevelopPhoto, onOpenVideoInCompose: _onOpenVideoInCompose, onTryStudio, onImportPhoto, onRequestSwitchStock,
-  onConfirmSwitchStock, onOpenContactSheet, onOpenRoll, onOpenTemplates,
+  onConfirmSwitchStock, onOpenContactSheet, onOpenRoll, onOpenTemplates, appHandlesLivePhotoReady = false,
   framePreset, capturedForPreset, capturedSlotPhotos, onRetakeFrameSlot, onChangeFramePreset, onPreviewFramePreset, looks, onChangeLooks, finishingWash: controlledFinishingWash, onChangeFinishingWash, dualPreset, hasPro = false, onOpenPro, getCustomLutAccess, onCommitCustomLut, getProCaptureAccess, onCommitProCapture, onToggleDualPreset, smartLightEnabled = true, soundEnabled, onToggleSound, hapticsEnabled, onToggleHaptics, showFocalTag = false, onToggleShowFocalTag: _onToggleShowFocalTag, histogramEnabled = false, onToggleHistogram, zebraEnabled = false, onToggleZebra, finderStyle = "glass", onChangeFinderStyle, mirrorCamera = true, cameraDateStamp = defaultDateStamp, onChangeDateStamp, onToggleMirror, highResExport, exportFormat = "heic", onChangeExportFormat, puristRollMode = false, onTogglePuristRollMode, autoSaveToPhotos = false, onToggleAutoSaveToPhotos, hdrFilm = false, onToggleHdrFilm, wideColor = false, onToggleWideColor, preserveCameraSettings, onTogglePreserveCameraSettings, savedCameraPrefs, onChangeSavedCameraPrefs, savedLooks, pinnedStocks, onTogglePinStock, onSaveLook, onDeleteSavedLook,
 }: CaptureScreenProps) {
   const { t } = useTranslation();
@@ -296,6 +298,10 @@ export function CaptureScreen({
   const [ultraWideAvailable, setUltraWideAvailable] = useState(false);
   const [maxHardwareZoom, setMaxHardwareZoom] = useState(MAX_CAMERA_ZOOM);
   const [appliedLensZoom, setAppliedLensZoom] = useState(1);
+  const [zoomApplying, setZoomApplying] = useState(false);
+  const zoomApplyingCountRef = useRef(0);
+  const lastHardwareZoomRef = useRef<{ value: number; at: number } | null>(null);
+  const lastHardwareEvRef = useRef<{ value: number; at: number } | null>(null);
   const [nativeHasFlash, setNativeHasFlash] = useState(false);
   const [retinaFlash, setRetinaFlash] = useState(false);
   const [customLut, setCustomLut] = useState<{ data: string; name: string }>();
@@ -628,7 +634,7 @@ export function CaptureScreen({
     ? Math.min(maxHardwareZoom, Math.max(hwZoomMin, effectiveZoom))
     : 1;
   const residualZoom = Math.max(1, effectiveZoom / Math.max(1, appliedLensZoom));
-  const switchingLens = flippingCamera || (live && Math.abs(requestedLensZoom - appliedLensZoom) >= 0.05);
+  const switchingLens = flippingCamera || zoomApplying;
   const canLockFocus = live && (usingNative || (canSelectFocusPoint && focusModes.includes("continuous") && focusModes.includes("single-shot")));
   const stampDate = customStampDate ?? new Date().toISOString();
   const stampDateRef = useRef(stampDate);
@@ -838,7 +844,7 @@ export function CaptureScreen({
           setCamera("live");
           onCameraConnected(true);
         }
-        const [interruptedHandle, shutterHandle, controlHandle, telemetryHandle, maskHandle, exposedHandle, thermalHandle, liveEndHandle, liveReadyHandle] = await Promise.all([
+        const [interruptedHandle, shutterHandle, controlHandle, telemetryHandle, maskHandle, exposedHandle, thermalHandle, liveEndHandle] = await Promise.all([
           TrouvailleCamera.addListener("cameraInterrupted", ({ interrupted }) => {
             if (cancelled) return;
             if (interrupted) {
@@ -854,10 +860,16 @@ export function CaptureScreen({
           }),
           TrouvailleCamera.addListener("cameraControlChanged", ({ control, value }) => {
             if (cancelled || typeof value !== "number") return;
+            const now = performance.now();
             if (control === "zoom") {
-              applyZoomRef.current(value);
+              const clamped = clampCameraZoom(value);
+              lastHardwareZoomRef.current = { value: clamped, at: now };
+              setAppliedLensZoom(clamped);
+              applyZoomRef.current(clamped);
             } else if (control === "ev") {
-              setLightOffset(Math.max(-24, Math.min(24, Math.round(value * 12))));
+              const offset = Math.max(-24, Math.min(24, Math.round(value * 12)));
+              lastHardwareEvRef.current = { value: offset, at: now };
+              setLightOffset(offset);
             }
           }),
           TrouvailleCamera.addListener("cameraTelemetry", ({ iso, exposureDurationSec, kelvin, evBias }) => {
@@ -916,24 +928,6 @@ export function CaptureScreen({
             window.clearTimeout(liveCaptureTimerRef.current);
             liveCaptureTimerRef.current = window.setTimeout(() => setLivePhotoCapturing(false), 320);
           }),
-          TrouvailleCamera.addListener("livePhotoMovieReady", ({ captureId, livePhotoVideoUri, livePhotoWebPath, failed }) => {
-            if (cancelled || !captureId) return;
-            const photoId = pendingLivePhotoIdsRef.current.get(captureId);
-            if (photoId) {
-              pendingLivePhotoIdsRef.current.delete(captureId);
-              onAttachCaptureMetadataRef.current?.(photoId, {
-                ...(livePhotoVideoUri && !failed ? { livePhotoVideoUri } : {}),
-                ...(livePhotoWebPath && !failed ? { livePhotoWebPath } : {}),
-                livePhotoDone: true,
-              });
-            } else {
-              completedLivePhotoByCaptureIdRef.current.set(captureId, {
-                livePhotoVideoUri: livePhotoVideoUri || "",
-                livePhotoWebPath,
-                failed,
-              });
-            }
-          }),
         ]);
         interruptedListener = interruptedHandle;
         hardwareShutterListener = shutterHandle;
@@ -943,7 +937,29 @@ export function CaptureScreen({
         shutterExposedListener = exposedHandle;
         thermalListener = thermalHandle;
         liveEndedListener = liveEndHandle;
-        liveReadyListener = liveReadyHandle;
+        if (!appHandlesLivePhotoReady) {
+          liveReadyListener = await TrouvailleCamera.addListener(
+            "livePhotoMovieReady",
+            ({ captureId, livePhotoVideoUri, livePhotoWebPath, failed }) => {
+              if (cancelled || !captureId) return;
+              const photoId = pendingLivePhotoIdsRef.current.get(captureId);
+              if (photoId) {
+                pendingLivePhotoIdsRef.current.delete(captureId);
+                onAttachCaptureMetadataRef.current?.(photoId, {
+                  ...(livePhotoVideoUri && !failed ? { livePhotoVideoUri } : {}),
+                  ...(livePhotoWebPath && !failed ? { livePhotoWebPath } : {}),
+                  livePhotoDone: true,
+                });
+              } else {
+                completedLivePhotoByCaptureIdRef.current.set(captureId, {
+                  livePhotoVideoUri: livePhotoVideoUri || "",
+                  livePhotoWebPath,
+                  failed,
+                });
+              }
+            },
+          );
+        }
         if (cancelled) {
           void interruptedListener.remove();
           void hardwareShutterListener.remove();
@@ -953,7 +969,7 @@ export function CaptureScreen({
           void shutterExposedListener.remove();
           void thermalListener.remove();
           void liveEndedListener.remove();
-          void liveReadyListener.remove();
+          void liveReadyListener?.remove();
           interruptedListener = undefined;
           hardwareShutterListener = undefined;
           cameraControlListener = undefined;
@@ -1180,21 +1196,44 @@ export function CaptureScreen({
   useEffect(() => {
     if (!live || !usingNative || dualMode) return;
     let cancelled = false;
-    void TrouvailleCamera.setExposureBias({ ev: lightOffset / 12 }).catch(() => undefined);
-    if (Math.abs(requestedLensZoom - appliedLensZoom) >= 0.05) {
+    const now = performance.now();
+    const hwEv = lastHardwareEvRef.current;
+    const isHardwareEvEcho = Boolean(hwEv && hwEv.value === lightOffset && now - hwEv.at < 350);
+    if (!isHardwareEvEcho) {
+      void TrouvailleCamera.setExposureBias({ ev: lightOffset / 12 }).catch(() => undefined);
+    }
+    const hwZoom = lastHardwareZoomRef.current;
+    const isHardwareZoomEcho = Boolean(hwZoom && Math.abs(hwZoom.value - requestedLensZoom) < 0.05 && now - hwZoom.at < 350);
+    if (!isHardwareZoomEcho && Math.abs(requestedLensZoom - appliedLensZoom) >= 0.05) {
+      zoomApplyingCountRef.current += 1;
+      setZoomApplying(true);
       zoomQueue.current = zoomQueue.current.then(async () => {
-        if (cancelled) return;
         try {
+          if (cancelled) return;
           const res = await TrouvailleCamera.setZoom({
             zoom: requestedLensZoom,
             smooth: true,
             rebindPrimeLens: true,
           });
           if (!cancelled) {
-            setAppliedLensZoom(res.zoom);
+            const actualZoom = typeof res.zoom === "number" && Number.isFinite(res.zoom) ? res.zoom : requestedLensZoom;
+            setAppliedLensZoom(actualZoom);
+            if (Math.abs(requestedLensZoom - actualZoom) >= 0.05) {
+              setZoom(clampCameraZoom(actualZoom));
+              if (requestedLensZoom <= 0.65 && actualZoom >= 0.95) {
+                setUltraWideAvailable(false);
+              }
+            }
           }
         } catch {
-          // Hardware zoom unavailable; digital crop still handles residual zoom.
+          // Hardware zoom unavailable; reconcile to applied zoom so shutter never deadlocks.
+          if (!cancelled && requestedLensZoom <= 0.65) {
+            setZoom(1);
+            setAppliedLensZoom(1);
+          }
+        } finally {
+          zoomApplyingCountRef.current = Math.max(0, zoomApplyingCountRef.current - 1);
+          if (zoomApplyingCountRef.current === 0) setZoomApplying(false);
         }
       });
     }
@@ -1932,7 +1971,7 @@ export function CaptureScreen({
         cancelCountdown();
         torchExposure.current?.abort();
         interruptVideo();
-      } else if (wantsCamera && camera === "unavailable") {
+      } else if (wantsCamera && (camera === "unavailable" || camera === "denied")) {
         setAttempt((v) => v + 1);
       }
     };
@@ -2109,6 +2148,7 @@ export function CaptureScreen({
     livePhotoVideoUri,
     livePhotoWebPath,
     awaitingLivePhoto,
+    captureId,
     rawCaptureGeometry,
     autoTone,
     onPhotoCreated,
@@ -2126,6 +2166,7 @@ export function CaptureScreen({
     livePhotoVideoUri?: string;
     livePhotoWebPath?: string;
     awaitingLivePhoto?: boolean;
+    captureId?: string;
     rawCaptureGeometry?: RollPhotoItem["rawCaptureGeometry"];
     autoTone?: AutoTone;
     onPhotoCreated?: (photoId: string) => void;
@@ -2198,6 +2239,7 @@ export function CaptureScreen({
       ...(livePhotoVideoUri ? { livePhotoVideoUri } : {}),
       ...(livePhotoWebPath ? { livePhotoWebPath } : {}),
       ...(awaitingLivePhoto ? { awaitingLivePhoto: true } : {}),
+      ...(captureId ? { captureId } : {}),
       rawCaptureGeometry,
       onPhotoCreated,
     });
@@ -2384,7 +2426,9 @@ export function CaptureScreen({
           // AutoTone + thumbnail preview generation off the shutter critical path.
           if (resolvedPhotoSrc && !doubleExposure) {
             const effectiveCaptureId = res.captureId || captureId;
-            const earlyLive = completedLivePhotoByCaptureIdRef.current.get(effectiveCaptureId);
+            const earlyLive = !appHandlesLivePhotoReady
+              ? completedLivePhotoByCaptureIdRef.current.get(effectiveCaptureId)
+              : undefined;
             if (earlyLive) completedLivePhotoByCaptureIdRef.current.delete(effectiveCaptureId);
             const resolvedLiveUri = res.livePhotoVideoUri || (!earlyLive?.failed ? earlyLive?.livePhotoVideoUri : undefined);
             const resolvedLiveWeb = res.livePhotoWebPath || (!earlyLive?.failed ? earlyLive?.livePhotoWebPath : undefined);
@@ -2401,13 +2445,14 @@ export function CaptureScreen({
               livePhotoVideoUri: resolvedLiveUri,
               livePhotoWebPath: resolvedLiveWeb,
               awaitingLivePhoto: stillAwaitingLive,
+              captureId: effectiveCaptureId,
               rawCaptureGeometry,
               maskDataUrl: resolvedMaskSrc,
               onPhotoCreated: (photoId) => {
                 if (!res.maskFileUri && !res.maskUrl) {
                   pendingMaskPhotoIdsRef.current.set(effectiveCaptureId, photoId);
                 }
-                if (stillAwaitingLive) {
+                if (stillAwaitingLive && !appHandlesLivePhotoReady) {
                   pendingLivePhotoIdsRef.current.set(effectiveCaptureId, photoId);
                 }
                 void (async () => {

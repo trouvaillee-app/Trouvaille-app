@@ -864,6 +864,65 @@ export default function App() {
   );
 
   const pendingLivePhotoAutoSaveRef = useRef<Set<string>>(new Set());
+  const pendingLivePhotoByCaptureIdRef = useRef<Map<string, string>>(new Map());
+  const completedLivePhotoByCaptureIdRef = useRef<
+    Map<string, { livePhotoVideoUri: string; livePhotoWebPath?: string; failed?: boolean }>
+  >(new Map());
+  const handleAttachCaptureMetadataRef = useRef<
+    | ((
+        photoId: string,
+        patch: {
+          subjectMaskDataUrl?: string;
+          maskFileUri?: string;
+          previewDataUrl?: string;
+          autoTone?: RollPhotoItem["autoTone"];
+          autoToneEnabled?: boolean;
+          livePhotoVideoUri?: string;
+          livePhotoWebPath?: string;
+          livePhotoDone?: boolean;
+        },
+      ) => void)
+    | undefined
+  >(undefined);
+
+  useEffect(() => {
+    if (!isNativeIosCameraSupported()) return;
+    let alive = true;
+    let listenerHandle: { remove: () => Promise<void> } | undefined;
+    void TrouvailleCamera.addListener(
+      "livePhotoMovieReady",
+      ({ captureId, livePhotoVideoUri, livePhotoWebPath, failed }) => {
+        if (!alive || !captureId) return;
+        const photoId = pendingLivePhotoByCaptureIdRef.current.get(captureId);
+        if (photoId) {
+          pendingLivePhotoByCaptureIdRef.current.delete(captureId);
+          handleAttachCaptureMetadataRef.current?.(photoId, {
+            ...(livePhotoVideoUri && !failed ? { livePhotoVideoUri } : {}),
+            ...(livePhotoWebPath && !failed ? { livePhotoWebPath } : {}),
+            livePhotoDone: true,
+          });
+        } else {
+          completedLivePhotoByCaptureIdRef.current.set(captureId, {
+            livePhotoVideoUri: livePhotoVideoUri || "",
+            livePhotoWebPath,
+            failed,
+          });
+        }
+      },
+    )
+      .then((handle) => {
+        if (!alive) {
+          void handle.remove();
+        } else {
+          listenerHandle = handle;
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+      void listenerHandle?.remove();
+    };
+  }, []);
 
   const autoSaveCapturedPhoto = (
     snapshot: AppStorageState,
@@ -964,6 +1023,7 @@ export default function App() {
       livePhotoVideoUri?: string;
       livePhotoWebPath?: string;
       awaitingLivePhoto?: boolean;
+      captureId?: string;
       rawCaptureGeometry?: RollPhotoItem["rawCaptureGeometry"];
       onPhotoCreated?: (photoId: string) => void;
     },
@@ -973,6 +1033,11 @@ export default function App() {
     // Only lock shutter on Frame 24 when opt-in Purist 24-Roll Mode is enabled;
     // Zero-Friction default seamlessly advances to a fresh roll on Frame 25!
     if (snapshot.puristRollMode && roll.frameIds.length >= roll.frameLimit) return;
+    const earlyLive = meta?.captureId ? completedLivePhotoByCaptureIdRef.current.get(meta.captureId) : undefined;
+    if (earlyLive && meta?.captureId) completedLivePhotoByCaptureIdRef.current.delete(meta.captureId);
+    const resolvedLiveUri = meta?.livePhotoVideoUri || (!earlyLive?.failed ? earlyLive?.livePhotoVideoUri : undefined);
+    const resolvedLiveWeb = meta?.livePhotoWebPath || (!earlyLive?.failed ? earlyLive?.livePhotoWebPath : undefined);
+    const stillAwaitingLive = Boolean(meta?.awaitingLivePhoto) && !resolvedLiveUri && !earlyLive;
     const res = captureFrameToActiveRoll(snapshot, originalDataUrl, recipe, {
       previewDataUrl,
       captureRotation: meta?.rotation,
@@ -982,17 +1047,20 @@ export default function App() {
       maskFileUri: meta?.maskFileUri,
       rawFileUri: meta?.rawFileUri,
       depthFileUri: meta?.depthFileUri,
-      livePhotoVideoUri: meta?.livePhotoVideoUri,
-      livePhotoWebPath: meta?.livePhotoWebPath,
+      livePhotoVideoUri: resolvedLiveUri,
+      livePhotoWebPath: resolvedLiveWeb,
       rawCaptureGeometry: meta?.rawCaptureGeometry,
     });
     void updateState(() => res.nextState);
     setActivePhotoId(res.photo.id);
+    if (stillAwaitingLive && meta?.captureId) {
+      pendingLivePhotoByCaptureIdRef.current.set(meta.captureId, res.photo.id);
+    }
     meta?.onPhotoCreated?.(res.photo.id);
     trackFunnelEvent("first_capture");
 
     if (snapshot.autoSaveToPhotos) {
-      if (meta?.awaitingLivePhoto && !meta?.livePhotoVideoUri) {
+      if (stillAwaitingLive) {
         pendingLivePhotoAutoSaveRef.current.add(res.photo.id);
       } else {
         autoSaveCapturedPhoto(snapshot, res.photo);
@@ -1078,6 +1146,7 @@ export default function App() {
       }
     }
   };
+  handleAttachCaptureMetadataRef.current = handleAttachCaptureMetadata;
 
   const analyzeImportedPhotoBestEffort = (
     photoId: string,
@@ -1514,6 +1583,7 @@ export default function App() {
           onChangeFinishingWash={handleChangeFinishingWash}
           dualPreset={dualPreset}
           hasPro={hasPro}
+          appHandlesLivePhotoReady
           onOpenPro={openPro}
           getCustomLutAccess={getCustomLutAccess}
           onCommitCustomLut={commitCustomLut}

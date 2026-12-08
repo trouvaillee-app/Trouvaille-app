@@ -2064,28 +2064,46 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
   @objc private func handleSessionInterrupted(_ notification: Notification) {
     sessionQueue.async { [weak self] in
-      guard let self, let session = self.captureSession,
-            let interruptedSession = notification.object as? AVCaptureSession,
-            interruptedSession === session else { return }
-      self.cancelAllPendingCaptures(reason: "CAMERA_INTERRUPTED")
-      self.abortActiveVideoRecordingOnSessionQueue()
-      DispatchQueue.main.async {
-        self.notifyListeners("cameraInterrupted", data: ["interrupted": true])
+      guard let self, let interruptedSession = notification.object as? AVCaptureSession else { return }
+      if let session = self.captureSession, interruptedSession === session {
+        self.cancelAllPendingCaptures(reason: "CAMERA_INTERRUPTED")
+        self.abortActiveVideoRecordingOnSessionQueue()
+        DispatchQueue.main.async {
+          self.notifyListeners("cameraInterrupted", data: ["interrupted": true])
+        }
+        return
+      }
+      self.previewLock.lock()
+      let mc = self.multiCamController
+      self.previewLock.unlock()
+      if let mc, mc.handleInterruption(started: true, session: interruptedSession) {
+        DispatchQueue.main.async {
+          self.notifyListeners("cameraInterrupted", data: ["interrupted": true])
+        }
       }
     }
   }
 
   @objc private func handleSessionInterruptionEnded(_ notification: Notification) {
     sessionQueue.async { [weak self] in
-      guard let self, let session = self.captureSession,
-            let interruptedSession = notification.object as? AVCaptureSession,
-            interruptedSession === session else { return }
-      if !session.isRunning {
-        session.startRunning()
+      guard let self, let interruptedSession = notification.object as? AVCaptureSession else { return }
+      if let session = self.captureSession, interruptedSession === session {
+        if !session.isRunning {
+          session.startRunning()
+        }
+        guard session.isRunning else { return }
+        DispatchQueue.main.async {
+          self.notifyListeners("cameraInterrupted", data: ["interrupted": false])
+        }
+        return
       }
-      guard session.isRunning else { return }
-      DispatchQueue.main.async {
-        self.notifyListeners("cameraInterrupted", data: ["interrupted": false])
+      self.previewLock.lock()
+      let mc = self.multiCamController
+      self.previewLock.unlock()
+      if let mc, mc.handleInterruption(started: false, session: interruptedSession) {
+        DispatchQueue.main.async {
+          self.notifyListeners("cameraInterrupted", data: ["interrupted": false])
+        }
       }
     }
   }
@@ -2222,16 +2240,18 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
             call: call
           )
         }
-        if let multiCam = self.multiCamController {
-          self.isDualCameraActive = false
-          self.multiCamController = nil
+        self.previewLock.lock()
+        let multiCam = self.multiCamController
+        self.isDualCameraActive = false
+        self.multiCamController = nil
+        self.previewLock.unlock()
+        if let multiCam {
           multiCam.stop {
             self.sessionQueue.async {
               startSingleSession()
             }
           }
         } else {
-          self.isDualCameraActive = false
           startSingleSession()
         }
       }
@@ -2334,6 +2354,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         let wideBase: CGFloat = hasVirtualUltraWide
           ? CGFloat(newDevice.virtualDeviceSwitchOverVideoZoomFactors.first?.doubleValue ?? 2.0)
           : 1.0
+        self.ensureUltraWideZoomUnblockedIfNeeded(session: session, device: newDevice, pOut: pOut, isFront: isFront, wideBase: wideBase)
 
         do {
           try newDevice.lockForConfiguration()
@@ -2491,6 +2512,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         let wideBase: CGFloat = hasVirtualUltraWide
           ? CGFloat(activeDev.virtualDeviceSwitchOverVideoZoomFactors.first?.doubleValue ?? 2.0)
           : 1.0
+        self.ensureUltraWideZoomUnblockedIfNeeded(session: session, device: activeDev, pOut: pOut, isFront: isFront, wideBase: wideBase)
 
         do {
           try activeDev.lockForConfiguration()
@@ -2963,6 +2985,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         mc.start(layout: layout, pipX: pipX, pipY: pipY, swapped: swapped) { [weak self] result in
           switch result {
           case .success(let payload):
+            DispatchQueue.main.async { [weak self] in
+              self?.installThermalObserverOnMain()
+            }
             call.resolve(payload)
           case .failure(let error):
             self?.sessionQueue.async {
@@ -3332,8 +3357,11 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         return .builtInUltraWideCamera
       }
     } else if stop >= 2.5 {
-      if AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back) != nil {
-        return .builtInTelephotoCamera
+      if let tele = AVCaptureDevice.default(.builtInTelephotoCamera, for: .video, position: .back) {
+        let teleStop = nativeStopForPhysicalDevice(tele)
+        if stop >= teleStop - 0.5 {
+          return .builtInTelephotoCamera
+        }
       }
     }
     return .builtInWideAngleCamera
@@ -3369,7 +3397,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         activeFocalStop = focalStop
         usingPhysicalPrimeLens = true
         baseWideZoomFactor = 1.0
-        configurePhotoOutputCapabilities(pOut: pOut, device: newDevice, profile: captureProfile, highRes: highResExportEnabled)
+        configurePhotoOutputCapabilities(pOut: pOut, device: newDevice, profile: captureProfile, highRes: highResExportEnabled, targetMegapixels: targetMegapixels)
         configureCameraControlsIfSupported(session: session, device: newDevice)
         if let conn = videoOutput?.connection(with: .video) {
           if #available(iOS 17.0, *) {
@@ -3386,6 +3414,15 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         session.addInput(oldInput)
       }
       session.commitConfiguration()
+      if (captureProfile == "raw" || captureProfile == "superraw") && pOut.isAppleProRAWSupported {
+        let hasBayerAfter = pOut.availableRawPhotoPixelFormatTypes.contains { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }
+        let wantProRawFallback = !hasBayerAfter
+        if pOut.isAppleProRAWEnabled != wantProRawFallback {
+          session.beginConfiguration()
+          pOut.isAppleProRAWEnabled = wantProRawFallback
+          session.commitConfiguration()
+        }
+      }
       updateRawFormatSelection(pOut: pOut, profile: captureProfile)
     } catch {
       // Keep existing device on swap failure.
@@ -3800,7 +3837,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         }
       } else {
         pOut.isLivePhotoCaptureEnabled = false
-        if pOut.isDepthDataDeliverySupported {
+        if let dev = self.currentDevice {
+          pOut.isDepthDataDeliveryEnabled = self.canEnableDepthDelivery(for: dev, pOut: pOut, isNatural: isNatural)
+        } else if pOut.isDepthDataDeliverySupported {
           pOut.isDepthDataDeliveryEnabled = isNatural
         }
         if let lpIn = self.livePhotoAudioInput {
@@ -3811,6 +3850,15 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         }
       }
       session.commitConfiguration()
+      if let dev = self.currentDevice {
+        self.ensureUltraWideZoomUnblockedIfNeeded(
+          session: session,
+          device: dev,
+          pOut: pOut,
+          isFront: self.isFrontCamera,
+          wideBase: self.baseWideZoomFactor
+        )
+      }
       call.resolve([
         "enabled": pOut.isLivePhotoCaptureEnabled,
         "supported": supported,
@@ -4028,16 +4076,47 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
   }
 
   private func fireNativePhotoOutput(capture: InFlightCapture, photoOutput: AVCapturePhotoOutput, flashMode: String) {
+    // Finish any active smooth zoom ramp before constructing photo settings so depth, RAW, and framing match the target stop.
+    if let dev = currentDevice, dev.isRampingVideoZoom {
+      let targetFactor: CGFloat
+      if usingPhysicalPrimeLens {
+        let lensStop = nativeStopForPhysicalDevice(dev)
+        targetFactor = max(1.0, uiZoomFactor / max(0.25, lensStop))
+      } else {
+        targetFactor = uiZoomFactor * baseWideZoomFactor
+      }
+      let clamped = min(dev.maxAvailableVideoZoomFactor, max(dev.minAvailableVideoZoomFactor, targetFactor))
+      do {
+        try dev.lockForConfiguration()
+        dev.cancelVideoZoomRamp()
+        dev.videoZoomFactor = clamped
+        dev.unlockForConfiguration()
+      } catch {
+        // Proceed with current zoom factor if configuration lock fails.
+      }
+    }
+
     let desired: AVCaptureDevice.FlashMode = flashMode == "on" ? .on : flashMode == "auto" ? .auto : .off
     let settings: AVCapturePhotoSettings
     let isRaw: Bool
     var isBayerRaw = false
+    var isAppleProRaw = false
     var isBracketedFusion = false
-    if wantsRawCapture,
-       let fmt = rawPixelFormat,
-       photoOutput.availableRawPhotoPixelFormatTypes.contains(fmt) {
+    let canAttemptRaw: Bool = {
+      guard wantsRawCapture,
+            let fmt = rawPixelFormat,
+            photoOutput.availableRawPhotoPixelFormatTypes.contains(fmt) else { return false }
+      if AVCapturePhotoOutput.isBayerRAWPixelFormat(fmt) {
+        // AVFoundation strictly requires videoZoomFactor == 1.0 for Bayer RAW; fall back to processed HEVC when zoomed.
+        return abs((currentDevice?.videoZoomFactor ?? 1.0) - 1.0) < 0.001
+      }
+      return true
+    }()
+    if canAttemptRaw,
+       let fmt = rawPixelFormat {
       isRaw = true
       isBayerRaw = AVCapturePhotoOutput.isBayerRAWPixelFormat(fmt)
+      isAppleProRaw = AVCapturePhotoOutput.isAppleProRAWPixelFormat(fmt)
       cameraStateLock.lock()
       let highDR = latestIsHighDRScene
       let isManualExp = isManualExposureActive
@@ -4080,7 +4159,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         capture.bracketOffsets = clampedOffsets
       } else {
         settings = AVCapturePhotoSettings(rawPixelFormatType: fmt)
-        if AVCapturePhotoOutput.isAppleProRAWPixelFormat(fmt) {
+        if isAppleProRaw {
           settings.photoQualityPrioritization = .quality
         }
       }
@@ -4106,16 +4185,36 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     // flashMode, photoQualityPrioritization, Constant Color, and concurrent depth delivery.
     if !isBracketedFusion {
       if #available(iOS 16.0, *) {
-        if isBayerRaw, let dev = currentDevice {
+        let outputMaxPx = Int64(photoOutput.maxPhotoDimensions.width) * Int64(photoOutput.maxPhotoDimensions.height)
+        var effectiveMaxPx = outputMaxPx
+        if isBayerRaw {
           // Pure Bayer RAW is natively 12MP on iPhone sensors; clamp maxPhotoDimensions to <= 12.6MP.
-          let bayerCap = dev.activeFormat.supportedMaxPhotoDimensions
-            .filter { Int64($0.width) * Int64($0.height) <= 12_600_000 }
-            .max { Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height) }
-          if let bayerCap, Int64(bayerCap.width) * Int64(bayerCap.height) <= Int64(photoOutput.maxPhotoDimensions.width) * Int64(photoOutput.maxPhotoDimensions.height) {
-            settings.maxPhotoDimensions = bayerCap
-          } else {
-            settings.maxPhotoDimensions = photoOutput.maxPhotoDimensions
+          effectiveMaxPx = min(effectiveMaxPx, 12_600_000)
+        }
+        if isAppleProRaw {
+          let lowRamDevice = ProcessInfo.processInfo.physicalMemory < 5_500_000_000
+          let minHeadroom: UInt64 = lowRamDevice ? 520_000_000 : 380_000_000
+          if UInt64(os_proc_available_memory()) < minHeadroom {
+            effectiveMaxPx = min(effectiveMaxPx, 12_600_000)
           }
+        }
+        if let dev = currentDevice,
+           (uiZoomFactor < 0.95 || dev.deviceType == .builtInUltraWideCamera) {
+          // Cap Ultra-Wide captures to the Ultra-Wide physical sensor's max photo dimensions (e.g. 12MP on 14/15 Pro, 48MP on 16+ Pro).
+          let uwSensor = dev.deviceType == .builtInUltraWideCamera
+            ? dev
+            : dev.constituentDevices.first(where: { $0.deviceType == .builtInUltraWideCamera })
+          if let uwMaxPx = uwSensor?.activeFormat.supportedMaxPhotoDimensions
+            .map({ Int64($0.width) * Int64($0.height) })
+            .max(), uwMaxPx > 0 {
+            effectiveMaxPx = min(effectiveMaxPx, uwMaxPx)
+          }
+        }
+        if let dev = currentDevice, effectiveMaxPx < outputMaxPx {
+          let capped = dev.activeFormat.supportedMaxPhotoDimensions
+            .filter { Int64($0.width) * Int64($0.height) <= effectiveMaxPx }
+            .max { Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height) }
+          settings.maxPhotoDimensions = capped ?? photoOutput.maxPhotoDimensions
         } else {
           settings.maxPhotoDimensions = photoOutput.maxPhotoDimensions
         }
@@ -4275,7 +4374,16 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         .filter { $0 <= desiredTargetPx }
         .max() ?? 0
       let currentIsP3 = device.activeFormat.supportedColorSpaces.contains(.P3_D65)
-      let currentHasDepth = !device.activeFormat.supportedDepthDataFormats.isEmpty
+      let isVirtualUltraWide = (device.deviceType == .builtInTripleCamera || device.deviceType == .builtInDualWideCamera)
+      let formatAllowsDepthWithUltraWide: (AVCaptureDevice.Format) -> Bool = { fmt in
+        guard !fmt.supportedDepthDataFormats.isEmpty else { return false }
+        if !isVirtualUltraWide { return true }
+        if #available(iOS 17.2, *) {
+          return fmt.zoomFactorsOutsideOfVideoZoomRangesForDepthDeliverySupported
+        }
+        return false
+      }
+      let currentHasDepth = formatAllowsDepthWithUltraWide(device.activeFormat)
       let currentFps = device.activeFormat.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0.0
       let preferDepthFormat = (profile == "natural")
 
@@ -4297,8 +4405,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           let bP3 = b.supportedColorSpaces.contains(.P3_D65) ? 1 : 0
           if aP3 != bP3 { return aP3 < bP3 }
           if preferDepthFormat {
-            let aDepth = a.supportedDepthDataFormats.isEmpty ? 0 : 1
-            let bDepth = b.supportedDepthDataFormats.isEmpty ? 0 : 1
+            let aDepth = formatAllowsDepthWithUltraWide(a) ? 1 : 0
+            let bDepth = formatAllowsDepthWithUltraWide(b) ? 1 : 0
             if aDepth != bDepth { return aDepth < bDepth }
           }
           let aFps = min(60.0, a.videoSupportedFrameRateRanges.map { $0.maxFrameRate }.max() ?? 0.0)
@@ -4322,7 +4430,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
           .max() ?? 0
         let needsUpgrade = (bestMaxPx > currentMaxPx)
           || (!currentIsP3 && best.supportedColorSpaces.contains(.P3_D65))
-          || (preferDepthFormat && !currentHasDepth && !best.supportedDepthDataFormats.isEmpty)
+          || (preferDepthFormat && !currentHasDepth && formatAllowsDepthWithUltraWide(best))
           || (currentFps < 29.9)
         if needsUpgrade {
           do {
@@ -4432,11 +4540,41 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       pOut.isLivePhotoCaptureEnabled = true
     } else {
       pOut.isLivePhotoCaptureEnabled = false
-      pOut.isDepthDataDeliveryEnabled = isNatural && pOut.isDepthDataDeliverySupported
+      pOut.isDepthDataDeliveryEnabled = canEnableDepthDelivery(for: device, pOut: pOut, isNatural: isNatural)
     }
   }
 
+  private func canEnableDepthDelivery(for device: AVCaptureDevice, pOut: AVCapturePhotoOutput, isNatural: Bool) -> Bool {
+    guard isNatural && pOut.isDepthDataDeliverySupported else { return false }
+    let isVirtualUltraWide = (device.deviceType == .builtInTripleCamera || device.deviceType == .builtInDualWideCamera)
+    if !isVirtualUltraWide { return true }
+    if #available(iOS 17.2, *) {
+      return device.activeFormat.zoomFactorsOutsideOfVideoZoomRangesForDepthDeliverySupported
+    }
+    return false
+  }
+
+  private func ensureUltraWideZoomUnblockedIfNeeded(
+    session: AVCaptureSession,
+    device: AVCaptureDevice,
+    pOut: AVCapturePhotoOutput,
+    isFront: Bool,
+    wideBase: CGFloat
+  ) {
+    let isVirtualUltraWide = !isFront && (device.deviceType == .builtInTripleCamera || device.deviceType == .builtInDualWideCamera)
+    guard isVirtualUltraWide,
+          wideBase > 1.05,
+          pOut.isDepthDataDeliveryEnabled,
+          device.minAvailableVideoZoomFactor > 1.05 else { return }
+    session.beginConfiguration()
+    pOut.isDepthDataDeliveryEnabled = false
+    session.commitConfiguration()
+  }
+
   private func isZoomSupportedForDepth(device: AVCaptureDevice) -> Bool {
+    if device.isRampingVideoZoom || self.uiZoomFactor < 0.98 || device.deviceType == .builtInUltraWideCamera {
+      return false
+    }
     let z: CGFloat = device.videoZoomFactor
     let tol: CGFloat = 0.02
     if #available(iOS 17.2, *) {
@@ -4567,6 +4705,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       let wideBase: CGFloat = hasVirtualUltraWide
         ? CGFloat(device.virtualDeviceSwitchOverVideoZoomFactors.first?.doubleValue ?? 2.0)
         : 1.0
+      ensureUltraWideZoomUnblockedIfNeeded(session: session, device: device, pOut: pOut, isFront: isFront, wideBase: wideBase)
 
       try device.lockForConfiguration()
       let clampedWide = min(device.maxAvailableVideoZoomFactor, max(device.minAvailableVideoZoomFactor, wideBase))
@@ -4618,23 +4757,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
 
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
-        if let obs = self.thermalObserver {
-          NotificationCenter.default.removeObserver(obs)
-          self.thermalObserver = nil
-        }
-        self.thermalObserver = NotificationCenter.default.addObserver(
-          forName: ProcessInfo.thermalStateDidChangeNotification,
-          object: nil,
-          queue: .main
-        ) { [weak self] _ in
-          guard let self else { return }
-          self.notifyListeners("cameraThermal", data: [
-            "state": Self.thermalStateName(ProcessInfo.processInfo.thermalState),
-          ])
-        }
-        self.notifyListeners("cameraThermal", data: [
-          "state": Self.thermalStateName(ProcessInfo.processInfo.thermalState),
-        ])
+        self.installThermalObserverOnMain()
         self.installHardwareShutterInteractionOnMain()
       }
 
@@ -4649,6 +4772,26 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       session.commitConfiguration()
       call.reject("CAMERA_UNAVAILABLE")
     }
+  }
+
+  private func installThermalObserverOnMain() {
+    if let obs = self.thermalObserver {
+      NotificationCenter.default.removeObserver(obs)
+      self.thermalObserver = nil
+    }
+    self.thermalObserver = NotificationCenter.default.addObserver(
+      forName: ProcessInfo.thermalStateDidChangeNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      guard let self else { return }
+      self.notifyListeners("cameraThermal", data: [
+        "state": Self.thermalStateName(ProcessInfo.processInfo.thermalState),
+      ])
+    }
+    self.notifyListeners("cameraThermal", data: [
+      "state": Self.thermalStateName(ProcessInfo.processInfo.thermalState),
+    ])
   }
 
   private func deviceSupportsAppleLog(_ device: AVCaptureDevice?) -> Bool {
@@ -4667,7 +4810,9 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
     wideBase: CGFloat
   ) -> [String: Any] {
     let hasPhysicalUltraWide = !isFront && (AVCaptureDevice.default(.builtInUltraWideCamera, for: .video, position: .back) != nil)
-    let hasVirtualUltraWide = !isFront && (device.deviceType == .builtInTripleCamera || device.deviceType == .builtInDualWideCamera)
+    let hasVirtualUltraWide = !isFront
+      && (device.deviceType == .builtInTripleCamera || device.deviceType == .builtInDualWideCamera)
+      && (device.minAvailableVideoZoomFactor < wideBase - 0.05)
     let hasUltraWide = hasVirtualUltraWide || (usingPhysicalPrimeLens && hasPhysicalUltraWide)
     let maxUiZoom = min(5.0, Double(device.maxAvailableVideoZoomFactor / max(wideBase, 0.01)))
     let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
@@ -7953,14 +8098,18 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       if wantsGradedLivePair,
          let liveSrc = resolvedLiveVideoURL,
          let assetId = liveAssetId,
-         let pipeline = self.metalFilmPipeline {
+         let sharedPipeline = self.metalFilmPipeline,
+         let liveExportPipeline = TrouvailleMetalFilmPipeline(
+           device: sharedPipeline.device,
+           commandQueue: sharedPipeline.commandQueue
+         ) {
         let wideCol = finishObj.map { trouvailleJsBool($0, "wideColor", default: false) } ?? false
         let tempLiveURL = FileManager.default.temporaryDirectory.appendingPathComponent("trouvaille-live-\(assetId).mov")
         gradedLiveURL = TrouvailleLivePhotoPipeline.gradeCompanionMovie(
           sourceURL: liveSrc,
           outputURL: tempLiveURL,
           assetIdentifier: assetId,
-          pipeline: pipeline,
+          pipeline: liveExportPipeline,
           lutTexture: exportLutPair?.texture,
           lutSize: exportLutPair?.size ?? lutDimension,
           vignette: Float(vignette),
@@ -8245,7 +8394,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         // Best-effort format/color-space restore.
       }
       if let pOut = photoOutput {
-        configurePhotoOutputCapabilities(pOut: pOut, device: device, profile: captureProfile, highRes: highResExportEnabled)
+        configurePhotoOutputCapabilities(pOut: pOut, device: device, profile: captureProfile, highRes: highResExportEnabled, targetMegapixels: targetMegapixels)
       }
     }
     savedPhotoFormatBeforeLog = nil
@@ -9045,6 +9194,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       let blm = previewBloom
       let grn = previewGrain
       let soften = previewPreGrainSoften
+      let organicClarity = previewOrganicClarity
       let weave = previewGateWeave
       let flicker = previewShutterFlicker
       let ccd = previewCcdMode
@@ -9059,6 +9209,8 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
       let srcW = Float(CVPixelBufferGetWidth(pixelBuffer))
       let srcH = Float(CVPixelBufferGetHeight(pixelBuffer))
       let shortEdge = max(1.0, min(Float(targetW), Float(targetH)))
+      var bakedSmartLight = smartLightAnalyzer.currentUniform()
+      bakedSmartLight.w = (lutTex != nil) ? Float(organicClarity) : 0.0
       let uniforms = TrouvailleFilmUniforms(
         srcSize: SIMD2<Float>(srcW, srcH),
         dstSize: SIMD2<Float>(Float(targetW), Float(targetH)),
@@ -9069,7 +9221,7 @@ class TrouvailleCameraPlugin: CAPPlugin, CAPBridgedPlugin, AVCaptureVideoDataOut
         effectsB: SIMD4<Float>(Float(soften), 0.0, 0.18, flickerEv),
         motionAndFlags: SIMD4<Float>(weaveX, weaveY, recordingMirrored ? 1.0 : 0.0, lutTex != nil ? 1.0 : 0.0),
         extra: SIMD4<Float>(frameNum, Float(lutSize), max(1.2, (shortEdge / 1080.0) * 3.2), ccd ? 1.0 : 0.0),
-        smartLight: smartLightAnalyzer.currentUniform(),
+        smartLight: bakedSmartLight,
         finishB: SIMD4<Float>(0.0, 1.0, 0.0, wideCol ? 1.0 : 0.0),
         tonePad: tonePad
       )

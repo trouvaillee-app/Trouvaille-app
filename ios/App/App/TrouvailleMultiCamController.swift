@@ -401,7 +401,22 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
     }
   }
 
+  func handleInterruption(started: Bool, session: AVCaptureSession) -> Bool {
+    var matched = false
+    sessionQueue.sync {
+      guard let mcSession = self.multiCamSession, mcSession === session else { return }
+      matched = true
+      if started {
+        self.abortRecordingIfNeeded()
+      } else if !mcSession.isRunning {
+        mcSession.startRunning()
+      }
+    }
+    return matched
+  }
+
   private func stopSyncIfNeeded() {
+    let hadAudio = isAudioConnected
     abortRecordingIfNeeded()
     frontLock.lock()
     latestFrontBuffer = nil
@@ -412,6 +427,9 @@ final class TrouvailleMultiCamController: NSObject, AVCaptureVideoDataOutputSamp
     frontOutput = nil
     audioOutput = nil
     isAudioConnected = false
+    if hadAudio {
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
     if let cache = textureCache {
       CVMetalTextureCacheFlush(cache, 0)
     }
