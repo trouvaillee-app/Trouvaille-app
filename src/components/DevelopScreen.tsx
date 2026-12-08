@@ -324,7 +324,12 @@ export function DevelopScreen({
 
   const exportAccess = getExportAccess?.(photo.id);
   const checkExportQuotaGate = (): boolean => {
-    const proBlock = getRecipeProBlock(photo.recipe, canExportFullResolution);
+    const isBakedVideo =
+      photo.mediaType === "video"
+      && photo.source === "capture"
+      && !photo.videoMeta?.appleLog
+      && photo.recipe.base === "original";
+    const proBlock = getRecipeProBlock(photo.recipe, canExportFullResolution, { isBakedVideo });
     if (proBlock) {
       setExportOpen(false);
       onOpenPro(proBlock);
@@ -848,7 +853,9 @@ export function DevelopScreen({
             ? result.nativeFilePath
             : `file://${result.nativeFilePath}`;
           await Share.share({ files: [uri] });
+          onCommitExport?.(photo.id);
         } else {
+          onCommitExport?.(photo.id);
           setSavedDirectNotice(result.savedToPhotos ? "Saved 3s clip to Photos" : "Saved 3s clip");
           window.clearTimeout(directSaveTimer.current);
           directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2400);
@@ -863,6 +870,7 @@ export function DevelopScreen({
         link.download = result.filename;
         link.click();
         window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+        onCommitExport?.(photo.id);
         setSavedDirectNotice("Exported 3s wipe clip");
         window.clearTimeout(directSaveTimer.current);
         directSaveTimer.current = window.setTimeout(() => setSavedDirectNotice(""), 2400);

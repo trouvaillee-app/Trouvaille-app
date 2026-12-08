@@ -185,6 +185,10 @@ export function ProfileScreen({
   };
 
   const handleCubeImport = async (file: File) => {
+    if (!hasPro) {
+      onOpenPro({ source: "custom-lut", itemName: "Custom .cube LUT" });
+      return;
+    }
     if (!onImportLook) return;
     try {
       const parsed = parseCubeLutFile(await file.text());
@@ -476,6 +480,10 @@ export function ProfileScreen({
                     type="button"
                     className="profile-looks-import-btn"
                     onClick={() => {
+                      if (!hasPro) {
+                        onOpenPro({ source: "custom-lut", itemName: "Custom .cube LUT" });
+                        return;
+                      }
                       setRecipeCodeError("");
                       cubeInputRef.current?.click();
                     }}

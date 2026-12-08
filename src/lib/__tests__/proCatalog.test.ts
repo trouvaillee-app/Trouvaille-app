@@ -65,6 +65,18 @@ describe("Trouvaille Pro try-before-you-buy catalog", () => {
       itemName: getFilmStock("tokyo-neg").name,
     });
     expect(getRecipeProBlock({ ...proStockRecipe, base: "original" }, false)).toBeNull();
+    expect(
+      getRecipeProBlock({ ...proStockRecipe, base: "original" }, false, { isBakedVideo: true }),
+    ).toEqual({
+      source: "stock",
+      itemName: getFilmStock("tokyo-neg").name,
+    });
+    expect(
+      getRecipeProBlock({ ...proStockRecipe, base: "original" }, true, { isBakedVideo: true }),
+    ).toBeNull();
+    expect(
+      getRecipeProBlock({ ...freeRecipe, base: "original" }, false, { isBakedVideo: true }),
+    ).toBeNull();
 
     const lutRecipe = {
       ...freeRecipe,
@@ -82,7 +94,7 @@ describe("Trouvaille Pro try-before-you-buy catalog", () => {
     expect(getRecipeProBlock(lutRecipe, true)).toBeNull();
   });
 
-  it("evaluates getComposeProBlock for frame presets and stock overrides", () => {
+  it("evaluates getComposeProBlock for frame presets, stock overrides, and slot recipes", () => {
     expect(getComposeProBlock({ layout: "sprocket-135" }, false)).toBeNull();
     expect(getComposeProBlock({ layout: "sprocket-135", stockOverride: "gold-400" }, false)).toBeNull();
 
@@ -101,6 +113,28 @@ describe("Trouvaille Pro try-before-you-buy catalog", () => {
       itemName: getFilmStock("night-500t").name,
     });
     expect(getComposeProBlock({ layout: "sprocket-135", stockOverride: "night-500t" }, true)).toBeNull();
+
+    const freeSlot = createDefaultRecipe("portra-atelier", false);
+    const proStockSlot = createDefaultRecipe("tokyo-neg", false);
+    const customLutSlot = { ...freeSlot, customLutData: "AAAA", customLutName: "CinePrint" };
+
+    expect(getComposeProBlock({ layout: "sprocket-135" }, false, "Sprocket 135", [freeSlot, proStockSlot])).toEqual({
+      source: "stock",
+      itemName: getFilmStock("tokyo-neg").name,
+    });
+    expect(getComposeProBlock({ layout: "sprocket-135" }, false, "Sprocket 135", [freeSlot, customLutSlot])).toEqual({
+      source: "custom-lut",
+      itemName: "CinePrint",
+    });
+    expect(getComposeProBlock({ layout: "sprocket-135" }, true, "Sprocket 135", [proStockSlot, customLutSlot])).toBeNull();
+    expect(
+      getComposeProBlock(
+        { layout: "sprocket-135", stockOverride: "gold-400" },
+        false,
+        "Sprocket 135",
+        [proStockSlot, customLutSlot],
+      ),
+    ).toBeNull();
   });
 
   it("computes annual savings percent for valid inputs and returns null for edge cases", () => {

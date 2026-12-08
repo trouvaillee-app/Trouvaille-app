@@ -2832,6 +2832,10 @@ export function CaptureScreen({
         const res = wasDualRecord
           ? await stopDualRecording()
           : await stopNativeVideoRecording();
+        // Native recording bakes film look unless Apple Log ungraded mode is active;
+        // persist a clean Original v3 recipe for Apple Log clips and neutral recipe for baked clips.
+        const wasAppleLog = recordingAppleLogRef.current;
+        recordingAppleLogRef.current = false;
         const videoMeta: VideoMediaMeta = {
           durationSec: res.durationSec || Math.max(1, recordingSecondsRef.current),
           width: res.width || 1080,
@@ -2841,11 +2845,8 @@ export function CaptureScreen({
           muted: !res.hasAudio,
           ...(!wasDualRecord && videoGateWeave ? { gateWeave: true } : {}),
           ...(!wasDualRecord && videoShutterFlicker ? { shutterFlicker: true } : {}),
+          ...(wasAppleLog ? { appleLog: true } : {}),
         };
-        // Native recording bakes film look unless Apple Log ungraded mode is active;
-        // persist a clean Original v3 recipe for Apple Log clips and neutral recipe for baked clips.
-        const wasAppleLog = recordingAppleLogRef.current;
-        recordingAppleLogRef.current = false;
         const saved = onCaptureVideo?.({
           posterDataUrl: res.posterDataUrl,
           recipe: wasAppleLog
@@ -3855,7 +3856,7 @@ export function CaptureScreen({
               autoMotion180={autoMotion180}
               onToggleAutoMotion180={setAutoMotion180}
               appleLogSupported={appleLogSupported}
-              appleLog={appleLog}
+              appleLog={effectiveAppleLog}
               onToggleAppleLog={(next) => {
                 if (!hasPro && next) {
                   onOpenPro?.({ source: "pro-capture", itemName: "10-Bit Apple Log" });

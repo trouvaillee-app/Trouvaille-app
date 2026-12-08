@@ -104,6 +104,7 @@ export interface VideoMediaMeta {
   trimEnd?: number;
   gateWeave?: boolean;
   shutterFlicker?: boolean;
+  appleLog?: boolean;
 }
 
 export interface CameraPreservedSettings {

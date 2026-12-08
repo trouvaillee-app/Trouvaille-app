@@ -1108,7 +1108,12 @@ export function ComposeScreen({
     const first = usedPhotos[0];
     if (!ready || !first || saving) return;
 
-    const proBlock = getComposeProBlock(draft, hasPro, selectedLayout.name);
+    const proBlock = getComposeProBlock(
+      draft,
+      hasPro,
+      selectedLayout.name,
+      usedPhotos.map((p) => p.recipe),
+    );
     if (proBlock) {
       onOpenPro?.(proBlock);
       return;

@@ -10,11 +10,12 @@ import { extensionForImageDataUrl, saveImageToGallery, saveVideoToLibrary } from
 import { recordDeliberateSaveAndMaybePromptReview } from "@/lib/reviewPrompt";
 import { getWebVideoBlob, resolveVideoPlaybackUrl } from "@/lib/videoStorage";
 import type { ExportAccessDecision } from "@/lib/exportQuota";
-import type { ProPaywallContext } from "@/lib/proCatalog";
+import { getComposeProBlock, type ProPaywallContext } from "@/lib/proCatalog";
 
 export function ShareScreen({
   piece,
   exportFormat = "heic",
+  hasPro = true,
   onBack,
   onEditInCompose,
   getExportAccess,
@@ -23,6 +24,7 @@ export function ShareScreen({
 }: {
   piece: ComposedPosterItem;
   exportFormat?: ExportFormat;
+  hasPro?: boolean;
   onBack: () => void;
   onEditInCompose?: () => void;
   getExportAccess?: (itemId: string) => ExportAccessDecision;
@@ -49,6 +51,16 @@ export function ShareScreen({
   const artStyle = { "--art-ratio": getPosterRatio(piece.aspect) } as CSSProperties;
   const exportAccess = getExportAccess?.(piece.id);
   const checkExportQuotaGate = (): boolean => {
+    const proBlock = getComposeProBlock(
+      { layout: piece.layout, stockOverride: piece.stockOverride },
+      hasPro,
+      undefined,
+      piece.recipe ? [piece.recipe] : undefined,
+    );
+    if (proBlock) {
+      onOpenPro?.(proBlock);
+      return true;
+    }
     const access = getExportAccess?.(piece.id);
     if (access && !access.allowed) {
       onOpenPro?.({

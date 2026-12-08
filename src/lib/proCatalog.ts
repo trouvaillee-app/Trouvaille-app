@@ -58,12 +58,16 @@ export function isFramePro(id: ComposeLayout): boolean {
   return !FREE_FRAME_IDS.has(id as CameraFramePreset);
 }
 
-export function getRecipeProBlock(recipe: RecipeValues, hasPro: boolean): ProPaywallContext | null {
+export function getRecipeProBlock(
+  recipe: RecipeValues,
+  hasPro: boolean,
+  options?: { isBakedVideo?: boolean },
+): ProPaywallContext | null {
   if (hasPro) return null;
   if (recipe.customLutData) {
     return { source: "custom-lut", itemName: recipe.customLutName || "Custom .cube LUT" };
   }
-  if (recipe.base !== "original" && isStockPro(recipe.stock)) {
+  if ((options?.isBakedVideo || recipe.base !== "original") && isStockPro(recipe.stock)) {
     return { source: "stock", itemName: getFilmStock(recipe.stock).name };
   }
   return null;
@@ -73,6 +77,7 @@ export function getComposeProBlock(
   draft: Pick<ComposeDraft, "layout" | "stockOverride">,
   hasPro: boolean,
   frameName?: string,
+  slotRecipes?: readonly RecipeValues[],
 ): ProPaywallContext | null {
   if (hasPro) return null;
   if (isFramePro(draft.layout)) {
@@ -80,6 +85,12 @@ export function getComposeProBlock(
   }
   if (draft.stockOverride && isStockPro(draft.stockOverride)) {
     return { source: "stock", itemName: getFilmStock(draft.stockOverride).name };
+  }
+  if (!draft.stockOverride && slotRecipes?.length) {
+    for (const recipe of slotRecipes) {
+      const block = getRecipeProBlock(recipe, hasPro);
+      if (block) return block;
+    }
   }
   return null;
 }

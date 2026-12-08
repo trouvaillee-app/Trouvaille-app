@@ -205,6 +205,7 @@ export default function App() {
   const [exportQuotaLedger, setExportQuotaLedger] = useState<ExportQuotaLedger>(() => createEmptyLedger());
   const [quotaLedgerLoaded, setQuotaLedgerLoaded] = useState(false);
   const [proStatusSettled, setProStatusSettled] = useState(!isStoreConfigured);
+  const [launchUrlSettled, setLaunchUrlSettled] = useState(() => !Capacitor.isNativePlatform());
   const onboardingEvaluatedRef = useRef(false);
   const [onboardingReady, setOnboardingReady] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
@@ -487,6 +488,7 @@ export default function App() {
       handleIncomingUrl(rawUrl);
     };
 
+    let mounted = true;
     const urlSub = CapacitorApp.addListener("appUrlOpen", ({ url }) => {
       dispatchIncomingUrl(url, "event");
     });
@@ -494,9 +496,13 @@ export default function App() {
       .then((res) => {
         if (res?.url) dispatchIncomingUrl(res.url, "launch");
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (mounted) setLaunchUrlSettled(true);
+      });
 
     return () => {
+      mounted = false;
       void urlSub.then((handle) => handle.remove()).catch(() => undefined);
     };
   }, [updateState]);
@@ -575,7 +581,7 @@ export default function App() {
 
   useEffect(() => {
     if (onboardingEvaluatedRef.current) return;
-    if (!libraryReady || !quotaLedgerLoaded) return;
+    if (!libraryReady || !quotaLedgerLoaded || !launchUrlSettled) return;
     if (hadColdDeepLinkRef.current || Boolean(coldLaunchUrlRef.current)) {
       onboardingEvaluatedRef.current = true;
       setOnboardingOpen(false);
@@ -611,6 +617,7 @@ export default function App() {
   }, [
     libraryReady,
     quotaLedgerLoaded,
+    launchUrlSettled,
     exportQuotaLedger.isFounding,
     hasPro,
     proStatus,
@@ -1675,6 +1682,7 @@ export default function App() {
             key={`${sharePiece.id}-${sharePiece.createdAt}-${sharePiece.videoUri ?? ""}`}
             piece={sharePiece}
             exportFormat={exportFormat}
+            hasPro={hasPro}
             getExportAccess={getExportAccess}
             onCommitExport={commitExport}
             onOpenPro={openPro}
